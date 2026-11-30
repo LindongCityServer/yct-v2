@@ -36,6 +36,20 @@ const brandDeep = '#0E8384';
 const fontFamily = "'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif";
 
 /**
+ * 24×24 车头图标（Material Symbols，Apache-2.0）。
+ * directions_railway 为单风挡动车组，directions_railway_2 为 CR450 系车头，directions_subway 为两窗两灯的城市/普速车头。
+ * 这些图标直接用 24 单位坐标系绘制（不同于下面 960 单位的 Material 图标）。
+ */
+const liveryIconPaths24: Record<string, string> = {
+  directions_railway:
+    'M6 21v-1l1.5-1q-1.475 0-2.488-1.012T4 15.5V6q0-2.075 1.925-3.037T12 2q4.3 0 6.15.925T20 6v9.5q0 1.475-1.012 2.488T16.5 19l1.5 1v1zm0-11h12V7H6zm7.063 5.563q.437-.438.437-1.063t-.437-1.062T12 13t-1.062.438T10.5 14.5t.438 1.063T12 16t1.063-.437',
+  directions_railway_2:
+    'm4 22 2-2h12l2 2zm3-3 1-1h-.5q-1.45 0-2.475-1.025T4 14.5V8q0-3.225 2.313-5.113T12 1t5.688 1.888T20 8v6.5q0 1.45-1.025 2.475T16.5 18H16l1 1zm6.063-4.437q.437-.438.437-1.063t-.437-1.062T12 12t-1.062.438T10.5 13.5t.438 1.063T12 15t1.063-.437M6 9h12V8q0-.575-.112-1.062T17.575 6H6.425q-.2.45-.312.938T6 8z',
+  directions_subway:
+    'M6 21v-1l1.5-1q-1.475 0-2.488-1.012T4 15.5V6q0-2.075 1.925-3.037T12 2q4.3 0 6.15.925T20 6v9.5q0 1.475-1.012 2.488T16.5 19l1.5 1v1zm0-11h5V7H6zm7 0h5V7h-5zm-3.437 5.563Q10 15.125 10 14.5t-.437-1.062T8.5 13t-1.062.438T7 14.5t.438 1.063T8.5 16t1.063-.437m7 0Q17 15.125 17 14.5t-.437-1.062T15.5 13t-1.062.438T14 14.5t.438 1.063T15.5 16t1.063-.437',
+};
+
+/**
  * Material Symbols 官方 SVG path（24px，viewBox 0 -960 960 960）。
  * 从 fonts.gstatic.com 的 short-term release 取回后内嵌，运行时不依赖 Google Fonts。
  */
@@ -75,6 +89,8 @@ const materialIconPaths: Record<string, string> = {
     'M440-122q-121-15-200.5-105.5T160-440q0-66 26-126.5T260-672l57 57q-38 34-57.5 79T240-440q0 88 56 155.5T440-202v80Zm80 0v-80q87-16 143.5-83T720-440q0-100-70-170t-170-70h-3l44 44-56 56-140-140 140-140 56 56-44 44h3q134 0 227 93t93 227q0 121-79.5 211.5T520-122Z',
   translate:
     'm476-80 182-480h84L924-80h-84l-43-122H603L560-80h-84ZM160-200l-56-56 202-202q-35-35-63.5-80T190-640h84q20 39 40 68t48 58q33-33 68.5-92.5T484-720H40v-80h280v-80h80v80h280v80H564q-21 72-63 148t-83 116l96 98-30 82-122-125-202 201Zm468-72h144l-72-204-72 204Z',
+  train:
+    'M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22q43.5 16.5 68.5 48t25 84.5v380q0 59-40.5 99.5T660-200l60 60v20h-80l-80-80H400l-80 80h-80v-20l60-60q-59 0-99.5-40.5T160-340Zm80-220h200v-120H240v120Zm280 0h200v-120H520v120ZM340-320q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Zm280 0q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Z',
   assignment:
     'M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h168q13-36 43.5-58t68.5-22q38 0 68.5 22t43.5 58h168q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560Zm80-80h280v-80H280v80Zm0-160h400v-80H280v80Zm0-160h400v-80H280v80Zm221.5-198.5Q510-807 510-820t-8.5-21.5Q493-850 480-850t-21.5 8.5Q450-833 450-820t8.5 21.5Q467-790 480-790t21.5-8.5ZM200-200v-560 560Z',
   sunny:
@@ -172,6 +188,34 @@ export interface ResultCard {
   result: string;
   resultLabel?: string;
   note?: string;
+  footer?: string;
+}
+
+/** 车次时刻卡：按车型主题色渲染，右侧显示时刻，早晚点用颜色标记。 */
+export interface TrainCard {
+  type: 'train';
+  title: string;
+  eyebrow?: string;
+  /** 卡片底色（浅色晕染/名次圆点等）用的主题色；缺省取 band，band 为纯黑时取 tile。 */
+  color?: string;
+  /** 车型图标块的底色（车身主色）。 */
+  tile?: string;
+  /** 图标块底部的裙边/色带颜色（涂装腰线）。 */
+  band?: string;
+  /** 图标本身的颜色。 */
+  glyph?: string;
+  /** 图标名：directions_railway / directions_railway_2 / directions_subway。 */
+  icon?: string;
+  meta?: string[];
+  schedule?: string;
+  rows?: Array<{
+    label: string;
+    detail?: string;
+    time?: string;
+    delay?: string;
+    tone?: '' | 'early' | 'late' | 'ontime';
+  }>;
+  startRank?: number;
   footer?: string;
 }
 
@@ -303,7 +347,8 @@ export type QqBotCard =
   | CoupletCard
   | PoiCard
   | SignageCard
-  | DiceCard;
+  | DiceCard
+  | TrainCard;
 
 export function parseQqBotCardPayload(payload: string): QqBotCard | null {
   if (!payload || payload.length > 4096) {
@@ -392,6 +437,43 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         rows: normalizeActionRows(card.rows),
         footer: cleanText(card.footer, 80),
       };
+    case 'train': {
+      const rows = normalizeRows(
+        card.rows,
+        (row) => {
+          const detail = cleanText(row.detail, 40);
+          const time = cleanText(row.time, 12);
+          const delay = cleanText(row.delay, 12);
+          const rawTone = cleanText(row.tone, 8);
+          const tone: '' | 'early' | 'late' | 'ontime' =
+            rawTone === 'early' || rawTone === 'late' || rawTone === 'ontime' ? rawTone : '';
+          return {
+            label: cleanText(row.label, 24) || '车站',
+            ...(detail ? { detail } : {}),
+            ...(time ? { time } : {}),
+            ...(delay ? { delay } : {}),
+            tone,
+          };
+        },
+        12,
+      );
+      const iconName = cleanText(card.icon, 32);
+      return {
+        type: 'train',
+        title: cleanText(card.title, 30) || '车次',
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        tile: normalizeColor(card.tile ?? card.color),
+        band: normalizeColor(card.band ?? card.tile ?? card.color),
+        glyph: normalizeColor(card.glyph ?? '#FFFFFF'),
+        icon: liveryIconPaths24[iconName] ? iconName : 'directions_railway',
+        meta: normalizeTextArray(card.meta, 4, 32),
+        schedule: cleanText(card.schedule, 60),
+        rows: rows ?? [],
+        startRank: clampInt(card.startRank, 1, 999, 1),
+        footer: cleanText(card.footer, 80),
+      };
+    }
     case 'result':
       return {
         type: 'result',
@@ -584,6 +666,8 @@ export function buildQqBotCardSvg(card: QqBotCard): string {
       return buildSignageCard(card);
     case 'dice':
       return buildDiceCard(card);
+    case 'train':
+      return buildTrainCard(card);
     default:
       return buildGenericCard(card);
   }
@@ -627,6 +711,90 @@ function buildGenericCard(card: QqBotCard): string {
     eyebrow: view.eyebrow,
     footer: view.footer,
     body: [meta.svg, description, rows].join(''),
+  });
+}
+
+/**
+ * 车次时刻卡：标题区仍用通用框架，正文是「主题渐变条 + 概览 + 经停表」。
+ * 右侧列显示时刻；早点/晚点用绿/红着色，正点与未知用正文色。
+ */
+function buildTrainCard(card: TrainCard): string {
+  const color = normalizeColor(card.color);
+  const tile = normalizeColor(card.tile ?? card.color);
+  const band = normalizeColor(card.band ?? card.tile ?? card.color);
+  const glyph = normalizeColor(card.glyph ?? '#FFFFFF');
+  const icon = card.icon && liveryIconPaths24[card.icon] ? card.icon : 'directions_railway';
+  const meta = layoutMeta(card.meta ?? []);
+  const scheduleStart = meta.height > 0 ? meta.endY + 26 : 168;
+  const schedule = card.schedule
+    ? `<text x="40" y="${scheduleStart}" font-size="17" font-weight="600" fill="${colors.textSecondary}">${escapeXml(
+        shortText(card.schedule, 40),
+      )}</text>`
+    : '';
+  const rowsStart = scheduleStart + (card.schedule ? 34 : 8);
+  const rowHeight = 62;
+  const rankTextColor = contrastTextFor(band);
+  const rows = (card.rows ?? [])
+    .slice(0, 10)
+    .map((row, index) => {
+      const y = rowsStart + index * rowHeight + 18;
+      const toneColor =
+        row.tone === 'late'
+          ? colors.accentRed
+          : row.tone === 'early'
+            ? colors.primary
+            : colors.text;
+      const delayColor =
+        row.tone === 'late'
+          ? colors.accentRed
+          : row.tone === 'early'
+            ? colors.primary
+            : colors.textMuted;
+      return [
+        `<circle cx="58" cy="${y}" r="16" fill="${band}"/>`,
+        `<text x="58" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="700" fill="${rankTextColor}">${
+          (card.startRank ?? 1) + index
+        }</text>`,
+        `<text x="92" y="${y + 3}" font-size="20" font-weight="700" fill="${colors.text}">${escapeXml(
+          shortText(row.label, 14),
+        )}</text>`,
+        row.detail
+          ? `<text x="92" y="${y + 25}" font-size="13" fill="${colors.textMuted}">${escapeXml(
+              shortText(row.detail, 30),
+            )}</text>`
+          : '',
+        row.time
+          ? `<text x="664" y="${y + 3}" text-anchor="end" font-size="22" font-weight="700" fill="${toneColor}">${escapeXml(
+              shortText(row.time, 12),
+            )}</text>`
+          : '',
+        row.delay
+          ? `<text x="664" y="${y + 25}" text-anchor="end" font-size="12" font-weight="600" fill="${delayColor}">${escapeXml(
+              shortText(row.delay, 12),
+            )}</text>`
+          : '',
+        `<line x1="92" y1="${y + 44}" x2="664" y2="${y + 44}" stroke="${colors.borderSubtle}"/>`,
+      ].join('');
+    })
+    .join('');
+  const visibleRows = Math.min((card.rows ?? []).length, 10);
+  const contentEnd = rowsStart + visibleRows * rowHeight;
+  const height = Math.max(420, contentEnd + 130);
+  const body = [
+    `<rect x="40" y="142" width="640" height="4" rx="2" fill="${band}"/>`,
+    meta.svg,
+    schedule,
+    rows,
+  ].join('');
+  return buildFrame({
+    height,
+    color,
+    icon: 'train',
+    iconTile: { tile, band, glyph, icon },
+    title: card.title,
+    eyebrow: card.eyebrow || '车次时刻',
+    footer: card.footer || '由雨城通生成',
+    body,
   });
 }
 
@@ -1374,6 +1542,8 @@ function buildFrame(input: {
   height: number;
   color: string;
   icon: string;
+  /** 车次卡等自定义车头图标块：底色 + 底部色带 + 图标颜色 + 24 单位图标名。 */
+  iconTile?: { tile: string; band: string; glyph: string; icon: string };
   /** 有 POI 自己的图标时替代 Material Symbol。 */
   iconDataUri?: string;
   title: string;
@@ -1397,6 +1567,7 @@ function buildFrame(input: {
     `<g font-family="${fontFamily}">`,
     renderHeader({
       icon: input.icon,
+      iconTile: input.iconTile,
       iconDataUri: input.iconDataUri,
       title: input.title,
       eyebrow: input.eyebrow,
@@ -1539,23 +1710,60 @@ function toView(card: QqBotCard): CardView {
 
 function renderHeader(header: {
   icon: string;
+  iconTile?: { tile: string; band: string; glyph: string; icon: string };
   iconDataUri?: string;
   title: string;
   eyebrow: string;
   color: string;
+  /** 标题图标块的填充（可以是渐变 url），缺省用 color。 */
+  blockFill?: string;
 }): string {
-  const icon = header.iconDataUri?.startsWith('data:image/')
-    ? [
-        `<rect x="50" y="50" width="68" height="68" rx="16" fill="#FFFFFF" fill-opacity="0.94"/>`,
-        `<image x="58" y="58" width="52" height="52" href="${header.iconDataUri}" preserveAspectRatio="xMidYMid meet"/>`,
-      ].join('')
-    : renderMaterialIcon(header.icon, 40, 40, 88);
+  const iconBlock = header.iconTile
+    ? renderLiveryIconTile({ x: 40, y: 40, size: 88, ...header.iconTile })
+    : [
+        `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.blockFill ?? header.color}"/>`,
+        header.iconDataUri?.startsWith('data:image/')
+          ? `<rect x="50" y="50" width="68" height="68" rx="16" fill="#FFFFFF" fill-opacity="0.94"/>
+             <image x="58" y="58" width="52" height="52" href="${header.iconDataUri}" preserveAspectRatio="xMidYMid meet"/>`
+          : renderMaterialIcon(header.icon, 40, 40, 88),
+      ].join('');
   return [
-    `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.color}"/>`,
-    icon,
+    iconBlock,
     `<text x="152" y="78" font-size="34" font-weight="700" fill="${colors.text}">${escapeXml(clipTextToWidth(header.title, 528, 34))}</text>`,
     `<text x="152" y="108" font-size="14" font-weight="600" fill="${colors.textMuted}">${escapeXml(clipTextKeepingTail(header.eyebrow, 528, 14))}</text>`,
   ].join('');
+}
+
+/** 车头图标块：圆角车身底色 + 底部涂装色带 + 24 单位车头图标。 */
+function renderLiveryIconTile(input: {
+  x: number;
+  y: number;
+  size: number;
+  tile: string;
+  band: string;
+  glyph: string;
+  icon: string;
+}): string {
+  const bandHeight = Math.max(8, Math.round(input.size * 0.13));
+  const radius = Math.round(input.size * 0.16);
+  const iconSize = Math.round(input.size * 0.54);
+  const iconX = input.x + (input.size - iconSize) / 2;
+  const iconY = input.y + (input.size - bandHeight - iconSize) / 2 + 2;
+  const path = liveryIconPaths24[input.icon] ?? liveryIconPaths24.directions_railway;
+  const scale = iconSize / 24;
+  return [
+    `<defs><clipPath id="livery-tile-clip"><rect x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" rx="${radius}"/></clipPath></defs>`,
+    `<rect x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" rx="${radius}" fill="${input.tile}"/>`,
+    `<rect x="${input.x}" y="${input.y + input.size - bandHeight}" width="${input.size}" height="${bandHeight}" fill="${input.band}" clip-path="url(#livery-tile-clip)"/>`,
+    `<g transform="translate(${iconX.toFixed(1)},${iconY.toFixed(1)}) scale(${scale.toFixed(4)})"><path d="${path}" fill="${input.glyph}"/></g>`,
+  ].join('');
+}
+
+/** 按底色亮度选图标块上的文字颜色。 */
+function contrastTextFor(value: string): string {
+  const [red, green, blue] = parseHexColor(value);
+  const luminance = (0.299 * red + 0.587 * green + 0.114 * blue) / 255;
+  return luminance > 0.62 ? '#111817' : '#FFFFFF';
 }
 
 function renderMaterialIcon(name: string, tileX: number, tileY: number, tileSize: number): string {
@@ -1608,7 +1816,7 @@ function renderRow(input: {
     input.detail
       ? `<text x="96" y="${input.y + 26}" font-size="13" fill="${colors.textMuted}">${escapeXml(shortText(input.detail, 24))}</text>`
       : '',
-    `<text x="664" y="${input.y + 6}" text-anchor="end" font-size="21" font-weight="700" fill="${input.color}">${escapeXml(shortText(input.value, 12))}</text>`,
+    `<text x="664" y="${input.y + 6}" text-anchor="end" font-size="21" font-weight="700" fill="${input.color}">${escapeXml(shortText(input.value, 16))}</text>`,
     `<line x1="96" y1="${input.y + 42}" x2="664" y2="${input.y + 42}" stroke="${colors.borderSubtle}" stroke-width="1"/>`,
   ].join('');
 }

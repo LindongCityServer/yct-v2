@@ -135,6 +135,11 @@ var colors = {
 var brandLight = "#32C5C7";
 var brandDeep = "#0E8384";
 var fontFamily = "'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif";
+var liveryIconPaths24 = {
+  directions_railway: "M6 21v-1l1.5-1q-1.475 0-2.488-1.012T4 15.5V6q0-2.075 1.925-3.037T12 2q4.3 0 6.15.925T20 6v9.5q0 1.475-1.012 2.488T16.5 19l1.5 1v1zm0-11h12V7H6zm7.063 5.563q.437-.438.437-1.063t-.437-1.062T12 13t-1.062.438T10.5 14.5t.438 1.063T12 16t1.063-.437",
+  directions_railway_2: "m4 22 2-2h12l2 2zm3-3 1-1h-.5q-1.45 0-2.475-1.025T4 14.5V8q0-3.225 2.313-5.113T12 1t5.688 1.888T20 8v6.5q0 1.45-1.025 2.475T16.5 18H16l1 1zm6.063-4.437q.437-.438.437-1.063t-.437-1.062T12 12t-1.062.438T10.5 13.5t.438 1.063T12 15t1.063-.437M6 9h12V8q0-.575-.112-1.062T17.575 6H6.425q-.2.45-.312.938T6 8z",
+  directions_subway: "M6 21v-1l1.5-1q-1.475 0-2.488-1.012T4 15.5V6q0-2.075 1.925-3.037T12 2q4.3 0 6.15.925T20 6v9.5q0 1.475-1.012 2.488T16.5 19l1.5 1v1zm0-11h5V7H6zm7 0h5V7h-5zm-3.437 5.563Q10 15.125 10 14.5t-.437-1.062T8.5 13t-1.062.438T7 14.5t.438 1.063T8.5 16t1.063-.437m7 0Q17 15.125 17 14.5t-.437-1.062T15.5 13t-1.062.438T14 14.5t.438 1.063T15.5 16t1.063-.437"
+};
 var materialIconPaths = {
   analytics: "M280-280h80v-200h-80v200Zm320 0h80v-400h-80v400Zm-160 0h80v-120h-80v120Zm0-200h80v-80h-80v80ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560Zm0-560v560-560Z",
   auto_awesome: "m760-600-50-110-110-50 110-50 50-110 50 110 110 50-110 50-50 110Zm0 560-50-110-110-50 110-50 50-110 50 110 110 50-110 50-50 110ZM360-160 260-380 40-480l220-100 100-220 100 220 220 100-220 100-100 220Zm0-194 40-86 86-40-86-40-40-86-40 86-86 40 86 40 40 86Zm0-126Z",
@@ -154,6 +159,7 @@ var materialIconPaths = {
   public: "M324-111.5Q251-143 197-197t-85.5-127Q80-397 80-480t31.5-156Q143-709 197-763t127-85.5Q397-880 480-880t156 31.5Q709-817 763-763t85.5 127Q880-563 880-480t-31.5 156Q817-251 763-197t-127 85.5Q563-80 480-80t-156-31.5ZM440-162v-78q-33 0-56.5-23.5T360-320v-40L168-552q-3 18-5.5 36t-2.5 36q0 121 79.5 212T440-162Zm276-102q41-45 62.5-100.5T800-480q0-98-54.5-179T600-776v16q0 33-23.5 56.5T520-680h-80v80q0 17-11.5 28.5T400-560h-80v80h240q17 0 28.5 11.5T600-440v120h40q26 0 47 15.5t29 40.5Z",
   restart_alt: "M440-122q-121-15-200.5-105.5T160-440q0-66 26-126.5T260-672l57 57q-38 34-57.5 79T240-440q0 88 56 155.5T440-202v80Zm80 0v-80q87-16 143.5-83T720-440q0-100-70-170t-170-70h-3l44 44-56 56-140-140 140-140 56 56-44 44h3q134 0 227 93t93 227q0 121-79.5 211.5T520-122Z",
   translate: "m476-80 182-480h84L924-80h-84l-43-122H603L560-80h-84ZM160-200l-56-56 202-202q-35-35-63.5-80T190-640h84q20 39 40 68t48 58q33-33 68.5-92.5T484-720H40v-80h280v-80h80v80h280v80H564q-21 72-63 148t-83 116l96 98-30 82-122-125-202 201Zm468-72h144l-72-204-72 204Z",
+  train: "M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22q43.5 16.5 68.5 48t25 84.5v380q0 59-40.5 99.5T660-200l60 60v20h-80l-80-80H400l-80 80h-80v-20l60-60q-59 0-99.5-40.5T160-340Zm80-220h200v-120H240v120Zm280 0h200v-120H520v120ZM340-320q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Zm280 0q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Z",
   assignment: "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h168q13-36 43.5-58t68.5-22q38 0 68.5 22t43.5 58h168q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560Zm80-80h280v-80H280v80Zm0-160h400v-80H280v80Zm0-160h400v-80H280v80Zm221.5-198.5Q510-807 510-820t-8.5-21.5Q493-850 480-850t-21.5 8.5Q450-833 450-820t8.5 21.5Q467-790 480-790t21.5-8.5ZM200-200v-560 560Z",
   sunny: "M440-760v-160h80v160h-80Zm266 110-55-55 112-115 56 57-113 113Zm54 210v-80h160v80H760ZM440-40v-160h80v160h-80ZM254-652 140-763l57-56 113 113-56 54Zm508 512L651-255l54-54 114 110-57 59ZM40-440v-80h160v80H40Zm157 300-56-57 112-112 29 27 29 28-114 114Zm113-170q-70-70-70-170t70-170q70-70 170-70t170 70q70 70 70 170t-70 170q-70 70-170 70t-170-70Zm283-57q47-47 47-113t-47-113q-47-47-113-47t-113 47q-47 47-47 113t47 113q47 47 113 47t113-47ZM480-480Z",
   cloud: "M260-160q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 75-52.5 127.5T740-160H260Zm0-80h480q42 0 71-29t29-71q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-83 0-141.5 58.5T280-520h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm220-240Z",
@@ -252,6 +258,42 @@ function normalizeCard(input) {
         rows: normalizeActionRows(card.rows),
         footer: cleanText(card.footer, 80)
       };
+    case "train": {
+      const rows = normalizeRows(
+        card.rows,
+        (row) => {
+          const detail = cleanText(row.detail, 40);
+          const time = cleanText(row.time, 12);
+          const delay = cleanText(row.delay, 12);
+          const rawTone = cleanText(row.tone, 8);
+          const tone = rawTone === "early" || rawTone === "late" || rawTone === "ontime" ? rawTone : "";
+          return {
+            label: cleanText(row.label, 24) || "\u8F66\u7AD9",
+            ...detail ? { detail } : {},
+            ...time ? { time } : {},
+            ...delay ? { delay } : {},
+            tone
+          };
+        },
+        12
+      );
+      const iconName = cleanText(card.icon, 32);
+      return {
+        type: "train",
+        title: cleanText(card.title, 30) || "\u8F66\u6B21",
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        tile: normalizeColor(card.tile ?? card.color),
+        band: normalizeColor(card.band ?? card.tile ?? card.color),
+        glyph: normalizeColor(card.glyph ?? "#FFFFFF"),
+        icon: liveryIconPaths24[iconName] ? iconName : "directions_railway",
+        meta: normalizeTextArray(card.meta, 4, 32),
+        schedule: cleanText(card.schedule, 60),
+        rows: rows ?? [],
+        startRank: clampInt(card.startRank, 1, 999, 1),
+        footer: cleanText(card.footer, 80)
+      };
+    }
     case "result":
       return {
         type: "result",
@@ -431,6 +473,8 @@ function buildQqBotCardSvg(card) {
       return buildSignageCard(card);
     case "dice":
       return buildDiceCard(card);
+    case "train":
+      return buildTrainCard(card);
     default:
       return buildGenericCard(card);
   }
@@ -466,6 +510,62 @@ function buildGenericCard(card) {
     eyebrow: view.eyebrow,
     footer: view.footer,
     body: [meta.svg, description, rows].join("")
+  });
+}
+function buildTrainCard(card) {
+  const color = normalizeColor(card.color);
+  const tile = normalizeColor(card.tile ?? card.color);
+  const band = normalizeColor(card.band ?? card.tile ?? card.color);
+  const glyph = normalizeColor(card.glyph ?? "#FFFFFF");
+  const icon = card.icon && liveryIconPaths24[card.icon] ? card.icon : "directions_railway";
+  const meta = layoutMeta(card.meta ?? []);
+  const scheduleStart = meta.height > 0 ? meta.endY + 26 : 168;
+  const schedule = card.schedule ? `<text x="40" y="${scheduleStart}" font-size="17" font-weight="600" fill="${colors.textSecondary}">${escapeXml(
+    shortText(card.schedule, 40)
+  )}</text>` : "";
+  const rowsStart = scheduleStart + (card.schedule ? 34 : 8);
+  const rowHeight = 62;
+  const rankTextColor = contrastTextFor(band);
+  const rows = (card.rows ?? []).slice(0, 10).map((row, index) => {
+    const y = rowsStart + index * rowHeight + 18;
+    const toneColor = row.tone === "late" ? colors.accentRed : row.tone === "early" ? colors.primary : colors.text;
+    const delayColor = row.tone === "late" ? colors.accentRed : row.tone === "early" ? colors.primary : colors.textMuted;
+    return [
+      `<circle cx="58" cy="${y}" r="16" fill="${band}"/>`,
+      `<text x="58" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="700" fill="${rankTextColor}">${(card.startRank ?? 1) + index}</text>`,
+      `<text x="92" y="${y + 3}" font-size="20" font-weight="700" fill="${colors.text}">${escapeXml(
+        shortText(row.label, 14)
+      )}</text>`,
+      row.detail ? `<text x="92" y="${y + 25}" font-size="13" fill="${colors.textMuted}">${escapeXml(
+        shortText(row.detail, 30)
+      )}</text>` : "",
+      row.time ? `<text x="664" y="${y + 3}" text-anchor="end" font-size="22" font-weight="700" fill="${toneColor}">${escapeXml(
+        shortText(row.time, 12)
+      )}</text>` : "",
+      row.delay ? `<text x="664" y="${y + 25}" text-anchor="end" font-size="12" font-weight="600" fill="${delayColor}">${escapeXml(
+        shortText(row.delay, 12)
+      )}</text>` : "",
+      `<line x1="92" y1="${y + 44}" x2="664" y2="${y + 44}" stroke="${colors.borderSubtle}"/>`
+    ].join("");
+  }).join("");
+  const visibleRows = Math.min((card.rows ?? []).length, 10);
+  const contentEnd = rowsStart + visibleRows * rowHeight;
+  const height = Math.max(420, contentEnd + 130);
+  const body = [
+    `<rect x="40" y="142" width="640" height="4" rx="2" fill="${band}"/>`,
+    meta.svg,
+    schedule,
+    rows
+  ].join("");
+  return buildFrame({
+    height,
+    color,
+    icon: "train",
+    iconTile: { tile, band, glyph, icon },
+    title: card.title,
+    eyebrow: card.eyebrow || "\u8F66\u6B21\u65F6\u523B",
+    footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
+    body
   });
 }
 function buildResultCard(card) {
@@ -1096,6 +1196,7 @@ function buildFrame(input) {
     `<g font-family="${fontFamily}">`,
     renderHeader({
       icon: input.icon,
+      iconTile: input.iconTile,
       iconDataUri: input.iconDataUri,
       title: input.title,
       eyebrow: input.eyebrow,
@@ -1221,16 +1322,36 @@ function toView(card) {
   }
 }
 function renderHeader(header) {
-  const icon = header.iconDataUri?.startsWith("data:image/") ? [
-    `<rect x="50" y="50" width="68" height="68" rx="16" fill="#FFFFFF" fill-opacity="0.94"/>`,
-    `<image x="58" y="58" width="52" height="52" href="${header.iconDataUri}" preserveAspectRatio="xMidYMid meet"/>`
-  ].join("") : renderMaterialIcon(header.icon, 40, 40, 88);
+  const iconBlock = header.iconTile ? renderLiveryIconTile({ x: 40, y: 40, size: 88, ...header.iconTile }) : [
+    `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.blockFill ?? header.color}"/>`,
+    header.iconDataUri?.startsWith("data:image/") ? `<rect x="50" y="50" width="68" height="68" rx="16" fill="#FFFFFF" fill-opacity="0.94"/>
+             <image x="58" y="58" width="52" height="52" href="${header.iconDataUri}" preserveAspectRatio="xMidYMid meet"/>` : renderMaterialIcon(header.icon, 40, 40, 88)
+  ].join("");
   return [
-    `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.color}"/>`,
-    icon,
+    iconBlock,
     `<text x="152" y="78" font-size="34" font-weight="700" fill="${colors.text}">${escapeXml(clipTextToWidth(header.title, 528, 34))}</text>`,
     `<text x="152" y="108" font-size="14" font-weight="600" fill="${colors.textMuted}">${escapeXml(clipTextKeepingTail(header.eyebrow, 528, 14))}</text>`
   ].join("");
+}
+function renderLiveryIconTile(input) {
+  const bandHeight = Math.max(8, Math.round(input.size * 0.13));
+  const radius = Math.round(input.size * 0.16);
+  const iconSize = Math.round(input.size * 0.54);
+  const iconX = input.x + (input.size - iconSize) / 2;
+  const iconY = input.y + (input.size - bandHeight - iconSize) / 2 + 2;
+  const path = liveryIconPaths24[input.icon] ?? liveryIconPaths24.directions_railway;
+  const scale = iconSize / 24;
+  return [
+    `<defs><clipPath id="livery-tile-clip"><rect x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" rx="${radius}"/></clipPath></defs>`,
+    `<rect x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" rx="${radius}" fill="${input.tile}"/>`,
+    `<rect x="${input.x}" y="${input.y + input.size - bandHeight}" width="${input.size}" height="${bandHeight}" fill="${input.band}" clip-path="url(#livery-tile-clip)"/>`,
+    `<g transform="translate(${iconX.toFixed(1)},${iconY.toFixed(1)}) scale(${scale.toFixed(4)})"><path d="${path}" fill="${input.glyph}"/></g>`
+  ].join("");
+}
+function contrastTextFor(value) {
+  const [red, green, blue] = parseHexColor(value);
+  const luminance = (0.299 * red + 0.587 * green + 0.114 * blue) / 255;
+  return luminance > 0.62 ? "#111817" : "#FFFFFF";
 }
 function renderMaterialIcon(name, tileX, tileY, tileSize) {
   if (name === "morse") {
@@ -1264,7 +1385,7 @@ function renderRow(input) {
     `<text x="58" y="${input.y + 6}" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">${input.rank}</text>`,
     `<text x="96" y="${input.y + 4}" font-size="21" font-weight="700" fill="${colors.text}">${escapeXml(shortText(input.label, 16))}</text>`,
     input.detail ? `<text x="96" y="${input.y + 26}" font-size="13" fill="${colors.textMuted}">${escapeXml(shortText(input.detail, 24))}</text>` : "",
-    `<text x="664" y="${input.y + 6}" text-anchor="end" font-size="21" font-weight="700" fill="${input.color}">${escapeXml(shortText(input.value, 12))}</text>`,
+    `<text x="664" y="${input.y + 6}" text-anchor="end" font-size="21" font-weight="700" fill="${input.color}">${escapeXml(shortText(input.value, 16))}</text>`,
     `<line x1="96" y1="${input.y + 42}" x2="664" y2="${input.y + 42}" stroke="${colors.borderSubtle}" stroke-width="1"/>`
   ].join("");
 }

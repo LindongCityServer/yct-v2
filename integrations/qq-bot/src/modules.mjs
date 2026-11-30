@@ -56,6 +56,13 @@ export const commandLabels = {
   stopsign: '站牌',
   metro: '地铁',
   materialsource: '数据源',
+  station: '车站',
+  telecode: '电报码',
+  citystations: '同城车站',
+  trainprefix: '车次号',
+  train: '车次',
+  jiaolu: '交路',
+  emu: '车组',
 };
 
 const askScopeDefinitions = [
@@ -166,6 +173,14 @@ const commandModuleDefinitions = [
       'metro',
       'materialsource',
     ],
+  },
+  {
+    id: 'railway',
+    label: '铁路查询',
+    defaultEnabled: true,
+    description: '车站档案、车次时刻和动车组交路',
+    aliases: ['铁路', '火车', 'railway'],
+    commands: ['station', 'telecode', 'citystations', 'trainprefix', 'train', 'jiaolu', 'emu'],
   },
   {
     id: 'notices',

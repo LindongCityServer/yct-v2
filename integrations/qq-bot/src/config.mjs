@@ -30,6 +30,18 @@ const defaults = {
   QQ_BOT_ANSWER_TIMEOUT_MS: '120000',
   QQ_BOT_WEATHER_CITY: '',
   QQ_BOT_AMAP_KEY: '',
+  QQ_BOT_RAILWAY: '1',
+  QQ_BOT_RAIL_PROVIDER: 'auto',
+  QQ_BOT_RAIL_TIMEOUT_MS: '8000',
+  QQ_BOT_RAIL_CACHE_TRAIN_MS: '300000',
+  QQ_BOT_RAIL_CACHE_DELAY_MS: '120000',
+  QQ_BOT_RAIL_CACHE_EMU_MS: '900000',
+  QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN: '8',
+  QQ_BOT_RAIL_MAX_STOPS: '12',
+  QQ_BOT_RAIL_RAILGO_BASE: 'https://rg-api.zenglingkun.cn',
+  QQ_BOT_RAIL_RAILGO_EMU_BASE: 'https://emu.railgo.zenglingkun.cn',
+  QQ_BOT_RAIL_RE_BASE: 'https://api.rail.re',
+  QQ_BOT_RAIL_12306_MOBILE_BASE: 'https://mobile.12306.cn',
   QQ_BOT_STATE_PATH: 'state/qq-bot-state.json',
   QQ_BOT_GROUP_CONFIG_PATH: 'state/group-modules.json',
   QQ_BOT_OPS_TOKEN: '',
@@ -172,6 +184,24 @@ function normalizeModelName(read, problems) {
     problems.push('YCT_ASSISTANT_MODEL 只能包含字母、数字和 . _ : / -，长度不超过 120。');
   }
   return model;
+}
+
+const knownRailwayProviders = ['auto', 'railgo', '12306', 'railre'];
+
+function normalizeRailwayProvider(raw, problems) {
+  const value = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (!value) {
+    return 'auto';
+  }
+  if (!knownRailwayProviders.includes(value)) {
+    problems.push(
+      `QQ_BOT_RAIL_PROVIDER 只支持 ${knownRailwayProviders.join('、')}，当前是「${raw}」。`,
+    );
+    return 'auto';
+  }
+  return value;
 }
 
 /**
@@ -350,6 +380,40 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
       city: read('QQ_BOT_WEATHER_CITY'),
       amapKey: read('QQ_BOT_AMAP_KEY'),
     },
+    railway: {
+      enabled: toBoolean(read, 'QQ_BOT_RAILWAY', true),
+      provider: normalizeRailwayProvider(read('QQ_BOT_RAIL_PROVIDER'), problems),
+      timeoutMs: toInteger(read, 'QQ_BOT_RAIL_TIMEOUT_MS', 8_000, problems, {
+        min: 2_000,
+        max: 30_000,
+      }),
+      cache: {
+        trainMs: toInteger(read, 'QQ_BOT_RAIL_CACHE_TRAIN_MS', 300_000, problems, {
+          min: 10_000,
+          max: 3_600_000,
+        }),
+        delayMs: toInteger(read, 'QQ_BOT_RAIL_CACHE_DELAY_MS', 120_000, problems, {
+          min: 10_000,
+          max: 3_600_000,
+        }),
+        emuMs: toInteger(read, 'QQ_BOT_RAIL_CACHE_EMU_MS', 900_000, problems, {
+          min: 10_000,
+          max: 7_200_000,
+        }),
+      },
+      ratePerGroupPerMin: toInteger(read, 'QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN', 8, problems, {
+        min: 1,
+        max: 60,
+      }),
+      maxStops: toInteger(read, 'QQ_BOT_RAIL_MAX_STOPS', 12, problems, {
+        min: 4,
+        max: 40,
+      }),
+      railgoBase: normalizeUrl(read, 'QQ_BOT_RAIL_RAILGO_BASE', problems),
+      railgoEmuBase: normalizeUrl(read, 'QQ_BOT_RAIL_RAILGO_EMU_BASE', problems),
+      railreBase: normalizeUrl(read, 'QQ_BOT_RAIL_RE_BASE', problems),
+      rail12306MobileBase: normalizeUrl(read, 'QQ_BOT_RAIL_12306_MOBILE_BASE', problems),
+    },
     reply: {
       ack: toBoolean(read, 'QQ_BOT_ACK', true),
       ackDelayMs: toInteger(read, 'QQ_BOT_ACK_DELAY_MS', 1000, problems, {
@@ -452,6 +516,11 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
   if (config.ops.token && config.ops.token.length < 16) {
     warnings.push('QQ_BOT_OPS_TOKEN 太短，建议使用至少 16 位随机串。');
   }
+  if (config.railway.enabled && !existsSync(join(botRoot, 'data', 'railway-stations.json'))) {
+    warnings.push(
+      '铁路查询已开启但缺少 data/railway-stations.json：/车站、/电报码、/同城 会提示先运行 scripts/sync-railway-stations.mjs。',
+    );
+  }
 
   return { config, problems, warnings };
 }
@@ -520,6 +589,11 @@ export function describeConfig(config) {
     }，超时 ${config.materials.timeoutMs} ms，数据源设置：${config.materials.sourcePath}`,
     `天气城市：${config.weather.city || '（未配置，/天气 会提示先填 QQ_BOT_WEATHER_CITY）'}`,
     `高德天气 Key：${maskSecret(config.weather.amapKey)}`,
+    `铁路查询：${
+      config.railway.enabled
+        ? `开（${config.railway.provider === 'auto' ? 'RailGo 优先，12306 / rail.re 兜底' : `仅 ${config.railway.provider}`}）`
+        : '关'
+    }，限流 ${config.railway.ratePerGroupPerMin} 次/群/分钟，车站快照：${join(botRoot, 'data', 'railway-stations.json')}`,
     `签到/统计状态：${config.statePath}`,
     `群功能开关：${config.modules.path}`,
     `模块编辑权限：${config.modules.editors.join('、') || '（无）'}${

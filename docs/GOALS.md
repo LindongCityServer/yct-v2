@@ -658,6 +658,71 @@ DESIGN.md
 - 已处理第一版：手势超过 4px 阈值后吞掉随后的一次 `click`，拖完画布不会顺手选中字段；手型工具下命中框 / 热区让位给画布拖拽；拖拽 / 捏合期间显示抓手光标。
 - 已处理第一版：新增 `scripts/checks/verify-canvas-touch-gestures.ts`（捏合锚点的纯函数断言 + 两条画布接线 + CSS `touch-action` 断言），并挂进 `pnpm metro:check`。后续可把 POI、线路走向、班次运行图也迁到同一视口 Hook。
 
+2026-11-27 导视牌大文本「竖条矩形」与模板库「计入未开通区段」，当前进展：
+
+- 已处理第一版：地铁导视牌大文本元素（`largeText`）的外框形状在「无 / 矩形 / 圆形」之外新增 `verticalBar`「竖条矩形」——固定宽 56 × 文字高 85、垂直居中、圆角与矩形同口径；内容超过 44px 内宽时整段正文与角标做水平压缩（围绕元素中心，下限 0.4）。宽度解析、SVG 渲染与 DOM 预览共用同一套常量（`METRO_WAYFINDING_LARGE_TEXT_VERTICAL_BAR_*`），编辑器外框形状控件仅在大文本属性面板出现第 4 项，设施图标仍只支持三种形状（`verticalBar` 归一化落到 `none`）。
+- 已处理第一版：CGo OpenMap 数据里 `type: "no"` 的暂缓开通车站不再被永久丢弃——快照在保持 `nodes/edges` 为「已开通视图」的同时，额外保存 `unopenedTopology`（含未开通站的完整拓扑，未开通站 `operationStatus: 'planned'`）。新增 `apps/web/lib/material-transit-network-view.ts`（存在性判断 / 合并为完整拓扑 / 未开通统计），模板库数据来源面板新增「计入未开通区段」开关：打开后线路与车站候选、导视牌模板库、线路图站序、预览 / 导出 / 模板库套用请求都使用完整拓扑，可以为未开通线路及车站提前制作物料；关闭即回到原来的已开通视图，机器人等公共入口不受影响。
+- 已处理第一版：契约 `MaterialTransitNetworkNode.operationStatus`、`MaterialTransitNetworkSnapshot.unopenedTopology` 与对应 zod schema 落地（旧快照仍合法；完整拓扑连接参与线路名与节点引用校验）；项目重命名只写已开通视图，合并时以已开通站名覆盖完整拓扑同名站，避免改名后露出旧站名。
+- 验证：`verify-metro-wayfinding-features.ts` 33 → 44 项、`verify-openmap-transit-network.ts` 52 → 92 项、新增 `verify-material-unopened-sections.ts`；`pnpm metro:check` 全套、apps/web 与 contracts/schemas tsc、UI 控件清单与 ui-plan 门禁均通过。
+
+2026-11-27 城市模板差异清单（首轮：北京经典样式），当前进展：
+
+- 已处理第一版：把「北京样式 → 沈阳/辽宁标准」的现有翻译链路（NaL v2 导入 + DB21/T 2573-2023 语义归一化）用北京经典样式样例跑通。样例长期留档 `assets/samples/beijing-classic-guide-nal-v2.json`（8×1 导向标志，11 元素：箭头 / 经典线路标 2、13 号线 / 站名 / 出口编号 A / 出口 / 电梯 / 卫生间 / 下一站 / 开往）与 `beijing-classic-station-nal-v2.json`（4×4 竖向站名站牌）。
+- 已处理第一版：新增 `scripts/checks/verify-city-template-samples.ts`（21 项断言：来源识别不误报混合系列、元素类型序列、线路标/字母框/设施映射、原样式 vs 语义双模式、画布长度与横向压缩关系、站名站牌竖向 4 模块），并挂 `pnpm city-templates:check`。
+- 已处理第一版：输出 `docs/METRO_WAYFINDING_CITY_TEMPLATES.md`「模板差异清单」——22 项按四栏判定（当前直接支持 / 参数可调即可 / 需扩字段或原语 / 需新渲染器或结构改造），含样例证据、当前效果与建议实现；明确车头标图形、出口 EXIT 复合牌、双色设施图标、大文字字距等仍是缺口。
+- 已处理第一版：实机验证（dev server + headless Edge）——模板库加载 CGo OpenMap 苏州、勾选「计入未开通区段」、线路/车站候选出现未开通站并标注、线路图物料 36 站、导视牌竖条矩形（形状第 4 项、画布 56×85、导出工程保留 verticalBar、下载图片）、北京经典样例导入预览（原样式/语义）→ 导入导视牌全流程通过。
+
+2026-11-29/30 模板库数据来源入口迁移 + OpenMap 出入口/示例线网 + 机器人天气默认地点，当前进展：
+
+- 已处理：模板库「版式模板」工具条（`material-template-examples-toolbar`）内新增「切换数据来源」「数据来源设置」两个按钮（编辑器内核通过 workspace command 总线回工作台执行），工作台工具条 / overflow / 移动端侧轨的 `data` 分组移除；版式模板弹窗改为「工具条固定行 + 示例列表独立滚动」，桌面 1600×1000 与移动端 390×844 实机验证无遮挡、无横向溢出、无双滚动条。另修正本机草稿恢复后来源细分丢失（示例线网被显示成「自定义项目」）与「从官方源加载城市」被草稿重载覆盖的问题。
+- 已处理：CGo OpenMap 城市数据解析 `data_exits.js` / `data_facilities.js` / `data_opening.js` / `data_notopen.js` / `data_opening_history.js`（缺失文件按空处理）：出入口映射为 `MaterialTransitStationExit`（编号 / 描述 / 方向 / closed / 所属线路 / 地标），设施「地面-站厅 X出入口」段推导出口 `hasAccessibleElevator`；开通时刻表按当前时间应用（到点转正、merge / holdStations / notOpenLines），沿革终态 removed 永不复活、suspended 可被后续 open 覆盖。
+- 已处理：「计入未开通区段」关闭时默认快照排除未开通（type:"no"）、已关闭/拆除、仅用于动态沿革演示的线路与车站（幽灵站台点、`isPointOnly` 国铁装饰线、整线未开通线路不进 lineNames）；打开时只补充 `unopenedTopology` 的 planned 车站/区段，关闭类对象仍不计入。
+- 已处理：示例线网从 RMP 画廊沈阳 JSON 切到 CGo OpenMap 沈阳城市数据（许可 AGPL-3.0 / ODbL，RMP 只保留「导入工程」上传入口），出入口/设施随 `supplement.stations` 下发，导视牌出口模板直接使用沈阳出入口编号、出口描述与无障碍电梯资料；QQ 机器人示例线网许可/来源文案同步切到 OpenMap（AGPL-3.0 / ODbL · centralgo.site）。
+- 已处理：本地管理员登录后，OpenMap 城市接口按 `YCT_OPENMAP_LOCAL_BASE_URL` 切到本机 OpenMap dev server（默认 `http://localhost:3000`），按数据源根隔离缓存、`Cache-Control: no-store` + `Vary: Cookie`，来源摘要与城市弹窗标注「本地联调源」；非管理员 / 生产仍走官方源。
+- 已处理：QQ 机器人天气默认地点优先取本群随机物料数据源：OpenMap 城市 → 城市目录中文名（多城取第一个启用城市）、示例线网 → 沈阳、服务器线网（虚构临东）→ 回退 `QQ_BOT_WEATHER_CITY`；显式「/天气 上海」「上海天气」继续覆盖默认，城市目录 10 分钟缓存。
+- 验证：8 workspace tsc、`openmap:check` 169 项、`material:unopened:check` 45 项、`transit-network:check` 45 项、`verify-material-server-source` 26 项、QQ 机器人 338 项测试、UI 控件清单与 ui-plan 门禁、prettier 全通过；实机（dev server + headless Edge CDP）A/B/C 42 项 + 管理员 localhost 21 项通过，详见 `tmp/E2E-TEST-REPORT-2026-11-30.md`。
+- 数据缺口请求：`tmp/OPENMAP-CITY-DATA-REQUEST.md`（大连出口缺 `lines`、大连/长春设施位置段无出口编号、哈尔滨缺设施/开通表、呼和浩特设施为空表与沿革字符串拼接）。
+
+2026-11-30 导视牌大文本「竖条矩形」并入矩形（动态宽度 + 宽高比），当前进展：
+
+- 已处理：大文本外框形状统一为「无 / 矩形 / 圆形」，移除 `verticalBar`；矩形大文本新增两个可选字段——
+  `frameDynamicWidth`（默认开：宽度随内容增长）与 `frameAspectRatio`（宽 / 高，默认 1、范围 0.35–4）。
+  动态宽度 = max(85 × 宽高比, 内容宽 + 8)；关闭动态宽度时固定为 85 × 宽高比，内容超宽时水平压缩
+  （下限 0.4、内宽扣 12px），即原「竖条矩形」画法。
+- 已处理：旧工程 / 旧存档里的 `frameShape: "verticalBar"` 在归一化时自动迁移为
+  「矩形 + frameDynamicWidth:false + frameAspectRatio:0.66（≈56×85）」，序列化往返保留；
+  设施图标仍拒绝该历史字段（落到 none）；宽高比 / 动态宽度字段与形状解耦保存，切圆形再切回矩形不丢配置。
+- 已处理：DOM 预览按宽高比折算预览宽度（预览高 20px），旧的 `.is-verticalBar` / `.is-label-grid` 样式移除；
+  新增三语 i18n「动态宽度 / 宽高比 / 宽高比提示」，FAQ 等无旧能力文案需要迁移。
+- 验证：`verify-metro-wayfinding-features.ts` 44 → **50 项**（重写原 13 项竖条矩形断言为矩形动态宽度 /
+  宽高比 / 旧存档迁移 / 组合框嵌套）；`verify-metro-editor-parity` 38、`verify-metro-preview-track` 21、
+  `verify-metro-narrow-width` 15、`verify-metro-import-sources` 220、`verify-metro-line-source` 53、
+  `verify-transit-material-workspace` 28、`verify-city-template-samples` 21 全过；apps/web tsc 0 错误。
+- 实机（dev server + headless Edge）：14 项通过——形状只剩 3 项、矩形出现动态宽度开关与宽高比输入、
+  0.66 → 画布 53.1×82 描边窄条、切圆形控件隐藏、切回矩形状态保留；截图在 `tmp/e2e-2026-11-30-f*.png`。
+  注意 `tmp/e2e-browser-flow-b.mjs`（旧竖条矩形 E2E）已过时，下一轮实机需按新控件改写。
+
+2026-11-30 沈阳以外城市的导视牌「本地样式还原」+ QQ 随机物料只抽导视牌，当前进展：
+
+- 已处理：物料工作台数据来源事件新增城市字段（示例线网 = `shenyang` 沈阳；官方城市 = 城市目录 id / 中文名；
+  导入工程 / 服务器线网缺省），来源面板加载城市时下发，工作台再经数据来源上下文事件传给编辑器内核；
+  修复「后挂载的数据来源面板实例重放 initialization 把 OpenMap 城市重放成导入工程」导致城市/来源细分被覆盖的问题。
+- 已处理：版式模板库在沈阳以外的 CGo OpenMap 城市数据源下新增「本地样式」选择器，**默认北京经典（默认）**，
+  可切「沈阳标准（不还原）」；北京经典会把线路标还原为线路色「车头标」组合框（编号 + 「号线」反白，亮色线路色自动深色字），
+  单线路站「乘车」类模板补一枚车头标，单线路地铁图标同步按线路色染色。纯函数
+  `apps/web/lib/metro-wayfinding-city-style.ts`（`resolveMetroWayfindingCityStyleContext` /
+  `applyMetroWayfindingLocalStyle` / `resolveMetroWayfindingLocalStyleUiState`），不写回存档格式。
+- 已处理：导视牌以外的模板（地铁线路图 / 站台站名标志 / 公交站牌 / 路牌 / 门牌）在沈阳以外城市数据源下显示
+  「暂不支持还原当地样式」提示（套用向导 + 工作台画布上方浮层，说明只覆盖地铁导视牌并引导切换模板）。
+- 已处理：QQ 机器人随机物料在「沈阳以外 OpenMap 城市」数据源下只抽导视牌模板（服务端 normalize 权威收敛 +
+  机器人侧 `/盲盒` `/地铁` 改 custom 与提示文案；sample 沈阳示例 / server 行为不变；多城混合按保守口径整体限制）。
+- 验证：新增 `scripts/checks/verify-wayfinding-city-style.ts` 46 项（挂 `pnpm wayfinding-city-style:check`）；
+  `verify-metro-wayfinding-features.ts` 50 项、`verify-transit-material-workspace` 28 项、
+  `verify-material-server-source` 26 项；QQ 机器人 `node --test` **346 通过**、`verify-qq-bot-materials.ts` 19 项；
+  实机（dev server + headless Edge）：新 E1/E2 40 项（CGo OpenMap 北京 437 站真实数据加载 / 默认北京经典 /
+  车头标组合框 / 移动端 390×844 / 线路图提示），A/B/C 42 + D 21 + API 41 全回归通过；
+  全量 tsc / 校验脚本 / UI 门禁 / prettier 见 `tmp/regression-round2-2026-11-30.log`。
+
 ## 13. 完成定义
 
 一次阶段性交付只有满足以下条件才算完成：
@@ -670,3 +735,63 @@ DESIGN.md
 - 没有启动中的开发服务器。
 - 文件编码保持 UTF-8 无 BOM。
 - 如果修改了代码，至少完成与风险匹配的本地验证。
+
+2026-11-30 用户跟进：组合框 / 线路标默认口径（边距 / 缩放 / 描边），当前进展：
+
+- 已处理：组合框上下内边距改为参照「带框大文本」外框边距（(85 − 78) / 2 = 3.5px），
+  按默认缩放 0.66 反推基础内边距 ≈ 5.303px，缩放后画布上的上下视觉边距与带框大文本一致。
+- 已处理：组合框 / 线路标默认 **0.66 倍缩放**（128 × 0.66 ≈ 84.5px ≈ 带框大文本外框 85px），
+  缩放输入步进改为 0.01、归一化按两位小数；色带 / 颜色填充互转系数与默认缩放对齐（0.66 ↔ 1 可逆）。
+  NaL 经典风格导入保留 0.65 视觉基准（新增 `METRO_WAYFINDING_IMPORT_CLASSIC_COMBINATION_SCALE`），导入结果不漂移。
+- 已处理：线路标默认开启前景色描边（北京经典车头标 + 插入建议「颜色填充」口径一致）；
+  描边宽度参照图标边框统一 3px（新增 `METRO_WAYFINDING_FRAME_STROKE_WIDTH`），组合框随 scale 缩放时
+  按 `1 / scale` 反算基础描边并让描边几何按半宽内缩，画布上最终描边与图标边框同宽。
+- 已处理：排查用户报告的 `Cannot access 'maximumTransitLineCount' before initialization`：
+  当前主仓库源码声明顺序正确、实机页面加载无该错误（release / deploy 旧副本或旧热更新缓存可能触发）；
+  `verify-transit-material-workspace.ts` 增加「先声明后引用」源码顺序守卫（37 项）防复发。
+- 验证：`verify-metro-wayfinding-features.ts` 50 → **60 项**、`verify-wayfinding-city-style.ts` 46 → **49 项**、
+  `verify-transit-material-workspace.ts` 28 → **37 项**；实机 `tmp/e2e-combination-defaults-2026-11-30.mjs` **21/21**
+  （默认 0.66 / 描边开启 / step 0.01 / SVG stroke-width 4.545、translate(0 5.303)、x 2.273 / 北京经典车头标 / 无 TDZ 错误）；
+  A/B/C 42、E1/E2 40 回归通过；apps/web tsc 0 错误；UI 控件清单与 prettier 通过。
+
+2026-11-30 用户跟进第二轮：组合框动态宽度 / 宽高比 / 圆角，当前进展：
+
+- 已处理：组合框新增 `frameDynamicWidth`（默认 true）与 `frameAspectRatio`（默认 1、范围 0.35–4、
+  两位小数），口径对齐带框大文本：动态宽度 = max(128 × 宽高比, 内容宽)；关闭动态宽度 = 固定
+  128 × 宽高比，超宽内容整组水平压缩（下限 0.4）。关闭动态宽度 + 宽高比 1 即固定正方形
+  128 × 128（0.66 缩放后 ≈ 85 × 85），覆盖「线路标固定正方形」的导视牌需求；默认值不写进存档，旧工程兼容。
+- 已处理：编辑器组合框属性面板新增「动态宽度」开关与「宽高比」输入（复用三语 key、step 0.01）；
+  布局宽度结算、SVG 渲染、DOM 预览共用同一口径。
+- 已处理：组合框圆角参照图标边框 —— 新增 `METRO_WAYFINDING_ICON_FRAME_RADIUS = 8.5` /
+  `METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS = 7`，填充外圆角 8.5、描边中心线 7，
+  rx/ry 按画布总缩放（含行压缩）反算；图标边框渲染同时改用该组常量；DOM 预览圆角 2.5px。
+- 验证：`verify-metro-wayfinding-features.ts` 60 → **72 项**；实机
+  `tmp/e2e-combination-defaults-2026-11-30.mjs` **30/30**（新增 D 段：属性面板控件、固定正方形、
+  宽高比 2、圆角反算）；其余 metro 校验、UI 控件清单、prettier 通过；详见 E2E 报告 §14。
+
+2026-11-30 铁路查询（QQ 机器人）P0 + P1 与车次卡片，当前进展：
+
+- 已处理：新增 `integrations/qq-bot/src/railway.mjs`，落地 `/车站`、`/电报码`、`/同城`、`/车次号`
+  （含 `/字头`）、`/车次`、`/交路`、`/车组` 7 个指令；本地车站快照 `data/railway-stations.json`
+  （3,423 站，电报码 / 路局 100%、TMIS 88%）由 `scripts/sync-railway-stations.mjs` 从 12306
+  `station_name.js` + rail.re 生成，`data/railway-prefixes.json` 收录 2026-11-25 普速新字头
+  （`T→N`、`K` / 无字头数字 `→V`，`Z` 保留）。模块 `railway` 默认开启，可按群关闭（关闭后 7 个指令
+  统一提示未开启，含只用本地快照的 `/车站`、`/电报码`、`/同城`、`/车次号`），`/帮助` 与 `/模块` 同步说明。
+- 已处理：车次 / 正晚点 / 交路 / 车组以 RailGo 为主源，12306 微信小程序与 rail.re 兜底；带 TTL 缓存、
+  单飞、按上游熔断（连续 3 次失败停 5 分钟）、按群限流（默认 8 次/分钟，离线车站档案不计），
+  失败逐级降级并给出可操作提示；`QQ_BOT_RAIL_*` 配置与 `integrations/qq-bot/.env.example` 同步，
+  `--check` 输出当前数据源、限流阈值与车站快照路径，缺少快照时给 warning。
+- 已处理：新增 `train` 车次卡片（`apps/web/lib/qq-bot-card.ts` 生成 `card-renderer.mjs`）——右侧列
+  到发时刻（始发开点 / 终到到点 / 中途到开），正晚点按绿（早点）/ 红（晚点）/ 灰（正点）标注；标题按
+  车型 / 字头涂装色块 + 车头图标渲染（`directions_railway_2` / `directions_railway` /
+  `directions_subway`），特殊涂装（智能动车组、CR200J-C/D、澜沧号、冬奥 5162、亚运 0524、动感号）
+  按车型或车组号白名单上色；`/交路` `/车组` 卡片复用同色带。
+- 已处理：Material Symbols 子集补入 `directions_railway`，并同步运营单位品牌用到的 `badge` /
+  `branding_watermark` / `public` / `shield`（清单 333 个图标）；`docs/QQ_BOT*.md` 与调研结论
+  `docs/RAILWAY_FEATURES_RESEARCH.md` 同步，车站大屏、余票、正晚点订阅与问一问工具化明确留待后续。
+- 验证：QQ 机器人 `node --test` **370 通过**（新增 `railway.test.mjs` 24 项、`weather-default-city.test.mjs`
+  14 项）；`verify-qq-bot-materials` 19、`verify-metro-wayfinding-features` 72、
+  `verify-openmap-transit-network` 169、`verify-material-unopened-sections` 45、
+  `verify-wayfinding-city-style` 49、`verify-city-template-samples` 21 全过；8 workspace tsc、
+  UI 控件清单 / ui-plan / 断点 / portal token / Material Symbols 子集校验、prettier 通过；
+  `pnpm qqbot:card:check` 确认生成文件与源码一致。未连真实 QQ 群，线上出图效果需部署后实测。

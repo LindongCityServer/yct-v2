@@ -8,7 +8,7 @@ Windows 服务器怎么部署、出错时先看哪里，以及服务器上的 `c
 代码在 [`integrations/qq-bot`](../integrations/qq-bot/README.md)，是一个**独立的 Node.js 进程**，
 不进入 Next.js 部署包；卡片在机器人本地渲染，网页发版不会改变机器人发出的卡片。
 
-随机数、算式、中文电码、GB2312、天气、IP 属地、历史上的今天、对对联、随机地点和服务器人数这些快捷指令不走问一问，
+随机数、算式、中文电码、GB2312、天气、IP 属地、历史上的今天、对对联、随机地点、服务器人数和铁路查询这些快捷指令不走问一问，
 它们的用法、外部接口和部署注意见 [QQ_BOT_COMMANDS.md](./QQ_BOT_COMMANDS.md)。
 
 ## 1. 接入方式
@@ -100,71 +100,106 @@ QQ 是聊天窗口，长回答会刷屏、Markdown 符号会原样显示、引�
 
 ### 常用
 
-| 配置项                        | 默认值                      | 说明                                                                         |
-| ----------------------------- | --------------------------- | ---------------------------------------------------------------------------- |
-| `YCT_BASE_URL`                | `http://127.0.0.1:3300`     | 网页服务地址；同机部署用本机端口，跨机用公网 `https://` 地址                 |
-| `YCT_ASSISTANT_PROVIDER`      | `deepseek`                  | `deepseek` / `glm` / `mimo`                                                  |
-| `YCT_ASSISTANT_MODEL`         | `deepseek-v4-flash`         | 模型名，需与网页端支持的模型一致                                             |
-| `YCT_ASSISTANT_LOCALE`        | `zh-CN`                     | `zh-CN` / `zh-Hant` / `en`                                                   |
-| `YCT_PUBLIC_BASE_URL`         | 空                          | 站点公网 HTTPS 地址；用于回答配图，指令卡片不再需要                          |
-| `LDPASS_API_BASE_URL`         | 空                          | 临东通 API 根地址；QQ 绑定功能需要                                           |
-| `QQ_BOT_LINK_SECRET`          | 空                          | 临东通内部 QQ 绑定接口的 Bearer secret，必须与临东通一致                     |
-| `QQ_BOT_LINK_TIMEOUT_MS`      | `20000`                     | 绑定接口请求超时；公网偶发慢请求时可调大，范围 3-60 秒                       |
-| `QQ_BOT_CONTEXT_SECRET`       | 空                          | 问一问账号上下文签名 secret，必须与网页 `YCT_QQ_CONTEXT_SECRET` 一致         |
-| `QQ_GROUP_LINK_ENABLED`       | `1`                         | 群聊绑定开关；关闭后群内 `/绑定`、`/确认`、`/我的绑定`、`/解绑` 都提示未开启 |
-| `QQ_BOT_GROUP_LINK_TTL_MS`    | `300000`                    | 群 token 缓存 TTL；实际取它和临东通 `expiresAt` 中更早者                     |
-| `QQ_BOT_GROUP_LINK_CACHE_MAX` | `10000`                     | 群 token 缓存条数上限；超限按最早过期时间淘汰                                |
-| `QQ_BOT_GROUP_ALLOWLIST`      | 空                          | 只响应这些群 openid，逗号或空格分隔；空表示不限制                            |
-| `QQ_BOT_USER_QPM`             | `6`                         | 每个用户每分钟最多提问次数                                                   |
-| `QQ_BOT_GROUP_QPM`            | `20`                        | 每个群每分钟最多提问次数                                                     |
-| `QQ_BOT_MAX_CONCURRENCY`      | `3`                         | 同时处理的问一问数量；超出的排队，单会话最多再挂 2 条                        |
-| `QQ_BOT_TRACE`                | `0`                         | 排障用：每条网关事件打一行 `[trace]`（打码后的群/成员、消息 id、内容长度）   |
-| `QQ_BOT_STREAM_FIRST`         | `0`                         | 流式首段：模型还在生成时先发第一个完整句子，缩短等待                         |
-| `QQ_BOT_STREAM_MIN_CHARS`     | `100`                       | 首段先发的最小字数，且必须以句号/问号等结尾；表格和代码块会等完整            |
-| `QQ_BOT_STYLE`                | `chat`                      | `chat` 为简短聊天风格；`full` 使用网页版完整格式                             |
-| `QQ_BOT_CHAT_MAX_CHARS`       | `360`                       | chat 模式下客户端兜底上限；提示词已经要求更短                                |
-| `QQ_BOT_CONDENSE`             | `1`                         | 长回答超过阈值时再调用一次模型精炼，关掉可省一次调用                         |
-| `QQ_BOT_CONDENSE_CHARS`       | `180`                       | 精炼目标字数；触发阈值约为该值 + 60 字                                       |
-| `QQ_BOT_SEGMENT_CHARS`        | `900`                       | 单条 QQ 消息的字数上限，超长会切段                                           |
-| `QQ_BOT_ACK`                  | `1`                         | 先发「正在查资料」提示；群聊占一次被动回复，单聊用输入中状态                 |
-| `QQ_BOT_APPEND_SOURCES`       | `0`（chat）/ `1`（full）    | 在回答末尾附上参考标题（不带链接）                                           |
-| `QQ_BOT_LINKS`                | `0`                         | 是否保留回答里的 URL；没申请到 URL 权限时保持关闭                            |
-| `QQ_BOT_FOLLOWUPS`            | `0`                         | 是否附上模型生成的追问建议                                                   |
-| `QQ_BOT_ANSWER_TIMEOUT_MS`    | `120000`                    | 单次问一问请求超时                                                           |
-| `QQ_BOT_WEATHER_CITY`         | 空                          | `/天气` 默认城市；填真实城市名，例如 `上海`                                  |
-| `QQ_BOT_AMAP_KEY`             | 空                          | 高德 Web 服务 Key；配置后天气优先走高德，否则回退 wttr.in                    |
-| `QQ_BOT_STATE_PATH`           | `state/qq-bot-state.json`   | 签到、发言统计和运势的本地状态文件；更新时保留该目录                         |
-| `QQ_BOT_IMAGES`               | `1`                         | 是否把回答引用里的运营封面作为主动图片发送；需要 `YCT_PUBLIC_BASE_URL`       |
-| `QQ_BOT_CARDS`                | `1`                         | 是否在机器人本地渲染并发送指令结果卡片                                       |
-| `QQ_BOT_CARD_FONT_DIR`        | 空（使用 `assets/fonts`）   | 卡片字体目录；部署时可由 `qqbot:card:assets` 生成                            |
-| `QQ_BOT_CARD_ASSET_DIR`       | 空（使用 `assets`）         | 卡片品牌图标、格纸模板和签文插图目录                                         |
-| `QQ_BOT_BILIBILI`             | `1`                         | 识别消息里的 B 站视频链接，回复标题、UP 主、链接和封面                       |
-| `QQ_BOT_FORTUNE_TEXTS_PATH`   | `data/fortune-texts.txt`    | 今日运势文案，一行一条；修改后重启机器人                                     |
-| `QQ_BOT_GROUP_NOTICES_PATH`   | `data/group-notices.json`   | 按群配置的入群/被踢/退群文案                                                 |
-| `QQ_BOT_GROUP_ALIASES`        | 空                          | `群openid=旧群号` 映射，把官方 openid 对应到文案配置里的群号                 |
-| `QQ_BOT_GROUP_CONFIG_PATH`    | `state/group-modules.json`  | 按群功能开关文件；放在 `state/` 下，更新机器人时保留                         |
-| `QQ_BOT_MODULE_AUDIT_PATH`    | `state/module-audit.jsonl`  | 开关变更审计文件；群号和 openid 打码                                         |
-| `QQ_BOT_MODULE_EDITORS`       | `owner,admin`               | 允许在群里改开关的群身份；留空则只能靠白名单                                 |
-| `QQ_BOT_MODULE_ADMINS`        | 空                          | `群openid:成员openid` 白名单，平台不下发角色时兜底                           |
-| `QQ_BOT_MODULE_HINTS`         | `1`                         | 功能关闭后是否提示；同群同功能按下面的 TTL 节流                              |
-| `QQ_BOT_MODULE_HINT_TTL_MS`   | `600000`                    | 关闭提示的节流时间，默认 10 分钟                                             |
-| `QQ_BOT_ACK_DELAY_MS`         | `1000`                      | 有问一问范围被关闭时延后「正在查资料」，避免秒回拦截时先提示再没下文         |
-| `QQ_BOT_PLAYER_EVENTS`        | `0`                         | 是否轮询站内玩家位置；具体发到哪些群由 `/模块 开 玩家进出播报` 决定          |
-| `QQ_BOT_PLAYER_POLL_MS`       | `30000`                     | 玩家位置轮询间隔，最小 10 秒                                                 |
-| `QQ_BOT_PLAYER_JOIN_TEXT`     | `🟢 {name} 进入了服务器`    | 玩家进服文案，支持 `{name}`                                                  |
-| `QQ_BOT_PLAYER_LEAVE_TEXT`    | `🔴 {name} 离开了服务器`    | 玩家退服文案，支持 `{name}`                                                  |
-| `QQ_BOT_EVENT_PORT`           | `0`（关闭）                 | 事件桥监听端口；开启后接 OneBot、游戏服务器事件和 `/ops` 运维提醒            |
-| `QQ_BOT_EVENT_BIND`           | `127.0.0.1`                 | 事件桥绑定地址；默认只允许本机插件访问                                       |
-| `QQ_BOT_EVENT_TOKEN`          | 空                          | 事件桥 Bearer Token；绑定非回环地址时必须设置                                |
-| `QQ_BOT_EVENT_GROUP_MAP`      | 空                          | `旧群号=官方群openid` 映射，用于把 OneBot 群事件对到官方群                   |
-| `QQ_BOT_OPS_TOKEN`            | 空                          | `/ops` 运维提醒接口的 Bearer Token；为空时接口关闭，至少 16 位随机串         |
-| `QQ_BOT_OPS_STATE_PATH`       | `state/ops-reminders.json`  | 运维提醒的幂等和 pending 状态；更新机器人时保留                              |
-| `QQ_BOT_OPS_RECIPIENT_PATH`   | `state/ops-recipients.json` | 私聊过机器人的好友列表；运维提醒只发给这些好友                               |
-| `QQ_BOT_IMAGE_HOSTS`          | 空                          | 额外允许的配图域名，逗号分隔；默认只允许站点自己的域名                       |
-| `QQ_BOT_LOG_LEVEL`            | `info`                      | `debug` / `info` / `warn` / `error`                                          |
+| 配置项                        | 默认值                      | 说明                                                                                                                                   |
+| ----------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `YCT_BASE_URL`                | `http://127.0.0.1:3300`     | 网页服务地址；同机部署用本机端口，跨机用公网 `https://` 地址                                                                           |
+| `YCT_ASSISTANT_PROVIDER`      | `deepseek`                  | `deepseek` / `glm` / `mimo`                                                                                                            |
+| `YCT_ASSISTANT_MODEL`         | `deepseek-v4-flash`         | 模型名，需与网页端支持的模型一致                                                                                                       |
+| `YCT_ASSISTANT_LOCALE`        | `zh-CN`                     | `zh-CN` / `zh-Hant` / `en`                                                                                                             |
+| `YCT_PUBLIC_BASE_URL`         | 空                          | 站点公网 HTTPS 地址；用于回答配图，指令卡片不再需要                                                                                    |
+| `LDPASS_API_BASE_URL`         | 空                          | 临东通 API 根地址；QQ 绑定功能需要                                                                                                     |
+| `QQ_BOT_LINK_SECRET`          | 空                          | 临东通内部 QQ 绑定接口的 Bearer secret，必须与临东通一致                                                                               |
+| `QQ_BOT_LINK_TIMEOUT_MS`      | `20000`                     | 绑定接口请求超时；公网偶发慢请求时可调大，范围 3-60 秒                                                                                 |
+| `QQ_BOT_CONTEXT_SECRET`       | 空                          | 问一问账号上下文签名 secret，必须与网页 `YCT_QQ_CONTEXT_SECRET` 一致                                                                   |
+| `QQ_GROUP_LINK_ENABLED`       | `1`                         | 群聊绑定开关；关闭后群内 `/绑定`、`/确认`、`/我的绑定`、`/解绑` 都提示未开启                                                           |
+| `QQ_BOT_GROUP_LINK_TTL_MS`    | `300000`                    | 群 token 缓存 TTL；实际取它和临东通 `expiresAt` 中更早者                                                                               |
+| `QQ_BOT_GROUP_LINK_CACHE_MAX` | `10000`                     | 群 token 缓存条数上限；超限按最早过期时间淘汰                                                                                          |
+| `QQ_BOT_GROUP_ALLOWLIST`      | 空                          | 只响应这些群 openid，逗号或空格分隔；空表示不限制                                                                                      |
+| `QQ_BOT_USER_QPM`             | `6`                         | 每个用户每分钟最多提问次数                                                                                                             |
+| `QQ_BOT_GROUP_QPM`            | `20`                        | 每个群每分钟最多提问次数                                                                                                               |
+| `QQ_BOT_MAX_CONCURRENCY`      | `3`                         | 同时处理的问一问数量；超出的排队，单会话最多再挂 2 条                                                                                  |
+| `QQ_BOT_TRACE`                | `0`                         | 排障用：每条网关事件打一行 `[trace]`（打码后的群/成员、消息 id、内容长度）                                                             |
+| `QQ_BOT_STREAM_FIRST`         | `0`                         | 流式首段：模型还在生成时先发第一个完整句子，缩短等待                                                                                   |
+| `QQ_BOT_STREAM_MIN_CHARS`     | `100`                       | 首段先发的最小字数，且必须以句号/问号等结尾；表格和代码块会等完整                                                                      |
+| `QQ_BOT_STYLE`                | `chat`                      | `chat` 为简短聊天风格；`full` 使用网页版完整格式                                                                                       |
+| `QQ_BOT_CHAT_MAX_CHARS`       | `360`                       | chat 模式下客户端兜底上限；提示词已经要求更短                                                                                          |
+| `QQ_BOT_CONDENSE`             | `1`                         | 长回答超过阈值时再调用一次模型精炼，关掉可省一次调用                                                                                   |
+| `QQ_BOT_CONDENSE_CHARS`       | `180`                       | 精炼目标字数；触发阈值约为该值 + 60 字                                                                                                 |
+| `QQ_BOT_SEGMENT_CHARS`        | `900`                       | 单条 QQ 消息的字数上限，超长会切段                                                                                                     |
+| `QQ_BOT_ACK`                  | `1`                         | 先发「正在查资料」提示；群聊占一次被动回复，单聊用输入中状态                                                                           |
+| `QQ_BOT_APPEND_SOURCES`       | `0`（chat）/ `1`（full）    | 在回答末尾附上参考标题（不带链接）                                                                                                     |
+| `QQ_BOT_LINKS`                | `0`                         | 是否保留回答里的 URL；没申请到 URL 权限时保持关闭                                                                                      |
+| `QQ_BOT_FOLLOWUPS`            | `0`                         | 是否附上模型生成的追问建议                                                                                                             |
+| `QQ_BOT_ANSWER_TIMEOUT_MS`    | `120000`                    | 单次问一问请求超时                                                                                                                     |
+| `QQ_BOT_WEATHER_CITY`         | 空                          | `/天气` 兜底城市；默认地点优先按本群随机物料数据源推断（OpenMap 城市中文名 / 示例线网沈阳），推断不出时用这里的真实城市名，例如 `上海` |
+| `QQ_BOT_AMAP_KEY`             | 空                          | 高德 Web 服务 Key；配置后天气优先走高德，否则回退 wttr.in                                                                              |
+| `QQ_BOT_STATE_PATH`           | `state/qq-bot-state.json`   | 签到、发言统计和运势的本地状态文件；更新时保留该目录                                                                                   |
+| `QQ_BOT_IMAGES`               | `1`                         | 是否把回答引用里的运营封面作为主动图片发送；需要 `YCT_PUBLIC_BASE_URL`                                                                 |
+| `QQ_BOT_CARDS`                | `1`                         | 是否在机器人本地渲染并发送指令结果卡片                                                                                                 |
+| `QQ_BOT_CARD_FONT_DIR`        | 空（使用 `assets/fonts`）   | 卡片字体目录；部署时可由 `qqbot:card:assets` 生成                                                                                      |
+| `QQ_BOT_CARD_ASSET_DIR`       | 空（使用 `assets`）         | 卡片品牌图标、格纸模板和签文插图目录                                                                                                   |
+| `QQ_BOT_BILIBILI`             | `1`                         | 识别消息里的 B 站视频链接，回复标题、UP 主、链接和封面                                                                                 |
+| `QQ_BOT_FORTUNE_TEXTS_PATH`   | `data/fortune-texts.txt`    | 今日运势文案，一行一条；修改后重启机器人                                                                                               |
+| `QQ_BOT_GROUP_NOTICES_PATH`   | `data/group-notices.json`   | 按群配置的入群/被踢/退群文案                                                                                                           |
+| `QQ_BOT_GROUP_ALIASES`        | 空                          | `群openid=旧群号` 映射，把官方 openid 对应到文案配置里的群号                                                                           |
+| `QQ_BOT_GROUP_CONFIG_PATH`    | `state/group-modules.json`  | 按群功能开关文件；放在 `state/` 下，更新机器人时保留                                                                                   |
+| `QQ_BOT_MODULE_AUDIT_PATH`    | `state/module-audit.jsonl`  | 开关变更审计文件；群号和 openid 打码                                                                                                   |
+| `QQ_BOT_MODULE_EDITORS`       | `owner,admin`               | 允许在群里改开关的群身份；留空则只能靠白名单                                                                                           |
+| `QQ_BOT_MODULE_ADMINS`        | 空                          | `群openid:成员openid` 白名单，平台不下发角色时兜底                                                                                     |
+| `QQ_BOT_MODULE_HINTS`         | `1`                         | 功能关闭后是否提示；同群同功能按下面的 TTL 节流                                                                                        |
+| `QQ_BOT_MODULE_HINT_TTL_MS`   | `600000`                    | 关闭提示的节流时间，默认 10 分钟                                                                                                       |
+| `QQ_BOT_ACK_DELAY_MS`         | `1000`                      | 有问一问范围被关闭时延后「正在查资料」，避免秒回拦截时先提示再没下文                                                                   |
+| `QQ_BOT_PLAYER_EVENTS`        | `0`                         | 是否轮询站内玩家位置；具体发到哪些群由 `/模块 开 玩家进出播报` 决定                                                                    |
+| `QQ_BOT_PLAYER_POLL_MS`       | `30000`                     | 玩家位置轮询间隔，最小 10 秒                                                                                                           |
+| `QQ_BOT_PLAYER_JOIN_TEXT`     | `🟢 {name} 进入了服务器`    | 玩家进服文案，支持 `{name}`                                                                                                            |
+| `QQ_BOT_PLAYER_LEAVE_TEXT`    | `🔴 {name} 离开了服务器`    | 玩家退服文案，支持 `{name}`                                                                                                            |
+| `QQ_BOT_EVENT_PORT`           | `0`（关闭）                 | 事件桥监听端口；开启后接 OneBot、游戏服务器事件和 `/ops` 运维提醒                                                                      |
+| `QQ_BOT_EVENT_BIND`           | `127.0.0.1`                 | 事件桥绑定地址；默认只允许本机插件访问                                                                                                 |
+| `QQ_BOT_EVENT_TOKEN`          | 空                          | 事件桥 Bearer Token；绑定非回环地址时必须设置                                                                                          |
+| `QQ_BOT_EVENT_GROUP_MAP`      | 空                          | `旧群号=官方群openid` 映射，用于把 OneBot 群事件对到官方群                                                                             |
+| `QQ_BOT_OPS_TOKEN`            | 空                          | `/ops` 运维提醒接口的 Bearer Token；为空时接口关闭，至少 16 位随机串                                                                   |
+| `QQ_BOT_OPS_STATE_PATH`       | `state/ops-reminders.json`  | 运维提醒的幂等和 pending 状态；更新机器人时保留                                                                                        |
+| `QQ_BOT_OPS_RECIPIENT_PATH`   | `state/ops-recipients.json` | 私聊过机器人的好友列表；运维提醒只发给这些好友                                                                                         |
+| `QQ_BOT_IMAGE_HOSTS`          | 空                          | 额外允许的配图域名，逗号分隔；默认只允许站点自己的域名                                                                                 |
+| `QQ_BOT_LOG_LEVEL`            | `info`                      | `debug` / `info` / `warn` / `error`                                                                                                    |
 
 `QQ_BOT_API_BASE`、`QQ_BOT_INTENTS`、`QQ_BOT_MAX_QUESTION_CHARS` 一般不用改。
 `QQ_BOT_API_BASE` 默认 `https://api.bot.qq.com`，只有平台域名调整时才需要改。
+
+### 铁路查询（可选）
+
+`/车站`、`/电报码`、`/同城`、`/车次号`、`/车次`、`/交路`、`/车组` 是铁路查询指令，**默认开启**；
+群主或群管理员可以用 `/模块 关 铁路查询` 按群关闭。完整用法、输出和降级文案见
+[QQ_BOT_COMMANDS.md](./QQ_BOT_COMMANDS.md) 的「铁路查询」。
+
+| 配置项                               | 默认值                              | 说明                                                               |
+| ------------------------------------ | ----------------------------------- | ------------------------------------------------------------------ |
+| `QQ_BOT_RAILWAY`                     | `1`                                 | 铁路查询总开关；设成 `0` 后 7 个铁路指令都提示未开启               |
+| `QQ_BOT_RAIL_PROVIDER`               | `auto`                              | `auto` / `railgo` / `12306` / `railre`；默认按查询类型自动选数据源 |
+| `QQ_BOT_RAIL_TIMEOUT_MS`             | `8000`                              | 单次上游请求超时，单位毫秒                                         |
+| `QQ_BOT_RAIL_CACHE_TRAIN_MS`         | `300000`                            | 车次时刻缓存，5 分钟                                               |
+| `QQ_BOT_RAIL_CACHE_DELAY_MS`         | `120000`                            | 正晚点缓存，2 分钟                                                 |
+| `QQ_BOT_RAIL_CACHE_EMU_MS`           | `900000`                            | 交路和车组缓存，15 分钟                                            |
+| `QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN` | `8`                                 | 每个群每分钟铁路查询上限；离线车站档案不计入                       |
+| `QQ_BOT_RAIL_MAX_STOPS`              | `12`                                | 车次卡片每页最多展示的经停站数                                     |
+| `QQ_BOT_RAIL_RAILGO_BASE`            | `https://rg-api.zenglingkun.cn`     | RailGo 车次接口根地址                                              |
+| `QQ_BOT_RAIL_RAILGO_EMU_BASE`        | `https://emu.railgo.zenglingkun.cn` | RailGo 车组接口根地址                                              |
+| `QQ_BOT_RAIL_RE_BASE`                | `https://api.rail.re`               | rail.re 兜底接口根地址                                             |
+| `QQ_BOT_RAIL_12306_MOBILE_BASE`      | `https://mobile.12306.cn`           | 12306 微信小程序接口根地址                                         |
+
+车站档案保存在 `data/railway-stations.json`，由 `scripts/sync-railway-stations.mjs` 生成。在
+`integrations/qq-bot` 目录下运行：
+
+```powershell
+node scripts/sync-railway-stations.mjs
+```
+
+调图、新线开通或车站改名后手动刷新一次，重新启动机器人后生效；文件缺失时，`/车站`、`/电报码`、
+`/同城` 会提示管理员先生成，联网的车次、交路和车组查询仍可用。
+
+铁路查询的数据来自 12306、rail.re 和 RailGo 的非官方接口，不是铁路官方渠道，可能变更、限速或返回
+缺失数据，仅供参考，实际以 12306 App 为准；RailGo 要求标注来源、不得商用。上游失败时自动降级，
+不影响问一问和其他指令。
 
 ## 4. 本机自检
 
@@ -309,6 +344,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\install-qq-bot-task.ps1 -Uninsta
 - **快捷指令**：`/随机`、`/算`、`/电码`、`/gb2312`、`/天气`、`/ip`、`/历史`、`/对联`、`/随机地点`、`/人数` 在本地处理，
   也支持“计算 1+2”“上海天气”“历史上的今天”“菜单”等自然触发词；群开关用 `/模块`；完整说明见
   [QQ_BOT_COMMANDS.md](./QQ_BOT_COMMANDS.md)。
+- **随机物料数据源**：默认服务器线网（19 个系统模板都可用）；`/数据源 示例` 切到沈阳示例线网、
+  `/数据源 开放地图 苏州 南京` 切到 CGo OpenMap 官方城市数据（1..12 个城市），两者只开放地铁物料。
+  **OpenMap 城市列表含沈阳以外城市时（混合城市按保守口径整体限制）随机物料只抽导视牌模板**：
+  本地样式还原尚未覆盖沈阳以外的线路图 / 站牌 / 路牌等，`/盲盒`、`/地铁` 仍可抽导视牌，
+  成功回复和 `/数据源` 查看都会提示；沈阳示例与服务器线网行为不变。完整说明见
+  [QQ_BOT_COMMANDS.md](./QQ_BOT_COMMANDS.md) 的「随机物料（物料盲盒）」。
 - **群互动**：签到、签到榜、发言统计/发言榜、今日运势；状态在 `state/`，更新时保留。
 - **按群功能开关**：群主和群管理员可以在群里用 `/模块` 关闭本群不需要的指令、问一问范围、
   进退群提示和玩家进出播报。玩家进出和服务器消息默认关，需要按群开启；
@@ -439,32 +480,33 @@ Content-Type: application/json
 
 ## 7. 常见问题
 
-| 现象 / 错误码               | 原因                                                 | 处理                                                                                                                  |
-| --------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `4013` / `4014`             | intents 无效或没有权限                               | 在开放平台申请「群聊消息」「单聊消息」事件；确认 `QQ_BOT_INTENTS=33554432`                                            |
-| `4914`                      | 机器人未上线，只能连沙箱                             | 用沙箱成员测试，或提交上线审核                                                                                        |
-| `4915`                      | 机器人被封禁                                         | 在开放平台申诉                                                                                                        |
-| `--probe` 一直超时          | 服务器出站 443 被拦、网络不通                        | 检查安全组/防火墙的出站 443；本适配不内置代理，需要代理时在系统层解决                                                 |
-| `--check` 获取 token 失败   | AppID/AppSecret 错误、含空格或 IP 受限               | 重新复制密钥；确认开放平台没有限制来源 IP                                                                             |
-| `40034128`                  | 被动回复超时或次数用完                               | 模型响应太慢或一次回答段数过多；调小 `QQ_BOT_SEGMENT_CHARS`、检查模型延迟                                             |
-| `40054007` / `40054018`     | 消息长度超限                                         | 调小 `QQ_BOT_SEGMENT_CHARS`（建议 600–900）                                                                           |
-| `304103` / `40034005`       | 回复的消息 ID 已过期                                 | 群聊 5 分钟、单聊 60 分钟内回复；检查模型是否过慢或机器人在排队                                                       |
-| `40054010`                  | 机器人没有 URL 权限                                  | 保持 `QQ_BOT_LINKS=0`；确需发链接时先在开放平台申请                                                                   |
-| `40034006`                  | 内容违规                                             | 模型输出被平台拦截，换个问法；必要时在提示词层面收窄                                                                  |
-| `40034100`                  | 主动消息频控                                         | 本适配不应出现；检查是否误用了不带 `msg_id` 的发送                                                                    |
-| `40034101` / `40054003`     | 机器人不在群 / 被移出                                | 重新把机器人拉进群                                                                                                    |
-| `40054005`                  | 消息被去重                                           | 同一 `msg_id + msg_seq` 重复发送；重启后仍出现说明两次提问拿到了同一消息 id                                           |
-| 群里 @ 了但没反应           | 没 @、不在白名单、群或成员不在沙箱、事件权限没批     | 开 `QQ_BOT_TRACE=1` 让他 @ 一次：没有 `[trace]` 行就是事件没到，查平台侧；有 trace 再对照第 2 节                      |
-| 回答要几十秒、群里排队      | 问一问要跑检索和工具调用；并发满了就排队             | 看日志「回答完成…（排队/问一问/精炼/发送）」：问一问占大头查网页服务和模型，排队占大头调 `QQ_BOT_MAX_CONCURRENCY`     |
-| 指令出图慢                  | 本地渲染和上传各占一段时间                           | 看「指令处理完成：…ms」和「指令卡片…渲染 …ms，上传发送 …ms」；物料盲盒走网页渲染                                      |
-| 问一问返回 401              | `YCT_ASSISTANT_KEY` 缺失或失效                       | 重新填 Key，`--ask` 验证                                                                                              |
-| `/天气` 提示城市查不到      | 高德/wttr 没有该地名                                 | 把 `QQ_BOT_WEATHER_CITY` 改成真实城市，例如 `上海`                                                                    |
-| `/天气` 报 INVALID_USER_KEY | 高德 Key 类型不对、额度用完或启用了域名白名单        | 确认是高德「Web 服务」Key，并在控制台检查配额和域名限制                                                               |
-| `/ip` 或 `/历史` 失败       | 服务器无法出站访问对应接口                           | 检查出站 443；这两个功能失败不影响问一问和其他指令                                                                    |
-| 回答「连不上问一问服务」    | 网页进程没起、端口不对、`YCT_BASE_URL` 写错          | 先在服务器上 `Invoke-WebRequest http://127.0.0.1:3300/api/health`                                                     |
-| `/盲盒` 等物料提示超时      | 网页端冷启动要拉地图标记、线网和字体，8 秒旧默认偏紧 | 升级后默认 20 秒；日志里的「耗时 …ms，超时 …ms，目标 …」和网页 `material.bot_render` 的 `ms` 可定位是取数据还是渲染慢 |
-| 启动脚本或日志中文乱码      | 用 `powershell.exe` 5.1 运行，或旧日志是 UTF-16      | 改用 `pwsh` 7；脚本已强制 UTF-8，旧日志会自动改名 `.utf16`                                                            |
-| 计划任务启动后没日志        | `node.exe` 路径不对、工作目录不对                    | 用绝对路径；先在计划任务里手动「运行」一次看 `logs`                                                                   |
+| 现象 / 错误码               | 原因                                                                                                           | 处理                                                                                                                            |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `4013` / `4014`             | intents 无效或没有权限                                                                                         | 在开放平台申请「群聊消息」「单聊消息」事件；确认 `QQ_BOT_INTENTS=33554432`                                                      |
+| `4914`                      | 机器人未上线，只能连沙箱                                                                                       | 用沙箱成员测试，或提交上线审核                                                                                                  |
+| `4915`                      | 机器人被封禁                                                                                                   | 在开放平台申诉                                                                                                                  |
+| `--probe` 一直超时          | 服务器出站 443 被拦、网络不通                                                                                  | 检查安全组/防火墙的出站 443；本适配不内置代理，需要代理时在系统层解决                                                           |
+| `--check` 获取 token 失败   | AppID/AppSecret 错误、含空格或 IP 受限                                                                         | 重新复制密钥；确认开放平台没有限制来源 IP                                                                                       |
+| `40034128`                  | 被动回复超时或次数用完                                                                                         | 模型响应太慢或一次回答段数过多；调小 `QQ_BOT_SEGMENT_CHARS`、检查模型延迟                                                       |
+| `40054007` / `40054018`     | 消息长度超限                                                                                                   | 调小 `QQ_BOT_SEGMENT_CHARS`（建议 600–900）                                                                                     |
+| `304103` / `40034005`       | 回复的消息 ID 已过期                                                                                           | 群聊 5 分钟、单聊 60 分钟内回复；检查模型是否过慢或机器人在排队                                                                 |
+| `40054010`                  | 机器人没有 URL 权限                                                                                            | 保持 `QQ_BOT_LINKS=0`；确需发链接时先在开放平台申请                                                                             |
+| `40034006`                  | 内容违规                                                                                                       | 模型输出被平台拦截，换个问法；必要时在提示词层面收窄                                                                            |
+| `40034100`                  | 主动消息频控                                                                                                   | 本适配不应出现；检查是否误用了不带 `msg_id` 的发送                                                                              |
+| `40034101` / `40054003`     | 机器人不在群 / 被移出                                                                                          | 重新把机器人拉进群                                                                                                              |
+| `40054005`                  | 消息被去重                                                                                                     | 同一 `msg_id + msg_seq` 重复发送；重启后仍出现说明两次提问拿到了同一消息 id                                                     |
+| 群里 @ 了但没反应           | 没 @、不在白名单、群或成员不在沙箱、事件权限没批                                                               | 开 `QQ_BOT_TRACE=1` 让他 @ 一次：没有 `[trace]` 行就是事件没到，查平台侧；有 trace 再对照第 2 节                                |
+| 回答要几十秒、群里排队      | 问一问要跑检索和工具调用；并发满了就排队                                                                       | 看日志「回答完成…（排队/问一问/精炼/发送）」：问一问占大头查网页服务和模型，排队占大头调 `QQ_BOT_MAX_CONCURRENCY`               |
+| 指令出图慢                  | 本地渲染和上传各占一段时间                                                                                     | 看「指令处理完成：…ms」和「指令卡片…渲染 …ms，上传发送 …ms」；物料盲盒走网页渲染                                                |
+| 问一问返回 401              | `YCT_ASSISTANT_KEY` 缺失或失效                                                                                 | 重新填 Key，`--ask` 验证                                                                                                        |
+| `/天气` 提示城市查不到      | 高德/wttr 没有该地名                                                                                           | 先看本群 `/数据源` 是否切到 OpenMap 城市或沈阳示例（默认地点会跟随）；把 `QQ_BOT_WEATHER_CITY` 改成真实城市兜底，例如 `上海`    |
+| `/天气` 报 INVALID_USER_KEY | 高德 Key 类型不对、额度用完或启用了域名白名单                                                                  | 确认是高德「Web 服务」Key，并在控制台检查配额和域名限制                                                                         |
+| `/ip` 或 `/历史` 失败       | 服务器无法出站访问对应接口                                                                                     | 检查出站 443；这两个功能失败不影响问一问和其他指令                                                                              |
+| 回答「连不上问一问服务」    | 网页进程没起、端口不对、`YCT_BASE_URL` 写错                                                                    | 先在服务器上 `Invoke-WebRequest http://127.0.0.1:3300/api/health`                                                               |
+| `/盲盒` 等物料提示超时      | 网页端冷启动要拉地图标记、线网和字体，8 秒旧默认偏紧                                                           | 升级后默认 20 秒；日志里的「耗时 …ms，超时 …ms，目标 …」和网页 `material.bot_render` 的 `ms` 可定位是取数据还是渲染慢           |
+| `/盲盒` 只出导视牌          | 本群 `/数据源` 选了沈阳以外的 OpenMap 城市时只抽导视牌（本地样式还原目前只覆盖导视牌，沈阳以外按北京经典近似） | 属预期限制：混合城市也按保守口径整体限制；切 `/数据源 服务器` 或 `/数据源 示例` 恢复全部模板，成功回复和 `/数据源` 查看都有提示 |
+| 启动脚本或日志中文乱码      | 用 `powershell.exe` 5.1 运行，或旧日志是 UTF-16                                                                | 改用 `pwsh` 7；脚本已强制 UTF-8，旧日志会自动改名 `.utf16`                                                                      |
+| 计划任务启动后没日志        | `node.exe` 路径不对、工作目录不对                                                                              | 用绝对路径；先在计划任务里手动「运行」一次看 `logs`                                                                             |
 
 日志里出现 `WebSocket 已关闭：code ...` 时，先对照上表和官方 WebSocket 错误码；
 `code 4009`、`4900–4913` 属于正常断线重连范围，机器人会自动 Resume。

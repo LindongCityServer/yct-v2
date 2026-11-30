@@ -11,7 +11,14 @@ import { randomInteger, rollDice } from './random.mjs';
 import { fetchWeatherReport } from './weather.mjs';
 import { getBotVersion } from './version.mjs';
 import { QqLinkClient } from './ldpass-link.mjs';
-import { handleSignageCommand, signageCommands } from './signage.mjs';
+import { handleSignageCommand, signageCommands, fetchOpenMapCityDirectory } from './signage.mjs';
+import { handleRailwayCommand, railwayCommands, railwayHelpLine } from './railway.mjs';
+import {
+  MATERIAL_SAMPLE_CITY_NAME,
+  MATERIAL_SOURCE_OPENMAP,
+  MATERIAL_SOURCE_SAMPLE,
+  getMaterialSourceConfig,
+} from './material-sources.mjs';
 import {
   extractTokenFromUrl,
   GroupLinkTokenStore,
@@ -135,6 +142,27 @@ const commandAliases = new Map([
   ['数据源', 'materialsource'],
   ['物料数据源', 'materialsource'],
   ['materialsource', 'materialsource'],
+  ['车站', 'station'],
+  ['查站', 'station'],
+  ['station', 'station'],
+  ['电报码', 'telecode'],
+  ['telecode', 'telecode'],
+  ['同城', 'citystations'],
+  ['同城站', 'citystations'],
+  ['citystations', 'citystations'],
+  ['车次号', 'trainprefix'],
+  ['字头', 'trainprefix'],
+  ['trainprefix', 'trainprefix'],
+  ['车次', 'train'],
+  ['列车', 'train'],
+  ['查车次', 'train'],
+  ['train', 'train'],
+  ['交路', 'jiaolu'],
+  ['车底', 'jiaolu'],
+  ['jiaolu', 'jiaolu'],
+  ['车组', 'emu'],
+  ['动车组', 'emu'],
+  ['emu', 'emu'],
 ]);
 
 /**
@@ -142,7 +170,7 @@ const commandAliases = new Map([
  * （answer.mjs 由问一问方向维护，物料相关文案集中放在本文件，避免两边同时改。）
  */
 export const materialHelpLine =
-  '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网';
+  '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网（服务器 / 沈阳示例 / CGo OpenMap 官方城市）';
 
 export function commandHelpText() {
   const lines = helpText.split('\n');
@@ -150,7 +178,7 @@ export function commandHelpText() {
   while (lines.length > 0 && lines.at(-1) === '') {
     lines.pop();
   }
-  lines.push('', materialHelpLine, '', note);
+  lines.push('', materialHelpLine, railwayHelpLine, '', note);
   return lines.join('\n');
 }
 
@@ -176,6 +204,7 @@ export async function handleCommand({
   moduleStore,
   materialSourceStore,
   signage = handleSignageCommand,
+  railway = handleRailwayCommand,
 }) {
   const parsed = parseIncomingCommand(text);
   if (!parsed) {
@@ -202,6 +231,18 @@ export async function handleCommand({
         logger,
         moduleStore,
         materialSourceStore,
+      });
+    }
+    // 铁路指令统一交给 railway.mjs：/车站、/电报码、/同城、/车次号、/车次、/交路、/车组。
+    if (railwayCommands.includes(command)) {
+      return railway({
+        text,
+        args,
+        command,
+        config,
+        context,
+        fetchImpl,
+        logger,
       });
     }
     switch (command) {
@@ -435,31 +476,18 @@ export async function handleCommand({
         };
       }
       case 'weather': {
-        const city = args || config?.weather?.city || '';
-        const date = contextDate(context);
-        if (typeof weather === 'function') {
-          // 兼容测试 / 旧调用：注入的函数只返回文本，卡片仍从文本解析。
-          const reply = await weather({
-            city,
-            amapKey: config?.weather?.amapKey,
-            fetchImpl,
-          });
-          return {
-            handled: true,
-            reply,
-            card: buildWeatherCardFromText(reply, { city, date }),
-          };
-        }
-        const report = await weatherReport({
-          city,
-          amapKey: config?.weather?.amapKey,
+        // await 让异常落回 handleCommand 的统一 catch（返回可读的「执行失败」），
+        // 直接 return Promise 会绕过这里的 try/catch。
+        return await runWeatherCommand({
+          args,
+          config,
+          context,
           fetchImpl,
+          logger,
+          materialSourceStore,
+          weather,
+          weatherReport,
         });
-        return {
-          handled: true,
-          reply: report.text,
-          card: buildWeatherCardFromReport(report, date),
-        };
       }
       case 'ip': {
         if (!args) {
@@ -1748,6 +1776,134 @@ function parseDiceSpec(rawArgs) {
 // 天气服务通常返回 ASCII 负号，少数镜像会用全角或数学负号；统一成半角再拼卡片。
 function normalizeSignedNumber(value) {
   return value.replace(/[−－]/gu, '-');
+}
+
+/**
+ * 解析 `/天气` 不写城市时的默认地点：先按本群随机物料的数据源推断，
+ * 再回退现有默认（`QQ_BOT_WEATHER_CITY`）。显式地点不经过这里，始终覆盖默认。
+ *
+ * 优先级（从高到低）：
+ * 1. 显式地点：由调用方在 runWeatherCommand 里直接使用；
+ * 2. `openmap`：本群启用城市 id → CGo OpenMap 官方城市目录里的中文名。
+ *    多城市时固定取**第一个**启用城市：`/数据源` 保存时保留用户输入顺序，结果稳定可预期；
+ *    随机物料每次抽到的城市不固定，天气默认地点不跟随单次随机，避免同一个群每次查天气
+ *    地点都变。城市目录不可用、或城市 id 不在目录里时返回空字符串，由调用方回退；
+ * 3. `sample`：示例线网城市（`MATERIAL_SAMPLE_CITY_NAME`，沈阳），不联网；
+ * 4. `server`（服务器线网是虚构的「临东」，天气接口识别不了）、无群配置、单聊：返回空字符串回退。
+ *
+ * 返回 `{ city, source, cityId }`；`city` 为空表示调用方应回退 `QQ_BOT_WEATHER_CITY`。
+ */
+export async function resolveDefaultWeatherCity({
+  context,
+  config,
+  fetchImpl = fetch,
+  logger,
+  materialSourceStore,
+} = {}) {
+  const groupId = context?.kind === 'group' ? String(context.groupId ?? '').trim() : '';
+  if (!groupId) {
+    return { city: '', source: '', cityId: '' };
+  }
+  let sourceConfig;
+  try {
+    sourceConfig = getMaterialSourceConfig(groupId, config, materialSourceStore);
+  } catch (error) {
+    logger?.warn?.('读取本群物料数据源失败，天气默认地点回退 QQ_BOT_WEATHER_CITY：', error);
+    return { city: '', source: '', cityId: '' };
+  }
+  if (sourceConfig.source === MATERIAL_SOURCE_SAMPLE) {
+    return { city: MATERIAL_SAMPLE_CITY_NAME, source: MATERIAL_SOURCE_SAMPLE, cityId: '' };
+  }
+  if (sourceConfig.source !== MATERIAL_SOURCE_OPENMAP || sourceConfig.cities.length === 0) {
+    // server 是虚构的临东；旧配置里 openmap 缺城市也会被 store 归一到 server，直接回退。
+    return { city: '', source: sourceConfig.source, cityId: '' };
+  }
+  const cityId = sourceConfig.cities[0];
+  const directory = await fetchOpenMapCityDirectory({ config, fetchImpl, logger });
+  if (!directory.ok) {
+    logger?.debug?.('读取 CGo OpenMap 官方城市目录失败，天气默认地点回退 QQ_BOT_WEATHER_CITY。');
+    return { city: '', source: MATERIAL_SOURCE_OPENMAP, cityId };
+  }
+  const city = directory.cities.find((item) => item.id === cityId)?.name ?? '';
+  if (!city) {
+    logger?.debug?.(
+      `CGo OpenMap 官方城市目录里没有 ${cityId}，天气默认地点回退 QQ_BOT_WEATHER_CITY。`,
+    );
+  }
+  return { city, source: MATERIAL_SOURCE_OPENMAP, cityId };
+}
+
+/**
+ * 执行 `/天气`：地点优先级 = 显式城市 > 本群数据源推出的默认地点 > `QQ_BOT_WEATHER_CITY`。
+ * 群数据源推出的地点查询失败时，用现有默认城市再试一次；显式城市失败保持原报错，
+ * 避免把用户指定的地点悄悄换掉。
+ */
+async function runWeatherCommand({
+  args,
+  config,
+  context,
+  fetchImpl,
+  logger,
+  materialSourceStore,
+  weather,
+  weatherReport,
+}) {
+  const explicitCity = String(args ?? '').trim();
+  const fallbackCity = String(config?.weather?.city ?? '').trim();
+  // 显式地点不查群数据源，不产生额外的城市目录请求。
+  const resolved = explicitCity
+    ? { city: '', source: 'explicit', cityId: '' }
+    : await resolveDefaultWeatherCity({ context, config, fetchImpl, logger, materialSourceStore });
+  const retryCity =
+    !explicitCity && resolved.city && fallbackCity && fallbackCity !== resolved.city
+      ? fallbackCity
+      : '';
+  const date = contextDate(context);
+
+  if (typeof weather === 'function') {
+    // 兼容测试 / 旧调用：注入的函数只返回文本，卡片仍从文本解析。
+    let usedCity = explicitCity || resolved.city || fallbackCity;
+    let reply;
+    try {
+      reply = await weather({ city: usedCity, amapKey: config?.weather?.amapKey, fetchImpl });
+    } catch (error) {
+      if (!retryCity) {
+        throw error;
+      }
+      logger?.warn?.(
+        `按本群数据源默认地点「${resolved.city}」查天气失败，回退默认城市「${retryCity}」重试：${error?.message ?? '未知错误'}`,
+      );
+      usedCity = retryCity;
+      reply = await weather({ city: usedCity, amapKey: config?.weather?.amapKey, fetchImpl });
+    }
+    return {
+      handled: true,
+      reply,
+      card: buildWeatherCardFromText(reply, { city: usedCity, date }),
+    };
+  }
+
+  const queryWeather = (city) =>
+    weatherReport({ city, amapKey: config?.weather?.amapKey, fetchImpl });
+  let usedCity = explicitCity || resolved.city || fallbackCity;
+  let report;
+  try {
+    report = await queryWeather(usedCity);
+  } catch (error) {
+    if (!retryCity) {
+      throw error;
+    }
+    logger?.warn?.(
+      `按本群数据源默认地点「${resolved.city}」查天气失败，回退默认城市「${retryCity}」重试：${error?.message ?? '未知错误'}`,
+    );
+    usedCity = retryCity;
+    report = await queryWeather(usedCity);
+  }
+  return {
+    handled: true,
+    reply: report.text,
+    card: buildWeatherCardFromReport(report, date),
+  };
 }
 
 function buildWeatherCardFromText(reply, { city, date }) {

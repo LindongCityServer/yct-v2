@@ -1,0 +1,2653 @@
+/**
+ * 铁路查询：车站档案、电报码、同城车站、车次字头、车次时刻、交路、车组。
+ *
+ * 数据来源：
+ * - 本地快照：data/railway-stations.json（12306 站名表 + rail.re 补丁）、data/railway-prefixes.json；
+ * - RailGo：V2 车次主数据 / 正晚点 / EMU query、car query（P1 主源）；
+ * - 12306 微信小程序：非当日车次的时刻备用；
+ * - rail.re：交路 / 车组备用。
+ *
+ * 所有外部请求都带超时、缓存、单飞、熔断和限流；任何失败只降级成文案，不向上抛异常。
+ */
+
+import { readFileSync } from 'node:fs';
+
+export const railwayCommands = [
+  'station',
+  'telecode',
+  'citystations',
+  'trainprefix',
+  'train',
+  'jiaolu',
+  'emu',
+];
+
+export const railwayHelpLine =
+  '铁路：/车站 /电报码 /同城 /车次号 /车次 /交路 /车组（车站档案与交路，数据来自 12306 / RailGo / rail.re）';
+
+const MAX_REPLY_LENGTH = 700;
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+const SNAPSHOT_RETRY_MS = 60_000;
+const BREAKER_THRESHOLD = 3;
+const BREAKER_OPEN_MS = 300_000;
+const RATE_WINDOW_MS = 60_000;
+const NETWORK_PAGE_SIZE = 10;
+const TRAIN_DATE_MIN_OFFSET = -1;
+const TRAIN_DATE_MAX_OFFSET = 14;
+const UPSTREAM_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36';
+
+const STATION_FIELDS = [
+  'name',
+  'code',
+  'pinyin',
+  'short',
+  'cityCode',
+  'city',
+  'tmis',
+  'province',
+  'bureau',
+];
+
+const STATION_SNAPSHOT_URL = new URL('../data/railway-stations.json', import.meta.url);
+const PREFIX_SNAPSHOT_URL = new URL('../data/railway-prefixes.json', import.meta.url);
+
+const STATION_MISSING_REPLY =
+  '车站数据还没有生成，请管理员先运行 scripts/sync-railway-stations.mjs';
+const STATION_USAGE = '发送 /车站 北京南、/车站 VNP 或 /车站 bjn';
+const TELECODE_USAGE = '发送 /电报码 VNP 或 /电报码 北京南';
+const CITYSTATIONS_USAGE = '发送 /同城 北京 查看同城车站，可加页码（如 /同城 北京 2）';
+const TRAIN_USAGE = '用法：/车次 G1，可加日期（明天、后天、2026-12-05、+2）或页码（#2）';
+const JIAOLU_USAGE = '用法：/交路 G1（加 #2 查看下一页）';
+const EMU_USAGE = '用法：/车组 CR400BF-A-5057（加 #2 查看下一页）';
+const PREFIX_USAGE = '用法：/字头 V 查看字头规则，/字头 G1 解读车次号';
+const PREFIX_UNKNOWN_REPLY =
+  '这个字头还没有收录，可能已改名（2026-11-25 后 T→N、K→V），以 12306 为准';
+const TRAIN_NOT_FOUND_REPLY =
+  '没查到 {code} 在 {date} 的运行数据：可能是车次号不对、当日不开行，或车次已改名（2026-11-25 后 T→N、K→V）。';
+const TRAIN_FAILURE_REPLY =
+  '车次数据暂时取不到（RailGo / 12306 都没有响应），稍后再试；车站信息仍可用 /车站 查询。';
+const TRAIN_DATE_RANGE_REPLY = '12306 预售期约 15 天，只能查今天到 14 天后的车次';
+const JIAOLU_FAILURE_REPLY = '交路数据暂时取不到（RailGo / rail.re 都没有响应），稍后再试。';
+const EMU_FAILURE_REPLY = JIAOLU_FAILURE_REPLY;
+
+const commandAliases = {
+  车站: 'station',
+  电报码: 'telecode',
+  同城: 'citystations',
+  车次号: 'trainprefix',
+  字头: 'trainprefix',
+  车次: 'train',
+  交路: 'jiaolu',
+  车组: 'emu',
+};
+
+const relativeDayWords = new Map([
+  ['今天', 0],
+  ['今日', 0],
+  ['明天', 1],
+  ['明日', 1],
+  ['后天', 2],
+]);
+
+const trainTypeLabels = {
+  G: '高速',
+  D: '动车',
+  C: '城际',
+  S: '市域',
+  X: '高速',
+  Z: '直达',
+  N: '特快',
+  V: '快速',
+  Y: '旅游',
+  B: '货运',
+  K: '快速',
+  T: '特快',
+  L: '临时',
+};
+
+const fallbackPrefixEntries = [
+  { prefix: 'G', kind: '高速动车组', note: '高铁/城际高速，编号 1–9999' },
+  { prefix: 'D', kind: '动车组', note: '时速 160–250 km/h 的动车组' },
+  { prefix: 'C', kind: '城际动车组', note: '城际线路，京津/沪宁等' },
+  { prefix: 'S', kind: '市域列车', note: '市域/市郊铁路' },
+  { prefix: 'X', kind: '高速动车组（2026 新增）', note: '2026 年 12 月下旬起启用，更高速度等级' },
+  { prefix: 'Z', kind: '直达特快', note: '普速，2026-11-25 后保留 Z 字头' },
+  { prefix: 'N', kind: '特快', note: '2026-11-25 起替代原 T 字头' },
+  { prefix: 'V', kind: '快速', note: '2026-11-25 起替代原 K 字头及无字头普速' },
+  { prefix: 'Y', kind: '旅游列车', note: '普速旅游专列' },
+  { prefix: 'B', kind: '货运班列', note: '货运，不办理客运' },
+  { prefix: 'K', kind: '快速（旧字头）', note: '2026-11-25 前使用，现已并入 V' },
+  { prefix: 'T', kind: '特快（旧字头）', note: '2026-11-25 前使用，现已并入 N' },
+  { prefix: 'L', kind: '临时旅客列车', note: '节假日加开，历史常见' },
+];
+
+const fallbackPrefixNotes = [
+  '2026-11-25 0 时起普速旅客列车启用新字头：原 T→N，原 K 及无字头数字→V，Z 保留；普速旅游 Y；货运班列 B。',
+  '动车组车次暂时不变，计划 2026 年 12 月下旬变更（新增 X 等字头）。',
+  '车次号规则以中国铁路 12306 公告为准。',
+];
+
+const fallbackPrefixBook = {
+  prefixes: fallbackPrefixEntries
+    .slice()
+    .sort((left, right) => left.prefix.localeCompare(right.prefix, 'en')),
+  notes: fallbackPrefixNotes.slice(),
+};
+
+// 本地快照：进程内缓存，缺失时 60 秒后可重试（sync 脚本可能在机器人运行期间生成文件）。
+const stationStore = { index: null, retryAt: 0, warned: false };
+const prefixStore = { book: null, retryAt: 0, warned: false, fallback: false };
+
+// 网络请求缓存 / 单飞 / 熔断 / 限流，全部模块内自实现。
+const requestCache = new Map();
+const inflightRequests = new Map();
+const breakerStates = new Map();
+const rateBuckets = new Map();
+
+/** 铁路指令统一入口：始终返回 { handled: true, reply, card? }，不抛异常。 */
+export async function handleRailwayCommand({
+  text,
+  args,
+  command,
+  config,
+  context,
+  fetchImpl = fetch,
+  logger,
+  now = Date.now,
+} = {}) {
+  try {
+    const rail = resolveRailConfig(config);
+    if (!rail.enabled) {
+      return { handled: true, reply: '铁路功能还没有开启。' };
+    }
+    const ctx = {
+      rail,
+      clock: resolveClock(now),
+      fetchImpl,
+      logger,
+      context: context && typeof context === 'object' ? context : {},
+      rawArgs:
+        typeof args === 'string'
+          ? args
+          : extractArgsFromText(text) || (args == null ? '' : String(args)),
+    };
+    const commandId = resolveCommandName(command, text);
+    let result;
+    switch (commandId) {
+      case 'station':
+        result = handleStation(ctx);
+        break;
+      case 'telecode':
+        result = handleTelecode(ctx);
+        break;
+      case 'citystations':
+        result = handleCityStations(ctx);
+        break;
+      case 'trainprefix':
+        result = handleTrainPrefix(ctx);
+        break;
+      case 'train':
+        result = await handleTrain(ctx);
+        break;
+      case 'jiaolu':
+        result = await handleJiaolu(ctx);
+        break;
+      case 'emu':
+        result = await handleEmu(ctx);
+        break;
+      default:
+        result = { reply: railwayHelpLine };
+    }
+    return finishReply(result);
+  } catch (error) {
+    logger?.warn?.('铁路指令执行失败：', error?.message ?? error);
+    return { handled: true, reply: '铁路查询暂时出错了，稍后再试。' };
+  }
+}
+
+/** 测试辅助：清空网络缓存、熔断、限流与本地快照缓存。 */
+export function clearRailwayCache() {
+  requestCache.clear();
+  inflightRequests.clear();
+  breakerStates.clear();
+  rateBuckets.clear();
+  stationStore.index = null;
+  stationStore.retryAt = 0;
+  stationStore.warned = false;
+  prefixStore.book = null;
+  prefixStore.retryAt = 0;
+  prefixStore.warned = false;
+  prefixStore.fallback = false;
+}
+
+// ---------------------------------------------------------------------------
+// 配置 / 参数 / 时间
+// ---------------------------------------------------------------------------
+
+function resolveRailConfig(config) {
+  const rail =
+    config && typeof config === 'object' && config.railway && typeof config.railway === 'object'
+      ? config.railway
+      : {};
+  const cache = rail.cache && typeof rail.cache === 'object' ? rail.cache : {};
+  return {
+    enabled: rail.enabled !== false,
+    providerPref: textValue(rail.provider) || 'auto',
+    timeoutMs: clampNumber(rail.timeoutMs, 500, 30_000, 8_000),
+    cacheTtl: {
+      trainMs: clampNumber(cache.trainMs, 1_000, 86_400_000, 300_000),
+      delayMs: clampNumber(cache.delayMs, 1_000, 86_400_000, 120_000),
+      emuMs: clampNumber(cache.emuMs, 1_000, 86_400_000, 900_000),
+      unitMs: clampNumber(cache.unitMs, 1_000, 86_400_000, 86_400_000),
+    },
+    maxStops: clampNumber(rail.maxStops, 1, 15, 12),
+    ratePerMin: clampNumber(rail.ratePerGroupPerMin, 0, 100, 8),
+    railgoBase: resolveBaseUrl(rail.railgoBase, 'https://rg-api.zenglingkun.cn'),
+    railgoEmuBase: resolveBaseUrl(rail.railgoEmuBase, 'https://emu.railgo.zenglingkun.cn'),
+    railreBase: resolveBaseUrl(rail.railreBase, 'https://api.rail.re'),
+    rail12306Base: resolveBaseUrl(rail.rail12306MobileBase, 'https://mobile.12306.cn'),
+  };
+}
+
+function resolveClock(now) {
+  if (typeof now === 'function') {
+    return now;
+  }
+  if (Number.isFinite(now)) {
+    const fixed = Number(now);
+    return () => fixed;
+  }
+  return Date.now;
+}
+
+function clampNumber(value, min, max, fallback) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, numeric));
+}
+
+function resolveBaseUrl(value, fallback) {
+  const raw = textValue(value).replace(/\/+$/u, '');
+  return /^https?:\/\//u.test(raw) ? raw : fallback;
+}
+
+function resolveCommandName(command, text) {
+  const id = textValue(command);
+  if (railwayCommands.includes(id)) {
+    return id;
+  }
+  const match = /^\s*\/\s*([^\s/]+)/u.exec(textValue(text));
+  return commandAliases[match?.[1] ?? ''] ?? '';
+}
+
+function extractArgsFromText(text) {
+  return textValue(text)
+    .replace(/^\s*\/[^\s]+/u, '')
+    .trim();
+}
+
+function normalizeArgs(value) {
+  return toHalfWidth(value).trim();
+}
+
+function toHalfWidth(value) {
+  return textValue(value)
+    .replace(/[\uFF01-\uFF5E]/gu, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replace(/\u3000/gu, ' ');
+}
+
+function textValue(value) {
+  return Array.isArray(value) ? textValue(value[0]) : String(value ?? '').trim();
+}
+
+function clipText(value, limit) {
+  const chars = Array.from(textValue(value));
+  if (chars.length <= limit) {
+    return chars.join('');
+  }
+  return `${chars.slice(0, Math.max(0, limit - 1)).join('')}…`;
+}
+
+function clipReply(value) {
+  return clipText(textValue(value) || ' ', MAX_REPLY_LENGTH);
+}
+
+function finishReply(result) {
+  const reply = clipReply(result?.reply);
+  if (result?.card && typeof result.card === 'object') {
+    return { handled: true, reply, card: result.card };
+  }
+  return { handled: true, reply };
+}
+
+// 车型涂装色板：车身底色 tile + 裙边/腰带 band + 车头图标色 glyph + 图标名。
+// 颜色按车迷常用涂装描述设定（25T 白皮、25K 蓝皮、25G 红皮、绿皮等），只取颜色值，不复制图片素材。
+// 图标用 Material Symbols（Apache-2.0）：X/G/T 用 directions_railway_2，K/C/S/D 用 directions_railway，其余用 directions_subway。
+const TRAIN_LIVERY_BY_MODEL = [
+  {
+    name: 'CR450AF',
+    pattern: /^CR450AF/u,
+    tile: '#cd0f1b',
+    band: '#ff6118',
+    glyph: '#ffffff',
+    icon: 'directions_railway_2',
+  },
+  {
+    name: 'CR450BF',
+    pattern: /^CR450BF/u,
+    tile: '#cd0f1b',
+    band: '#000000',
+    glyph: '#ffffff',
+    icon: 'directions_railway_2',
+  },
+  {
+    // 复兴号智能动车组「瑞龙智行」：银灰底、朱红飘带、金色标识。
+    name: 'CR400AF-Z 瑞龙智行',
+    pattern: /^CR400AF-?B?Z/u,
+    tile: '#d6d9dc',
+    band: '#d21f2e',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  },
+  {
+    // 复兴号智能动车组「龙凤呈祥」：银灰底、故宫红、祥龙黄；与普通 CR400BF 金凤凰区分。
+    name: 'CR400BF-Z 龙凤呈祥',
+    pattern: /^CR400BF-?B?Z/u,
+    tile: '#d9dde0',
+    band: '#b01c2e',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  },
+  {
+    name: 'CR400AF',
+    pattern: /^CR400AF/u,
+    tile: '#dbdee1',
+    band: '#cd0f1b',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  },
+  {
+    name: 'CR400BF',
+    pattern: /^CR400BF/u,
+    tile: '#f4f4f4',
+    band: '#ac710a',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  },
+  {
+    name: 'CR300AF',
+    pattern: /^CR300AF/u,
+    tile: '#d0e4fb',
+    band: '#cd0f1b',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  },
+  {
+    name: 'CR300BF',
+    pattern: /^CR300BF/u,
+    tile: '#d0e4fb',
+    band: '#ac710a',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  },
+  {
+    name: 'CRH380',
+    pattern: /^CRH380/u,
+    tile: '#dbe0e1',
+    band: '#013e97',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  },
+  {
+    name: 'CRH3A / CJ6',
+    pattern: /^(?:CRH3A|CJ6)/u,
+    tile: '#f4f4f4',
+    band: '#3db7f0',
+    glyph: '#0530a8',
+    icon: 'directions_railway',
+  },
+  {
+    name: 'CRH1/2/3/5',
+    pattern: /^CRH[1235]/u,
+    tile: '#f4f4f4',
+    band: '#013e97',
+    glyph: '#000000',
+    icon: 'directions_railway',
+  },
+  {
+    // 中老铁路「澜沧号」：白底 + 老挝国旗红蓝带；车型号可能带 L 前缀（LCR200J3-B）。
+    name: '澜沧号 LCR200J3-B',
+    pattern: /^L?CR200J3-B/u,
+    tile: '#f4f4f4',
+    band: '#ce1126',
+    glyph: '#002868',
+    icon: 'directions_railway',
+  },
+  {
+    name: 'CR220J',
+    pattern: /^CR220J/u,
+    tile: '#f4f4f4',
+    band: '#000000',
+    glyph: '#32c5c7',
+    icon: 'directions_railway',
+  },
+  {
+    // CR200J 1/2/3 型的 -C/-D 改进型：绿底 + 红裙 + 白车标。
+    name: 'CR200J C/D 型',
+    pattern: /^CR200J[0-9]?-[CD]/u,
+    tile: '#08803e',
+    band: '#cd0f1b',
+    glyph: '#ffffff',
+    icon: 'directions_railway',
+  },
+  {
+    name: 'CR200J',
+    pattern: /^CR200J/u,
+    tile: '#12a719',
+    band: '#000000',
+    glyph: '#f5d000',
+    icon: 'directions_railway',
+  },
+  {
+    name: '25T 白皮',
+    pattern: /^25T/u,
+    tile: '#f4f4f4',
+    band: '#db050f',
+    glyph: '#092f67',
+    icon: 'directions_subway',
+  },
+  {
+    name: '25K 蓝皮',
+    pattern: /^25K/u,
+    tile: '#195cc1',
+    band: '#db050f',
+    glyph: '#ffffff',
+    icon: 'directions_subway',
+  },
+  {
+    name: '25G 红皮',
+    pattern: /^25G/u,
+    tile: '#f4f4f4',
+    band: '#ec6941',
+    glyph: '#bf1f06',
+    icon: 'directions_subway',
+  },
+  {
+    name: '绿皮',
+    pattern: /^(?:22|25B|18|19)/u,
+    tile: '#035e2c',
+    band: '#91949b',
+    glyph: '#f5d000',
+    icon: 'directions_subway',
+  },
+];
+const liveryByName = new Map(TRAIN_LIVERY_BY_MODEL.map((entry) => [entry.name, entry]));
+const TRAIN_LIVERY_BY_PREFIX = {
+  X: liveryByName.get('CR450AF'),
+  G: liveryByName.get('CR400AF'),
+  T: liveryByName.get('CRH380'),
+  K: liveryByName.get('CRH1/2/3/5'),
+  C: liveryByName.get('CRH3A / CJ6'),
+  S: liveryByName.get('CRH3A / CJ6'),
+  D: liveryByName.get('CR200J'),
+  Z: liveryByName.get('25T 白皮'),
+  N: liveryByName.get('25K 蓝皮'),
+  V: liveryByName.get('25G 红皮'),
+};
+// 特殊涂装无法只靠车型字符串区分时，按车组号白名单覆盖（数据核对自 china-emu.cn 车型页与公开资料）。
+// 目前只用于 /车组 卡片（有车组号）；/车次 卡片拿不到车组号，暂不区分。
+const SPECIAL_LIVERY_BY_UNIT = {
+  // 京张高铁冬奥「瑞雪迎春」：共 1 列；同型 CR400BF-C-5144/5145 仍是金凤凰。
+  'CR400BF-C-5162': {
+    name: '瑞雪迎春 冬奥',
+    tile: '#f4f4f4',
+    band: '#4fa8d8',
+    glyph: '#1f6fa8',
+    icon: 'directions_railway',
+  },
+  // 杭州亚运「润泽江南」：CR400BF-Z-0524，共 1 列，虹韵紫底 + 深紫裙 + 白车标。
+  'CR400BF-Z-0524': {
+    name: '虹韵紫 亚运',
+    tile: '#7b4fa8',
+    band: '#5e3a8c',
+    glyph: '#ffffff',
+    icon: 'directions_railway_2',
+  },
+};
+// 港铁「动感号」：CRH380A-0251~0259（9 列），银色底 + 红头橙波浪。按车号段匹配。
+const VIBRANT_EXPRESS_LIVERY = {
+  name: '动感号',
+  tile: '#d9dde0',
+  band: '#e4572e',
+  glyph: '#000000',
+  icon: 'directions_railway_2',
+};
+const VIBRANT_EXPRESS_PATTERN = /^CRH380A-025[1-9]$/u;
+const DEFAULT_TRAIN_LIVERY = {
+  name: '雨城通',
+  tile: '#f4f4f4',
+  band: '#168f78',
+  glyph: '#0e8384',
+  icon: 'directions_subway',
+};
+
+function resolveTrainLivery({ carType = '', trainCode = '' } = {}) {
+  const car = textValue(carType).toUpperCase();
+  for (const entry of TRAIN_LIVERY_BY_MODEL) {
+    if (entry.pattern.test(car)) {
+      return entry;
+    }
+  }
+  const prefix = /^[A-Z]/u.exec(textValue(trainCode).toUpperCase())?.[0] ?? '';
+  return TRAIN_LIVERY_BY_PREFIX[prefix] ?? DEFAULT_TRAIN_LIVERY;
+}
+
+/** 卡片晕染/名次圆点用色：优先涂装色带，纯黑色带改用车身底色。 */
+function railCardTint(livery) {
+  return livery.band === '#000000' ? livery.tile : livery.band;
+}
+
+/** 有车组号时优先匹配特殊涂装白名单（冬奥 5162、亚运 0524、动感号车号段等）。 */
+function resolveUnitLivery(unitId, fallback) {
+  const unit = textValue(unitId).toUpperCase();
+  if (SPECIAL_LIVERY_BY_UNIT[unit]) {
+    return SPECIAL_LIVERY_BY_UNIT[unit];
+  }
+  if (VIBRANT_EXPRESS_PATTERN.test(unit)) {
+    return VIBRANT_EXPRESS_LIVERY;
+  }
+  return fallback;
+}
+
+function railwayCard({
+  icon,
+  title,
+  eyebrow,
+  color = '#168F78',
+  meta = [],
+  description = [],
+  rows = [],
+  footer = '',
+}) {
+  const metaItems = (Array.isArray(meta) ? meta : [])
+    .filter((item) => typeof item === 'string' && item)
+    .map((item) => clipText(item, 32))
+    .slice(0, 4);
+  const descriptionItems = (Array.isArray(description) ? description : [description])
+    .filter((item) => typeof item === 'string' && item)
+    .map((item) => clipText(item, 180));
+  const rowItems = (Array.isArray(rows) ? rows : [])
+    .filter((row) => row && typeof row === 'object')
+    .slice(0, 10)
+    .map((row) => ({
+      label: clipText(row.label || '—', 24),
+      detail: clipText(row.detail ?? '', 40),
+      value: clipText(row.value ?? '', 30),
+    }));
+  return {
+    type: 'action',
+    icon,
+    title: clipText(title, 30),
+    eyebrow: clipText(eyebrow, 40),
+    color,
+    meta: metaItems,
+    description: descriptionItems,
+    rows: rowItems,
+    footer: clipText(footer, 80),
+  };
+}
+
+function contextDateLabel(context, nowMs) {
+  const value = textValue(context?.date);
+  return /^\d{4}-\d{2}-\d{2}$/u.test(value) ? value : beijingDateKey(nowMs);
+}
+
+function beijingParts(nowMs) {
+  const stamp = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const date = new Date(stamp + BEIJING_OFFSET_MS);
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+    hour: date.getUTCHours(),
+    minute: date.getUTCMinutes(),
+  };
+}
+
+function beijingDateKey(nowMs) {
+  const { year, month, day } = beijingParts(nowMs);
+  return formatDateKey(year, month, day);
+}
+
+function beijingClock(nowMs) {
+  const { hour, minute } = beijingParts(nowMs);
+  return `${pad2(hour)}:${pad2(minute)}`;
+}
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function formatDateKey(year, month, day) {
+  return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
+}
+
+function dateKeyToUtc(key) {
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(textValue(key));
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = Date.UTC(year, month - 1, day);
+  const date = new Date(utc);
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() + 1 !== month ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return utc;
+}
+
+function addDaysToDateKey(key, delta) {
+  const utc = dateKeyToUtc(key);
+  if (utc === null) {
+    return key;
+  }
+  const date = new Date(utc + delta * 86_400_000);
+  return formatDateKey(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+}
+
+function dayOffsetFromToday(dateKey, todayKey) {
+  const target = dateKeyToUtc(dateKey);
+  const today = dateKeyToUtc(todayKey);
+  if (target === null || today === null) {
+    return null;
+  }
+  return Math.round((target - today) / 86_400_000);
+}
+
+function parseDateToken(token, nowMs) {
+  const value = textValue(token).replace(/\s+/gu, '');
+  if (!value) {
+    return null;
+  }
+  if (relativeDayWords.has(value)) {
+    return addDaysToDateKey(beijingDateKey(nowMs), relativeDayWords.get(value));
+  }
+  const relative = /^([+-])(\d{1,2})$/u.exec(value);
+  if (relative) {
+    const amount = Number(relative[2]);
+    return addDaysToDateKey(beijingDateKey(nowMs), relative[1] === '-' ? -amount : amount);
+  }
+  const full = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(value);
+  if (full) {
+    const key = formatDateKey(Number(full[1]), Number(full[2]), Number(full[3]));
+    return dateKeyToUtc(key) === null ? null : key;
+  }
+  const short = /^(\d{1,2})-(\d{1,2})$/u.exec(value);
+  if (short) {
+    const today = beijingParts(nowMs);
+    let key = formatDateKey(today.year, Number(short[1]), Number(short[2]));
+    if (dateKeyToUtc(key) === null) {
+      return null;
+    }
+    const offset = dayOffsetFromToday(key, beijingDateKey(nowMs));
+    if (offset !== null && offset < -180) {
+      key = formatDateKey(today.year + 1, Number(short[1]), Number(short[2]));
+    }
+    return key;
+  }
+  return null;
+}
+
+function formatMonthDay(value) {
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})/u.exec(textValue(value));
+  if (!match) {
+    const raw = textValue(value);
+    return raw ? raw.slice(0, 5) : '—';
+  }
+  return `${pad2(Number(match[2]))}-${pad2(Number(match[3]))}`;
+}
+
+function sortableDate(value) {
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})/u.exec(textValue(value));
+  return match ? `${match[1]}-${pad2(Number(match[2]))}-${pad2(Number(match[3]))}` : '';
+}
+
+function parseClockMinutes(value) {
+  const match = /^(\d{1,2}):(\d{2})$/u.exec(textValue(value));
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+function formatDuration(totalMinutes, { compact = false } = {}) {
+  const numeric = Math.round(Number(totalMinutes));
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return '';
+  }
+  const hours = Math.floor(numeric / 60);
+  const minutes = numeric % 60;
+  const space = compact ? '' : ' ';
+  if (hours <= 0) {
+    return `${minutes}${space}分`;
+  }
+  if (minutes === 0) {
+    return `${hours}${space}小时`;
+  }
+  return `${hours}${space}小时${space}${minutes}${space}分`;
+}
+
+function formatClock(value) {
+  const raw = textValue(value);
+  if (!raw) {
+    return '';
+  }
+  const colon = /^(\d{1,2}):(\d{2})$/u.exec(raw);
+  if (colon) {
+    return `${pad2(Number(colon[1]))}:${colon[2]}`;
+  }
+  const digits = raw.replace(/\D/gu, '');
+  if (digits.length === 3) {
+    return `${pad2(Number(digits.slice(0, 1)))}:${digits.slice(1)}`;
+  }
+  if (digits.length === 4 || digits.length === 6) {
+    return `${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
+  }
+  return '';
+}
+
+function nullableNumber(value) {
+  const raw = textValue(value);
+  if (!raw) {
+    return null;
+  }
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+// ---------------------------------------------------------------------------
+// 本地快照：车站
+// ---------------------------------------------------------------------------
+
+function loadStationIndex(logger) {
+  if (stationStore.index) {
+    return stationStore.index;
+  }
+  const stamp = Date.now();
+  if (stationStore.retryAt > stamp) {
+    return null;
+  }
+  try {
+    const raw = readFileSync(STATION_SNAPSHOT_URL, 'utf8');
+    const index = buildStationIndex(JSON.parse(raw));
+    if (index.stations.length === 0) {
+      throw new Error('车站快照为空');
+    }
+    stationStore.index = index;
+    return index;
+  } catch (error) {
+    stationStore.retryAt = stamp + SNAPSHOT_RETRY_MS;
+    if (!stationStore.warned) {
+      stationStore.warned = true;
+      logger?.warn?.('铁路车站快照读取失败：', error?.message ?? error);
+    }
+    return null;
+  }
+}
+
+function buildStationIndex(payload) {
+  const fields =
+    Array.isArray(payload?.fields) && payload.fields.length > 0
+      ? payload.fields.map(textValue).filter(Boolean)
+      : STATION_FIELDS;
+  const rows = Array.isArray(payload?.stations) ? payload.stations : [];
+  const stations = [];
+  for (const row of rows) {
+    let station = null;
+    if (Array.isArray(row)) {
+      station = {};
+      fields.forEach((field, index) => {
+        station[field] = textValue(row[index]);
+      });
+    } else if (row && typeof row === 'object') {
+      station = {};
+      for (const field of STATION_FIELDS) {
+        station[field] = textValue(row[field]);
+      }
+    }
+    if (!station?.name) {
+      continue;
+    }
+    station.code = station.code.toUpperCase();
+    station.pinyin = station.pinyin.toLowerCase();
+    station.short = station.short.toLowerCase();
+    stations.push(station);
+  }
+  const byName = new Map();
+  const byCode = new Map();
+  const byPinyin = new Map();
+  const byShort = new Map();
+  const byCity = new Map();
+  for (const station of stations) {
+    if (!byName.has(station.name)) {
+      byName.set(station.name, station);
+    }
+    if (station.code && !byCode.has(station.code)) {
+      byCode.set(station.code, station);
+    }
+    appendMapList(byPinyin, station.pinyin, station);
+    appendMapList(byShort, station.short, station);
+    appendMapList(byCity, station.city, station);
+  }
+  for (const list of byCity.values()) {
+    list.sort((left, right) => compareStationNames(left.name, right.name));
+  }
+  return { stations, byName, byCode, byPinyin, byShort, byCity };
+}
+
+function appendMapList(map, key, value) {
+  if (!key) {
+    return;
+  }
+  const list = map.get(key);
+  if (list) {
+    list.push(value);
+  } else {
+    map.set(key, [value]);
+  }
+}
+
+function compareStationNames(left, right) {
+  return String(left).localeCompare(String(right), 'zh-Hans-CN');
+}
+
+function normalizeStationQuery(query) {
+  let value = toHalfWidth(query).replace(/\s+/gu, '').trim();
+  if (value.length > 1 && value.endsWith('站')) {
+    value = value.slice(0, -1);
+  }
+  return value;
+}
+
+/** 依次按站名 / 电报码 / 拼音 / 站名前缀 / 城市名解析。 */
+function resolveStations(index, query, { limit = 5 } = {}) {
+  const normalized = normalizeStationQuery(query);
+  const empty = { list: [], kind: 'none', city: '' };
+  if (!index || !normalized) {
+    return empty;
+  }
+  const exact = index.byName.get(normalized);
+  if (exact) {
+    return { list: [exact], kind: 'name', city: exact.city };
+  }
+  if (/^[A-Za-z]{3}$/u.test(normalized)) {
+    const codeHit = index.byCode.get(normalized.toUpperCase());
+    if (codeHit) {
+      return { list: [codeHit], kind: 'code', city: codeHit.city };
+    }
+  }
+  const lower = normalized.toLowerCase();
+  const pinyinMatches = uniqueStations([
+    ...(index.byPinyin.get(lower) ?? []),
+    ...(index.byShort.get(lower) ?? []),
+  ]);
+  if (pinyinMatches.length > 0) {
+    return {
+      list: pinyinMatches.slice(0, limit),
+      kind: 'pinyin',
+      city: pinyinMatches[0]?.city ?? '',
+    };
+  }
+  const prefixMatches = index.stations
+    .filter((station) => station.name.startsWith(normalized))
+    .slice(0, 5);
+  if (prefixMatches.length > 0) {
+    return { list: prefixMatches, kind: 'prefix', city: prefixMatches[0]?.city ?? '' };
+  }
+  if (index.byCity.has(normalized)) {
+    return { list: [], kind: 'city', city: normalized };
+  }
+  return empty;
+}
+
+function uniqueStations(list) {
+  const seen = new Set();
+  const result = [];
+  for (const station of list) {
+    if (!station || seen.has(station.name)) {
+      continue;
+    }
+    seen.add(station.name);
+    result.push(station);
+  }
+  return result;
+}
+
+function formatStationCandidate(station) {
+  return station.code ? `${station.name} ${station.code}` : station.name;
+}
+
+function buildStationPinyinLabel(station) {
+  const full = station.pinyin;
+  const short = station.short && station.short !== full ? station.short : '';
+  if (full && short) {
+    return `${full} / ${short}`;
+  }
+  return full || short;
+}
+
+function buildPinyinCardLine(station) {
+  if (station.pinyin && station.short && station.short !== station.pinyin) {
+    return `拼音 ${station.pinyin}（${station.short}）`;
+  }
+  if (station.pinyin) {
+    return `拼音 ${station.pinyin}`;
+  }
+  if (station.short) {
+    return `简码 ${station.short}`;
+  }
+  return '';
+}
+
+function buildStationDetailLines(index, station) {
+  const lines = [];
+  const summary = [
+    station.code ? `电报码 ${station.code}` : '',
+    buildStationPinyinLabel(station) ? `拼音 ${buildStationPinyinLabel(station)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (summary) {
+    lines.push(summary);
+  }
+  const meta = [
+    station.bureau,
+    station.city,
+    station.cityCode ? `城市码 ${station.cityCode}` : '',
+    station.tmis ? `TMIS ${station.tmis}` : '',
+  ].filter(Boolean);
+  if (meta.length > 0) {
+    lines.push(meta.join(' · '));
+  }
+  const cityCount = station.city ? (index.byCity.get(station.city)?.length ?? 0) : 0;
+  if (station.city && cityCount > 1) {
+    lines.push(`同城 ${cityCount} 站，发送 /同城 ${station.city} 查看全部`);
+  }
+  return lines;
+}
+
+function buildStationCard(ctx, index, station, { eyebrow }) {
+  const cityCount = station.city ? (index.byCity.get(station.city)?.length ?? 0) : 0;
+  const description = [];
+  const pinyinLine = buildPinyinCardLine(station);
+  if (pinyinLine) {
+    description.push(pinyinLine);
+  }
+  const detailParts = [];
+  if (station.cityCode) {
+    detailParts.push(`城市码 ${station.cityCode}`);
+  }
+  if (station.tmis) {
+    detailParts.push(`TMIS ${station.tmis}`);
+  }
+  if (detailParts.length > 0) {
+    description.push(detailParts.join(' · '));
+  }
+  const rows = [];
+  if (station.city && cityCount > 1) {
+    rows.push({
+      label: '同城车站',
+      detail: `${station.city} ${cityCount} 站`,
+      value: `/同城 ${station.city}`,
+    });
+  }
+  return railwayCard({
+    icon: 'location_on',
+    title: station.name,
+    eyebrow: `${eyebrow} · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: '#168F78',
+    meta: [station.code ? `电报码 ${station.code}` : '', station.bureau, station.city].filter(
+      Boolean,
+    ),
+    description,
+    rows,
+    footer: '数据：中国铁路 12306 · rail.re',
+  });
+}
+
+function buildStationReply(ctx, index, station, { eyebrow, header }) {
+  const lines = [header, ...buildStationDetailLines(index, station)];
+  return { reply: lines.join('\n'), card: buildStationCard(ctx, index, station, { eyebrow }) };
+}
+
+function formatStationCandidates(list) {
+  return [
+    `找到 ${list.length} 个车站：`,
+    ...list.slice(0, 5).map(formatStationCandidate),
+    '发送 /车站 站名 查看详情',
+  ].join('\n');
+}
+
+function formatStationResolution(ctx, index, resolution, query, { eyebrow }) {
+  if (resolution.list.length === 1) {
+    const station = resolution.list[0];
+    return buildStationReply(ctx, index, station, {
+      eyebrow,
+      header: `车站档案：${station.name}`,
+    });
+  }
+  if (resolution.list.length > 1) {
+    return { reply: formatStationCandidates(resolution.list) };
+  }
+  if (resolution.kind === 'city') {
+    const cityStations = index.byCity.get(resolution.city) ?? [];
+    if (cityStations.length > 0) {
+      return {
+        reply: [
+          `「${resolution.city}」共有 ${cityStations.length} 个同城车站：`,
+          ...cityStations.slice(0, 5).map(formatStationCandidate),
+          `发送 /同城 ${resolution.city} 查看全部`,
+        ].join('\n'),
+      };
+    }
+  }
+  return {
+    reply: `没找到「${query}」这个车站，试试站名、电报码或拼音（如 /车站 北京南）`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 本地快照：字头
+// ---------------------------------------------------------------------------
+
+function loadPrefixBook(logger) {
+  if (prefixStore.book && !prefixStore.fallback) {
+    return prefixStore.book;
+  }
+  const stamp = Date.now();
+  if (prefixStore.book && prefixStore.retryAt > stamp) {
+    return prefixStore.book;
+  }
+  try {
+    const book = normalizePrefixBook(JSON.parse(readFileSync(PREFIX_SNAPSHOT_URL, 'utf8')));
+    if (book.prefixes.length === 0) {
+      throw new Error('字头表为空');
+    }
+    prefixStore.book = book;
+    prefixStore.fallback = false;
+    prefixStore.retryAt = 0;
+    return book;
+  } catch (error) {
+    prefixStore.retryAt = stamp + SNAPSHOT_RETRY_MS;
+    prefixStore.fallback = true;
+    if (!prefixStore.warned) {
+      prefixStore.warned = true;
+      logger?.warn?.('铁路字头表读取失败，使用内置兜底：', error?.message ?? error);
+    }
+    prefixStore.book = {
+      prefixes: fallbackPrefixBook.prefixes.map((item) => ({ ...item })),
+      notes: fallbackPrefixBook.notes.slice(),
+    };
+    return prefixStore.book;
+  }
+}
+
+function normalizePrefixBook(payload) {
+  const seen = new Set();
+  const prefixes = [];
+  for (const item of Array.isArray(payload?.prefixes) ? payload.prefixes : []) {
+    const prefix = textValue(item?.prefix).toUpperCase();
+    if (!prefix || seen.has(prefix)) {
+      continue;
+    }
+    seen.add(prefix);
+    prefixes.push({
+      prefix,
+      kind: textValue(item?.kind),
+      note: textValue(item?.note),
+    });
+  }
+  prefixes.sort((left, right) => left.prefix.localeCompare(right.prefix, 'en'));
+  const notes = (Array.isArray(payload?.notes) ? payload.notes : []).map(textValue).filter(Boolean);
+  return { prefixes, notes };
+}
+
+// ---------------------------------------------------------------------------
+// 本地命令：/车站 /电报码 /同城 /车次号
+// ---------------------------------------------------------------------------
+
+function handleStation(ctx) {
+  const index = loadStationIndex(ctx.logger);
+  if (!index) {
+    return { reply: STATION_MISSING_REPLY };
+  }
+  const query = normalizeStationQuery(ctx.rawArgs);
+  if (!query) {
+    return { reply: STATION_USAGE };
+  }
+  const resolution = resolveStations(index, query);
+  return formatStationResolution(ctx, index, resolution, query, { eyebrow: '车站档案' });
+}
+
+function handleTelecode(ctx) {
+  const index = loadStationIndex(ctx.logger);
+  if (!index) {
+    return { reply: STATION_MISSING_REPLY };
+  }
+  const query = normalizeStationQuery(ctx.rawArgs);
+  if (!query) {
+    return { reply: TELECODE_USAGE };
+  }
+  if (/^[A-Za-z]{3}$/u.test(query)) {
+    const station = index.byCode.get(query.toUpperCase());
+    if (station) {
+      return buildStationReply(ctx, index, station, {
+        eyebrow: '电报码反查',
+        header: `车站档案：${station.name}`,
+      });
+    }
+  }
+  const resolution = resolveStations(index, query);
+  if (resolution.list.length === 1) {
+    const station = resolution.list[0];
+    return {
+      reply: `${station.name} → ${station.code || '—'}`,
+      card: buildStationCard(ctx, index, station, { eyebrow: '电报码' }),
+    };
+  }
+  if (resolution.list.length > 1) {
+    return { reply: formatStationCandidates(resolution.list) };
+  }
+  if (/^[A-Za-z]{3}$/u.test(query)) {
+    return { reply: `没找到 ${query.toUpperCase()} 对应的车站` };
+  }
+  return { reply: `没找到「${query}」这个车站` };
+}
+
+function parseCityStationsArgs(rawArgs) {
+  const tokens = normalizeArgs(rawArgs).split(/\s+/u).filter(Boolean);
+  let page = 1;
+  const queryTokens = [];
+  for (const token of tokens) {
+    const hash = /^#(\d{1,3})$/u.exec(token);
+    if (hash) {
+      page = Math.max(1, Number(hash[1]));
+      continue;
+    }
+    queryTokens.push(token);
+  }
+  if (queryTokens.length >= 2 && /^\d{1,3}$/u.test(queryTokens[1])) {
+    page = Math.max(1, Number(queryTokens[1]));
+    queryTokens.length = 1;
+  }
+  return { page, query: normalizeStationQuery(queryTokens.join('')) };
+}
+
+function handleCityStations(ctx) {
+  const index = loadStationIndex(ctx.logger);
+  if (!index) {
+    return { reply: STATION_MISSING_REPLY };
+  }
+  const parsed = parseCityStationsArgs(ctx.rawArgs);
+  if (!parsed.query) {
+    return { reply: CITYSTATIONS_USAGE };
+  }
+  const resolution = resolveStations(index, parsed.query);
+  const city = resolution.city;
+  if (!city) {
+    return { reply: `没找到「${parsed.query}」这个车站或城市，试试 /车站 北京南` };
+  }
+  const list = index.byCity.get(city) ?? [];
+  if (list.length === 0) {
+    return { reply: `没找到「${city}」的同城车站` };
+  }
+  const pageSize = 10;
+  const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+  const page = parsed.page;
+  if (page > totalPages) {
+    return { reply: `这个页码没有更多车站了（共 ${list.length} 站，${totalPages} 页）` };
+  }
+  const startIndex = (page - 1) * pageSize;
+  const pageStations = list.slice(startIndex, startIndex + pageSize);
+  const lines = [`${city} 同城车站（${list.length}）第 ${page}/${totalPages} 页`];
+  pageStations.forEach((station, index0) => {
+    lines.push(`${startIndex + index0 + 1}. ${formatStationCandidate(station)}`);
+  });
+  if (page < totalPages) {
+    lines.push(`发送 /同城 ${city} ${page + 1} 查看下一页`);
+  }
+  const card = railwayCard({
+    icon: 'location_on',
+    title: `${city} 同城车站`,
+    eyebrow: `同城车站 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: '#168F78',
+    meta: [`共 ${list.length} 站`, `第 ${page}/${totalPages} 页`],
+    rows: pageStations.map((station) => ({
+      label: station.name,
+      detail: [station.code, buildStationPinyinLabel(station)].filter(Boolean).join(' · '),
+      value: station.bureau || '—',
+    })),
+    footer: '数据：中国铁路 12306 · rail.re',
+  });
+  return { reply: lines.join('\n'), card };
+}
+
+function handleTrainPrefix(ctx) {
+  const book = loadPrefixBook(ctx.logger);
+  const argsText = normalizeArgs(ctx.rawArgs);
+  if (!argsText) {
+    return buildPrefixOverview(ctx, book);
+  }
+  const arg = argsText.split(/\s+/u).filter(Boolean)[0] ?? '';
+  const codeMatch = /^([A-Za-z]{1,2})(\d{1,4})$/u.exec(arg);
+  if (codeMatch) {
+    return buildTrainCodeExplain(ctx, book, arg.toUpperCase());
+  }
+  if (/^[A-Za-z]$/u.test(arg)) {
+    return buildPrefixDetail(ctx, book, arg.toUpperCase());
+  }
+  if (/^[A-Za-z]{2}$/u.test(arg)) {
+    return { reply: PREFIX_UNKNOWN_REPLY };
+  }
+  return { reply: PREFIX_USAGE };
+}
+
+function buildPrefixOverview(ctx, book) {
+  const prefixes = book.prefixes.slice(0, 13);
+  const lines = [`车次字头（${book.prefixes.length}）`];
+  for (const item of prefixes) {
+    lines.push(`${item.prefix} ${item.kind || '未分类'}`);
+  }
+  lines.push('发送 /字头 V 查看字头详情');
+  const card = railwayCard({
+    icon: 'translate',
+    title: '车次字头',
+    eyebrow: `字头规则 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: '#168F78',
+    meta: [`共 ${book.prefixes.length} 个`],
+    description: book.notes.slice(0, 3),
+    rows: prefixes.slice(0, 10).map((item) => ({
+      label: `${item.prefix} ${item.kind || '未分类'}`,
+      detail: clipText(item.note || '', 24),
+      value: '',
+    })),
+    footer: '规则：中国铁路 12306 公告',
+  });
+  return { reply: lines.join('\n'), card };
+}
+
+function buildPrefixDetail(ctx, book, prefix) {
+  const entry = book.prefixes.find((item) => item.prefix === prefix);
+  if (!entry) {
+    return { reply: PREFIX_UNKNOWN_REPLY };
+  }
+  const notes = book.notes.slice(0, 3);
+  const lines = [
+    `${entry.prefix} ${entry.kind || '字头'}`,
+    entry.note,
+    ...notes,
+    `查询实时数据请发送 /车次 车次号（例如 /车次 G1）`,
+  ].filter(Boolean);
+  const card = railwayCard({
+    icon: 'translate',
+    title: `${entry.prefix} ${entry.kind || '字头'}`,
+    eyebrow: `车次字头 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: '#168F78',
+    meta: [`字头 ${entry.prefix}`, entry.kind].filter(Boolean),
+    description: [entry.note, ...notes].filter(Boolean),
+    rows: [{ label: '查询方式', detail: '/车次 车次号', value: '例如 /车次 G1' }],
+    footer: '规则：中国铁路 12306 公告',
+  });
+  return { reply: lines.join('\n'), card };
+}
+
+function buildTrainCodeExplain(ctx, book, trainCode) {
+  const letters = /^[A-Z]+/u.exec(trainCode)?.[0] ?? '';
+  const entry =
+    book.prefixes.find((item) => item.prefix === letters) ??
+    book.prefixes.find((item) => item.prefix === letters.slice(0, 2)) ??
+    book.prefixes.find((item) => item.prefix === letters.slice(0, 1));
+  if (!entry) {
+    return { reply: `${PREFIX_UNKNOWN_REPLY}\n查询实时数据仍可发送 /车次 ${trainCode}` };
+  }
+  const lines = [
+    `${trainCode} 属于 ${entry.prefix} 字头（${entry.kind || '未分类'}）`,
+    entry.note,
+    `查询实时数据请发送 /车次 ${trainCode}`,
+  ].filter(Boolean);
+  const card = railwayCard({
+    icon: 'translate',
+    title: `${trainCode} · ${entry.prefix} 字头`,
+    eyebrow: `车次号解读 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: '#168F78',
+    meta: [`字头 ${entry.prefix}`, entry.kind].filter(Boolean),
+    description: [entry.note].filter(Boolean),
+    rows: [{ label: '实时查询', detail: trainCode, value: `/车次 ${trainCode}` }],
+    footer: '规则：中国铁路 12306 公告',
+  });
+  return { reply: lines.join('\n'), card };
+}
+
+// ---------------------------------------------------------------------------
+// 网络基础设施：缓存 / 单飞 / 熔断 / 限流
+// ---------------------------------------------------------------------------
+
+class UpstreamError extends Error {
+  constructor(upstream, message) {
+    super(message);
+    this.name = 'UpstreamError';
+    this.upstream = upstream;
+  }
+}
+
+async function fetchUpstreamJson({ url, init, timeoutMs, fetchImpl }) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      ...(init ?? {}),
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': UPSTREAM_USER_AGENT,
+        ...(init?.headers ?? {}),
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    throw new Error(`请求失败：${error?.message ?? '网络错误'}`);
+  }
+  if (!response) {
+    throw new Error('上游没有返回响应');
+  }
+  if (typeof response.json !== 'function') {
+    return response;
+  }
+  if (response.ok === false) {
+    throw new Error(`上游返回 HTTP ${response.status ?? '错误'}`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new Error('上游返回了无法解析的数据');
+  }
+}
+
+function buildUpstreamUrl(base, path, params) {
+  const url = new URL(`${base}${path}`);
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value === undefined || value === null || value === '') {
+      continue;
+    }
+    url.searchParams.set(key, String(value));
+  }
+  return url.toString();
+}
+
+function isBreakerOpen(upstream, nowMs) {
+  const state = breakerStates.get(upstream);
+  if (!state || !state.openedUntil) {
+    return false;
+  }
+  if (state.openedUntil > nowMs) {
+    return true;
+  }
+  breakerStates.delete(upstream);
+  return false;
+}
+
+function recordBreakerSuccess(upstream) {
+  breakerStates.delete(upstream);
+}
+
+function recordBreakerFailure(upstream, nowMs) {
+  const state = breakerStates.get(upstream) ?? { failures: 0, openedUntil: 0 };
+  state.failures += 1;
+  if (state.failures >= BREAKER_THRESHOLD) {
+    state.openedUntil = nowMs + BREAKER_OPEN_MS;
+    state.failures = 0;
+  }
+  breakerStates.set(upstream, state);
+}
+
+async function cachedUpstream({ cacheKey, ttlMs, upstream, clock, load }) {
+  const nowMs = clock();
+  const cached = requestCache.get(cacheKey);
+  if (cached && cached.expiresAt > nowMs) {
+    return cached.value;
+  }
+  const pending = inflightRequests.get(cacheKey);
+  if (pending) {
+    return pending;
+  }
+  if (isBreakerOpen(upstream, nowMs)) {
+    throw new UpstreamError(upstream, `${upstream} 暂时不可用`);
+  }
+  const promise = (async () => {
+    try {
+      const value = await load();
+      if (value !== null && value !== undefined) {
+        requestCache.set(cacheKey, { expiresAt: clock() + ttlMs, value });
+        pruneRequestCache();
+      }
+      recordBreakerSuccess(upstream);
+      return value;
+    } catch (error) {
+      recordBreakerFailure(upstream, clock());
+      throw error instanceof UpstreamError
+        ? error
+        : new UpstreamError(upstream, error?.message ?? '请求失败');
+    } finally {
+      inflightRequests.delete(cacheKey);
+    }
+  })();
+  inflightRequests.set(cacheKey, promise);
+  return promise;
+}
+
+function pruneRequestCache() {
+  if (requestCache.size <= 400) {
+    return;
+  }
+  const stamp = Date.now();
+  for (const [key, entry] of requestCache) {
+    if (entry.expiresAt <= stamp) {
+      requestCache.delete(key);
+    }
+  }
+}
+
+function takeRateLimit(ctx) {
+  const { rail, clock, context } = ctx;
+  if (!(rail.ratePerMin > 0)) {
+    return { allowed: true };
+  }
+  const nowMs = clock();
+  const bucketKey = String(context?.groupId ?? context?.userId ?? 'c2c');
+  const windowStart = Math.floor(nowMs / RATE_WINDOW_MS) * RATE_WINDOW_MS;
+  const bucket = rateBuckets.get(bucketKey);
+  if (!bucket || bucket.windowStart !== windowStart) {
+    rateBuckets.set(bucketKey, { windowStart, count: 1 });
+    pruneRateBuckets(windowStart);
+    return { allowed: true };
+  }
+  if (bucket.count >= rail.ratePerMin) {
+    const waitSeconds = Math.max(
+      1,
+      Math.ceil((bucket.windowStart + RATE_WINDOW_MS - nowMs) / 1000),
+    );
+    return { allowed: false, reply: `铁路查询有点频繁，请 ${waitSeconds} 秒后再试` };
+  }
+  bucket.count += 1;
+  return { allowed: true };
+}
+
+function pruneRateBuckets(windowStart) {
+  if (rateBuckets.size <= 200) {
+    return;
+  }
+  for (const [key, bucket] of rateBuckets) {
+    if (bucket.windowStart < windowStart) {
+      rateBuckets.delete(key);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 上游请求封装
+// ---------------------------------------------------------------------------
+
+async function requestRailGoPayload(ctx, path, params) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(ctx.rail.railgoBase, path, params),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.success === false) {
+    throw new Error(textValue(payload?.msg) || 'RailGo 返回失败');
+  }
+  return payload;
+}
+
+async function requestRailGoEmuPayload(ctx, path, params) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(ctx.rail.railgoEmuBase, path, params),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.success === false || payload?.error) {
+    throw new Error(textValue(payload?.error) || textValue(payload?.msg) || 'RailGo EMU 返回失败');
+  }
+  return payload;
+}
+
+async function request12306Train(ctx, trainCode, dateKey) {
+  const body = new URLSearchParams({
+    trainCode,
+    startDay: dateKey.replace(/-/gu, ''),
+    startTime: '',
+    endDay: '',
+    endTime: '',
+  });
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(
+      ctx.rail.rail12306Base,
+      '/wxxcx/wechat/main/travelServiceQrcodeTrainInfo',
+    ),
+    init: {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: 'https://mobile.12306.cn/wxxcx/',
+        Origin: 'https://mobile.12306.cn',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    },
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.status === false) {
+    throw new Error(textValue(payload?.msg) || '12306 返回失败');
+  }
+  return payload;
+}
+
+async function requestRailReRecords(ctx, kind, keyword) {
+  return fetchUpstreamJson({
+    url: `${ctx.rail.railreBase}/${kind}/${encodeURIComponent(keyword)}`,
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+}
+
+async function loadRailGoTrain(ctx, { trainCode, dateKey, isToday }) {
+  const payload = await cachedUpstream({
+    cacheKey: `railgo:main:${trainCode}:${dateKey}`,
+    ttlMs: ctx.rail.cacheTtl.trainMs,
+    upstream: 'railgo',
+    clock: ctx.clock,
+    load: () =>
+      requestRailGoPayload(ctx, '/api/v2/getTrainMain', {
+        trainNum: trainCode,
+        date: isToday ? '' : dateKey,
+      }),
+  });
+  return normalizeRailGoTrain(payload, { trainCode, dateKey });
+}
+
+async function loadRailGoDelays(ctx, trainCode) {
+  try {
+    const payload = await cachedUpstream({
+      cacheKey: `railgo:delay:${trainCode}`,
+      ttlMs: ctx.rail.cacheTtl.delayMs,
+      upstream: 'railgo',
+      clock: ctx.clock,
+      load: () =>
+        requestRailGoPayload(ctx, '/api/v2/getTrainDelayAll', {
+          trainNum: trainCode,
+        }),
+    });
+    return normalizeDelayEntries(payload?.data);
+  } catch (error) {
+    ctx.logger?.warn?.('铁路正晚点获取失败：', error?.message ?? error);
+    return null;
+  }
+}
+
+async function load12306Train(ctx, { trainCode, dateKey }) {
+  const payload = await cachedUpstream({
+    cacheKey: `12306:train:${trainCode}:${dateKey}`,
+    ttlMs: ctx.rail.cacheTtl.trainMs,
+    upstream: '12306',
+    clock: ctx.clock,
+    load: () => request12306Train(ctx, trainCode, dateKey),
+  });
+  return normalize12306Train(payload, { trainCode, dateKey });
+}
+
+async function loadRailGoEmuRecords(ctx, { keyword, cachePrefix, ttlMs }) {
+  const payload = await cachedUpstream({
+    cacheKey: `railgo-emu:${cachePrefix}:${keyword}`,
+    ttlMs,
+    upstream: 'railgo-emu',
+    clock: ctx.clock,
+    load: async () => {
+      const response = await requestRailGoEmuPayload(ctx, '/api/query', { keyword });
+      return Array.isArray(response?.data) ? response.data : [];
+    },
+  });
+  return Array.isArray(payload) ? payload : [];
+}
+
+async function loadRailGoEmuCars(ctx, keyword) {
+  const payload = await cachedUpstream({
+    cacheKey: `railgo-emu:car:${keyword}`,
+    ttlMs: ctx.rail.cacheTtl.unitMs,
+    upstream: 'railgo-emu',
+    clock: ctx.clock,
+    load: async () => {
+      const response = await requestRailGoEmuPayload(ctx, '/api/car/query', { keyword });
+      return Array.isArray(response?.data) ? response.data : [];
+    },
+  });
+  return Array.isArray(payload) ? payload : [];
+}
+
+async function loadRailReRecords(ctx, kind, keyword) {
+  const cacheKey = `railre:${kind}:${keyword}`;
+  const payload = await cachedUpstream({
+    cacheKey,
+    ttlMs: ctx.rail.cacheTtl.emuMs,
+    upstream: 'railre',
+    clock: ctx.clock,
+    load: async () => {
+      const response = await requestRailReRecords(ctx, kind, keyword);
+      return Array.isArray(response) ? response : [];
+    },
+  });
+  return Array.isArray(payload) ? payload : [];
+}
+
+// ---------------------------------------------------------------------------
+// 车次数据归一化
+// ---------------------------------------------------------------------------
+
+function splitTrainNumbers(value) {
+  const list = Array.isArray(value) ? value : [value];
+  return list
+    .flatMap((item) => textValue(item).split('/'))
+    .map((item) => item.trim().toUpperCase())
+    .filter(Boolean);
+}
+
+/** 车次号归一化：去「次」、全角转半角、去空格并转大写。 */
+function normalizeTrainCode(value) {
+  const text = normalizeArgs(value).replace(/次/gu, '').replace(/\s+/gu, '');
+  return /^[A-Z]{1,2}\d{1,4}$/u.test(text) ? text.toUpperCase() : '';
+}
+
+/** 从逐站车次号中按出现顺序收集不重复的车次号（直通/成对车次会有两个）。 */
+function collectTrainCodes(values) {
+  const codes = [];
+  for (const item of values) {
+    for (const code of splitTrainNumbers(item)) {
+      if (code && !codes.includes(code)) {
+        codes.push(code);
+      }
+    }
+  }
+  return codes;
+}
+
+function trainTypeFromCode(trainCode) {
+  const letters = /^[A-Z]+/u.exec(textValue(trainCode).toUpperCase())?.[0] ?? '';
+  for (const length of [2, 1]) {
+    const label = trainTypeLabels[letters.slice(0, length)];
+    if (label) {
+      return label;
+    }
+  }
+  return '';
+}
+
+function trainTypeFromNumberKind(numberKind) {
+  const value = textValue(numberKind);
+  if (!value) {
+    return '';
+  }
+  const letter = /^[A-Za-z]/u.exec(value)?.[0]?.toUpperCase() ?? '';
+  return trainTypeLabels[letter] || value;
+}
+
+function normalizeRailGoTrain(payload, { trainCode, dateKey }) {
+  const data = payload?.data;
+  const timetable = Array.isArray(data?.timetable) ? data.timetable : [];
+  if (!data || timetable.length === 0) {
+    return null;
+  }
+  const stops = timetable
+    .map((item) => ({
+      station: textValue(item?.station),
+      telecode: textValue(item?.stationTelecode).toUpperCase(),
+      arrive: formatClock(item?.arrive),
+      depart: formatClock(item?.depart),
+      day: nullableNumber(item?.day) ?? 0,
+      stopTime: nullableNumber(item?.stopTime),
+      runTime: nullableNumber(item?.runTime),
+      wicket: '',
+      waitingRoom: '',
+      trainCode: textValue(item?.trainCode).toUpperCase(),
+    }))
+    .filter((stop) => stop.station);
+  if (stops.length === 0) {
+    return null;
+  }
+  // 直通/成对车次（如 V546/V547）会在同一份运行图里出现两个车次号，标题要一起展示。
+  const trainCodes = collectTrainCodes(stops.map((stop) => stop.trainCode));
+  const resolvedCode = normalizeTrainCode(trainCode) || trainCodes[0] || '';
+  return {
+    source: 'railgo',
+    trainCode: resolvedCode,
+    trainCodes,
+    date: dateKey,
+    trainType: trainTypeFromNumberKind(data?.numberKind) || trainTypeFromCode(resolvedCode),
+    carType: textValue(data?.car),
+    runner: textValue(data?.runner),
+    carOwner: textValue(data?.carOwner),
+    stops,
+    delays: [],
+    delaysKnown: false,
+  };
+}
+
+function normalize12306Train(payload, { trainCode, dateKey }) {
+  const detail = payload?.data?.trainDetail;
+  const stopList = Array.isArray(detail?.stopTime) ? detail.stopTime : [];
+  if (!detail || stopList.length === 0) {
+    return null;
+  }
+  const stops = stopList
+    .map((item) => ({
+      station: textValue(item?.stationName),
+      telecode: textValue(item?.stationTelecode).toUpperCase(),
+      arrive: formatClock(item?.arriveTime),
+      depart: formatClock(item?.startTime),
+      day: nullableNumber(item?.dayDifference) ?? 0,
+      stopTime: nullableNumber(item?.stopover_time),
+      runTime: nullableNumber(item?.runningTime),
+      wicket: textValue(item?.wicket),
+      waitingRoom: textValue(item?.waitingRoom),
+      style: textValue(item?.train_style) || textValue(item?.jiaolu_train_style),
+      runner: textValue(item?.jiaolu_corporation_code),
+      owner: textValue(item?.jiaolu_dept_train),
+      delayRaw: textValue(item?.fact_arraive_difference),
+      trainCode:
+        textValue(item?.stationTrainCode).toUpperCase() ||
+        textValue(item?.dispTrainCode).toUpperCase(),
+    }))
+    .filter((stop) => stop.station);
+  if (stops.length === 0) {
+    return null;
+  }
+  const first = stops[0];
+  const trainCodes = collectTrainCodes([
+    ...stops.map((stop) => stop.trainCode),
+    ...splitTrainNumbers(detail?.stationTrainCodeAll),
+  ]);
+  const resolvedCode = normalizeTrainCode(trainCode) || trainCodes[0] || '';
+  const delays = [];
+  for (const stop of stops) {
+    const parsed = parseDelayText(stop.delayRaw);
+    if (parsed) {
+      delays.push({
+        station: stop.station,
+        telecode: stop.telecode,
+        status: parsed.status,
+        delayTime: parsed.delayTime,
+      });
+    }
+  }
+  return {
+    source: '12306',
+    trainCode: resolvedCode,
+    trainCodes,
+    date: dateKey,
+    trainType: trainTypeFromCode(resolvedCode),
+    carType: first?.style ?? '',
+    runner: first?.runner ?? '',
+    carOwner: first?.owner ?? '',
+    stops,
+    delays,
+    delaysKnown: delays.length > 0,
+  };
+}
+
+function resolveDelayStatus(status, code) {
+  const text = `${textValue(status)}${textValue(code)}`;
+  if (/早|EARLY/iu.test(text)) {
+    return '早点';
+  }
+  if (/晚|LATE/iu.test(text)) {
+    return '晚点';
+  }
+  if (/正点|准点|ONTIME|ON TIME/iu.test(text)) {
+    return '正点';
+  }
+  return textValue(status);
+}
+
+function normalizeDelayEntries(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((item) => ({
+      station: textValue(item?.stationName),
+      telecode: textValue(item?.stationTelecode).toUpperCase(),
+      status: resolveDelayStatus(item?.delayStatus, item?.delayStatusCode),
+      delayTime: nullableNumber(item?.delayTime) ?? 0,
+    }))
+    .filter((item) => item.station || item.telecode);
+}
+
+function parseDelayText(raw) {
+  const value = textValue(raw);
+  if (!value) {
+    return null;
+  }
+  if (/正点|准点/u.test(value)) {
+    return { status: '正点', delayTime: 0 };
+  }
+  const match = /(早|晚)\s*(?:点)?\s*(\d+)\s*分?/u.exec(value);
+  if (!match) {
+    return null;
+  }
+  return {
+    status: match[1] === '早' ? '早点' : '晚点',
+    delayTime: Number(match[2]),
+  };
+}
+
+function findStopDelay(stop, delays) {
+  if (!stop || !Array.isArray(delays) || delays.length === 0) {
+    return null;
+  }
+  return (
+    delays.find((item) => {
+      if (stop.telecode && item.telecode) {
+        return item.telecode === stop.telecode;
+      }
+      return Boolean(stop.station && item.station === stop.station);
+    }) ?? null
+  );
+}
+
+function delayLine(stop, delays) {
+  const delay = findStopDelay(stop, delays);
+  if (!delay || !(delay.delayTime > 0)) {
+    return '';
+  }
+  if (delay.status === '早点') {
+    return `早点 ${delay.delayTime} 分`;
+  }
+  if (delay.status === '晚点') {
+    return `晚点 ${delay.delayTime} 分`;
+  }
+  return '';
+}
+
+function totalRunMinutes(model) {
+  const stops = model?.stops;
+  if (!Array.isArray(stops) || stops.length === 0) {
+    return 0;
+  }
+  const last = stops[stops.length - 1];
+  if (last?.runTime > 0) {
+    return last.runTime;
+  }
+  const first = stops[0];
+  const start = parseClockMinutes(first?.depart || first?.arrive);
+  const end = parseClockMinutes(last?.arrive || last?.depart);
+  if (start === null || end === null) {
+    return 0;
+  }
+  let minutes = end - start;
+  while (minutes < 0) {
+    minutes += 1440;
+  }
+  return minutes;
+}
+
+function formatStopTimes(stop) {
+  const arrive = stop?.arrive ?? '';
+  const depart = stop?.depart ?? '';
+  if (arrive && depart) {
+    return arrive === depart ? arrive : `${arrive}/${depart}`;
+  }
+  if (arrive) {
+    return `${arrive} 到`;
+  }
+  if (depart) {
+    return `${depart} 开`;
+  }
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// /车次
+// ---------------------------------------------------------------------------
+
+function parseTrainArgs(rawArgs, nowMs) {
+  const normalized = normalizeArgs(rawArgs).replace(/次/gu, ' ');
+  const tokens = normalized.split(/\s+/u).filter(Boolean);
+  const todayKey = beijingDateKey(nowMs);
+  let page = 1;
+  let dateKey = todayKey;
+  let trainCode = '';
+  for (const token of tokens) {
+    const hash = /^#(\d{1,3})$/u.exec(token);
+    if (hash) {
+      page = Math.max(1, Number(hash[1]));
+      continue;
+    }
+    const dateToken = parseDateToken(token, nowMs);
+    if (dateToken) {
+      dateKey = dateToken;
+      continue;
+    }
+    if (!trainCode && /^[A-Za-z]{1,2}\d{1,4}$/u.test(token)) {
+      trainCode = token.toUpperCase();
+      continue;
+    }
+    if (trainCode && /^\d{1,3}$/u.test(token)) {
+      page = Math.max(1, Number(token));
+      continue;
+    }
+    return { usage: TRAIN_USAGE };
+  }
+  if (!trainCode) {
+    return { usage: TRAIN_USAGE };
+  }
+  const offset = dayOffsetFromToday(dateKey, todayKey);
+  if (offset === null || offset < TRAIN_DATE_MIN_OFFSET || offset > TRAIN_DATE_MAX_OFFSET) {
+    return { outOfRange: true };
+  }
+  return { trainCode, dateKey, page };
+}
+
+async function fetchTrainModel(ctx, { trainCode, dateKey, isToday }) {
+  const pref = ctx.rail.providerPref;
+  const attempts = [];
+  if (pref === 'railgo') {
+    attempts.push('railgo');
+  } else if (pref === '12306') {
+    attempts.push('12306');
+  } else if (isToday) {
+    attempts.push('railgo', '12306');
+  } else {
+    attempts.push('12306');
+  }
+  let sawEmpty = false;
+  for (const provider of attempts) {
+    try {
+      const model =
+        provider === 'railgo'
+          ? await loadRailGoTrain(ctx, { trainCode, dateKey, isToday })
+          : await load12306Train(ctx, { trainCode, dateKey });
+      if (model) {
+        return { model };
+      }
+      sawEmpty = true;
+    } catch (error) {
+      ctx.logger?.warn?.(`铁路车次数据获取失败（${provider}）：`, error?.message ?? error);
+    }
+  }
+  return { model: null, sawEmpty };
+}
+
+async function handleTrain(ctx) {
+  const parsed = parseTrainArgs(ctx.rawArgs, ctx.clock());
+  if (parsed.usage) {
+    return { reply: parsed.usage };
+  }
+  if (parsed.outOfRange) {
+    return { reply: TRAIN_DATE_RANGE_REPLY };
+  }
+  const limit = takeRateLimit(ctx);
+  if (!limit.allowed) {
+    return { reply: limit.reply };
+  }
+  const isToday = parsed.dateKey === beijingDateKey(ctx.clock());
+  const { model, sawEmpty } = await fetchTrainModel(ctx, {
+    trainCode: parsed.trainCode,
+    dateKey: parsed.dateKey,
+    isToday,
+  });
+  if (!model) {
+    if (sawEmpty) {
+      return {
+        reply: TRAIN_NOT_FOUND_REPLY.replace('{code}', parsed.trainCode).replace(
+          '{date}',
+          parsed.dateKey,
+        ),
+      };
+    }
+    return { reply: TRAIN_FAILURE_REPLY };
+  }
+  if (model.source === 'railgo') {
+    const delays = await loadRailGoDelays(ctx, parsed.trainCode);
+    model.delays = delays ?? [];
+    model.delaysKnown = delays !== null;
+  }
+  return buildTrainReply(ctx, model, parsed.page);
+}
+
+function buildTrainReply(ctx, model, page) {
+  const stops = model.stops;
+  const pageSize = Math.max(1, Math.min(ctx.rail.maxStops, 15));
+  const totalPages = Math.max(1, Math.ceil(stops.length / pageSize));
+  if (page > totalPages) {
+    return {
+      reply: `没有第 ${page} 段了（${model.trainCode} 共 ${stops.length} 站，${totalPages} 段）`,
+    };
+  }
+  const startIndex = (page - 1) * pageSize;
+  const pageStops = stops.slice(startIndex, startIndex + pageSize);
+  const firstStop = stops[0];
+  const lastStop = stops[stops.length - 1];
+  const firstStation = firstStop?.station ?? '';
+  const lastStation = lastStop?.station ?? '';
+  // 直通/成对车次（如 V546/V547）用「/」拼出完整车次号；分页提示仍用用户输入的那个号。
+  const pairedCodes = Array.isArray(model.trainCodes) ? model.trainCodes : [];
+  const displayCode = pairedCodes.length > 1 ? pairedCodes.join('/') : model.trainCode;
+  const depart = firstStop?.depart || firstStop?.arrive || '';
+  const arrive = lastStop?.arrive || lastStop?.depart || '';
+  const runMinutes = totalRunMinutes(model);
+  const scheduleLine = [
+    depart ? `${depart} 开` : '',
+    arrive ? `${arrive} 到` : '',
+    runMinutes > 0 ? `全程 ${formatDuration(runMinutes)}` : '',
+  ]
+    .filter(Boolean)
+    .join('，');
+  const header = [
+    `${displayCode} ${firstStation} → ${lastStation}（${model.date}）`,
+    pairedCodes.length > 1 ? `直通运行，途中车次号在 ${pairedCodes.join(' / ')} 之间变更` : '',
+    [
+      model.trainType,
+      model.carType,
+      model.runner ? `担当 ${model.runner}` : '',
+      model.carOwner ? `配属 ${model.carOwner}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    scheduleLine,
+  ].filter(Boolean);
+
+  const lines = [...header, ''];
+  for (const stop of pageStops) {
+    const isFirst = stop === firstStop;
+    const isLast = stop === lastStop;
+    const schedule = isFirst
+      ? depart
+        ? `${depart} 开`
+        : ''
+      : isLast
+        ? arrive
+          ? `${arrive} 到`
+          : ''
+        : formatStopTimes(stop);
+    let line = [stop.station, schedule].filter(Boolean).join(' ');
+    if (stop.stopTime > 0) {
+      line += `（停 ${stop.stopTime} 分）`;
+    }
+    const delay = delayLine(stop, model.delays);
+    if (delay) {
+      line += line.endsWith('）') ? delay : ` ${delay}`;
+    }
+    lines.push(line);
+  }
+  if (page < totalPages) {
+    lines.push(`…共 ${stops.length} 站，发送 /车次 ${model.trainCode} ${page + 1} 看下一段`);
+  }
+
+  const sourceLabel = model.source === 'railgo' ? 'RailGo' : '中国铁路 12306';
+  const livery = resolveTrainLivery({ carType: model.carType, trainCode: model.trainCode });
+  const cardSchedule = [
+    depart ? `${depart} 开` : '',
+    arrive ? `${arrive} 到` : '',
+    runMinutes > 0 ? `全程 ${formatDuration(runMinutes, { compact: true })}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const card = {
+    type: 'train',
+    title: `${displayCode} ${firstStation} → ${lastStation}`,
+    eyebrow: `车次时刻 · ${model.date}${pairedCodes.length > 1 ? ' · 直通' : ''}`,
+    color: railCardTint(livery),
+    tile: livery.tile,
+    band: livery.band,
+    glyph: livery.glyph,
+    icon: livery.icon,
+    meta: [
+      model.carType,
+      model.runner ? `担当 ${model.runner}` : '',
+      model.carOwner ? `配属 ${model.carOwner}` : '',
+    ].filter(Boolean),
+    schedule: cardSchedule,
+    rows: pageStops
+      .slice(0, 10)
+      .map((stop) =>
+        buildTrainCardRow(stop, { firstStop, lastStop, delays: model.delays, depart, arrive }),
+      ),
+    startRank: startIndex + 1,
+    footer: `数据：${sourceLabel} · ${beijingClock(ctx.clock())}`,
+  };
+  return { reply: lines.join('\n').trimEnd(), card };
+}
+
+/** 车次卡的单行：右侧显示到发时刻，下方用颜色标注早点/晚点。 */
+function buildTrainCardRow(stop, { firstStop, lastStop, delays, depart, arrive }) {
+  const isFirst = stop === firstStop;
+  const isLast = stop === lastStop;
+  const detailParts = [];
+  if (isFirst) {
+    detailParts.push('始发');
+  } else if (isLast) {
+    detailParts.push('终到');
+  } else if (stop.stopTime > 0) {
+    detailParts.push(`停 ${stop.stopTime} 分`);
+  }
+  if (stop.day > 0) {
+    detailParts.push(`第 ${stop.day + 1} 天`);
+  }
+  const delay = findStopDelay(stop, delays);
+  let delayText = '';
+  let tone = '';
+  if (delay && delay.delayTime > 0) {
+    if (delay.status === '早点') {
+      delayText = `早 ${delay.delayTime} 分`;
+      tone = 'early';
+    } else if (delay.status === '晚点') {
+      delayText = `晚 ${delay.delayTime} 分`;
+      tone = 'late';
+    }
+  } else if (delay && delay.status === '正点') {
+    delayText = '正点';
+    tone = 'ontime';
+  }
+  return {
+    label: stop.station,
+    detail: detailParts.join(' · '),
+    time: formatStopCardTime(stop, { isFirst, isLast, depart, arrive }),
+    delay: delayText,
+    tone,
+  };
+}
+
+/** 右侧时刻：始发显示开点、终到显示到点、中途显示「到/开」。 */
+function formatStopCardTime(stop, { isFirst, isLast, depart, arrive }) {
+  const stopDepart = textValue(stop.depart);
+  const stopArrive = textValue(stop.arrive);
+  if (isFirst) {
+    return stopDepart || depart || stopArrive;
+  }
+  if (isLast) {
+    return stopArrive || arrive || stopDepart;
+  }
+  if (stopArrive && stopDepart && stopArrive !== stopDepart) {
+    return `${stopArrive}/${stopDepart}`;
+  }
+  return stopDepart || stopArrive;
+}
+
+// ---------------------------------------------------------------------------
+// /交路 与 /车组
+// ---------------------------------------------------------------------------
+
+function parseTrainCodeArgs(rawArgs) {
+  const tokens = normalizeArgs(rawArgs).split(/\s+/u).filter(Boolean);
+  let page = 1;
+  let code = '';
+  for (const token of tokens) {
+    const hash = /^#(\d{1,3})$/u.exec(token);
+    if (hash) {
+      page = Math.max(1, Number(hash[1]));
+      continue;
+    }
+    if (!code && /^[A-Za-z]{1,2}\d{1,4}$/u.test(token)) {
+      code = token.toUpperCase();
+      continue;
+    }
+    if (code && /^\d{1,3}$/u.test(token)) {
+      page = Math.max(1, Number(token));
+      continue;
+    }
+    return { usage: true };
+  }
+  return code ? { code, page } : { usage: true };
+}
+
+function normalizeJiaoluRailGoRows(records, trainCode) {
+  const rows = [];
+  const seen = new Set();
+  for (const record of Array.isArray(records) ? records : []) {
+    if (!splitTrainNumbers(record?.trainNum).includes(trainCode)) {
+      continue;
+    }
+    const date = formatMonthDay(record?.runDate);
+    const units = (Array.isArray(record?.trainCode) ? record.trainCode : [record?.trainCode])
+      .map((item) => textValue(item).toUpperCase())
+      .filter(Boolean);
+    const key = `${date}|${units.join('/')}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    rows.push({
+      date,
+      sortKey: sortableDate(record?.runDate),
+      units,
+      coupling: Boolean(record?.coupling),
+    });
+  }
+  return sortRowsByDateDesc(rows);
+}
+
+function normalizeRailReJiaoluRows(records, trainCode) {
+  const rows = [];
+  const seen = new Set();
+  for (const record of Array.isArray(records) ? records : []) {
+    if (!splitTrainNumbers(record?.train_no).includes(trainCode)) {
+      continue;
+    }
+    const units = [textValue(record?.emu_no).toUpperCase()].filter(Boolean);
+    const date = formatMonthDay(record?.date);
+    const key = `${date}|${units.join('/')}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    rows.push({
+      date,
+      sortKey: sortableDate(record?.date),
+      units,
+      coupling: false,
+    });
+  }
+  return sortRowsByDateDesc(rows);
+}
+
+function sortRowsByDateDesc(rows) {
+  return rows.sort((left, right) => {
+    if (left.sortKey === right.sortKey) {
+      return 0;
+    }
+    return left.sortKey < right.sortKey ? 1 : -1;
+  });
+}
+
+async function fetchJiaoluRows(ctx, trainCode) {
+  const { rail } = ctx;
+  const pref = rail.providerPref;
+  const order =
+    pref === 'railgo' ? ['railgo'] : pref === 'railre' ? ['railre'] : ['railgo', 'railre'];
+  let sawEmpty = false;
+  for (const provider of order) {
+    try {
+      if (provider === 'railgo') {
+        const records = await loadRailGoEmuRecords(ctx, {
+          keyword: trainCode,
+          cachePrefix: 'query',
+          ttlMs: rail.cacheTtl.emuMs,
+        });
+        const rows = normalizeJiaoluRailGoRows(records, trainCode);
+        if (rows.length > 0) {
+          return { source: 'RailGo', rows };
+        }
+        sawEmpty = true;
+      } else {
+        const records = await loadRailReRecords(ctx, 'train', trainCode);
+        const rows = normalizeRailReJiaoluRows(records, trainCode);
+        if (rows.length > 0) {
+          return { source: 'rail.re', rows };
+        }
+        sawEmpty = true;
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`铁路交路数据获取失败（${provider}）：`, error?.message ?? error);
+    }
+  }
+  return { source: '', rows: [], sawEmpty };
+}
+
+async function handleJiaolu(ctx) {
+  const parsed = parseTrainCodeArgs(ctx.rawArgs);
+  if (parsed.usage) {
+    return { reply: JIAOLU_USAGE };
+  }
+  const limit = takeRateLimit(ctx);
+  if (!limit.allowed) {
+    return { reply: limit.reply };
+  }
+  const result = await fetchJiaoluRows(ctx, parsed.code);
+  if (result.rows.length === 0) {
+    if (result.sawEmpty) {
+      return {
+        reply: `RailGo 和 rail.re 都没有收录 ${parsed.code} 的车组数据（可能不是动车组，或数据尚未采集）。`,
+      };
+    }
+    return { reply: JIAOLU_FAILURE_REPLY };
+  }
+  return buildJiaoluReply(ctx, parsed.code, result, parsed.page);
+}
+
+function buildJiaoluReply(ctx, trainCode, result, page) {
+  const rows = result.rows;
+  const totalPages = Math.max(1, Math.ceil(rows.length / NETWORK_PAGE_SIZE));
+  if (page > totalPages) {
+    return { reply: `没有第 ${page} 页了（${trainCode} 共 ${rows.length} 条）` };
+  }
+  const startIndex = (page - 1) * NETWORK_PAGE_SIZE;
+  const pageRows = rows.slice(startIndex, startIndex + NETWORK_PAGE_SIZE);
+  const sourceLabel = result.source === 'RailGo' ? 'RailGo' : 'rail.re';
+  const lines = [`${trainCode} 近期担当车组（${result.source}）`];
+  for (const row of pageRows) {
+    lines.push(`${row.date}  ${row.units.join('/') || '—'}${row.coupling ? ' 重联' : ''}`);
+  }
+  if (page < totalPages) {
+    lines.push(`共 ${rows.length} 条，发送 /交路 ${trainCode} #${page + 1} 查看下一页`);
+  }
+  const card = railwayCard({
+    icon: 'assignment',
+    title: `${trainCode} 近期担当车组`,
+    eyebrow: `交路 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: railCardTint(resolveTrainLivery({ trainCode })),
+    meta: [`数据 ${sourceLabel}`, `共 ${rows.length} 条`, `第 ${page}/${totalPages} 页`],
+    rows: pageRows.map((row) => ({
+      label: row.date,
+      detail: row.coupling ? '重联' : '',
+      value: row.units.join('/') || '—',
+    })),
+    footer: `数据：${sourceLabel} · ${beijingClock(ctx.clock())}`,
+  });
+  return { reply: lines.join('\n'), card };
+}
+
+function parseEmuArgs(rawArgs) {
+  const tokens = normalizeArgs(rawArgs).split(/\s+/u).filter(Boolean);
+  let page = 1;
+  const queryTokens = [];
+  for (const token of tokens) {
+    const hash = /^#(\d{1,3})$/u.exec(token);
+    if (hash) {
+      page = Math.max(1, Number(hash[1]));
+      continue;
+    }
+    queryTokens.push(token);
+  }
+  const input = queryTokens
+    .join('')
+    .replace(/[^A-Za-z0-9-]/gu, '')
+    .toUpperCase();
+  const compact = input.replace(/[^A-Za-z0-9]/gu, '');
+  return { page, input, compact };
+}
+
+function normalizeCompactUnit(value) {
+  return textValue(value)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/gu, '');
+}
+
+function buildEmuCarQueries(input, compact) {
+  const candidates = [];
+  const push = (value) => {
+    const keyword = textValue(value).toUpperCase();
+    if (keyword && !candidates.includes(keyword)) {
+      candidates.push(keyword);
+    }
+  };
+  push(input);
+  const serial = /^(.+?)(\d{4})$/u.exec(compact);
+  const body = serial ? serial[1] : compact;
+  push(body);
+  const base = /^([A-Z]{2,3}\d{1,4}[A-Z]{1,2})/u.exec(body)?.[1] ?? '';
+  if (base && base.length < body.length) {
+    push(`${base}-${body.slice(base.length)}`);
+  }
+  if (base) {
+    push(base);
+  }
+  return candidates.slice(0, 4);
+}
+
+async function loadEmuCarInfo(ctx, { input, compact }) {
+  for (const keyword of buildEmuCarQueries(input, compact)) {
+    let cars;
+    try {
+      cars = await loadRailGoEmuCars(ctx, keyword);
+    } catch (error) {
+      ctx.logger?.warn?.('铁路车组配属获取失败：', error?.message ?? error);
+      return null;
+    }
+    const match = cars.find((car) => normalizeCompactUnit(car?.id) === compact);
+    if (match) {
+      return {
+        id: textValue(match.id),
+        bureau: textValue(match.bureau),
+        depot: textValue(match.depot),
+        model: textValue(match.model),
+      };
+    }
+  }
+  return null;
+}
+
+async function safeEmuCarInfo(ctx, query) {
+  try {
+    return await loadEmuCarInfo(ctx, query);
+  } catch (error) {
+    ctx.logger?.warn?.('铁路车组配属获取失败：', error?.message ?? error);
+    return null;
+  }
+}
+
+function normalizeEmuRailGoRows(records, compact) {
+  const rows = [];
+  const seen = new Set();
+  let displayId = '';
+  for (const record of Array.isArray(records) ? records : []) {
+    const units = (Array.isArray(record?.trainCode) ? record.trainCode : [record?.trainCode])
+      .map((item) => textValue(item).toUpperCase())
+      .filter(Boolean);
+    const matched = units.find((unit) => normalizeCompactUnit(unit) === compact) ?? '';
+    if (!matched) {
+      continue;
+    }
+    if (!displayId) {
+      displayId = matched;
+    }
+    const date = formatMonthDay(record?.runDate);
+    const trainNum = splitTrainNumbers(record?.trainNum).join('/');
+    const key = `${date}|${trainNum}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    rows.push({
+      date,
+      sortKey: sortableDate(record?.runDate),
+      trainNum,
+      coupling: Boolean(record?.coupling),
+    });
+  }
+  return { displayId, rows: sortRowsByDateDesc(rows) };
+}
+
+function normalizeEmuRailReRows(records) {
+  const rows = [];
+  const seen = new Set();
+  for (const record of Array.isArray(records) ? records : []) {
+    const trainNum = splitTrainNumbers(record?.train_no).join('/');
+    if (!trainNum) {
+      continue;
+    }
+    const date = formatMonthDay(record?.date);
+    const key = `${date}|${trainNum}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    rows.push({ date, sortKey: sortableDate(record?.date), trainNum, coupling: false });
+  }
+  return sortRowsByDateDesc(rows);
+}
+
+async function fetchEmuReport(ctx, { input, compact }) {
+  const { rail } = ctx;
+  const pref = rail.providerPref;
+  let sawEmpty = false;
+  let carInfo = null;
+  let displayId = '';
+  if (pref !== 'railre') {
+    try {
+      const directRecords = await loadRailGoEmuRecords(ctx, {
+        keyword: input,
+        cachePrefix: 'query',
+        ttlMs: rail.cacheTtl.emuMs,
+      });
+      const direct = normalizeEmuRailGoRows(directRecords, compact);
+      if (direct.rows.length > 0) {
+        carInfo = await safeEmuCarInfo(ctx, { input, compact });
+        return {
+          source: 'RailGo',
+          displayId: direct.displayId || input,
+          rows: direct.rows,
+          car: carInfo,
+          sawEmpty,
+        };
+      }
+      sawEmpty = true;
+      carInfo = await safeEmuCarInfo(ctx, { input, compact });
+      if (carInfo?.id) {
+        displayId = carInfo.id;
+        const records = await loadRailGoEmuRecords(ctx, {
+          keyword: carInfo.id,
+          cachePrefix: 'query',
+          ttlMs: rail.cacheTtl.emuMs,
+        });
+        const report = normalizeEmuRailGoRows(records, compact);
+        if (report.rows.length > 0) {
+          return {
+            source: 'RailGo',
+            displayId: carInfo.id,
+            rows: report.rows,
+            car: carInfo,
+            sawEmpty,
+          };
+        }
+      }
+    } catch (error) {
+      ctx.logger?.warn?.('铁路车组数据获取失败（railgo-emu）：', error?.message ?? error);
+    }
+  }
+  if (pref !== 'railgo') {
+    try {
+      const records = await loadRailReRecords(ctx, 'emu', compact);
+      const rows = normalizeEmuRailReRows(records);
+      if (rows.length > 0) {
+        return {
+          source: 'rail.re',
+          displayId: carInfo?.id || input || compact,
+          rows,
+          car: carInfo,
+          sawEmpty,
+        };
+      }
+      sawEmpty = true;
+    } catch (error) {
+      ctx.logger?.warn?.('铁路车组数据获取失败（rail.re）：', error?.message ?? error);
+    }
+  }
+  return { source: '', displayId: carInfo?.id || displayId, rows: [], car: carInfo, sawEmpty };
+}
+
+function buildEmuCarLines(car) {
+  if (!car) {
+    return [];
+  }
+  const parts = [car.bureau, car.depot, car.model ? `车型 ${car.model}` : ''].filter(Boolean);
+  return parts.length > 0 ? [`配属：${parts.join(' · ')}`] : [];
+}
+
+function buildEmuReply(ctx, parsed, report) {
+  const rows = report.rows;
+  const totalPages = Math.max(1, Math.ceil(rows.length / NETWORK_PAGE_SIZE));
+  if (parsed.page > totalPages) {
+    return { reply: `没有第 ${parsed.page} 页了（共 ${rows.length} 条）` };
+  }
+  const startIndex = (parsed.page - 1) * NETWORK_PAGE_SIZE;
+  const pageRows = rows.slice(startIndex, startIndex + NETWORK_PAGE_SIZE);
+  const displayId = report.displayId || parsed.input;
+  const sourceLabel = report.source === 'RailGo' ? 'RailGo' : 'rail.re';
+  const lines = [`${displayId} 运用（${sourceLabel}）`, ...buildEmuCarLines(report.car)];
+  for (const row of pageRows) {
+    lines.push(`${row.date}  ${row.trainNum}${row.coupling ? '（重联）' : ''}`);
+  }
+  if (parsed.page < totalPages) {
+    lines.push(`共 ${rows.length} 条，发送 /车组 ${parsed.input} #${parsed.page + 1} 查看下一页`);
+  }
+  const card = railwayCard({
+    icon: 'restart_alt',
+    title: `${displayId} 运用`,
+    eyebrow: `车组运用 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: railCardTint(
+      resolveUnitLivery(displayId, resolveTrainLivery({ carType: report.car?.model || displayId })),
+    ),
+    meta: [
+      report.car?.bureau ? `配属 ${report.car.bureau}` : '',
+      report.car?.depot,
+      report.car?.model ? `车型 ${report.car.model}` : '',
+      `数据 ${sourceLabel}`,
+    ].filter(Boolean),
+    description: [`近期担当 ${rows.length} 条`],
+    rows: pageRows.map((row) => ({
+      label: row.date,
+      detail: row.coupling ? '重联' : '',
+      value: row.trainNum,
+    })),
+    footer: `数据：${sourceLabel} · ${beijingClock(ctx.clock())}`,
+  });
+  return { reply: lines.join('\n'), card };
+}
+
+async function handleEmu(ctx) {
+  const parsed = parseEmuArgs(ctx.rawArgs);
+  if (!parsed.input || parsed.compact.length < 4) {
+    return { reply: EMU_USAGE };
+  }
+  const limit = takeRateLimit(ctx);
+  if (!limit.allowed) {
+    return { reply: limit.reply };
+  }
+  const report = await fetchEmuReport(ctx, parsed);
+  if (report.rows.length === 0) {
+    if (report.car) {
+      const displayId = report.displayId || parsed.input;
+      const lines = [
+        `${displayId} 运用（${report.source || 'RailGo'}）`,
+        ...buildEmuCarLines(report.car),
+        '近期暂无担当记录',
+      ];
+      const card = railwayCard({
+        icon: 'restart_alt',
+        title: `${displayId} 运用`,
+        eyebrow: `车组运用 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+        color: railCardTint(
+          resolveUnitLivery(
+            displayId,
+            resolveTrainLivery({ carType: report.car.model || displayId }),
+          ),
+        ),
+        meta: [
+          report.car.bureau ? `配属 ${report.car.bureau}` : '',
+          report.car.depot,
+          report.car.model ? `车型 ${report.car.model}` : '',
+        ].filter(Boolean),
+        description: ['近期暂无担当记录'],
+        footer: `数据：${report.source === 'rail.re' ? 'rail.re' : 'RailGo'}`,
+      });
+      return { reply: lines.join('\n'), card };
+    }
+    if (report.sawEmpty) {
+      return {
+        reply: `没查到车组「${parsed.input}」。试试完整车组号（如 CR400BF-A-5057、CR400BFA5066）。`,
+      };
+    }
+    return { reply: EMU_FAILURE_REPLY };
+  }
+  return buildEmuReply(ctx, parsed, report);
+}

@@ -1,0 +1,923 @@
+import assert from 'node:assert/strict';
+import test, { beforeEach } from 'node:test';
+import { commandHelpText, handleCommand, parseIncomingCommand } from '../src/commands.mjs';
+import { clearRailwayCache, handleRailwayCommand } from '../src/railway.mjs';
+
+beforeEach(() => {
+  clearRailwayCache();
+});
+
+const noopLogger = { warn() {}, info() {} };
+
+function response(body, { status = 200 } = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => null },
+    async json() {
+      return body;
+    },
+    async text() {
+      return JSON.stringify(body);
+    },
+  };
+}
+
+const railgoMain = {
+  success: true,
+  msg: 'Succeeded.',
+  data: {
+    numberKind: 'G',
+    runner: '上海客运段',
+    carOwner: '上海动车段',
+    car: 'CR400BF-S',
+    timetable: [
+      {
+        trainCode: 'G1',
+        day: 0,
+        arrive: '06:30',
+        depart: '06:30',
+        stopTime: 0,
+        station: '北京南',
+        stationTelecode: 'VNP',
+        runTime: 0,
+      },
+      {
+        trainCode: 'G1',
+        day: 0,
+        arrive: '07:18',
+        depart: '07:20',
+        stopTime: 2,
+        station: '沧州西',
+        stationTelecode: 'CBP',
+        runTime: 48,
+      },
+      {
+        trainCode: 'G1',
+        day: 0,
+        arrive: '07:45',
+        depart: '07:47',
+        stopTime: 2,
+        station: '德州东',
+        stationTelecode: 'DIP',
+        runTime: 75,
+      },
+      {
+        trainCode: 'G1',
+        day: 0,
+        arrive: '08:34',
+        depart: '08:36',
+        stopTime: 2,
+        station: '曲阜东',
+        stationTelecode: 'QAK',
+        runTime: 124,
+      },
+      {
+        trainCode: 'G1',
+        day: 0,
+        arrive: '10:13',
+        depart: '10:15',
+        stopTime: 2,
+        station: '南京南',
+        stationTelecode: 'NKH',
+        runTime: 223,
+      },
+      {
+        trainCode: 'G1',
+        day: 0,
+        arrive: '10:59',
+        depart: '11:01',
+        stopTime: 2,
+        station: '苏州北',
+        stationTelecode: 'OHH',
+        runTime: 269,
+      },
+      {
+        trainCode: 'G1',
+        day: 0,
+        arrive: '11:24',
+        depart: '11:24',
+        stopTime: 0,
+        station: '上海虹桥',
+        stationTelecode: 'AOH',
+        runTime: 294,
+      },
+    ],
+  },
+};
+
+const railgoDelay = {
+  success: true,
+  msg: 'Succeeded.',
+  data: [
+    {
+      stationName: '北京南',
+      stationTelecode: 'VNP',
+      planArriveTime: '06:30',
+      planDepartTime: '06:30',
+      delayStatus: '早点',
+      delayStatusCode: 'EARLY',
+      delayTime: 1,
+    },
+    {
+      stationName: '上海虹桥',
+      stationTelecode: 'AOH',
+      planArriveTime: '11:24',
+      planDepartTime: '11:24',
+      delayStatus: '正点',
+      delayStatusCode: 'ON_TIME',
+      delayTime: 0,
+    },
+  ],
+};
+
+const railgoEmuByTrain = {
+  data: [
+    { coupling: false, runDate: '2026-11-30', trainCode: ['CR400BF-A-5057'], trainNum: 'G1' },
+    { coupling: false, runDate: '2026-11-29', trainCode: ['CR400BF-A-5066'], trainNum: 'G1' },
+  ],
+};
+
+const railgoEmuByUnit = {
+  data: [
+    {
+      coupling: false,
+      runDate: '2026-11-30',
+      trainCode: ['CR400BF-A-5057'],
+      trainNum: 'G1956/G1957',
+    },
+    { coupling: false, runDate: '2026-11-30', trainCode: ['CR400BF-A-5057'], trainNum: 'G1' },
+  ],
+};
+
+const railgoCarQuery = {
+  count: 1,
+  data: [{ bureau: '上海局集团', depot: '上海动车所', id: 'CR400BF-A-5057', model: 'CR400BF-A' }],
+  success: true,
+};
+
+const rail12306Train = {
+  noLogin: 'Y',
+  status: true,
+  data: {
+    arriveTime: '1124',
+    startTime: '0630',
+    trainDetail: {
+      stationTrainCodeAll: 'G1',
+      stopTime: [
+        {
+          stationName: '北京南',
+          stationTelecode: 'VNP',
+          arriveTime: '0630',
+          startTime: '0630',
+          dayDifference: '0',
+          train_style: 'CR400BF-A',
+          jiaolu_corporation_code: '上海客运段',
+          wicket: '16检票口,17检票口',
+          waitingRoom: '京沪候车区',
+          runningTime: '0',
+          stopover_time: '0',
+        },
+        {
+          stationName: '上海虹桥',
+          stationTelecode: 'AOH',
+          arriveTime: '1124',
+          startTime: '1124',
+          dayDifference: '0',
+          train_style: 'CR400BF-A',
+          jiaolu_corporation_code: '上海客运段',
+          wicket: '',
+          waitingRoom: '',
+          runningTime: '294',
+          stopover_time: '0',
+        },
+      ],
+    },
+  },
+};
+
+function makeFetch(routes) {
+  const calls = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    calls.push({ url, options });
+    for (const [match, handler] of routes) {
+      if (url.includes(match)) {
+        return typeof handler === 'function' ? handler(url, options) : response(handler);
+      }
+    }
+    throw new Error(`未预期的请求：${url}`);
+  };
+  return { fetchImpl, calls };
+}
+
+async function runRailway(
+  text,
+  { context, config, fetchImpl, now = () => Date.parse('2026-11-30T05:30:00Z') } = {},
+) {
+  const parsed = parseIncomingCommand(text);
+  assert.ok(parsed && !parsed.unknown, `未解析出指令：${text}`);
+  return handleRailwayCommand({
+    text,
+    args: parsed.args,
+    command: parsed.command,
+    config: config ?? { railway: { enabled: true } },
+    context: context ?? { kind: 'group', groupId: 'g-test', userId: 'u-test', userName: '测试' },
+    fetchImpl,
+    logger: noopLogger,
+    now,
+  });
+}
+
+// —— 指令解析与接线 ——
+
+test('铁路指令别名解析', () => {
+  const cases = [
+    ['/车站 北京南', 'station', '北京南'],
+    ['/电报码 VNP', 'telecode', 'VNP'],
+    ['/同城 北京', 'citystations', '北京'],
+    ['/车次号 G1', 'trainprefix', 'G1'],
+    ['/字头 V', 'trainprefix', 'V'],
+    ['/车次 G1', 'train', 'G1'],
+    ['/列车 G1 明天', 'train', 'G1 明天'],
+    ['/交路 G1', 'jiaolu', 'G1'],
+    ['/车组 CR400BF-A-5057', 'emu', 'CR400BF-A-5057'],
+  ];
+  for (const [text, command, args] of cases) {
+    const parsed = parseIncomingCommand(text);
+    assert.equal(parsed.command, command, text);
+    assert.equal(parsed.args, args, text);
+  }
+});
+
+test('handleCommand 把铁路指令委派给 railway 处理器', async () => {
+  const calls = [];
+  const result = await handleCommand({
+    text: '/车站 北京南',
+    config: { railway: { enabled: true } },
+    logger: noopLogger,
+    context: { kind: 'group', groupId: 'g1', userId: 'u1' },
+    railway: async (payload) => {
+      calls.push(payload);
+      return { handled: true, reply: '桩结果' };
+    },
+  });
+  assert.equal(result.reply, '桩结果');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, 'station');
+  assert.equal(calls[0].args, '北京南');
+});
+
+test('帮助文本包含铁路入口', () => {
+  assert.match(commandHelpText(), /铁路/);
+});
+
+// —— P0：离线车站档案 ——
+
+test('车站档案：名称、电报码与路局', async () => {
+  const result = await runRailway('/车站 北京南');
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /北京南/);
+  assert.match(result.reply, /VNP/);
+  assert.match(result.reply, /北京局/);
+  assert.equal(result.card?.type, 'action');
+  assert.ok(Array.isArray(result.card?.rows));
+  assert.ok(result.card.rows.length <= 10);
+});
+
+test('车站档案：电报码反查与拼音匹配', async () => {
+  const byCode = await runRailway('/电报码 VNP');
+  assert.match(byCode.reply, /北京南/);
+
+  const byName = await runRailway('/电报码 北京南');
+  assert.match(byName.reply, /VNP/);
+
+  const byPinyin = await runRailway('/车站 beijingnan');
+  assert.match(byPinyin.reply, /北京南/);
+});
+
+test('车站档案：未命中给出用法提示', async () => {
+  const result = await runRailway('/车站 不存在的车站');
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /没找到|没有找到/);
+});
+
+test('同城车站分页', async () => {
+  const first = await runRailway('/同城 北京');
+  assert.match(first.reply, /北京/);
+  assert.match(first.reply, /同城车站（\d+）第 1\//);
+
+  const second = await runRailway('/同城 北京 2');
+  assert.equal(second.handled, true);
+  assert.match(second.reply, /第 2\//);
+
+  const overflow = await runRailway('/同城 北京 999');
+  assert.equal(overflow.handled, true);
+  assert.match(overflow.reply, /页|没有更多/);
+});
+
+test('车次字头解读', async () => {
+  const single = await runRailway('/字头 V');
+  assert.match(single.reply, /V/);
+  assert.match(single.reply, /快速/);
+
+  const trainLike = await runRailway('/车次号 G1');
+  assert.match(trainLike.reply, /高速/);
+  assert.match(trainLike.reply, /\/车次 G1/);
+
+  const list = await runRailway('/字头');
+  assert.equal(list.handled, true);
+  assert.ok(list.reply.length > 20);
+});
+
+// —— P1：车次（RailGo 主源） ——
+
+test('车次详情走 RailGo 并合并正晚点', async () => {
+  const { fetchImpl, calls } = makeFetch([
+    ['getTrainMain', railgoMain],
+    ['getTrainDelayAll', railgoDelay],
+  ]);
+  const result = await runRailway('/车次 G1', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /北京南/);
+  assert.match(result.reply, /上海虹桥/);
+  assert.match(result.reply, /CR400BF/);
+  assert.match(result.reply, /上海客运段/);
+  assert.equal(result.card?.type, 'train');
+  assert.ok(result.card.rows.length <= 10);
+  assert.match(result.card.footer, /RailGo/);
+  // 右侧字段是时刻，早晚点用颜色标记：北京南当天早点 1 分。
+  assert.equal(result.card.rows[0].time, '06:30');
+  assert.equal(result.card.rows[0].delay, '早 1 分');
+  assert.equal(result.card.rows[0].tone, 'early');
+  // CR400BF（金凤凰）按车型涂装：白车身 + 金色裙边，图标用 directions_railway_2。
+  assert.equal(result.card.color, '#ac710a');
+  assert.equal(result.card.tile, '#f4f4f4');
+  assert.equal(result.card.band, '#ac710a');
+  assert.equal(result.card.glyph, '#000000');
+  assert.equal(result.card.icon, 'directions_railway_2');
+  assert.ok(calls.some((call) => call.url.includes('getTrainMain')));
+});
+
+test('车次详情：RailGo 失败时回退 12306', async () => {
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', () => Promise.reject(new Error('boom'))],
+    ['travelServiceQrcodeTrainInfo', rail12306Train],
+  ]);
+  const result = await runRailway('/车次 G1', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'auto' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /北京南/);
+  assert.match(result.reply, /上海虹桥/);
+  assert.match(result.card.footer, /12306/);
+});
+
+test('车次详情：指定日期走 12306', async () => {
+  const { fetchImpl, calls } = makeFetch([['travelServiceQrcodeTrainInfo', rail12306Train]]);
+  const result = await runRailway('/车次 G1 2026-12-05', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'auto' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /2026-12-05/);
+  assert.match(result.card.footer, /12306/);
+  assert.ok(calls[0].url.includes('travelServiceQrcodeTrainInfo'));
+});
+
+test('车次详情：非法车次号给用法提示', async () => {
+  const result = await runRailway('/车次 北京南');
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /\/车次/);
+});
+
+test('车次详情：直通/成对车次同时展示两个车次号', async () => {
+  const stops = [
+    {
+      trainCode: 'V546',
+      day: 0,
+      arrive: '06:01',
+      depart: '06:01',
+      station: '成都龙泉驿',
+      stationTelecode: 'CJW',
+    },
+    {
+      trainCode: 'V546',
+      day: 1,
+      arrive: '07:35',
+      depart: '07:58',
+      station: '成都西',
+      stationTelecode: 'CMW',
+    },
+  ];
+  for (let index = 0; index < 11; index += 1) {
+    stops.push({
+      trainCode: 'V546',
+      day: 1,
+      arrive: `1${index}:00`,
+      depart: `1${index}:02`,
+      station: `中间站${index + 1}`,
+      stationTelecode: 'MID',
+    });
+  }
+  stops.push({
+    trainCode: 'V547',
+    day: 2,
+    arrive: '17:26',
+    depart: '17:26',
+    station: '佳木斯',
+    stationTelecode: 'JMB',
+  });
+  const paired = { success: true, data: { numberKind: 'V', timetable: stops } };
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', paired],
+    ['getTrainDelayAll', { success: true, data: [] }],
+  ]);
+  const result = await runRailway('/车次 V547', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /V546\/V547/);
+  assert.match(result.reply, /直通/);
+  assert.match(result.reply, /\/车次 V547 2/);
+  assert.equal(result.card?.title, 'V546/V547 成都龙泉驿 → 佳木斯');
+  assert.equal(result.card?.type, 'train');
+  // 车型缺失时按 V 字头兜底为 25G 红皮；普速车头用 directions_subway。
+  assert.equal(result.card.color, '#ec6941');
+  assert.equal(result.card.tile, '#f4f4f4');
+  assert.equal(result.card.band, '#ec6941');
+  assert.equal(result.card.glyph, '#bf1f06');
+  assert.equal(result.card.icon, 'directions_subway');
+});
+
+test('车次卡片涂装色板按车型系列优先、字头兜底', async () => {
+  const cases = [
+    {
+      car: 'CR450AF',
+      code: 'G1',
+      tile: '#cd0f1b',
+      band: '#ff6118',
+      glyph: '#ffffff',
+      icon: 'directions_railway_2',
+      tint: '#ff6118',
+    },
+    {
+      car: 'CR450BF',
+      code: 'G2',
+      tile: '#cd0f1b',
+      band: '#000000',
+      glyph: '#ffffff',
+      icon: 'directions_railway_2',
+      tint: '#cd0f1b',
+    },
+    {
+      car: 'CR400AF-BS',
+      code: 'G7',
+      tile: '#dbdee1',
+      band: '#cd0f1b',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#cd0f1b',
+    },
+    {
+      car: 'CR400BF-A',
+      code: 'G3',
+      tile: '#f4f4f4',
+      band: '#ac710a',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#ac710a',
+    },
+    {
+      car: 'CR400AF-Z',
+      code: 'G342',
+      tile: '#d6d9dc',
+      band: '#d21f2e',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#d21f2e',
+    },
+    {
+      car: 'CR400BF-BZ',
+      code: 'G1966',
+      tile: '#d9dde0',
+      band: '#b01c2e',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#b01c2e',
+    },
+    {
+      car: 'CR400BF-C',
+      code: 'G2456',
+      tile: '#f4f4f4',
+      band: '#ac710a',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#ac710a',
+    },
+    {
+      car: 'CR300AF',
+      code: 'G4',
+      tile: '#d0e4fb',
+      band: '#cd0f1b',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#cd0f1b',
+    },
+    {
+      car: 'CR300BF',
+      code: 'G5',
+      tile: '#d0e4fb',
+      band: '#ac710a',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#ac710a',
+    },
+    {
+      car: 'CRH380A',
+      code: 'G100',
+      tile: '#dbe0e1',
+      band: '#013e97',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#013e97',
+    },
+    {
+      car: 'CRH2A',
+      code: 'D2',
+      tile: '#f4f4f4',
+      band: '#013e97',
+      glyph: '#000000',
+      icon: 'directions_railway',
+      tint: '#013e97',
+    },
+    {
+      car: 'CRH3A',
+      code: 'C1',
+      tile: '#f4f4f4',
+      band: '#3db7f0',
+      glyph: '#0530a8',
+      icon: 'directions_railway',
+      tint: '#3db7f0',
+    },
+    {
+      car: 'CJ6',
+      code: 'S1',
+      tile: '#f4f4f4',
+      band: '#3db7f0',
+      glyph: '#0530a8',
+      icon: 'directions_railway',
+      tint: '#3db7f0',
+    },
+    {
+      car: 'CR220J',
+      code: 'D3',
+      tile: '#f4f4f4',
+      band: '#000000',
+      glyph: '#32c5c7',
+      icon: 'directions_railway',
+      tint: '#f4f4f4',
+    },
+    {
+      car: 'CR200J3',
+      code: 'D1',
+      tile: '#12a719',
+      band: '#000000',
+      glyph: '#f5d000',
+      icon: 'directions_railway',
+      tint: '#12a719',
+    },
+    {
+      car: 'CR200J3-B',
+      code: 'D87',
+      tile: '#f4f4f4',
+      band: '#ce1126',
+      glyph: '#002868',
+      icon: 'directions_railway',
+      tint: '#ce1126',
+    },
+    {
+      // CR200J 的 -C/-D 改进型：绿底红裙白车标
+      car: 'CR200J3-C',
+      code: 'D5',
+      tile: '#08803e',
+      band: '#cd0f1b',
+      glyph: '#ffffff',
+      icon: 'directions_railway',
+      tint: '#cd0f1b',
+    },
+    {
+      car: 'CR200J2-D',
+      code: 'D6',
+      tile: '#08803e',
+      band: '#cd0f1b',
+      glyph: '#ffffff',
+      icon: 'directions_railway',
+      tint: '#cd0f1b',
+    },
+    {
+      car: '25T',
+      code: 'Z4',
+      tile: '#f4f4f4',
+      band: '#db050f',
+      glyph: '#092f67',
+      icon: 'directions_subway',
+      tint: '#db050f',
+    },
+    {
+      car: '25KDC600V',
+      code: 'N101',
+      tile: '#195cc1',
+      band: '#db050f',
+      glyph: '#ffffff',
+      icon: 'directions_subway',
+      tint: '#db050f',
+    },
+    {
+      car: '25GAC380V',
+      code: 'V339',
+      tile: '#f4f4f4',
+      band: '#ec6941',
+      glyph: '#bf1f06',
+      icon: 'directions_subway',
+      tint: '#ec6941',
+    },
+    {
+      car: '25B',
+      code: 'V601',
+      tile: '#035e2c',
+      band: '#91949b',
+      glyph: '#f5d000',
+      icon: 'directions_subway',
+      tint: '#91949b',
+    },
+    // 车型缺失：按字头兜底
+    {
+      car: '',
+      code: 'X1',
+      tile: '#cd0f1b',
+      band: '#ff6118',
+      glyph: '#ffffff',
+      icon: 'directions_railway_2',
+      tint: '#ff6118',
+    },
+    {
+      car: '',
+      code: 'T1',
+      tile: '#dbe0e1',
+      band: '#013e97',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+      tint: '#013e97',
+    },
+    {
+      car: '',
+      code: 'K1',
+      tile: '#f4f4f4',
+      band: '#013e97',
+      glyph: '#000000',
+      icon: 'directions_railway',
+      tint: '#013e97',
+    },
+    {
+      car: '',
+      code: 'N1',
+      tile: '#195cc1',
+      band: '#db050f',
+      glyph: '#ffffff',
+      icon: 'directions_subway',
+      tint: '#db050f',
+    },
+  ];
+  for (const item of cases) {
+    // 每轮清缓存：同一车次号配不同车型时避免命中上一轮的缓存。
+    clearRailwayCache();
+    const payload = {
+      success: true,
+      data: {
+        numberKind: item.code.slice(0, 1),
+        car: item.car,
+        timetable: [
+          {
+            trainCode: item.code,
+            day: 0,
+            arrive: '06:00',
+            depart: '06:00',
+            stopTime: 0,
+            station: '北京南',
+            stationTelecode: 'VNP',
+            runTime: 0,
+          },
+          {
+            trainCode: item.code,
+            day: 0,
+            arrive: '07:00',
+            depart: '07:00',
+            stopTime: 0,
+            station: '上海虹桥',
+            stationTelecode: 'AOH',
+            runTime: 60,
+          },
+        ],
+      },
+    };
+    const { fetchImpl } = makeFetch([
+      ['getTrainMain', payload],
+      ['getTrainDelayAll', { success: true, data: [] }],
+    ]);
+    const result = await runRailway(`/车次 ${item.code}`, {
+      fetchImpl,
+      config: { railway: { enabled: true, provider: 'railgo' } },
+    });
+    const label = item.car || item.code;
+    assert.equal(result.card?.type, 'train', label);
+    assert.equal(result.card?.tile, item.tile, label);
+    assert.equal(result.card?.band, item.band, label);
+    assert.equal(result.card?.glyph, item.glyph, label);
+    assert.equal(result.card?.icon, item.icon, label);
+    assert.equal(result.card?.color, item.tint, label);
+  }
+});
+
+test('车组卡片：冬奥 5162 使用瑞雪迎春涂装', async () => {
+  const emuRows = {
+    data: [
+      {
+        coupling: false,
+        runDate: '2026-11-30',
+        trainCode: ['CR400BF-C-5162'],
+        trainNum: 'G2456',
+      },
+    ],
+  };
+  const carQuery = {
+    count: 1,
+    data: [
+      {
+        bureau: '北京局集团',
+        depot: '北京北动车所',
+        id: 'CR400BF-C-5162',
+        model: 'CR400BF-C',
+      },
+    ],
+    success: true,
+  };
+  const { fetchImpl } = makeFetch([
+    ['api/query?keyword=CR400BF-C-5162', emuRows],
+    ['api/car/query', carQuery],
+  ]);
+  const result = await runRailway('/车组 CR400BF-C-5162', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  // 同型 5144/5145 仍是金凤凰，5162 用冬奥「瑞雪迎春」冰蓝色带。
+  assert.equal(result.card?.color, '#4fa8d8');
+});
+
+test('车组卡片：亚运 0524 使用虹韵紫涂装', async () => {
+  const emuRows = {
+    data: [
+      {
+        coupling: false,
+        runDate: '2026-11-30',
+        trainCode: ['CR400BF-Z-0524'],
+        trainNum: 'G7715',
+      },
+    ],
+  };
+  const carQuery = {
+    count: 1,
+    data: [{ bureau: '上海局集团', depot: '杭州动车所', id: 'CR400BF-Z-0524', model: 'CR400BF-Z' }],
+    success: true,
+  };
+  const { fetchImpl } = makeFetch([
+    ['api/query?keyword=CR400BF-Z-0524', emuRows],
+    ['api/car/query', carQuery],
+  ]);
+  const result = await runRailway('/车组 CR400BF-Z-0524', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.equal(result.card?.color, '#5e3a8c');
+});
+
+test('车组卡片：动感号 0251 使用银色红橙涂装', async () => {
+  const emuRows = {
+    data: [
+      {
+        coupling: false,
+        runDate: '2026-11-30',
+        trainCode: ['CRH380A-0251'],
+        trainNum: 'G5827',
+      },
+    ],
+  };
+  const carQuery = {
+    count: 1,
+    data: [{ bureau: '港铁', depot: '石岗列车停放处', id: 'CRH380A-0251', model: 'CRH380A' }],
+    success: true,
+  };
+  const { fetchImpl } = makeFetch([
+    ['api/query?keyword=CRH380A-0251', emuRows],
+    ['api/car/query', carQuery],
+  ]);
+  const result = await runRailway('/车组 CRH380A-0251', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.equal(result.card?.color, '#e4572e');
+});
+
+test('车次详情：上游全部失败时降级文案', async () => {
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', () => Promise.reject(new Error('boom'))],
+    ['travelServiceQrcodeTrainInfo', () => Promise.reject(new Error('boom'))],
+  ]);
+  const result = await runRailway('/车次 G1', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'auto' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /取不到|暂无|稍后/);
+});
+
+// —— P1：交路与车组 ——
+
+test('交路：RailGo EMU 查询', async () => {
+  const { fetchImpl } = makeFetch([['emu.railgo', railgoEmuByTrain]]);
+  const result = await runRailway('/交路 G1', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /CR400BF-A-5057/);
+  assert.equal(result.card?.type, 'action');
+  assert.match(result.card.footer, /RailGo/);
+});
+
+test('交路：RailGo 失败时回退 rail.re', async () => {
+  const railre = [{ date: '2026-11-29 11:24', emu_no: 'CR400BFA5066', train_no: 'G1' }];
+  const { fetchImpl } = makeFetch([
+    ['emu.railgo', () => Promise.reject(new Error('boom'))],
+    ['api.rail.re/train/G1', railre],
+  ]);
+  const result = await runRailway('/交路 G1', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'auto' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /CR400BFA5066/);
+  assert.match(result.card.footer, /rail\.re/);
+});
+
+test('车组：配属与近期担当', async () => {
+  const { fetchImpl } = makeFetch([
+    ['api/query?keyword=CR400BF-A-5057', railgoEmuByUnit],
+    ['api/car/query', railgoCarQuery],
+  ]);
+  const result = await runRailway('/车组 CR400BF-A-5057', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /CR400BF-A-5057/);
+  assert.match(result.reply, /上海局集团|上海动车所/);
+  assert.match(result.reply, /G1/);
+});
+
+// —— 开关、限流与熔断 ——
+
+test('总开关关闭时直接提示', async () => {
+  const result = await runRailway('/车站 北京南', { config: { railway: { enabled: false } } });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /铁路功能/);
+});
+
+test('铁路查询按群限流', async () => {
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', railgoMain],
+    ['getTrainDelayAll', railgoDelay],
+  ]);
+  const config = { railway: { enabled: true, provider: 'railgo', ratePerGroupPerMin: 1 } };
+  const now = () => Date.parse('2026-11-30T05:30:00Z');
+  const first = await runRailway('/车次 G1', { fetchImpl, config, now });
+  assert.match(first.reply, /北京南/);
+  const second = await runRailway('/车次 G1', { fetchImpl, config, now });
+  assert.match(second.reply, /频繁|稍后/);
+});
+
+test('离线车站指令不受限流影响', async () => {
+  const config = { railway: { enabled: true, ratePerGroupPerMin: 1 } };
+  const first = await runRailway('/车站 北京南', { config });
+  const second = await runRailway('/电报码 VNP', { config });
+  assert.match(first.reply, /VNP/);
+  assert.match(second.reply, /VNP/);
+});
