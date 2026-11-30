@@ -3,6 +3,80 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.29.0",
+      "releasedAt": "2026-11-30T08:40:57.893Z",
+      "sourceFingerprint": "4620f90e84ef628aae4563b26c3c19f250541458e4ad26143377df850386cc43",
+      "themes": ["materials", "transit", "qqbot", "icons"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "线网数据来源新增 CGo OpenMap 官方城市（沈阳 / 大连 / 长春 / 哈尔滨 / 呼和浩特），示例线网切到沈阳 OpenMap 数据，出入口与车站设施随快照下发"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "线网与导视牌接入运营单位资料（中英文名 + SVG 徽标），导视牌可插入 wordmark / logo 并跟随牌面前景色单色绘制"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "模板库新增「计入未开通区段」，未开通线路与车站可提前制作物料，关闭时回到已开通视图"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "大文本外框矩形支持动态宽度与宽高比，旧「竖条矩形」存档自动迁移"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "组合框 / 线路标默认 0.66 倍缩放与前景色描边，支持动态宽度、宽高比与图标边框同圆角"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "沈阳以外城市支持导视牌本地样式还原，首轮北京经典样式：线路标车头标组合框与单线路图标染色"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "物料数据来源入口迁移到版式模板工具条，桌面与移动端不再重复入口"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "管理员联调可将 OpenMap 城市数据切到本机 dev server（YCT_OPENMAP_LOCAL_BASE_URL）"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人新增铁路查询（车站档案 / 电报码 / 同城 / 车次号 / 车次时刻 / 交路 / 车组），车站档案离线可用，车次卡片展示车型涂装与正晚点"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人随机物料支持用 /数据源 按群切换服务器线网、沈阳示例与 CGo OpenMap 官方城市，天气默认地点跟随数据源"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复数据来源面板多实例重放与草稿恢复导致 OpenMap 城市和来源细分被覆盖"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复组合框上下边距与描边宽度跟带框大文本、图标边框不一致"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复物料工作台最大线路数声明顺序风险并加入源码守卫"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
       "version": "2.28.3",
       "releasedAt": "2026-11-27T06:25:13.734Z",
       "sourceFingerprint": "1173bed4b9e19f916ba3b04e494fa4eb5c7657d38bf2bf18137fe0272be1e8ce",
