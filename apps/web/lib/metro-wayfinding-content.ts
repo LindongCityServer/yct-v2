@@ -52,6 +52,11 @@ export function describeMetroWayfindingElementContent(element: MetroWayfindingEl
   if (element.type === 'divider') {
     return '分割线';
   }
+  if (element.type === 'brand') {
+    const kindLabel = element.brandKind === 'logo' ? '徽标' : '字标';
+    const name = element.operatorName?.trim();
+    return `运营单位${kindLabel}${name ? ` · ${name}` : ''}`;
+  }
   const children = element.children.map((child) =>
     describeMetroWayfindingElementContent(child as MetroWayfindingElement),
   );

@@ -8,6 +8,7 @@ import type {
 } from '@yct/contracts';
 import { toUppercasePinyin, toUppercaseRoadPinyin } from './chinese-pinyin';
 import {
+  dedupeMaterialTransitLineNumbers,
   getMaterialTransitLineSuffix,
   parseMaterialTransitLineDisplay,
 } from './material-line-display';
@@ -467,11 +468,7 @@ export async function resolveTransitStationMaterialInput(
   if (new Set(input.lineIds).size !== input.lineIds.length) {
     throw new Error('公交线路不能重复选择。');
   }
-  const sourceSelectionRef = `marker=${station.markerId};direction=${input.direction};lines=${input.lineIds.join(',')}`;
   const maximumLineCount = resolveTemplateLineCapacity(input.fields);
-  if (selectedLines.length > maximumLineCount) {
-    throw new Error(`当前模板最多支持 ${maximumLineCount} 条公交线路。`);
-  }
   const requiresTerminalRole = input.fields.some((field) => field.key === 'terminalRole');
   if (requiresTerminalRole && !input.terminalRole) {
     throw new Error('始发终点模板必须选择始发站或终点站。');
@@ -494,7 +491,26 @@ export async function resolveTransitStationMaterialInput(
   const lineDisplays = await Promise.all(
     selectedLines.map((line) => resolveMaterialTransitLineDisplay(line.lineId, line.name)),
   );
-  const primaryLine = selectedLines[0];
+  // 线路概览等多槽位版式只写线路编号：同一编号的上下行重复记录、区间 / 支线
+  // （`152路` 与 `152路区间` 都显示为「152」）只占一个槽位，避免自动套用出重复编号。
+  const resolvedSlots = selectedLines.map((line, index) => ({
+    line,
+    display: lineDisplays[index]!,
+  }));
+  const slots =
+    maximumLineCount > 1
+      ? dedupeMaterialTransitLineNumbers(
+          resolvedSlots,
+          (slot) => slot.display.number || slot.line.name,
+        )
+      : resolvedSlots;
+  if (slots.length > maximumLineCount) {
+    throw new Error(`当前模板最多支持 ${maximumLineCount} 条公交线路。`);
+  }
+  const sourceSelectionRef = `marker=${station.markerId};direction=${input.direction};lines=${slots
+    .map((slot) => slot.line.id)
+    .join(',')}`;
+  const primaryLine = slots[0]?.line;
   const primaryOverviewLine = primaryLine
     ? overview.lines.find((line) => line.id === primaryLine.lineId)
     : undefined;
@@ -517,9 +533,8 @@ export async function resolveTransitStationMaterialInput(
         })
       : undefined;
   candidates.accentColor = networkLineMatch?.color ?? primaryOverviewLine?.color ?? '';
-  selectedLines.forEach((line, index) => {
+  slots.forEach(({ line, display: lineDisplay }, index) => {
     const slot = index + 1;
-    const lineDisplay = lineDisplays[index];
     const lineNumber = lineDisplay?.number ?? '';
     candidates[`route${slot}Number`] = lineNumber;
     candidates[`route${slot}FirstLast`] = line.firstLastBus;
@@ -579,9 +594,6 @@ function resolveTransitNetworkStationMaterialInput(input: {
     throw new Error('项目线路不能重复选择。');
   }
   const maximumLineCount = resolveTemplateLineCapacity(input.fields);
-  if (input.lineSelections.length > maximumLineCount) {
-    throw new Error(`当前模板最多支持 ${maximumLineCount} 条公交线路。`);
-  }
 
   const routes = input.lineSelections.map((selection) => {
     const route = resolveMaterialTransitNetworkRoute(snapshot, {
@@ -600,18 +612,33 @@ function resolveTransitNetworkStationMaterialInput(input: {
     if (currentStationIndex < 0) {
       throw new Error('无法在项目线路中定位当前站点。');
     }
-    return { route, orderedStations, currentStationIndex };
+    return { route, orderedStations, currentStationIndex, selection };
   });
+  // 与服务器线网同一口径：概览牌一个槽位只写一个编号，区间 / 支线等同号线路只保留第一条。
+  const resolvedSlots = routes.map((route) => {
+    const lineName =
+      route.route.line.lineName ??
+      route.route.line.lineKey.split(':').at(-1) ??
+      route.route.line.lineKey;
+    return { ...route, lineName, display: parseMaterialTransitLineDisplay(lineName) };
+  });
+  const slots =
+    maximumLineCount > 1
+      ? dedupeMaterialTransitLineNumbers(
+          resolvedSlots,
+          (slot) => slot.display.number || slot.lineName,
+        )
+      : resolvedSlots;
+  if (slots.length > maximumLineCount) {
+    throw new Error(`当前模板最多支持 ${maximumLineCount} 条公交线路。`);
+  }
 
   const candidates: Record<string, string> = {
     stationName: station.names[0] ?? '',
     stationNamePinyin: station.names[1] ?? toUppercaseRoadPinyin(station.names[0] ?? ''),
   };
-  routes.forEach(({ route, orderedStations, currentStationIndex }, index) => {
+  slots.forEach(({ route, orderedStations, currentStationIndex, display: lineDisplay }, index) => {
     const slot = index + 1;
-    const lineName =
-      route.line.lineName ?? route.line.lineKey.split(':').at(-1) ?? route.line.lineKey;
-    const lineDisplay = parseMaterialTransitLineDisplay(lineName);
     candidates[`route${slot}Number`] = lineDisplay.number;
     candidates[`route${slot}FirstLast`] = '';
     if (index !== 0) return;
@@ -644,8 +671,8 @@ function resolveTransitNetworkStationMaterialInput(input: {
   }
   return {
     values: mapTemplateFields(input.fields, candidates),
-    sourceRef: `transit_network_project:v${snapshot.version};station=${station.id};lines=${input.lineSelections
-      .map((selection) => `${selection.lineKey}@${selection.direction}`)
+    sourceRef: `transit_network_project:v${snapshot.version};station=${station.id};lines=${slots
+      .map((slot) => `${slot.selection.lineKey}@${slot.selection.direction}`)
       .join(',')}`,
   };
 }

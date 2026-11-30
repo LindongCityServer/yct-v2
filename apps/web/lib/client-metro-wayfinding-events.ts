@@ -3,6 +3,7 @@ import type {
   MetroWayfindingLayout,
   MetroWayfindingLayoutMode,
 } from './metro-wayfinding';
+import type { MetroWayfindingOperatorBrand } from './metro-operator-brand';
 import type {
   MetroWayfindingImportPreview,
   MetroWayfindingImportSource,
@@ -141,6 +142,12 @@ export interface MetroWayfindingInspectorSnapshot {
   canvasHeight: number;
   disabled: boolean;
   lineColorOptions: Array<{ value: string; label: string; aliases?: string[] }>;
+  /**
+   * 当前线路的运营单位品牌（wordmark / logo）。可选：
+   * - 没有运营单位数据时缺省，Inspector 不渲染「运营单位标志」插入区；
+   * - 宿主用它渲染插入建议时无需再单独取一遍数据。
+   */
+  operatorBrand?: MetroWayfindingOperatorBrand;
 }
 
 export const metroWayfindingInspectorSnapshotEventName = 'yct:metro-wayfinding-inspector-snapshot';
@@ -243,7 +250,11 @@ export type MetroWayfindingWorkspaceCommand =
   | { type: 'open-project-dialog'; view?: 'examples' | 'import' }
   | { type: 'close-project-dialog' }
   | { type: 'clear-layout' }
-  | { type: 'set-layout-mode'; mode: MetroWayfindingLayoutMode };
+  | { type: 'set-layout-mode'; mode: MetroWayfindingLayoutMode }
+  /** 模板库工具条：切换工作台数据来源（服务器线网 ↔ 自定义项目）。 */
+  | { type: 'toggle-transit-source' }
+  /** 模板库工具条：打开工作台的数据来源设置弹窗。 */
+  | { type: 'open-data-source-dialog' };
 
 export interface MetroWayfindingWorkspaceCommandPayload {
   editorId: string;
@@ -275,4 +286,63 @@ export function subscribeMetroWayfindingWorkspaceCommands(
   };
   window.addEventListener(metroWayfindingWorkspaceCommandEventName, handleEvent);
   return () => window.removeEventListener(metroWayfindingWorkspaceCommandEventName, handleEvent);
+}
+
+/**
+ * 工作台数据来源上下文：模板库工具条（位于编辑器内核）需要显示「当前来源 + 点击切换」，
+ * 但数据来源状态只存在于宿主（工作台 / 物料工作室），且编辑器内核由宿主创建后再作为 children
+ * 交给工作台渲染，两者没有直接的 props 通道。
+ *
+ * 沿用与 Inspector 快照相同的事件总线方案：工作台发布「留存快照 + 订阅补发」，
+ * 编辑器内核只读不写，数据来源状态不会因此塞进编辑器 props。
+ */
+export type MetroWayfindingTransitSource = 'server' | 'rmp';
+export type MetroWayfindingTransitSourceOrigin = 'none' | 'sample' | 'imported' | 'openmap';
+
+export interface MetroWayfindingDataSourceContext {
+  editorId: string;
+  /** 服务器线网 / 自定义项目。 */
+  transitSource: MetroWayfindingTransitSource;
+  /** 自定义项目的具体来源；服务器线网时恒为 none。 */
+  transitSourceOrigin: MetroWayfindingTransitSourceOrigin;
+  /**
+   * 当前线网对应的城市（仅示例线网 / CGo OpenMap 官方城市有值）。
+   * 模板库据此提供「本地样式还原」：沈阳以外城市默认按北京经典样式还原。
+   */
+  cityId?: string;
+  cityName?: string;
+  /** 宿主是否提供切换回调；没有时模板库里的切换入口禁用。 */
+  canToggle: boolean;
+}
+
+export const metroWayfindingDataSourceContextEventName = 'yct:metro-wayfinding-data-source-context';
+
+const latestDataSourceContexts = new Map<string, MetroWayfindingDataSourceContext>();
+
+export function publishMetroWayfindingDataSourceContext(
+  context: MetroWayfindingDataSourceContext,
+): void {
+  latestDataSourceContexts.set(context.editorId, context);
+  window.dispatchEvent(
+    new CustomEvent<MetroWayfindingDataSourceContext>(metroWayfindingDataSourceContextEventName, {
+      detail: context,
+    }),
+  );
+}
+
+export function subscribeMetroWayfindingDataSourceContext(
+  editorId: string,
+  listener: (context: MetroWayfindingDataSourceContext) => void,
+): () => void {
+  const handleEvent = (event: Event) => {
+    const detail = (event as CustomEvent<MetroWayfindingDataSourceContext>).detail;
+    if (detail?.editorId === editorId) {
+      listener(detail);
+    }
+  };
+  // 补发最近一次上下文：模板库弹窗晚于工作台挂载时也能立即拿到当前数据来源。
+  const latest = latestDataSourceContexts.get(editorId);
+  if (latest) listener(latest);
+  window.addEventListener(metroWayfindingDataSourceContextEventName, handleEvent);
+  return () => window.removeEventListener(metroWayfindingDataSourceContextEventName, handleEvent);
 }

@@ -34,6 +34,12 @@ export interface MaterialOfflineDraftRecord {
   canvas: MaterialCanvasConfig;
   mode: 'manual' | 'server';
   transitNetworkSource: 'server' | 'rmp';
+  /**
+   * 自定义线网的来源细分（示例 / 导入 / 官方城市）。
+   * 旧草稿没有这个字段：恢复时按快照特征推断（见 transit-network-source-control 的
+   * `inferRestoredProjectOrigin`），仅影响「示例线网 / 自定义项目」文案与模板过滤，不改数据。
+   */
+  transitProjectOrigin?: 'none' | 'sample' | 'imported' | 'openmap';
   importedTransitNetwork?: MaterialTransitNetworkSnapshot;
   /** 自定义线网的车站资料；本机草稿也要能回填出口/结构。 */
   stationProfiles?: MaterialTransitStationProfile[];

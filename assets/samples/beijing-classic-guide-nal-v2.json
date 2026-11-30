@@ -1,0 +1,83 @@
+{
+  "type": "nalvitool",
+  "schemaVersion": 2,
+  "exportedAt": "2026-11-27T14:00:00.000Z",
+  "app": {
+    "name": "NaL Vitool",
+    "version": "4.0.0"
+  },
+  "theme": "A",
+  "canvas": {
+    "rows": 1,
+    "length": 8
+  },
+  "grouping": false,
+  "boards": [
+    {
+      "rows": [
+        {
+          "groups": [
+            {
+              "align": "left",
+              "elements": [
+                {
+                  "kind": "asset",
+                  "file": "way@03.svg"
+                },
+                {
+                  "kind": "asset",
+                  "file": "clss@02.svg"
+                },
+                {
+                  "kind": "text",
+                  "layout": "single",
+                  "align": "middle",
+                  "cn": ["西直门"],
+                  "en": ["Xizhimen"]
+                },
+                {
+                  "kind": "asset",
+                  "file": "oth@cls01.svg"
+                },
+                {
+                  "kind": "asset",
+                  "file": "way@01.svg"
+                },
+                {
+                  "kind": "asset",
+                  "file": "stn@01.svg"
+                },
+                {
+                  "kind": "asset",
+                  "file": "stn@02.svg"
+                },
+                {
+                  "kind": "asset",
+                  "file": "way@23.svg"
+                },
+                {
+                  "kind": "asset",
+                  "file": "clss@13.svg"
+                },
+                {
+                  "kind": "text",
+                  "layout": "single",
+                  "align": "middle",
+                  "cn": ["·"],
+                  "en": []
+                },
+                {
+                  "kind": "text",
+                  "layout": "C",
+                  "align": "end",
+                  "cn": ["开往 积水潭"],
+                  "en": ["To JISHUITAN"]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

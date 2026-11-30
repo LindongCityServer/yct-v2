@@ -2788,6 +2788,20 @@
   min-width: 0;
 }
 
+/* 模板库「本地样式还原」：仅沈阳以外 OpenMap 城市出现，默认北京经典。 */
+.material-template-local-style {
+  display: grid;
+  gap: var(--yct-space-1);
+  min-width: 0;
+}
+
+.material-template-local-style-note {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+  line-height: 1.5;
+}
+
 .material-template-examples-heading,
 .material-template-example-heading {
   display: flex;
@@ -2816,6 +2830,110 @@
 
 .material-template-example-heading span {
   flex: 0 0 auto;
+}
+
+/* 模板库工具条首行：标题说明 + 数据来源操作。
+ * 数据来源两个入口原在「公共交通导视」工作台工具条（data 分组），迁移到这里后
+ * 与标题同处一行；窄屏自动换行，按钮组整体右对齐、不参与列表滚动。 */
+.material-template-examples-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--yct-space-2);
+  min-width: 0;
+}
+
+.material-template-examples-heading-row .material-template-examples-heading {
+  flex: 1 1 200px;
+}
+
+.material-template-data-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.material-template-data-source > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: var(--yct-control-height-dense);
+  padding: 0 10px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text-secondary);
+  font: inherit;
+  font-size: var(--yct-font-size-12);
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--yct-motion-duration-fast) var(--yct-motion-easing-standard),
+    color var(--yct-motion-duration-fast) var(--yct-motion-easing-standard);
+}
+
+.material-template-data-source > button:hover:not(:disabled) {
+  border-color: var(--yct-color-primary);
+  color: var(--yct-color-primary);
+}
+
+.material-template-data-source > button:focus-visible {
+  outline: 0;
+  border-color: var(--yct-color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--yct-color-primary) 18%, transparent);
+}
+
+.material-template-data-source > button:disabled {
+  cursor: not-allowed;
+  opacity: var(--yct-disabled-opacity);
+}
+
+.material-template-data-source .material-symbols-outlined {
+  flex: 0 0 auto;
+  font-size: var(--yct-font-size-18);
+}
+
+/* 切换按钮文字较长（含「点击切换到…」提示），窄屏允许换行而不是撑出横向滚动。 */
+.material-template-data-source-toggle {
+  min-width: 0;
+  padding-block: 5px;
+}
+
+.material-template-data-source-toggle > span:not(.material-symbols-outlined) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 设置按钮沿用旧工具条形态：database 主图标 + 右下角 more_horiz 角标。 */
+.material-template-data-source-settings {
+  position: relative;
+  justify-content: center;
+  width: var(--yct-control-height-dense);
+  padding: 0;
+}
+
+.material-template-data-source-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--yct-radius-pill);
+  background: color-mix(in srgb, var(--yct-color-surface-muted) 94%, transparent);
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11) !important;
+  line-height: 1;
+  pointer-events: none;
 }
 
 .material-template-example-meta {
@@ -3080,8 +3198,11 @@
   display: inline-flex;
   flex: 0 1 auto;
   gap: 2px;
-  padding: 2px;
+  /* 上下内边距与带框大文本外框的边距同口径（3.5px ≈ (85 - 78)/2）；左右保持紧凑。 */
+  padding: 3.5px 2px;
   border: 1px solid currentColor;
+  /* 圆角参照图标边框：图标外框 8.5/85 ≈ 预览 2.2px。 */
+  border-radius: 2.5px;
 }
 
 .material-studio-sidebar > p,
@@ -3130,35 +3251,16 @@
   line-height: 1.4;
 }
 
-.transit-network-heading-import-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 34px;
-  padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--yct-color-primary) 40%, var(--yct-color-border));
-  border-radius: var(--yct-radius-control);
-  background: var(--yct-color-primary-soft);
-  color: var(--yct-color-primary-hover);
-  font: inherit;
+/* 模板库「计入未开通区段」开关：摘要与说明用固定小字号，避免默认段落间距撑开数据来源面板。 */
+.transit-network-unopened-toggle {
+  display: grid;
+  gap: 2px;
+}
+
+.transit-network-unopened-toggle p {
+  margin: 0;
   font-size: var(--yct-font-size-12);
-  font-weight: 750;
-  cursor: pointer;
-}
-
-.transit-network-source-heading .transit-network-heading-import-button span {
-  color: inherit;
-  font-size: inherit;
-  font-weight: inherit;
-}
-
-.transit-network-heading-import-button .material-symbols-outlined {
-  font-size: var(--yct-font-size-18);
-}
-
-.transit-network-heading-import-button:is(:hover, :focus-visible) {
-  border-color: var(--yct-color-primary);
-  background: var(--yct-material-hover-state);
+  line-height: 1.5;
 }
 
 .transit-network-import-button {
@@ -3190,48 +3292,33 @@
   padding-block: var(--yct-space-1);
 }
 
+/* 线网数据操作行：全部操作统一收进这一行，统一用标准按钮原语（图标 + 文本）。
+ * 640px 弹窗里一行放得下 4~5 个按钮，窄侧栏 / 移动端自动换行，不横向溢出。 */
 .transit-network-import-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 4px;
+  gap: 6px;
 }
 
-.transit-network-maintenance-button {
-  display: inline-flex;
+.transit-network-import-actions .secondary-action-button {
   min-height: 32px;
-  align-items: center;
   gap: 4px;
-  padding: 0 7px;
-  border: 1px solid var(--yct-color-border);
-  border-radius: var(--yct-radius-md);
-  background: var(--yct-color-surface-panel);
-  color: var(--yct-color-primary);
-  font: inherit;
-  font-size: var(--yct-font-size-11);
-  font-weight: 750;
-  cursor: pointer;
+  padding-inline: 10px;
+  border-radius: var(--yct-radius-pill);
+  font-size: var(--yct-font-size-12);
+  font-weight: 700;
 }
 
-.transit-network-maintenance-button .material-symbols-outlined {
+.transit-network-import-actions .secondary-action-button .material-symbols-outlined {
   font-size: var(--yct-font-size-17);
 }
 
-.transit-network-import-actions .transit-network-maintenance-button span {
-  color: inherit;
-  font-size: inherit;
-  font-weight: inherit;
-}
-
-.transit-network-maintenance-button:not(:disabled):is(:hover, :focus-visible) {
+.transit-network-import-actions .secondary-action-button:not(:disabled):is(:hover, :focus-visible) {
   border-color: var(--yct-color-primary);
+  color: var(--yct-color-primary);
   background: var(--yct-color-primary-soft);
-}
-
-.transit-network-maintenance-button:disabled {
-  color: var(--yct-color-text-muted);
-  cursor: default;
-  opacity: 0.72;
 }
 
 .transit-network-import-summary > div:first-child {
@@ -3981,6 +4068,11 @@
   font-size: var(--yct-font-size-20);
 }
 
+/* 弹窗内容区（版式模板 / 导入工程两种视图共用）：
+ * - 示例视图（.is-examples）：内容区自身不滚动，模板库工具条固定成网格第一行、
+ *   示例列表独立滚动。旧实现的 toolbar 是 grid 行内的 sticky，受网格行高约束等于不吸顶，
+ *   列表又被弹窗滚动条切掉，故改成「固定行 + 列表滚动」。
+ * - 导入工程视图：沿用整块内容区滚动。 */
 .metro-wayfinding-project-dialog-body {
   min-height: 0;
   overflow-y: auto;
@@ -3988,15 +4080,60 @@
   scrollbar-gutter: stable;
 }
 
+.metro-wayfinding-project-dialog-body.is-examples {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  /* 没有滚动条就不预留槽位，避免右侧多出一条不对称空隙。 */
+  scrollbar-gutter: auto;
+}
+
 .metro-wayfinding-project-dialog .material-template-examples {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yct-space-2);
+  min-height: 0;
   padding-top: 0;
   border-top: 0;
 }
 
+/* 工具条不参与列表滚动：由外层网格固定成独立一行。 */
+.metro-wayfinding-project-dialog .material-template-examples-toolbar {
+  position: static;
+  z-index: auto;
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
+/* 示例列表独立滚动：顶部高度由工具条自然占位，滚动时内容不会被工具条压住。 */
 .metro-wayfinding-project-dialog .material-template-example-list {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: none;
-  overflow: visible;
-  padding-right: 0;
+  overflow: auto;
+  padding-right: 2px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* 窄屏：工具条与按钮组改为上下两行且左对齐，避免按钮组换行后挤压列表可视高度。 */
+@media (max-width: 760px) {
+  .material-template-examples-toolbar {
+    padding: var(--yct-space-2);
+  }
+
+  .material-template-examples-heading-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .material-template-examples-heading-row .material-template-examples-heading {
+    flex: 1 1 auto;
+  }
+
+  .material-template-data-source {
+    justify-content: flex-start;
+  }
 }
 
 .metro-wayfinding-project-empty,

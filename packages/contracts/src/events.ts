@@ -899,7 +899,7 @@ export interface MaterialTransitNetworkProjectImportedPayload {
 export interface MaterialTransitNetworkProjectUpdatedPayload {
   projectId: string;
   ownerId: string;
-  changedFields: Array<'lineNames' | 'stationNames' | 'stationProfiles'>;
+  changedFields: Array<'lineNames' | 'stationNames' | 'stationProfiles' | 'operators'>;
   updatedAt: ISODateTimeString;
 }
 

@@ -100,6 +100,22 @@ export async function updateMaterialTransitNetworkProject(input: {
       };
     }
   }
+  if (input.update.operators) {
+    const lineKeys = new Set<string>();
+    for (const edge of current.snapshot.edges) {
+      edge.lineKeys.forEach((lineKey) => lineKeys.add(lineKey));
+    }
+    for (const binding of input.update.operators.lineOperators ?? []) {
+      if (!lineKeys.has(binding.lineKey)) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'invalid_material_transit_network_project',
+          message: '运营单位绑定引用了项目中不存在的线路。',
+        };
+      }
+    }
+  }
   const snapshotResult = materialTransitNetworkSnapshotSchema.safeParse({
     ...current.snapshot,
     nodes: stationNamesByNodeId.size
@@ -124,14 +140,15 @@ export async function updateMaterialTransitNetworkProject(input: {
     };
   }
   const now = new Date().toISOString();
-  const changedFields: Array<'lineNames' | 'stationNames' | 'stationProfiles'> = [];
+  const changedFields: Array<'lineNames' | 'stationNames' | 'stationProfiles' | 'operators'> = [];
   if (input.update.lineNames !== undefined) changedFields.push('lineNames');
   if (input.update.stationNames !== undefined) changedFields.push('stationNames');
   if (input.update.stationProfiles !== undefined) changedFields.push('stationProfiles');
+  if (input.update.operators !== undefined) changedFields.push('operators');
   const project: MaterialTransitNetworkProject = {
     ...current,
     snapshot: snapshotResult.data,
-    supplement: mergeStationProfiles(current.supplement, input.update.stationProfiles),
+    supplement: mergeMaterialTransitNetworkSupplement(current.supplement, input.update),
     updatedAt: now,
   };
   await writeMaterialTransitNetworkProject(project);
@@ -177,16 +194,39 @@ async function findOwnedProject(
 }
 
 /**
+ * 资料层合并：
+ * - 车站资料按 nodeId 合并：未提交的车站保留旧资料，提交空资料的站视为清空；
+ * - 运营单位是整组覆盖（一次编辑就是一组），未提交时保留旧值。
+ * 这样维护面板可以只发送改动过的站，也不会因为重新导入把其它资料抹掉。
+ */
+function mergeMaterialTransitNetworkSupplement(
+  current: MaterialTransitNetworkSupplement | undefined,
+  update: MaterialTransitNetworkProjectUpdateInput,
+): MaterialTransitNetworkSupplement | undefined {
+  const stations = mergeStationProfiles(current?.stations, update.stationProfiles);
+  const operators =
+    update.operators === undefined
+      ? current?.operators
+      : update.operators.operators.length
+        ? update.operators
+        : undefined;
+  if (!stations?.length && !operators) return undefined;
+  return {
+    ...(stations?.length ? { stations } : {}),
+    ...(operators ? { operators } : {}),
+  };
+}
+
+/**
  * 车站资料按 nodeId 合并：未提交的车站保留旧资料，提交空资料的站视为清空。
- * 这样维护面板可以只发送改动过的站，也不会因为重新导入把其它站资料抹掉。
  */
 function mergeStationProfiles(
-  current: MaterialTransitNetworkSupplement | undefined,
+  currentStations: MaterialTransitStationProfile[] | undefined,
   incoming: MaterialTransitStationProfile[] | undefined,
-): MaterialTransitNetworkSupplement | undefined {
-  if (incoming === undefined) return current;
+): MaterialTransitStationProfile[] | undefined {
+  if (incoming === undefined) return currentStations?.length ? currentStations : undefined;
   const byNodeId = new Map(
-    (current?.stations ?? []).map((profile) => [profile.nodeId, profile] as const),
+    (currentStations ?? []).map((profile) => [profile.nodeId, profile] as const),
   );
   for (const profile of incoming) {
     if (!profile.structure && !profile.exits?.length && !profile.note) {
@@ -198,8 +238,7 @@ function mergeStationProfiles(
   const stations = [...byNodeId.values()].sort((left, right) =>
     left.nodeId.localeCompare(right.nodeId),
   );
-  if (!stations.length && !current) return undefined;
-  return { ...current, stations };
+  return stations.length ? stations : undefined;
 }
 
 function projectNotFound(): MaterialTransitNetworkProjectFailure {

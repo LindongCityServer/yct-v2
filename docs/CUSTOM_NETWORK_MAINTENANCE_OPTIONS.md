@@ -1,6 +1,6 @@
 # 自定义线网维护与 OpenMap 导入：四个方案（讨论稿）
 
-> 状态：讨论稿，未排期。2026-11-23 已回填决策：单用户单线网、拓扑只读、出口走 T2 填模板库空位、结构供动态导览（楼层条后续做）。
+> 状态：讨论稿，未排期。2026-11-23 已回填决策：单用户单线网、拓扑只读、出口走 T2 填模板库空位、结构供动态导览（楼层条后续做）。2026-11-27：运营单位品牌与 CGo OpenMap 工程/官方城市数据源已部分落地（§11.1）。
 > 日期：2026-11-23
 > 范围：用户上传的自定义线网（当前仅 RMP）的维护界面、车站结构/出口、运营单位与标志、OpenMap 工程/OM 包导入
 > 不在本稿范围：官方线网后台的编辑能力本身、物料模板全部改版、QQ 机器人侧改动
@@ -803,7 +803,26 @@ P1 第一刀已落地：
 - **测试**：新增 `pnpm transit-network:check`（41 项断言：schema 校验、重复出口拒绝、当前/其它线路出口、双侧 direction 分侧、空大文本删除、宽度不足才转两行方框、电梯模板生成/跳过、出口描述中英/多中文交替行、左对齐、按出口拆卡、出口卡无开头弹性空白、单侧出口移除空侧/分割线、长副文本不压缩、出口编号主字/下标、单框大文本不缩放、A1/A2 合并、L1/L2 保留、沈阳 3 号线地上段左右侧、出口 POI 设施 join、全角编号匹配、placeMarkerId 优先、沈阳示例 144 站/线路分组/方向、示例 profile 的 lineGroups/地上结构、地上站候车室模板、其他站出口与上楼模板、北口/南口占位过滤、自定义线网兜底）。`pnpm -r typecheck` 与 `pnpm metro:check` 均通过；`ui:controls:sync` 已同步控件清单。
 - **顺手修掉的窗口问题**：线路名/站名编辑器从数据来源弹窗内投送到 body，并加 `.transit-network-editor-backdrop { z-index: 130 }`，避免 advanced 材质的 `backdrop-filter` 包含块把弹窗困在面板里。
 
-尚未落地：OpenMap 工程/OM 包导入、运营单位与标志、结构楼层条、跨格式重导入合并、i18n 键（当前面板文案为中文）。服务器线网的“电梯→出口”已改为从出口 POI 的 `facilities` 读取，不再按站级电梯猜。
+尚未落地：OM 包 ZIP 导入、结构楼层条、跨格式重导入合并、i18n 键（当前面板文案为中文）。运营单位与标志已按「P2 前移一部分」落地，见 §11.1；OpenMap 已支持工程 JSON 与官方城市目录，见 [CGo OpenMap 城市数据源](OPENMAP_DATA_SOURCE.md)。服务器线网的“电梯→出口”已改为从出口 POI 的 `facilities` 读取，不再按站级电梯猜。
+
+### 11.1 2026-11-27 增补：运营单位品牌与 CGo OpenMap
+
+**运营单位（wordmark / logo / 中英文名）**
+
+- 数据模型：`MaterialTransitOperatorProfile`（name / nameEn / shortName / url / wordmark / logo）与 `MaterialTransitNetworkOperators`（operators + lineOperators）；`logo` 支持 `{ cropFromWordmark }`，渲染时通过改写 viewBox 从同组 wordmark 裁剪出徽标；自定义线网存储在 `supplement.operators`，随 PATCH 持久化。
+- 服务器线网：按线路 `operator` 文本解析运营方（支持 `、`/`,`/`/`/`&` 分隔的共线运营），内置品牌目录补全英文名与徽标，未登记名称自动生成文字字标（`auto-<hash>`）。
+- 示例线网：沈阳示例线网自带沈阳地铁集团有限公司品牌（中英文名 + wordmark/logo），随示例接口返回。
+- 自定义线网：新增「管理运营单位」面板，可粘贴 SVG wordmark（白名单清洗：禁 script/foreignObject/image/事件属性/外链）、从内置品牌预设填充、按 4 个数字从 wordmark 裁剪 logo、绑定线路。
+- 导视牌：新增 `brand` 元素（logo/wordmark 内联 SVG），编辑器「插入建议」按当前线路运营单位插入；单色 `currentColor` 跟随牌面前景色，预览 / 导出 / 分享 / 机器人出图同源。
+- 详见 [运营单位品牌](METRO_OPERATOR_BRANDS.md)。
+
+**CGo OpenMap**
+
+- 上传：`sniffTransitNetworkProjectFormat()` 嗅探 RMP / OpenMap 工程 JSON；新增 `parseOpenMapProjectSource()`，快照 `format: 'openmap'`，复用现有持久化与物料渲染链路。
+- 官方源：新增服务端城市目录与城市数据加载（官方站 + jsDelivr 回落、1 小时缓存、安全 JS 字面量解析），工作台可按城市加载只读快照；城市 `data_lines.js` 的 `company` 生成运营单位资料。
+- 机器人：`dataSource: 'openmap'`，`/数据源 开放地图 [城市…|全部]`，支持 1..12 个城市随机抽取，卡片带 AGPL-3.0 / ODbL 与来源标注。
+- 未做：OM 包 ZIP、折点/水域/图例、出入口/设施数据、导出回 OpenMap。
+- 详见 [CGo OpenMap 城市数据源](OPENMAP_DATA_SOURCE.md)。
 
 **数据现状（2026-11-23 检查）**：`apps/web/.yct-data/transit-data-store.json` 的 station detail 出口记录仍只有 `code/description/direction/floor`，但同城的 POI 快照里已经有 `metro-entrance` 标记及其 `facilities`（例如「青年大街-A出口 → 无障碍电梯」「建业街临医二院-Ｃ出口 → 无障碍电梯」「新阳路-Ｃ出口 → 轮椅升降机」）。读取时 join 后，本地数据上的 `出口编号与电梯` 会生成、对应出口的末尾图标会出现；例如青年大街 3 号线 A、中华路 1 号线 A、建业街临医二院 1 号线 C。
 

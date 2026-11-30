@@ -854,15 +854,14 @@
     border-top: 0;
   }
 
-  .material-sidebar-disclosure-body
-    > .transit-network-source
-    > .transit-network-source-heading
-    > div {
+  /* 操作按钮已全部收进线网数据的操作行（20-layout.css），折叠区标题下不再重复标题与来源，
+   * 只保留操作行；按钮高度抬到 40px，保证移动端触控目标。 */
+  .material-sidebar-disclosure-body > .transit-network-source > .transit-network-source-heading {
     display: none;
   }
 
-  .material-sidebar-disclosure-body > .transit-network-source > .transit-network-source-heading {
-    justify-content: flex-end;
+  .material-sidebar-disclosure-body .transit-network-import-actions .secondary-action-button {
+    min-height: 40px;
   }
 
   .material-sidebar-disclosure-body > .material-canvas-editor {
@@ -4628,11 +4627,7 @@ div.telegraph-output-scene.is-packing {
   gap: var(--yct-space-2);
   padding: var(--yct-space-2);
   border-radius: var(--yct-radius-md);
-  background: color-mix(
-    in srgb,
-    var(--yct-color-warning) 10%,
-    var(--yct-color-surface-panel)
-  );
+  background: color-mix(in srgb, var(--yct-color-warning) 10%, var(--yct-color-surface-panel));
 }
 
 .admin-poi-conflict-list > strong {

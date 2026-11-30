@@ -11,23 +11,93 @@ export const METRO_WAYFINDING_DIVIDER_WIDTH = 4;
 export const METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE = 78;
 export const METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE = 85;
 export const METRO_WAYFINDING_LARGE_TEXT_SUFFIX_FONT_SIZE = 28;
+/**
+ * 大文本矩形外框的统一几何口径：
+ * - 外框高度恒为文字高 {@link METRO_WAYFINDING_TEXT_HEIGHT}（85px、垂直居中）；
+ * - 宽度 = 外框高 × 宽高比（默认 1 = 85×85），«动态宽度» 开启时再随文字内容增长。
+ *
+ * 宽度解析（布局占位）、SVG 渲染、DOM 预览三处共用这些常量，避免任何一处漂移。
+ */
+export const METRO_WAYFINDING_LARGE_TEXT_FRAME_HEIGHT = METRO_WAYFINDING_TEXT_HEIGHT;
+/** 矩形外框默认宽高比（宽 / 高）：1 = 正方形。 */
+export const METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_DEFAULT = 1;
+/** 宽高比输入范围：0.35 ≈ 极窄竖条，4 ≈ 宽扁条。 */
+export const METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MIN = 0.35;
+export const METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MAX = 4;
+/** 固定宽度时外框内文字可用宽度扣减（左右各 6px 内边距）。 */
+export const METRO_WAYFINDING_LARGE_TEXT_FRAME_CONTENT_INSET = 12;
+/** 固定宽度时水平压缩倍数下限：内容再长也最多压到该比例，避免文字糊成一条线。 */
+export const METRO_WAYFINDING_LARGE_TEXT_FRAME_MIN_SCALE_X = 0.4;
+/** 旧版「竖条矩形」存档迁移用的宽高比（56 宽 / 85 高）。 */
+export const METRO_WAYFINDING_LARGE_TEXT_VERTICAL_BAR_LEGACY_ASPECT_RATIO = 56 / 85;
 export const METRO_WAYFINDING_COMBINATION_MIN_SCALE = 0.25;
 export const METRO_WAYFINDING_COMBINATION_MAX_SCALE = 1;
-export const METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE = 0.65;
+/**
+ * 组合框 / 线路标的默认缩放：0.66。
+ *
+ * 128 × 0.66 ≈ 84.5px ≈ 带框大文本外框高 85px，因此线路标车头标与带框大文本并排时
+ * 高度一致；缩放输入精度为 0.01（归一化按两位小数四舍五入）。
+ */
+export const METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE = 0.66;
 /**
  * 组合框切入 / 切出「无填充+色带」模式时的缩放补偿系数。
  * 切入时缩放除以该系数，切出时乘以该系数还原。
+ * 与默认缩放保持一致，保证「颜色填充 0.66 ↔ 色带 1」双向切换可逆。
  */
-export const METRO_WAYFINDING_COMBINATION_STRIPE_SCALE_FACTOR = 0.65;
+export const METRO_WAYFINDING_COMBINATION_STRIPE_SCALE_FACTOR =
+  METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE;
+/**
+ * @deprecated 组合框宽度已改为「动态宽度 + 宽高比」（默认 128 × 1 = 正方形），
+ * 不再使用固定的 85px 最小宽度；保留常量仅为兼容旧引用。
+ */
 export const METRO_WAYFINDING_COMBINATION_MIN_WIDTH = 85;
 export const METRO_WAYFINDING_COMBINATION_PADDING = 8;
-/** 组合框上下内边距：左右仍用 8，上下收到一半，内容更贴近牌面。 */
+/**
+ * 组合框上下内边距：直接参照「带框大文本」的上下边距。
+ *
+ * 带框大文本：外框高 {@link METRO_WAYFINDING_TEXT_HEIGHT}（85px）、正文字号
+ * {@link METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE}（78px），上下各留
+ * (85 - 78) / 2 = 3.5px。
+ * 组合框外框会按 {@link METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE}（0.66）缩放，
+ * 因此基础内边距 = 3.5 / 0.66 ≈ 5.303px；缩放后在画布上的上下视觉边距正好也是 3.5px，
+ * 与带框大文本外框的边距一致。
+ */
 export const METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING =
-  METRO_WAYFINDING_COMBINATION_PADDING / 2;
+  (METRO_WAYFINDING_LARGE_TEXT_FRAME_HEIGHT - METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE) /
+  2 /
+  METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE;
 export const METRO_WAYFINDING_COMBINATION_GAP = 8;
 export const METRO_WAYFINDING_COMBINATION_STRIPE_WIDTH = 24;
 export const METRO_WAYFINDING_COMBINATION_STRIPE_TOP = 20;
 export const METRO_WAYFINDING_COMBINATION_FLEX_MIN_WIDTH = 16;
+/** 组合框外框宽高比（宽 / 高）默认 1：128 × 128 固定正方形（0.66 缩放后 ≈ 85 × 85）。 */
+export const METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_DEFAULT = 1;
+/** 组合框宽高比输入范围：0.35 极窄竖条 / 4 宽扁条，与带框大文本一致。 */
+export const METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MIN = 0.35;
+export const METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX = 4;
+/** 关闭动态宽度、内容超宽时的水平压缩下限，与带框大文本一致。 */
+export const METRO_WAYFINDING_COMBINATION_MIN_CONTENT_SCALE_X = 0.4;
+/**
+ * 外框描边宽度（图标边框 / 带框大文本 / 组合框共用同一口径）。
+ *
+ * 组合框外框会随 `element.scale` 一起缩放，渲染时按 `1 / scale` 反算描边宽度，
+ * 保证组合框描边在画布上的最终像素宽度与图标边框一致（都是 3px）。
+ */
+export const METRO_WAYFINDING_FRAME_STROKE_WIDTH = 3;
+/**
+ * 图标边框圆角（85 × 85 图标框）：填充 / 无描边时外圆角 8.5px，
+ * 有描边时描边中心线圆角 7px（外圆角 = 7 + 3/2 = 8.5）。
+ * 组合框圆角参照该值，按 1 / (scale × combinationScale) 反算基础圆角，保证画布上视觉圆角一致。
+ */
+export const METRO_WAYFINDING_ICON_FRAME_RADIUS = 8.5;
+export const METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS = 7;
+/**
+ * 旧版 NaL / RIT 经典风格导入时的组合框缩放（0.65）。
+ *
+ * 这是 NaL 经典线路标素材的**视觉基准**：0.65 与本项目「默认缩放 0.66」只差 0.01，
+ * 导入仍沿用 0.65，避免已验收的经典工程导入结果漂移；模板库 / 新建线路标走 0.66。
+ */
+export const METRO_WAYFINDING_IMPORT_CLASSIC_COMBINATION_SCALE = 0.65;
 export const METRO_WAYFINDING_PROJECT_FORMAT = 'yct.metro-wayfinding.project';
 export const METRO_WAYFINDING_PROJECT_SCHEMA_VERSION = 1;
 
@@ -358,6 +428,141 @@ export function resolveMetroWayfindingIconDisplaySize(value: unknown): number {
   );
 }
 
+/* ------------------------------------------------------------------ *
+ * 运营单位标志（brand）：SVG 直接内嵌渲染，不依赖素材注入。
+ * ------------------------------------------------------------------ */
+
+/** 标志缩放：与图标同一语义（1 = 撑满 128px 高度），默认 0.5 约半高。 */
+export const METRO_WAYFINDING_BRAND_SCALE_MIN = METRO_WAYFINDING_ICON_SCALE_MIN;
+export const METRO_WAYFINDING_BRAND_SCALE_MAX = METRO_WAYFINDING_ICON_SCALE_MAX;
+export const METRO_WAYFINDING_BRAND_SCALE_DEFAULT = 0.5;
+/** 插入默认值：字标通常比图形徽标大一些，保证站名旁的字号可读。 */
+export const METRO_WAYFINDING_BRAND_WORDMARK_SCALE_DEFAULT = 0.66;
+export const METRO_WAYFINDING_BRAND_LOGO_SCALE_DEFAULT = 0.55;
+/** 单个标志的 SVG 内容上限（20 KB）：标志源码会随版式一起序列化进工程档。 */
+export const METRO_WAYFINDING_BRAND_SVG_MAX_LENGTH = 32_000;
+/** 版式 JSON 级上限（内联多枚运营单位字标/徽标）：与物料输入记录的单字段上限一致。 */
+export const METRO_WAYFINDING_LAYOUT_JSON_MAX_LENGTH = 262_144;
+
+export interface MetroWayfindingSvgViewBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 解析 `viewBox`：必须恰好 4 个有限数，且宽高为正数。 */
+export function parseMetroWayfindingSvgViewBox(
+  value: unknown,
+): MetroWayfindingSvgViewBox | undefined {
+  if (typeof value !== 'string') return undefined;
+  const parts = value.trim().split(/[\s,]+/u);
+  if (parts.length !== 4) return undefined;
+  const numbers = parts.map((part) => Number(part));
+  if (numbers.some((number) => !Number.isFinite(number))) return undefined;
+  const [x, y, width, height] = numbers as [number, number, number, number];
+  if (width <= 0 || height <= 0) return undefined;
+  return { x, y, width, height };
+}
+
+/** 把 `viewBox` 归一化成紧凑写法；不合法返回 undefined。 */
+export function normalizeMetroWayfindingSvgViewBox(value: unknown): string | undefined {
+  const viewBox = parseMetroWayfindingSvgViewBox(value);
+  return viewBox ? `${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}` : undefined;
+}
+
+/**
+ * 标志 SVG 内容清洗：拒绝脚本、foreignObject 与 on* 事件属性。
+ * 品牌素材可能由用户粘贴，进入渲染链前必须过这一关（超长 / 空内容同样拒绝）。
+ */
+export function normalizeMetroWayfindingBrandSvgContent(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const content = value.trim();
+  if (!content || content.length > METRO_WAYFINDING_BRAND_SVG_MAX_LENGTH) return undefined;
+  if (/<\s*(?:script|foreignObject)\b/iu.test(content)) return undefined;
+  if (/\son[a-z]+\s*=/iu.test(content)) return undefined;
+  if (/(?:javascript|vbscript):/iu.test(content)) return undefined;
+  return content;
+}
+
+export function normalizeMetroWayfindingBrandScale(value: unknown): number {
+  const scale = Number(value);
+  if (!Number.isFinite(scale)) return METRO_WAYFINDING_BRAND_SCALE_DEFAULT;
+  return Math.max(
+    METRO_WAYFINDING_BRAND_SCALE_MIN,
+    Math.min(METRO_WAYFINDING_BRAND_SCALE_MAX, Math.round(scale * 100) / 100),
+  );
+}
+
+/**
+ * 这些值不是「显式颜色」，染色时原样保留：
+ * - `none` / `transparent`：透明填充 / 描边是镂空与裁剪语义（clipPath 常用 fill="none"），
+ *   染成实色会把镂空路径变成实心块；
+ * - `currentColor`：本来就跟随牌面前景色，无需改写；
+ * - `inherit`：交给上级继承。
+ */
+const metroWayfindingPreservedPaintValues = new Set([
+  'none',
+  'transparent',
+  'currentcolor',
+  'inherit',
+]);
+
+function tintMetroWayfindingPaintValue(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  return !normalized || metroWayfindingPreservedPaintValues.has(normalized)
+    ? value
+    : 'currentColor';
+}
+
+/**
+ * 品牌素材「单色染色」：把 SVG 内部所有显式颜色强制改为 `currentColor`。
+ *
+ * 只处理 `fill` / `stroke` / `stop-color` 及其内联 `style` 声明；`fill-opacity`、
+ * `stroke-width`、`fill-rule` 等形状属性一律保留，`fill="none"` 等透明语义同样保留
+ * （否则 clipPath / 镂空图形会被染成实心）。转换后的内容在嵌套 `<svg fill="currentColor">`
+ * 下继承牌面前景色，因此同一份素材既能保留品牌色、也能单色化。
+ */
+export function applyMetroWayfindingBrandTint(svgContent: string): string {
+  if (!svgContent) return svgContent;
+  let tinted = svgContent.replace(
+    /\b(fill|stroke|stop-color)\s*=\s*(["'])(.*?)\2/giu,
+    (_match, attribute: string, quote: string, value: string) =>
+      `${attribute}=${quote}${tintMetroWayfindingPaintValue(value)}${quote}`,
+  );
+  tinted = tinted.replace(
+    /\bstyle\s*=\s*(["'])(.*?)\1/giu,
+    (_match, quote: string, styleValue: string) =>
+      `style=${quote}${styleValue.replace(
+        /(^|;)(\s*)(fill|stroke|stop-color)\s*:\s*([^;]+)/giu,
+        (_declaration, prefix: string, spacing: string, property: string, value: string) =>
+          `${prefix}${spacing}${property}:${tintMetroWayfindingPaintValue(value)}`,
+      )}${quote}`,
+  );
+  return tinted;
+}
+
+/** viewBox 宽高比（宽 / 高）；不合法时按 1:1 处理。 */
+export function resolveMetroWayfindingBrandAspectRatio(viewBox: unknown): number {
+  const parsed = parseMetroWayfindingSvgViewBox(viewBox);
+  return parsed ? parsed.width / parsed.height : 1;
+}
+
+/** 标志显示高度：复用图标缩放语义（1 = 128px 满高），默认 0.5 约半高。 */
+export function resolveMetroWayfindingBrandDisplayHeight(value: unknown): number {
+  return resolveMetroWayfindingIconDisplaySize(normalizeMetroWayfindingBrandScale(value));
+}
+
+/** 标志显示宽度：高度由缩放决定，宽度按 viewBox 宽高比展开。 */
+export function resolveMetroWayfindingBrandDisplayWidth(
+  element: Pick<MetroWayfindingBrandElement, 'scale' | 'svgViewBox'>,
+): number {
+  return (
+    resolveMetroWayfindingBrandDisplayHeight(element.scale) *
+    resolveMetroWayfindingBrandAspectRatio(element.svgViewBox)
+  );
+}
+
 export function resolveMetroFacilityIconAssetName(
   iconId: string,
   direction?: MetroWayfindingIconDirection,
@@ -616,6 +821,14 @@ export function resolveMetroWayfindingTextWidthParts(
 }
 
 export type MetroWayfindingFrameShape = 'none' | 'rectangle' | 'circle';
+/**
+ * 大文本外框形状。
+ *
+ * 历史上曾有第 4 种「竖条矩形」(`verticalBar`)，现已合并回矩形：用矩形 + 宽高比
+ * （0.66 ≈ 原窄条）与「动态宽度」开关表达。旧存档里的 `verticalBar` 在归一化时
+ * 自动迁移成矩形（宽高比 56/85、关闭动态宽度）。保留该别名是为了外部引用不中断。
+ */
+export type MetroWayfindingLargeTextFrameShape = MetroWayfindingFrameShape;
 export type MetroWayfindingFrameFillMode = 'none' | 'inverse' | 'color';
 export type MetroWayfindingCombinationFillMode = MetroWayfindingFrameFillMode | 'stripe';
 export type MetroWayfindingCombinationStripePosition = 'left' | 'right' | 'bottom';
@@ -701,7 +914,19 @@ export interface MetroWayfindingLargeTextElement {
    * 兜底成末尾一项，并做排序 / 越界收敛。直接读 `element.suffix` 会丢掉中间角标。
    */
   suffixes?: MetroWayfindingLargeTextSuffix[];
-  frameShape: MetroWayfindingFrameShape;
+  /** 外框形状：无 / 矩形 / 圆形。旧版「竖条矩形」已并入矩形（见 frameAspectRatio）。 */
+  frameShape: MetroWayfindingLargeTextFrameShape;
+  /**
+   * 矩形外框是否「动态宽度」：true（默认）时宽度随文字内容增长，短内容时保持
+   * `frameAspectRatio × 外框高` 的基础宽度；false 时宽度固定为基础宽度，
+   * 超宽内容由渲染层水平压缩。仅 `frameShape === 'rectangle'` 生效。
+   */
+  frameDynamicWidth?: boolean;
+  /**
+   * 矩形外框宽高比（宽 / 高），仅 rectangle 生效；缺省 1（85×85）。
+   * 0.66 约等于旧版「竖条矩形」的 56×85。
+   */
+  frameAspectRatio?: number;
   frameFillMode: MetroWayfindingFrameFillMode;
   frameFillColor?: MetroWayfindingColor;
   frameStroke: boolean;
@@ -725,6 +950,37 @@ export interface MetroWayfindingDividerElement {
   foregroundColor?: MetroWayfindingColor;
 }
 
+/** 运营单位标志类型：图形徽标（logo）或完整字标（wordmark）。 */
+export type MetroWayfindingBrandKind = 'logo' | 'wordmark';
+
+/**
+ * 运营单位标志元素（logo / wordmark）。
+ *
+ * 与设施图标一样是「行内固定尺寸元素」，但素材不来自 public 资源，而是把
+ * 运营单位资料里的 `viewBox + 内部片段` 直接固化在元素里、内嵌渲染：
+ * - 牌面工程文件因而自包含，换设备 / 离线导出都不缺图；
+ * - 内置品牌全部用 `currentColor`，渲染时注入牌面前景色，深浅底都可见。
+ */
+export interface MetroWayfindingBrandElement {
+  id: string;
+  type: 'brand';
+  brandKind: MetroWayfindingBrandKind;
+  /** 来源运营单位 id / 名称：用于图层树、摘要与属性面板展示（资产已固化）。 */
+  operatorId?: string;
+  operatorName?: string;
+  svgViewBox: string;
+  svgContent: string;
+  /** 缩放，1 = 撑满 128px 高度；默认 0.5 约半高。 */
+  scale?: number;
+  /**
+   * 单色染色：为 true 时渲染阶段把标志里所有显式颜色（品牌色）覆盖成牌面前景色，
+   * 得到一枚单色标识；默认 false，保留素材自带的品牌色。
+   */
+  tint?: boolean;
+  backgroundColor?: MetroWayfindingColor;
+  foregroundColor?: MetroWayfindingColor;
+}
+
 export type MetroWayfindingCombinationChild =
   | MetroWayfindingFacilityElement
   | MetroWayfindingArrowElement
@@ -732,11 +988,23 @@ export type MetroWayfindingCombinationChild =
   | MetroWayfindingLargeTextElement
   | MetroWayfindingSpaceElement;
 
+/**
+ * 组合框外框（`type: 'combination'`）也支持「动态宽度 / 宽高比」，口径对齐带框大文本：
+ * - 外框高度恒为 {@link METRO_WAYFINDING_HEIGHT}（128px，随 scale 缩放）；
+ * - 宽高比 = 外框宽 / 外框高，默认 1（128×128 固定正方形），范围 0.35–4；
+ * - 动态宽度开启（默认）：宽度 = max(128 × 宽高比, 内容宽)，随内容增长；
+ * - 关闭动态宽度：宽度固定为 128 × 宽高比，内容超宽时整组水平压缩（下限 0.4）。
+ * 用于「组合线路标是固定正方形」的导视牌：关闭动态宽度 + 宽高比 1 即 85×85（0.66 缩放后）。
+ */
 export interface MetroWayfindingCombinationElement {
   id: string;
   type: 'combination';
   scale: number;
   children: MetroWayfindingCombinationChild[];
+  /** 组合框外框是否「动态宽度」：缺省 true；false 时固定为「128 × 宽高比」。 */
+  frameDynamicWidth?: boolean;
+  /** 组合框外框宽高比（宽 / 高），仅关闭动态宽度或计算基础宽度时生效；缺省 1。 */
+  frameAspectRatio?: number;
   frameFillMode: MetroWayfindingCombinationFillMode;
   frameFillColor?: MetroWayfindingColor;
   frameStroke: boolean;
@@ -752,6 +1020,7 @@ export type MetroWayfindingElement =
   | MetroWayfindingLargeTextElement
   | MetroWayfindingSpaceElement
   | MetroWayfindingDividerElement
+  | MetroWayfindingBrandElement
   | MetroWayfindingCombinationElement;
 
 export type MetroWayfindingLayoutMode = 'single' | 'double' | 'vertical';
@@ -1551,6 +1820,9 @@ export function resolveMetroWayfindingVerticalElementHeight(
   if (element.type === 'facility' || element.type === 'arrow') {
     return resolveMetroWayfindingIconDisplaySize(element.scale);
   }
+  if (element.type === 'brand') {
+    return resolveMetroWayfindingBrandDisplayHeight(element.scale);
+  }
   if (element.type !== 'text') {
     return 0;
   }
@@ -1576,17 +1848,142 @@ export function resolveMetroWayfindingVerticalElementHeight(
   return Math.max(0, ...rowHeights);
 }
 
+/**
+ * 归一化大文本矩形外框的宽高比：非法值回落默认 1，并收敛到
+ * [{@link METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MIN},
+ * {@link METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MAX}]，保留两位小数。
+ */
+export function normalizeMetroWayfindingLargeTextAspectRatio(value: unknown): number {
+  const ratio = Number(value);
+  return Math.max(
+    METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MIN,
+    Math.min(
+      METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MAX,
+      Number.isFinite(ratio)
+        ? Math.round(ratio * 100) / 100
+        : METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_DEFAULT,
+    ),
+  );
+}
+
+/** 大文本矩形外框的宽高比；非矩形外框返回默认值（圆形/无外框不使用该字段）。 */ export function resolveMetroWayfindingLargeTextFrameAspectRatio(
+  element: Pick<MetroWayfindingLargeTextElement, 'frameShape' | 'frameAspectRatio'>,
+): number {
+  if (element.frameShape !== 'rectangle') {
+    return METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_DEFAULT;
+  }
+  return normalizeMetroWayfindingLargeTextAspectRatio(element.frameAspectRatio);
+}
+
+/** 矩形外框是否「动态宽度」：只有矩形可开，缺省视为开启。 */
+export function resolveMetroWayfindingLargeTextFrameDynamicWidth(
+  element: Pick<MetroWayfindingLargeTextElement, 'frameShape' | 'frameDynamicWidth'>,
+): boolean {
+  return element.frameShape === 'rectangle' && element.frameDynamicWidth !== false;
+}
+
+/** 矩形外框基础宽度（宽高比 × 外框高）；圆形为 85，无外框为 0。 */
+export function resolveMetroWayfindingLargeTextFrameBaseWidth(
+  element: Pick<MetroWayfindingLargeTextElement, 'frameShape' | 'frameAspectRatio'>,
+): number {
+  if (element.frameShape === 'circle') {
+    return METRO_WAYFINDING_TEXT_HEIGHT;
+  }
+  if (element.frameShape !== 'rectangle') {
+    return 0;
+  }
+  return (
+    METRO_WAYFINDING_LARGE_TEXT_FRAME_HEIGHT *
+    resolveMetroWayfindingLargeTextFrameAspectRatio(element)
+  );
+}
+
+/** 组合框宽高比归一化：范围 0.35–4，两位小数；非法值回落到默认 1。 */
+export function normalizeMetroWayfindingCombinationAspectRatio(value: unknown): number {
+  const ratio = Number(value);
+  return Math.max(
+    METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MIN,
+    Math.min(
+      METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX,
+      Number.isFinite(ratio)
+        ? Math.round(ratio * 100) / 100
+        : METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_DEFAULT,
+    ),
+  );
+}
+
+/** 组合框外框宽高比（宽 / 高），缺省 1。 */
+export function resolveMetroWayfindingCombinationFrameAspectRatio(
+  element: Pick<MetroWayfindingCombinationElement, 'frameAspectRatio'>,
+): number {
+  return normalizeMetroWayfindingCombinationAspectRatio(element.frameAspectRatio);
+}
+
+/** 组合框外框是否「动态宽度」：缺省视为开启。 */
+export function resolveMetroWayfindingCombinationFrameDynamicWidth(
+  element: Pick<MetroWayfindingCombinationElement, 'frameDynamicWidth'>,
+): boolean {
+  return element.frameDynamicWidth !== false;
+}
+
+/** 组合框外框基础宽度 = 行高 128 × 宽高比（默认 1 → 128，即固定正方形）。 */
+export function resolveMetroWayfindingCombinationFrameBaseWidth(
+  element: Pick<MetroWayfindingCombinationElement, 'frameAspectRatio'>,
+): number {
+  return METRO_WAYFINDING_HEIGHT * resolveMetroWayfindingCombinationFrameAspectRatio(element);
+}
+
+/**
+ * 大文本内容宽度：正文 + 任意位置下角标，并在每个角标与紧邻正文之间留 3px
+ * （末尾角标只挨一边 → 3px，夹在中间 → 两侧各 3px）。布局占位与 SVG 水平压缩共用。
+ */
+export function resolveMetroWayfindingLargeTextContentWidth(
+  element: MetroWayfindingLargeTextElement,
+): number {
+  const metricScale = normalizeMetroWayfindingTextScale(element.scale);
+  const mainFontSize =
+    (element.frameShape !== 'none'
+      ? METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE
+      : METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE) * metricScale;
+  const suffixFontSize = METRO_WAYFINDING_LARGE_TEXT_SUFFIX_FONT_SIZE * metricScale;
+  const runs = splitMetroLargeTextRuns(element);
+  let gap = 0;
+  runs.forEach((run, index) => {
+    if (run.kind !== 'suffix') return;
+    const previous = runs[index - 1];
+    const next = runs[index + 1];
+    if (previous?.kind === 'text') gap += 3;
+    if (next?.kind === 'text') gap += 3;
+  });
+  return (
+    runs.reduce(
+      (width, run) =>
+        width +
+        estimateMetroWayfindingLargeTextWidth(
+          run.value,
+          run.kind === 'suffix' ? suffixFontSize : mainFontSize,
+        ),
+      0,
+    ) + gap
+  );
+}
+
 export function resolveMetroWayfindingElementWidth(element: MetroWayfindingElement): number {
   if (element.type === 'facility' || element.type === 'arrow' || element.type === 'divider') {
     return element.type === 'divider'
       ? METRO_WAYFINDING_DIVIDER_WIDTH
       : resolveMetroWayfindingIconDisplaySize(element.scale);
   }
+  if (element.type === 'brand') {
+    return resolveMetroWayfindingBrandDisplayWidth(element);
+  }
   if (element.type === 'largeText') {
     if (element.frameShape === 'circle') {
-      return 85;
+      return METRO_WAYFINDING_TEXT_HEIGHT;
     }
-    return resolveMetroWayfindingLargeTextWidth(element, element.frameShape === 'none' ? 0 : 85);
+    // 矩形：基础宽度（宽高比 × 外框高）与内容宽度取大（动态宽度），或固定为基础宽度；
+    // 具体口径在 resolveMetroWayfindingLargeTextWidth 里，和 SVG/DOM 预览共用。
+    return resolveMetroWayfindingLargeTextWidth(element, 0);
   }
   if (element.type === 'combination') {
     return (
@@ -1637,25 +2034,30 @@ export function resolveMetroWayfindingCombinationSizing(
     }
   });
 
-  const minimumContentWidth = Math.max(
-    0,
-    METRO_WAYFINDING_COMBINATION_MIN_WIDTH - contentX - rightInset,
-  );
-  const naturalContentWidth = Math.max(
-    minimumContentWidth,
-    fixedWidth + gapWidth + flexCount * METRO_WAYFINDING_COMBINATION_FLEX_MIN_WIDTH,
-  );
+  const naturalContentWidth =
+    fixedWidth + gapWidth + flexCount * METRO_WAYFINDING_COMBINATION_FLEX_MIN_WIDTH;
   const naturalWidth = contentX + naturalContentWidth + rightInset;
-  const width = Math.max(
-    naturalWidth,
-    Number.isFinite(targetWidth) ? Number(targetWidth) : naturalWidth,
-  );
+  const baseWidth = resolveMetroWayfindingCombinationFrameBaseWidth(element);
+  const requestedWidth = Number.isFinite(targetWidth) ? Number(targetWidth) : 0;
+  const dynamicWidth = resolveMetroWayfindingCombinationFrameDynamicWidth(element);
+  // 动态宽度：宽度随内容增长，且不小于「128 × 宽高比」的基础宽度（默认 1 = 128 正方形）；
+  // 固定宽度：外框恒为「128 × 宽高比」，超出内容按 textScaleX 水平压缩。
+  const width = dynamicWidth ? Math.max(baseWidth, naturalWidth, requestedWidth) : baseWidth;
   const contentWidth = Math.max(0, width - contentX - rightInset);
+  const neededContentWidth =
+    fixedWidth + gapWidth + flexCount * METRO_WAYFINDING_COMBINATION_FLEX_MIN_WIDTH;
+  const textScaleX =
+    !dynamicWidth && neededContentWidth > contentWidth && neededContentWidth > 0
+      ? Math.max(
+          METRO_WAYFINDING_COMBINATION_MIN_CONTENT_SCALE_X,
+          contentWidth / neededContentWidth,
+        )
+      : 1;
   const flexWidth =
     flexCount > 0
       ? Math.max(
           METRO_WAYFINDING_COMBINATION_FLEX_MIN_WIDTH,
-          (contentWidth - fixedWidth - gapWidth) / flexCount,
+          Math.max(0, contentWidth / textScaleX - fixedWidth - gapWidth) / flexCount,
         )
       : 0;
   return {
@@ -1664,7 +2066,7 @@ export function resolveMetroWayfindingCombinationSizing(
     contentWidth,
     elementWidths,
     flexWidth,
-    textScaleX: 1,
+    textScaleX,
     layoutScale: 1,
     totalDisplayWidth: fixedWidth + gapWidth + flexWidth * flexCount,
   };
@@ -1757,34 +2159,18 @@ function resolveMetroWayfindingLargeTextWidth(
   element: MetroWayfindingLargeTextElement,
   minimumWidth: number,
 ): number {
-  const metricScale = normalizeMetroWayfindingTextScale(element.scale);
-  const mainFontSize =
-    (element.frameShape !== 'none'
-      ? METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE
-      : METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE) * metricScale;
-  const suffixFontSize = METRO_WAYFINDING_LARGE_TEXT_SUFFIX_FONT_SIZE * metricScale;
-  const runs = splitMetroLargeTextRuns(element);
-  // 每个下角标与**紧邻的正文**之间留 3px：末尾角标只挨一边 → 3px，
-  // 夹在正文中间 → 两侧各 3px。角标彼此相邻时不额外加间距。
-  let gap = 0;
-  runs.forEach((run, index) => {
-    if (run.kind !== 'suffix') return;
-    const previous = runs[index - 1];
-    const next = runs[index + 1];
-    if (previous?.kind === 'text') gap += 3;
-    if (next?.kind === 'text') gap += 3;
-  });
-  const contentWidth =
-    runs.reduce(
-      (width, run) =>
-        width +
-        estimateMetroWayfindingLargeTextWidth(
-          run.value,
-          run.kind === 'suffix' ? suffixFontSize : mainFontSize,
-        ),
-      0,
-    ) + gap;
-  return Math.max(minimumWidth, contentWidth > 0 ? contentWidth + 8 : 0);
+  const contentWidth = resolveMetroWayfindingLargeTextContentWidth(element);
+  const contentWidthWithPadding = contentWidth > 0 ? contentWidth + 8 : 0;
+  if (element.frameShape === 'circle') {
+    return METRO_WAYFINDING_TEXT_HEIGHT;
+  }
+  if (element.frameShape === 'rectangle') {
+    const baseWidth = resolveMetroWayfindingLargeTextFrameBaseWidth(element);
+    return resolveMetroWayfindingLargeTextFrameDynamicWidth(element)
+      ? Math.max(baseWidth, contentWidthWithPadding)
+      : baseWidth;
+  }
+  return Math.max(minimumWidth, contentWidthWithPadding);
 }
 
 export function measureMetroWayfindingMainSegments(
@@ -2072,6 +2458,18 @@ export function createMetroWayfindingElement(
       frameStroke: false,
     };
   }
+  if (type === 'brand') {
+    // 标志必须携带运营单位资产，统一由 createMetroWayfindingBrandElement 创建。
+    // 这里只提供可序列化的占位，避免「切换元素类型」这类泛型入口构造出无效数据。
+    return {
+      id,
+      type,
+      brandKind: 'wordmark',
+      svgViewBox: '0 0 100 100',
+      svgContent: '<rect width="100" height="100" fill="none"/>',
+      scale: METRO_WAYFINDING_BRAND_SCALE_DEFAULT,
+    };
+  }
   if (type === 'combination') {
     return {
       id,
@@ -2087,6 +2485,61 @@ export function createMetroWayfindingElement(
     return { id, type, mode: 'fixed', units: 1 };
   }
   return { id, type };
+}
+
+export interface MetroWayfindingBrandElementInput {
+  brandKind: MetroWayfindingBrandKind;
+  /** 运营单位资料里解析出的 `viewBox`（如 `0 0 296 96`）。 */
+  svgViewBox: string;
+  /** 运营单位资料里解析出的 SVG 内部片段（单色，`currentColor` 上色）。 */
+  svgContent: string;
+  operatorId?: string;
+  operatorName?: string;
+  scale?: number;
+  /** 单色染色；默认 false（保留品牌色）。 */
+  tint?: boolean;
+  backgroundColor?: MetroWayfindingColor;
+  foregroundColor?: MetroWayfindingColor;
+}
+
+function normalizeOptionalSvgText(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLength) : undefined;
+}
+
+/**
+ * 由运营单位品牌资产构造「运营单位标志」元素。
+ *
+ * 输入来自 `MetroWayfindingOperatorBrand`（wordmark / logo 的 `{ viewBox, content }`），
+ * 这里做最后一层防御：非法 viewBox 回落到 1:1、危险 / 超长内容清空；
+ * 正常情况下调用方传入的都是已解析资产，不会触发回落。
+ */
+export function createMetroWayfindingBrandElement(
+  input: MetroWayfindingBrandElementInput,
+): MetroWayfindingBrandElement {
+  const operatorId = normalizeOptionalSvgText(input.operatorId, 80);
+  const operatorName = normalizeOptionalSvgText(input.operatorName, 80);
+  const background = normalizeOptionalColor(input.backgroundColor);
+  const foreground = normalizeOptionalColor(input.foregroundColor);
+  return {
+    id: createMetroWayfindingId('brand'),
+    type: 'brand',
+    brandKind: input.brandKind === 'logo' ? 'logo' : 'wordmark',
+    ...(operatorId ? { operatorId } : {}),
+    ...(operatorName ? { operatorName } : {}),
+    svgViewBox: normalizeMetroWayfindingSvgViewBox(input.svgViewBox) ?? '0 0 100 100',
+    svgContent: normalizeMetroWayfindingBrandSvgContent(input.svgContent) ?? '',
+    scale: normalizeMetroWayfindingBrandScale(
+      input.scale ??
+        (input.brandKind === 'logo'
+          ? METRO_WAYFINDING_BRAND_LOGO_SCALE_DEFAULT
+          : METRO_WAYFINDING_BRAND_WORDMARK_SCALE_DEFAULT),
+    ),
+    ...(input.tint === true ? { tint: true } : {}),
+    ...(background ? { backgroundColor: background } : {}),
+    ...(foreground ? { foregroundColor: foreground } : {}),
+  };
 }
 
 const metroWayfindingArrowReverseMap: Record<string, string> = {
@@ -2263,6 +2716,12 @@ export function buildMetroWayfindingProjectFileName(input: {
             metroWayfindingIconOptions.find((option) => option.id === element.iconId)?.label ?? '',
           ];
         }
+        if (element.type === 'brand') {
+          return [
+            element.operatorName?.trim() ||
+              (element.brandKind === 'logo' ? '运营单位徽标' : '运营单位字标'),
+          ];
+        }
         return [];
       }),
     )
@@ -2283,6 +2742,14 @@ export function buildMetroWayfindingProjectFileName(input: {
     ...descriptors.map((value) => safePart(value, '元素')),
   ];
   return `${parts.join('_')}.yct-metro-wayfinding.json`;
+}
+
+/** 大文本外框的中文摘要（纯文本，不走 i18n）；none 不输出。 */
+function formatMetroWayfindingLargeTextFrameLabel(
+  frameShape: MetroWayfindingLargeTextFrameShape,
+): string {
+  if (frameShape === 'circle') return '，圆框';
+  return frameShape === 'rectangle' ? '，方框' : '';
 }
 
 function summarizeMetroWayfindingElement(element: MetroWayfindingElement): string {
@@ -2314,7 +2781,7 @@ function summarizeMetroWayfindingElement(element: MetroWayfindingElement): strin
     return `文字（${writingModeLabel}·${alignmentLabel}）：${value || '空白'}`;
   }
   if (element.type === 'largeText') {
-    return `大文字：${concatMetroLargeTextValue(element) || '空白'}`;
+    return `大文字：${concatMetroLargeTextValue(element) || '空白'}${formatMetroWayfindingLargeTextFrameLabel(element.frameShape)}`;
   }
   if (element.type === 'combination') {
     const content = element.children.map(summarizeMetroWayfindingElement).join(' + ');
@@ -2323,6 +2790,11 @@ function summarizeMetroWayfindingElement(element: MetroWayfindingElement): strin
         ? `色带·${{ left: '左', right: '右', bottom: '下' }[element.stripePosition]}`
         : { none: '无填充', inverse: '反色', color: '颜色填充' }[element.frameFillMode];
     return `组合框（${formatMetroWayfindingScale(element.scale)}·${fillLabel}）：${content || '空白'}`;
+  }
+  if (element.type === 'brand') {
+    const kindLabel = element.brandKind === 'logo' ? '徽标' : '字标';
+    const name = element.operatorName?.trim();
+    return `运营单位标志：${kindLabel}${name ? ` · ${name}` : ''}`;
   }
   if (element.type === 'space') {
     return element.mode === 'flex' ? '弹性空白' : `固定空白：${element.units} 格`;
@@ -2339,6 +2811,12 @@ function extractMetroWayfindingElementDescriptors(element: MetroWayfindingElemen
   if (element.type === 'largeText') return [concatMetroLargeTextValue(element)];
   if (element.type === 'facility' || element.type === 'arrow') {
     return [metroWayfindingIconOptions.find((option) => option.id === element.iconId)?.label ?? ''];
+  }
+  if (element.type === 'brand') {
+    return [
+      element.operatorName?.trim() ||
+        (element.brandKind === 'logo' ? '运营单位徽标' : '运营单位字标'),
+    ];
   }
   if (element.type === 'combination') {
     return element.children.flatMap(extractMetroWayfindingElementDescriptors);
@@ -2401,6 +2879,12 @@ function normalizeMetroWayfindingElement(value: unknown): MetroWayfindingElement
     frameStroke?: unknown;
     backgroundColor?: unknown;
     foregroundColor?: unknown;
+    brandKind?: unknown;
+    operatorId?: unknown;
+    operatorName?: unknown;
+    svgViewBox?: unknown;
+    svgContent?: unknown;
+    tint?: unknown;
   };
   const id = typeof candidate.id === 'string' && candidate.id ? candidate.id.slice(0, 80) : null;
   if (!id) {
@@ -2498,6 +2982,20 @@ function normalizeMetroWayfindingElement(value: unknown): MetroWayfindingElement
   if (candidate.type === 'largeText') {
     const largeText = candidate as Partial<MetroWayfindingLargeTextElement>;
     const value = normalizeString(largeText.value, 160);
+    // 旧版 `verticalBar`（56×85 固定窄条）已并入矩形：迁移成「矩形 + 关闭动态宽度 + 56/85 宽高比」。
+    const legacyVerticalBar = (largeText as { frameShape?: unknown }).frameShape === 'verticalBar';
+    const frameShape = normalizeMetroWayfindingLargeTextFrameShape(
+      (largeText as { frameShape?: unknown }).frameShape,
+      (largeText as { framed?: unknown }).framed,
+    );
+    const frameDynamicWidth = legacyVerticalBar
+      ? false
+      : (largeText as { frameDynamicWidth?: unknown }).frameDynamicWidth !== false;
+    const frameAspectRatio = normalizeMetroWayfindingLargeTextAspectRatio(
+      legacyVerticalBar
+        ? METRO_WAYFINDING_LARGE_TEXT_VERTICAL_BAR_LEGACY_ASPECT_RATIO
+        : (largeText as { frameAspectRatio?: unknown }).frameAspectRatio,
+    );
     return {
       id,
       type: 'largeText',
@@ -2507,10 +3005,15 @@ function normalizeMetroWayfindingElement(value: unknown): MetroWayfindingElement
       // 真正的读取入口是 `suffixes` + `resolveMetroLargeTextSuffixes`。
       suffix: normalizeString(largeText.suffix, 24),
       suffixes: normalizeMetroLargeTextSuffixes(largeText.suffixes, Array.from(value).length),
-      frameShape: normalizeMetroWayfindingFrameShape(
-        (largeText as { frameShape?: unknown }).frameShape,
-        (largeText as { framed?: unknown }).framed,
-      ),
+      frameShape,
+      // 默认值不写进存档：老工程序列化结果保持原样，只有显式关掉动态宽度 /
+      // 改过宽高比时才落字段（旧 verticalBar 迁移会写两个字段）。
+      // 字段与 frameShape 解耦保存：切到圆形再切回矩形时用户的宽高比配置不丢，
+      // 实际生效仍只在矩形外框（见 resolveMetroWayfindingLargeTextFrame*）。
+      ...(frameDynamicWidth === false ? { frameDynamicWidth: false as const } : {}),
+      ...(frameAspectRatio !== METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_DEFAULT
+        ? { frameAspectRatio }
+        : {}),
       frameFillMode: normalizeMetroWayfindingFrameFillMode(
         (largeText as { frameFillMode?: unknown }).frameFillMode,
       ),
@@ -2522,13 +3025,46 @@ function normalizeMetroWayfindingElement(value: unknown): MetroWayfindingElement
       foregroundColor,
     };
   }
+  if (candidate.type === 'brand') {
+    // 标志的资产直接固化在元素里：viewBox / svgContent 任一不合法都说明文件已损坏，
+    // 与其把空壳元素塞进版式（用户会看到「能选中但什么都不显示」），不如整元素丢弃。
+    const svgViewBox = normalizeMetroWayfindingSvgViewBox(candidate.svgViewBox);
+    const svgContent = normalizeMetroWayfindingBrandSvgContent(candidate.svgContent);
+    if (!svgViewBox || !svgContent) {
+      return null;
+    }
+    const operatorId = normalizeOptionalSvgText(candidate.operatorId, 80);
+    const operatorName = normalizeOptionalSvgText(candidate.operatorName, 80);
+    return {
+      id,
+      type: 'brand',
+      brandKind: candidate.brandKind === 'wordmark' ? 'wordmark' : 'logo',
+      ...(operatorId ? { operatorId } : {}),
+      ...(operatorName ? { operatorName } : {}),
+      svgViewBox,
+      svgContent,
+      scale: normalizeMetroWayfindingBrandScale(candidate.scale),
+      ...(candidate.tint === true ? { tint: true } : {}),
+      backgroundColor,
+      foregroundColor,
+    };
+  }
   if (candidate.type === 'combination') {
     const combination = candidate as Partial<MetroWayfindingCombinationElement>;
+    const frameDynamicWidth = combination.frameDynamicWidth !== false;
+    const frameAspectRatio = normalizeMetroWayfindingCombinationAspectRatio(
+      combination.frameAspectRatio,
+    );
     return {
       id,
       type: 'combination',
       scale: normalizeMetroWayfindingCombinationScale(combination.scale),
       children: normalizeMetroWayfindingCombinationChildren(combination.children),
+      // 与带框大文本一致：默认值不写进存档，只有显式关掉动态宽度 / 改过宽高比时才落字段。
+      ...(frameDynamicWidth === false ? { frameDynamicWidth: false as const } : {}),
+      ...(frameAspectRatio !== METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_DEFAULT
+        ? { frameAspectRatio }
+        : {}),
       frameFillMode: normalizeMetroWayfindingCombinationFillMode(combination.frameFillMode),
       frameFillColor: normalizeOptionalColor(combination.frameFillColor),
       frameStroke: combination.frameStroke === true,
@@ -2557,6 +3093,10 @@ function normalizeMetroWayfindingElement(value: unknown): MetroWayfindingElement
   return null;
 }
 
+/**
+ * 设施 / 箭头外框归一化：只接受 none / rectangle / circle。
+ * 大文本旧版的 `verticalBar` 在这里**必须**落到 none——设施图标没有竖条矩形。
+ */
 function normalizeMetroWayfindingFrameShape(
   frameShape: unknown,
   legacyFramed: unknown,
@@ -2566,6 +3106,16 @@ function normalizeMetroWayfindingFrameShape(
     : legacyFramed === true
       ? 'rectangle'
       : 'none';
+}
+
+/** 大文本外框归一化：旧版 `verticalBar` 迁移为矩形（宽高比 / 动态宽度在该元素分支里补齐）。 */
+function normalizeMetroWayfindingLargeTextFrameShape(
+  frameShape: unknown,
+  legacyFramed: unknown,
+): MetroWayfindingLargeTextFrameShape {
+  return frameShape === 'verticalBar'
+    ? 'rectangle'
+    : normalizeMetroWayfindingFrameShape(frameShape, legacyFramed);
 }
 
 function normalizeMetroWayfindingFrameFillMode(value: unknown): MetroWayfindingFrameFillMode {

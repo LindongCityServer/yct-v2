@@ -1,14 +1,21 @@
-import type { MaterialTransitNetworkSnapshot, MaterialTransitStationProfile } from '@yct/contracts';
+import type {
+  MaterialTransitNetworkOperators,
+  MaterialTransitNetworkSnapshot,
+  MaterialTransitStationProfile,
+} from '@yct/contracts';
 
 export type TransitNetworkSourceKind = 'server' | 'rmp';
 export type TransitNetworkSourceChangeReason =
-  'initialization' | 'selection' | 'project-import' | 'project-removal';
+  'initialization' | 'selection' | 'project-import' | 'project-removal' | 'openmap-load';
 
 /**
- * RMP 项目的来源：`sample` 是画廊示例线网，`imported` 是用户自己导入的 RMP 文件。
- * 线路选项需要按它区分「示例项目」与「导入项目」，避免两种项目的线路混在一起。
+ * 自定义线网的来源：
+ * - `sample` 是画廊示例线网（RMP 沈阳）；
+ * - `imported` 是用户自己导入的 RMP / OpenMap 文件；
+ * - `openmap` 是从 CGo OpenMap 官方源加载的城市（只读快照，不写用户项目）。
+ * 线路选项需要按它区分不同来源，避免不同来源的线路混在一起。
  */
-export type TransitNetworkProjectOrigin = 'none' | 'sample' | 'imported';
+export type TransitNetworkProjectOrigin = 'none' | 'sample' | 'imported' | 'openmap';
 
 export interface TransitNetworkSourceChangedPayload {
   studioId: string;
@@ -17,6 +24,19 @@ export interface TransitNetworkSourceChangedPayload {
   snapshot?: MaterialTransitNetworkSnapshot;
   clearSnapshot?: boolean;
   projectOrigin?: TransitNetworkProjectOrigin;
+  /** 随线网一起就位的运营单位资料（示例线网 / 官方城市 / 已存项目）。 */
+  operators?: MaterialTransitNetworkOperators;
+  /**
+   * 当前线网对应的城市（仅示例线网与 CGo OpenMap 官方城市有值）：
+   * - 示例线网固定是沈阳（`shenyang`）；
+   * - 官方城市是城市目录 id / 中文名（加载城市时由来源面板下发）；
+   * - 用户导入工程 / 服务器线网没有城市概念，字段缺省。
+   *
+   * 物料工作台据此判断「沈阳以外」：非导视牌模板要提示暂不支持还原当地样式，
+   * 导视牌模板库据此提供本地样式还原选项（默认北京经典）。
+   */
+  cityId?: string;
+  cityName?: string;
 }
 
 export interface TransitNetworkImportSucceededPayload {
@@ -34,6 +54,14 @@ export interface TransitNetworkImportFailedPayload {
 export interface TransitNetworkProjectSnapshotChangedPayload {
   studioId: string;
   snapshot: MaterialTransitNetworkSnapshot;
+  /** 快照保存后顺带同步的运营单位资料（未修改时等于当前值）。 */
+  operators?: MaterialTransitNetworkOperators;
+}
+
+/** 自定义线网的运营单位资料保存后广播；导视牌编辑器据此刷新可选品牌。 */
+export interface TransitNetworkOperatorsChangedPayload {
+  studioId: string;
+  operators: MaterialTransitNetworkOperators;
 }
 
 export interface TransitNetworkLineNameEditorRequestedPayload {
@@ -50,6 +78,7 @@ const sourceChangedEventName = 'yct:transit-network-source-changed';
 const importSucceededEventName = 'yct:transit-network-import-succeeded';
 const importFailedEventName = 'yct:transit-network-import-failed';
 const projectSnapshotChangedEventName = 'yct:transit-network-project-snapshot-changed';
+const operatorsChangedEventName = 'yct:transit-network-operators-changed';
 const lineNameEditorRequestedEventName = 'yct:transit-network-line-name-editor-requested';
 const profilesChangedEventName = 'yct:transit-network-profiles-changed';
 
@@ -75,6 +104,12 @@ export function publishTransitNetworkProjectSnapshotChanged(
   payload: TransitNetworkProjectSnapshotChangedPayload,
 ): void {
   window.dispatchEvent(new CustomEvent(projectSnapshotChangedEventName, { detail: payload }));
+}
+
+export function publishTransitNetworkOperatorsChanged(
+  payload: TransitNetworkOperatorsChangedPayload,
+): void {
+  window.dispatchEvent(new CustomEvent(operatorsChangedEventName, { detail: payload }));
 }
 
 export function publishTransitNetworkLineNameEditorRequested(
@@ -111,6 +146,18 @@ export function subscribeTransitNetworkProjectSnapshotChanged(
   };
   window.addEventListener(projectSnapshotChangedEventName, handleEvent);
   return () => window.removeEventListener(projectSnapshotChangedEventName, handleEvent);
+}
+
+export function subscribeTransitNetworkOperatorsChanged(
+  studioId: string,
+  listener: (payload: TransitNetworkOperatorsChangedPayload) => void,
+): () => void {
+  const handleEvent = (event: Event) => {
+    const payload = (event as CustomEvent<TransitNetworkOperatorsChangedPayload>).detail;
+    if (payload?.studioId === studioId) listener(payload);
+  };
+  window.addEventListener(operatorsChangedEventName, handleEvent);
+  return () => window.removeEventListener(operatorsChangedEventName, handleEvent);
 }
 
 export function subscribeTransitNetworkLineNameEditorRequested(

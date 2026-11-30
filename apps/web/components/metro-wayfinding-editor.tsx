@@ -18,19 +18,29 @@ import {
 } from 'react';
 import { appPath } from '../lib/app-paths';
 import { useI18n } from '../lib/client-i18n';
+import type { MetroWayfindingOperatorBrand } from '../lib/metro-operator-brand';
 import { findTextContinuation, matchTextContinuation } from '../lib/text-continuation';
 import {
   resolveMetroWayfindingExampleStyle,
   type MetroWayfindingExample,
 } from '../lib/metro-wayfinding-examples';
 import {
+  applyMetroWayfindingLocalStyle,
+  METRO_WAYFINDING_SHENYANG_CITY_ID,
+  resolveMetroWayfindingCityStyleContext,
+  type MetroWayfindingCityStyleId,
+} from '../lib/metro-wayfinding-city-style';
+import {
   dispatchMetroWayfindingCompositionAction,
+  dispatchMetroWayfindingWorkspaceCommand,
   publishMetroWayfindingImportLifecycleEvent,
   publishMetroWayfindingInspectorSnapshot,
   subscribeMetroWayfindingCompositionActions,
+  subscribeMetroWayfindingDataSourceContext,
   subscribeMetroWayfindingImportLifecycleEvents,
   subscribeMetroWayfindingWorkspaceCommands,
   type MetroWayfindingCompositionAction,
+  type MetroWayfindingDataSourceContext,
   type MetroWayfindingElementAction,
   type MetroWayfindingWorkspaceCommand,
 } from '../lib/client-metro-wayfinding-events';
@@ -45,23 +55,29 @@ import {
   type MetroWayfindingImportPreview,
 } from '../lib/metro-wayfinding-import';
 import { EditorDialogPortal } from './editor/editor-dialog-portal';
-import { MetroWayfindingInspector } from './metro-wayfinding-inspector';
+import { MetroWayfindingBrandMark, MetroWayfindingInspector } from './metro-wayfinding-inspector';
 import { SegmentedControl as SharedSegmentedControl } from './segmented-control';
 import { Button, IconButton } from './ui/button';
 import { CheckboxRow } from './ui/checkbox-row';
 import { Field, FieldGroup, Input, Select } from './ui/field';
 import { Modal } from './ui/modal';
 import {
+  applyMetroWayfindingBrandTint,
   createMetroWayfindingElement,
   createMetroWayfindingTextRow,
   duplicateMetroWayfindingElement,
   extractMetroWayfindingLineNumber,
+  METRO_WAYFINDING_BRAND_SCALE_DEFAULT,
   METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
+  METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX,
+  METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MIN,
   METRO_WAYFINDING_COMBINATION_MAX_SCALE,
   METRO_WAYFINDING_COMBINATION_MIN_SCALE,
   METRO_WAYFINDING_ICON_SCALE_DEFAULT,
   METRO_WAYFINDING_ICON_SCALE_MAX,
   METRO_WAYFINDING_ICON_SCALE_MIN,
+  METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MAX,
+  METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MIN,
   METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE,
   METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE,
   METRO_WAYFINDING_TEXT_SCALE_DEFAULT,
@@ -73,6 +89,8 @@ import {
   metroWayfindingFacilityOptions,
   metroWayfindingForegroundPalette,
   normalizeMetroWayfindingLineNumber,
+  normalizeMetroWayfindingLargeTextAspectRatio,
+  normalizeMetroWayfindingCombinationAspectRatio,
   parseMetroWayfindingLayout,
   resolveMetroArrowIconAssetName,
   resolveMetroFacilityDefaultVariant,
@@ -83,25 +101,31 @@ import {
   resolveMetroFacilityVariantLabel,
   resolveMetroFacilityVariantOptions,
   resolveMetroWayfindingArrowBoundarySide,
+  resolveMetroWayfindingCombinationFrameAspectRatio,
+  resolveMetroWayfindingCombinationFrameDynamicWidth,
   resolveMetroWayfindingCombinationScaleForFillMode,
   resolveMetroWayfindingFacilityDefaultDirection,
   resolveMetroWayfindingInsertionContextDefaults,
+  resolveMetroWayfindingLargeTextFrameAspectRatio,
+  resolveMetroWayfindingLargeTextFrameDynamicWidth,
   resolveMetroWayfindingRowContextDefaults,
   resolveMetroWayfindingTextMetrics,
   reverseMetroWayfindingLayout,
   serializeMetroWayfindingLayout,
   concatMetroLargeTextValue,
   splitMetroLargeTextRuns,
+  type MetroWayfindingBrandElement,
+  type MetroWayfindingBrandKind,
   type MetroWayfindingElement,
   type MetroWayfindingCombinationChild,
   type MetroWayfindingCombinationElement,
   type MetroWayfindingCombinationFillMode,
   type MetroWayfindingCombinationStripePosition,
   type MetroWayfindingFrameFillMode,
-  type MetroWayfindingFrameShape,
   type MetroWayfindingIconOption,
   type MetroWayfindingIconVariant,
   type MetroWayfindingLargeTextElement,
+  type MetroWayfindingLargeTextFrameShape,
   type MetroWayfindingLargeTextRun,
   type MetroWayfindingLargeTextSuffix,
   type MetroWayfindingLayout,
@@ -144,6 +168,7 @@ export function MetroWayfindingEditor({
   rendersRowLists = true,
   rendersElementPanel = true,
   lineKeysByColor,
+  operatorBrand,
   editorId: editorIdProp,
 }: Readonly<{
   value: string;
@@ -184,6 +209,14 @@ export function MetroWayfindingEditor({
    * 窄屏下编辑器本体渲染 Inspector，需要把这份映射传下去。
    */
   lineKeysByColor?: ReadonlyMap<string, string>;
+  /**
+   * 当前线路的运营单位品牌（wordmark / logo 可能同时存在）。
+   *
+   * 可选：宿主没有运营单位数据时缺省，编辑器与 Inspector 都正常渲染，
+   * 只是不提供「插入运营单位标志」入口。品牌会被广播进检查器快照，
+   * 因此编辑器外部的 Inspector 宿主也能直接渲染同一块插入按钮。
+   */
+  operatorBrand?: MetroWayfindingOperatorBrand;
   /**
    * 由宿主指定的编辑器标识。宿主需要用它订阅同一 editorId 的只读快照。
    * 不传时回落到 useId()，保证单独使用组件时仍然可用。
@@ -517,6 +550,9 @@ export function MetroWayfindingEditor({
   // 用 ref 持有 lineColorOptions 可避免宿主传入的新数组字面量导致 effect 反复触发。
   const lineColorOptionsRef = useRef(lineColorOptions);
   lineColorOptionsRef.current = lineColorOptions;
+  // 运营单位品牌同理：宿主可能每次渲染都传新对象，按 id 当依赖即可（换线路才需要重播快照）。
+  const operatorBrandRef = useRef(operatorBrand);
+  operatorBrandRef.current = operatorBrand;
   useEffect(() => {
     publishMetroWayfindingInspectorSnapshot({
       editorId,
@@ -527,8 +563,10 @@ export function MetroWayfindingEditor({
       canvasHeight,
       disabled,
       lineColorOptions: lineColorOptionsRef.current,
+      // 没有运营单位数据时不发布该字段（而不是发布空对象），Inspector 据此不渲染插入块。
+      ...(operatorBrandRef.current ? { operatorBrand: operatorBrandRef.current } : {}),
     });
-  }, [editorId, layout, selection, canvasWidth, canvasHeight, disabled]);
+  }, [editorId, layout, selection, canvasWidth, canvasHeight, disabled, operatorBrand?.id]);
   const backgroundColorOptions = mergeMetroColorOptions(
     metroWayfindingBackgroundPalette,
     lineColorOptions,
@@ -1133,6 +1171,7 @@ export function MetroWayfindingEditor({
             inheritedBackgroundColor={layout.backgroundColor}
             inheritedForegroundColor={layout.foregroundColor}
             textSuggestions={textSuggestions}
+            operatorBrand={operatorBrand}
             onAction={(action) => dispatchElement(selection.rowIndex, action)}
           />
         </div>
@@ -1179,12 +1218,17 @@ export function MetroWayfindingEditor({
               wide
               onChange={setProjectDialogView}
             />
-            <div className="metro-wayfinding-project-dialog-body">
+            <div
+              className={`metro-wayfinding-project-dialog-body${
+                projectDialogView === 'examples' ? ' is-examples' : ''
+              }`}
+            >
               {projectDialogView === 'examples' ? (
                 examples.length && onLoadExample ? (
                   <MetroWayfindingExampleList
                     examples={examples}
                     disabled={disabled}
+                    editorId={editorId}
                     onLoadExample={(example, stationName) => {
                       setSelection(resolveMetroWayfindingInitialSelection(example.project.layout));
                       onLoadExample(example, stationName);
@@ -1542,9 +1586,24 @@ export function MetroWayfindingEditor({
   );
 }
 
+/**
+ * 订阅工作台发布的数据来源上下文。
+ *
+ * 模板库弹窗渲染在编辑器内核里，而数据来源状态与切换回调属于宿主工作台；
+ * 两者没有直接的 props 通道，这里通过事件总线的「留存快照 + 补发」读取（见
+ * `client-metro-wayfinding-events`）。单独使用编辑器（没有工作台）时拿不到上下文，
+ * 工具条上就不显示数据来源入口。
+ */
+function useMetroWayfindingDataSourceContext(editorId: string) {
+  const [context, setContext] = useState<MetroWayfindingDataSourceContext | undefined>(undefined);
+  useEffect(() => subscribeMetroWayfindingDataSourceContext(editorId, setContext), [editorId]);
+  return context;
+}
+
 function MetroWayfindingExampleList({
   examples,
   disabled,
+  editorId,
   onLoadExample,
   stationOptions,
   selectedStationName,
@@ -1555,6 +1614,8 @@ function MetroWayfindingExampleList({
 }: Readonly<{
   examples: readonly MetroWayfindingExample[];
   disabled: boolean;
+  /** 编辑器标识：模板库里的数据来源命令与上下文按它收发。 */
+  editorId: string;
   onLoadExample: (example: MetroWayfindingExample, stationName?: string) => void;
   stationOptions?: readonly string[];
   selectedStationName?: string;
@@ -1564,10 +1625,52 @@ function MetroWayfindingExampleList({
   onLineChange?: (lineId: string) => void;
 }>) {
   const { t } = useI18n();
+  const dataSourceContext = useMetroWayfindingDataSourceContext(editorId);
+  // 数据来源操作（切换来源 / 数据来源设置）从工作台工具条迁移到模板库工具条：
+  // 这里只负责显示与发命令，真正执行仍由工作台（宿主）监听命令完成。
+  const dispatchDataSourceCommand = (
+    command: 'toggle-transit-source' | 'open-data-source-dialog',
+  ) => {
+    dispatchMetroWayfindingWorkspaceCommand({ editorId, command: { type: command } });
+  };
+  // 图标直接反映当前数据来源：服务器=立方体，示例=线路，导入项目=上传文件。
+  const dataSourceToggleGlyph =
+    dataSourceContext?.transitSource === 'server'
+      ? 'view_in_ar'
+      : dataSourceContext?.transitSourceOrigin === 'imported'
+        ? 'upload_file'
+        : 'route';
+  const dataSourceToggleLabel =
+    dataSourceContext?.transitSource === 'server'
+      ? t('metroWayfindingEditor.examples.dataSourceToggleServer')
+      : dataSourceContext?.transitSourceOrigin === 'sample'
+        ? t('metroWayfindingEditor.examples.dataSourceToggleSample')
+        : t('metroWayfindingEditor.examples.dataSourceToggleCustom');
   const [category, setCategory] = useState<'all' | 'entry' | 'transfer' | 'exit'>('all');
   const [templateStyle, setTemplateStyle] = useState<'modern' | 'classic'>('modern');
+  /**
+   * 沈阳以外城市的「本地样式还原」：仅在 CGo OpenMap 官方城市（非沈阳）时出现，
+   * 默认北京经典。选中「沈阳标准（不还原）」后回到原有新版 / 旧版样式切换。
+   */
+  const cityStyleContext = useMemo(
+    () =>
+      resolveMetroWayfindingCityStyleContext({
+        transitSource: dataSourceContext?.transitSource,
+        transitSourceOrigin: dataSourceContext?.transitSourceOrigin,
+        cityId: dataSourceContext?.cityId,
+        cityName: dataSourceContext?.cityName,
+      }),
+    [dataSourceContext],
+  );
+  const [selectedLocalStyle, setSelectedLocalStyle] = useState<MetroWayfindingCityStyleId>();
+  const effectiveLocalStyle: MetroWayfindingCityStyleId = cityStyleContext.supportsLocalStyleRestore
+    ? (selectedLocalStyle ?? cityStyleContext.defaultStyle)
+    : 'shenyang-standard';
+  const isLocalStyleRestoreActive = effectiveLocalStyle !== 'shenyang-standard';
+  // 本地样式还原开启时不叠加沈阳新版 / 旧版样式（那是沈阳本地口径，会与北京经典冲突）。
+  const effectiveTemplateStyle = isLocalStyleRestoreActive ? 'modern' : templateStyle;
   const availableExamples =
-    templateStyle === 'classic'
+    effectiveTemplateStyle === 'classic'
       ? examples.filter((example) => example.source.category !== 'transfer')
       : examples;
   const categoryOptions = [
@@ -1588,7 +1691,10 @@ function MetroWayfindingExampleList({
       ? availableExamples
       : availableExamples.filter((example) => example.source.category === activeCategory);
   const styledExamples = visibleExamples.map((example) =>
-    resolveMetroWayfindingExampleStyle(example, templateStyle),
+    applyMetroWayfindingLocalStyle(
+      resolveMetroWayfindingExampleStyle(example, effectiveTemplateStyle),
+      effectiveLocalStyle,
+    ),
   );
 
   return (
@@ -1597,9 +1703,50 @@ function MetroWayfindingExampleList({
       aria-label={t('metroWayfindingEditor.examples.aria')}
     >
       <div className="material-template-examples-toolbar">
-        <div className="material-template-examples-heading">
-          <strong>{t('metroWayfindingEditor.examples.title')}</strong>
-          <span>{t('metroWayfindingEditor.examples.description')}</span>
+        <div className="material-template-examples-heading-row">
+          <div className="material-template-examples-heading">
+            <strong>{t('metroWayfindingEditor.examples.title')}</strong>
+            <span>{t('metroWayfindingEditor.examples.description')}</span>
+          </div>
+          {dataSourceContext ? (
+            <div
+              className="material-template-data-source"
+              role="group"
+              aria-label={t('metroWayfindingEditor.examples.dataSource')}
+            >
+              <button
+                aria-label={dataSourceToggleLabel}
+                className="material-template-data-source-toggle"
+                disabled={!dataSourceContext.canToggle}
+                title={dataSourceToggleLabel}
+                type="button"
+                onClick={() => dispatchDataSourceCommand('toggle-transit-source')}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  {dataSourceToggleGlyph}
+                </span>
+                <span>{dataSourceToggleLabel}</span>
+              </button>
+              <button
+                aria-label={t('metroWayfindingEditor.examples.dataSourceSettings')}
+                className="material-template-data-source-settings"
+                title={t('metroWayfindingEditor.examples.dataSourceSettings')}
+                type="button"
+                onClick={() => dispatchDataSourceCommand('open-data-source-dialog')}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  database
+                </span>
+                {/* 与旧工具条一致：数据来源设置带一个「更多」角标，提示弹窗里还有导入 / 城市等操作。 */}
+                <span
+                  className="material-symbols-outlined material-template-data-source-badge"
+                  aria-hidden="true"
+                >
+                  more_horiz
+                </span>
+              </button>
+            </div>
+          ) : null}
         </div>
         {(stationOptions?.length && onStationChange) || (lineOptions?.length && onLineChange) ? (
           <div className="material-template-example-context-fields">
@@ -1660,14 +1807,51 @@ function MetroWayfindingExampleList({
         </div>
         <SegmentedControl
           label={t('metroWayfindingEditor.examples.style')}
-          value={templateStyle}
+          value={effectiveTemplateStyle}
           options={[
             { value: 'modern', label: t('metroWayfindingEditor.examples.styleModern') },
             { value: 'classic', label: t('metroWayfindingEditor.examples.styleClassic') },
           ]}
-          disabled={disabled}
+          disabled={disabled || isLocalStyleRestoreActive}
           onChange={(value) => setTemplateStyle(value === 'classic' ? 'classic' : 'modern')}
         />
+        {cityStyleContext.supportsLocalStyleRestore ? (
+          <div
+            className="material-template-local-style"
+            role="group"
+            aria-label={t('metroWayfindingEditor.examples.localStyle')}
+          >
+            <SegmentedControl
+              label={t('metroWayfindingEditor.examples.localStyle')}
+              value={effectiveLocalStyle}
+              options={[
+                {
+                  value: 'beijing-classic',
+                  label: t('metroWayfindingEditor.examples.localStyleBeijingClassic'),
+                },
+                {
+                  value: 'shenyang-standard',
+                  label: t('metroWayfindingEditor.examples.localStyleShenyangStandard'),
+                },
+              ]}
+              disabled={disabled}
+              onChange={(value) =>
+                setSelectedLocalStyle(
+                  value === 'beijing-classic' ? 'beijing-classic' : 'shenyang-standard',
+                )
+              }
+            />
+            <p className="material-template-local-style-note">
+              {t('metroWayfindingEditor.examples.localStyleNote', {
+                city: cityStyleContext.city?.name ?? '',
+              })}
+            </p>
+          </div>
+        ) : cityStyleContext.city?.id === METRO_WAYFINDING_SHENYANG_CITY_ID ? (
+          <p className="material-template-local-style-note">
+            {t('metroWayfindingEditor.examples.localStyleShenyangNote')}
+          </p>
+        ) : null}
       </div>
       <div className="material-template-example-list">
         {styledExamples.map((example) => (
@@ -1895,6 +2079,15 @@ export function MetroWayfindingExamplePreviewElement({
     ...(element.type === 'space' && element.mode === 'fixed'
       ? { flexBasis: `${Math.max(8, Math.min(element.units, 16) * 3)}px` }
       : {}),
+    // 大文本矩形外框：按宽高比折算预览宽度（预览高度固定 20px）。
+    ...(element.type === 'largeText' && element.frameShape === 'rectangle'
+      ? {
+          flexBasis: `${Math.max(
+            6,
+            Math.round(20 * resolveMetroWayfindingLargeTextFrameAspectRatio(element)),
+          )}px`,
+        }
+      : {}),
   } as CSSProperties;
 
   if (element.type === 'facility') {
@@ -2061,10 +2254,26 @@ export function MetroWayfindingExamplePreviewElement({
       : element.frameFillMode === 'inverse'
         ? (element.backgroundColor ?? inheritedBackgroundColor)
         : (element.foregroundColor ?? inheritedForegroundColor);
+    // 固定宽高比时预览按「预览高度 ≈ 22px」折算宽度（正方形 ≈ 22×22），近似画布效果。
+    const combinationFrameStyle =
+      element.frameDynamicWidth === false
+        ? {
+            flex: '0 0 auto' as const,
+            flexBasis: `${Math.max(
+              8,
+              Math.round(22 * resolveMetroWayfindingCombinationFrameAspectRatio(element)),
+            )}px`,
+          }
+        : {};
     return (
       <span
         className={`metro-wayfinding-example-preview-element is-combination`}
-        style={{ ...style, backgroundColor: combinationBackground, color: combinationForeground }}
+        style={{
+          ...style,
+          ...combinationFrameStyle,
+          backgroundColor: combinationBackground,
+          color: combinationForeground,
+        }}
       >
         {element.children.map((child) => (
           <MetroWayfindingExamplePreviewElement
@@ -2139,6 +2348,15 @@ export function MetroWayfindingElementGlyph({
       <MetroArrowAssetIcon assetName={element.iconId} />
     );
   }
+  if (element.type === 'brand') {
+    return (
+      <MetroWayfindingBrandMark
+        viewBox={element.svgViewBox}
+        content={resolveMetroWayfindingBrandPreviewContent(element)}
+        className="metro-wayfinding-brand-mark is-glyph"
+      />
+    );
+  }
   const glyph =
     element.type === 'text'
       ? { left: 'format_align_left', center: 'format_align_center', right: 'format_align_right' }[
@@ -2200,6 +2418,21 @@ function MetroWayfindingElementTabContent({
       <MetroClassicArrowIcon iconId={element.iconId} />
     ) : (
       <MetroArrowAssetIcon assetName={element.iconId} />
+    );
+  }
+  if (element.type === 'brand') {
+    // 内联 SVG 预览：元素 tab / 图层树直接显示「这枚标志实际长什么样」。
+    return (
+      <>
+        <MetroWayfindingBrandMark
+          viewBox={element.svgViewBox}
+          content={resolveMetroWayfindingBrandPreviewContent(element)}
+          className="metro-wayfinding-brand-mark is-tab"
+        />
+        <span className="metro-wayfinding-element-tab-summary">
+          {element.operatorName?.trim() || t('metroWayfindingEditor.elementType.brand')}
+        </span>
+      </>
     );
   }
   if (element.type === 'text') {
@@ -2288,6 +2521,19 @@ function metroElementTabAriaLabel(
       t('metroWayfindingEditor.elementType.arrow')
     );
   }
+  if (element.type === 'brand') {
+    const kindLabel =
+      element.brandKind === 'logo'
+        ? t('metroWayfindingEditor.brand.logo')
+        : t('metroWayfindingEditor.brand.wordmark');
+    const name = element.operatorName?.trim() || t('metroWayfindingEditor.brand.operator');
+    return `${t('metroWayfindingEditor.elementType.brand')}${t(
+      'metroWayfindingEditor.aria.partSuffix',
+      {
+        value: `${kindLabel} · ${name}`,
+      },
+    )}`;
+  }
   if (element.type === 'text') {
     const alignmentLabel =
       layoutMode === 'vertical'
@@ -2368,6 +2614,7 @@ export function MetroWayfindingElementEditor({
   inheritedBackgroundColor,
   inheritedForegroundColor,
   textSuggestions,
+  operatorBrand,
   combinationChildId,
   onAction,
 }: Readonly<{
@@ -2379,6 +2626,8 @@ export function MetroWayfindingElementEditor({
   inheritedBackgroundColor: string;
   inheritedForegroundColor: string;
   textSuggestions?: string[];
+  /** 当前线路运营单位品牌：品牌元素切换 logo / wordmark 时用它取对应资产。 */
+  operatorBrand?: MetroWayfindingOperatorBrand;
   /** 图层树里点选的组合框子元素：打开「组合框子元素」弹窗时定位到它。 */
   combinationChildId?: string;
   onAction: (action: MetroWayfindingElementAction) => void;
@@ -2430,6 +2679,14 @@ export function MetroWayfindingElementEditor({
             element={element}
             disabled={disabled}
             lineColorOptions={lineColorOptions}
+            patch={patch}
+          />
+        ) : null}
+        {element.type === 'brand' ? (
+          <BrandElementFields
+            element={element}
+            disabled={disabled}
+            operatorBrand={operatorBrand}
             patch={patch}
           />
         ) : null}
@@ -2609,6 +2866,86 @@ function FacilityElementFields({
           patch={patch}
         />
       ) : null}
+    </div>
+  );
+}
+
+function BrandElementFields({
+  element,
+  disabled,
+  operatorBrand,
+  patch,
+}: Readonly<{
+  element: MetroWayfindingBrandElement;
+  disabled: boolean;
+  /** 当前线路运营单位品牌：切换 logo / wordmark 时用它的资产替换元素内容。 */
+  operatorBrand?: MetroWayfindingOperatorBrand;
+  patch: (patch: Partial<MetroWayfindingElement>) => void;
+}>) {
+  const { t } = useI18n();
+  const availableKinds: Record<MetroWayfindingBrandKind, boolean> = {
+    wordmark: Boolean(operatorBrand?.wordmark),
+    logo: Boolean(operatorBrand?.logo),
+  };
+  const switchBrandKind = (brandKind: MetroWayfindingBrandKind) => {
+    const markup = brandKind === 'logo' ? operatorBrand?.logo : operatorBrand?.wordmark;
+    if (!operatorBrand || !markup) return;
+    patch({
+      brandKind,
+      operatorId: operatorBrand.id,
+      operatorName: operatorBrand.name,
+      svgViewBox: markup.viewBox,
+      svgContent: markup.content,
+    });
+  };
+  return (
+    <div className="metro-wayfinding-field-grid">
+      {/* 预览与来源名称：标志颜色跟随牌面前景色，这里只展示灯箱上的实际剪影。 */}
+      <div className="metro-wayfinding-brand-preview-field">
+        <span>{t('metroWayfindingEditor.brand.operator')}</span>
+        <MetroWayfindingBrandMark
+          viewBox={element.svgViewBox}
+          content={resolveMetroWayfindingBrandPreviewContent(element)}
+          className="metro-wayfinding-brand-mark is-element-preview"
+        />
+        <small>{element.operatorName?.trim() || t('metroWayfindingEditor.brand.noBrand')}</small>
+      </div>
+      <SegmentedControl
+        label={t('metroWayfindingEditor.brand.kind')}
+        value={element.brandKind}
+        options={[
+          {
+            value: 'wordmark',
+            label: t('metroWayfindingEditor.brand.wordmark'),
+            icon: 'branding_watermark',
+            disabled: !availableKinds.wordmark,
+          },
+          {
+            value: 'logo',
+            label: t('metroWayfindingEditor.brand.logo'),
+            icon: 'shield',
+            disabled: !availableKinds.logo,
+          },
+        ]}
+        disabled={disabled}
+        onChange={(brandKind) => switchBrandKind(brandKind as MetroWayfindingBrandKind)}
+      />
+      <IconScaleField
+        value={element.scale ?? METRO_WAYFINDING_BRAND_SCALE_DEFAULT}
+        disabled={disabled}
+        onChange={(scale) => patch({ scale })}
+      />
+      <CheckboxRow
+        variant="material"
+        className="metro-wayfinding-toggle"
+        checked={element.tint === true}
+        disabled={disabled}
+        onChange={(event) => patch({ tint: event.currentTarget.checked })}
+        label={t('metroWayfindingEditor.brand.tint')}
+      />
+      <small className="muted metro-wayfinding-brand-tint-hint">
+        {t('metroWayfindingEditor.brand.tintHint')}
+      </small>
     </div>
   );
 }
@@ -4383,11 +4720,47 @@ function LargeTextElementFields({
         disabled={disabled}
         onChange={(scale) => patch({ scale })}
       />
+      {/*
+        外框形状统一为「无 / 矩形 / 圆形」。旧版「竖条矩形」已并入矩形：
+        大文本矩形额外提供「动态宽度」开关与「宽高比」输入，窄条 = 关闭动态宽度 + 0.66。
+      */}
       <FrameShapeControl
         value={element.frameShape}
         disabled={disabled}
         onChange={(frameShape) => patch({ frameShape })}
       />
+      {element.frameShape === 'rectangle' ? (
+        <>
+          <CheckboxRow
+            variant="material"
+            className="metro-wayfinding-toggle"
+            checked={resolveMetroWayfindingLargeTextFrameDynamicWidth(element)}
+            disabled={disabled}
+            onChange={(event) => patch({ frameDynamicWidth: event.currentTarget.checked })}
+            label={t('metroWayfindingEditor.frame.dynamicWidth')}
+          />
+          <Field
+            label={t('metroWayfindingEditor.frame.aspectRatio')}
+            hint={t('metroWayfindingEditor.frame.aspectRatioHint')}
+          >
+            <Input
+              type="number"
+              min={METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MIN}
+              max={METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_MAX}
+              step="0.01"
+              value={resolveMetroWayfindingLargeTextFrameAspectRatio(element)}
+              disabled={disabled}
+              onChange={(event) =>
+                patch({
+                  frameAspectRatio: normalizeMetroWayfindingLargeTextAspectRatio(
+                    event.currentTarget.value,
+                  ),
+                })
+              }
+            />
+          </Field>
+        </>
+      ) : null}{' '}
       {element.frameShape !== 'none' ? (
         <FrameFillControl
           mode={element.frameFillMode}
@@ -4520,7 +4893,7 @@ function CombinationElementFields({
             type="number"
             min={METRO_WAYFINDING_COMBINATION_MIN_SCALE}
             max={METRO_WAYFINDING_COMBINATION_MAX_SCALE}
-            step="0.05"
+            step="0.01"
             value={element.scale}
             disabled={disabled}
             onChange={(event) =>
@@ -4551,6 +4924,38 @@ function CombinationElementFields({
           patch={patch}
         />
       </div>
+      {/*
+        组合框也提供「动态宽度 / 宽高比」（口径对齐带框大文本）：
+        关闭动态宽度 + 宽高比 1 = 固定正方形（128 × 128，0.66 缩放后 ≈ 85 × 85）。
+      */}
+      <CheckboxRow
+        variant="material"
+        className="metro-wayfinding-toggle"
+        checked={resolveMetroWayfindingCombinationFrameDynamicWidth(element)}
+        disabled={disabled}
+        onChange={(event) => patch({ frameDynamicWidth: event.currentTarget.checked })}
+        label={t('metroWayfindingEditor.frame.dynamicWidth')}
+      />
+      <Field
+        label={t('metroWayfindingEditor.frame.aspectRatio')}
+        hint={t('metroWayfindingEditor.frame.aspectRatioHint')}
+      >
+        <Input
+          type="number"
+          min={METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MIN}
+          max={METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX}
+          step="0.01"
+          value={resolveMetroWayfindingCombinationFrameAspectRatio(element)}
+          disabled={disabled}
+          onChange={(event) =>
+            patch({
+              frameAspectRatio: normalizeMetroWayfindingCombinationAspectRatio(
+                event.currentTarget.value,
+              ),
+            })
+          }
+        />
+      </Field>
       {isOpen ? (
         <EditorDialogPortal>
           <Modal
@@ -4973,6 +5378,16 @@ function SpaceElementFields({
   );
 }
 
+/**
+ * 品牌元素预览内容：开启「单色染色」时套用与渲染期完全相同的颜色变换，
+ * 避免属性面板 / 图层树里看到的是品牌色、牌面上却是单色剪影。
+ */
+function resolveMetroWayfindingBrandPreviewContent(element: MetroWayfindingBrandElement): string {
+  return element.tint === true
+    ? applyMetroWayfindingBrandTint(element.svgContent)
+    : element.svgContent;
+}
+
 function metroIconPreviewStyle(iconId: string): { transform: string } | undefined {
   if (iconId === 'no-entry') {
     return { transform: 'rotate(-45deg)' };
@@ -5060,6 +5475,8 @@ function SegmentedControl<T extends string>({
     icon?: string;
     assetName?: string;
     iconStyle?: { transform: string };
+    /** 缺资产等场景下单选项禁用（如运营单位标志只能在有对应资产时切换）。 */
+    disabled?: boolean;
   }>;
   disabled: boolean;
   showLabels?: boolean;
@@ -5081,6 +5498,7 @@ function SegmentedControl<T extends string>({
           value: option.value,
           title: option.label,
           ariaLabel: option.label,
+          disabled: option.disabled,
           label: (
             <>
               {option.assetName ? (
@@ -5402,6 +5820,8 @@ function reduceMetroWayfindingAction(
       action.rowIndex,
       elements.map((element, index) => {
         if (element.id !== action.elementId || element.type === action.elementType) return element;
+        // 运营单位标志必须携带品牌资产，只能由图层面板的插入建议创建，不能从这里换出来。
+        if (action.elementType === 'brand') return element;
         const replacement = createMetroWayfindingElement(action.elementType);
         const defaults =
           layout.mode === 'vertical'
@@ -5536,6 +5956,7 @@ export function metroElementLabel(element: MetroWayfindingElement, t: Translate)
     });
   }
   if (element.type === 'space') return t('metroWayfindingEditor.elementLabel.space');
+  if (element.type === 'brand') return t('metroWayfindingEditor.elementType.brand');
   return t('metroWayfindingEditor.elementLabel.divider', {
     width: METRO_WAYFINDING_DIVIDER_WIDTH,
   });
@@ -5546,9 +5967,9 @@ function FrameShapeControl({
   disabled,
   onChange,
 }: Readonly<{
-  value: MetroWayfindingFrameShape;
+  value: MetroWayfindingLargeTextFrameShape;
   disabled: boolean;
-  onChange: (value: MetroWayfindingFrameShape) => void;
+  onChange: (value: MetroWayfindingLargeTextFrameShape) => void;
 }>) {
   const { t } = useI18n();
   return (

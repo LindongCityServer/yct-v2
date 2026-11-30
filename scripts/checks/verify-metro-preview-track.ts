@@ -165,8 +165,12 @@ check(
 );
 check(
   '编辑器内的 Inspector 与轨道内的共用同一组件（不复制一份）',
-  /import \{ MetroWayfindingInspector \} from '\.\/metro-wayfinding-inspector';/.test(EDITOR) &&
-    /import \{ MetroWayfindingInspector \} from '\.\/metro-wayfinding-inspector';/.test(PANEL),
+  /import \{[^}]*\bMetroWayfindingInspector\b[^}]*\} from '\.\/metro-wayfinding-inspector';/.test(
+    EDITOR,
+  ) &&
+    /import \{[^}]*\bMetroWayfindingInspector\b[^}]*\} from '\.\/metro-wayfinding-inspector';/.test(
+      PANEL,
+    ),
 );
 check(
   '窄屏下 layout 仍退化为单列（≤760px 媒体查询保留）',

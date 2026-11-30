@@ -6,7 +6,24 @@ const fieldKeySchema = z
   .trim()
   .regex(/^[a-z][a-zA-Z0-9_]{0,63}$/);
 const materialColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
-const materialInputRecordSchema = z.record(fieldKeySchema, z.string().max(16_000));
+/**
+ * 单字段值上限。导视牌版式（`layout`）会内联运营单位 wordmark/logo 的 SVG，
+ * 因此单独放宽到 256 KB；其余字段仍保持 16 KB，避免普通文本字段被滥用。
+ */
+const materialInputFieldValueSchema = z.string().max(262_144);
+export const materialInputRecordSchema = z
+  .record(fieldKeySchema, materialInputFieldValueSchema)
+  .superRefine((record, ctx) => {
+    for (const [key, value] of Object.entries(record)) {
+      if (key === 'layout') continue;
+      if (value.length <= 16_000) continue;
+      ctx.addIssue({
+        code: 'custom',
+        message: `字段 ${key} 超过 16,000 字符上限。`,
+        path: [key],
+      });
+    }
+  });
 
 export const materialCanvasMaxLongSidePx = 4096;
 export const materialCanvasMaxPxPerMeter = 4096;
@@ -458,6 +475,8 @@ const materialTransitNetworkNodeSchema = z.object({
   y: z.number().finite().min(-1_000_000).max(1_000_000),
   lineKeys: z.array(z.string().trim().min(1).max(120)).max(24),
   lineColors: z.array(materialTransitNetworkColorSchema).max(24),
+  /** 未设置按 operating 解释；OpenMap 的暂缓开通车站写 planned。 */
+  operationStatus: z.enum(['operating', 'planned', 'closed']).optional(),
 });
 
 const materialTransitNetworkEdgeSchema = z.object({
@@ -489,6 +508,12 @@ const materialTransitNetworkStationNameSchema = z.object({
  * 字段命名尽量对齐官方 `transitStationDetailUpdateSchema`，但去掉了依赖地图 marker 的
  * `placeMarkerId/roadMarkerIds`（自定义线网没有 POI），并补了导视牌需要的 `lineKeys/status/order`。
  */
+/** 出口设施（无障碍电梯等）；与 `TransitStationExitSnapshot.facilities` 同形。 */
+const materialTransitStationExitFacilitySchema = z.object({
+  symbolIcon: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(200),
+});
+
 export const materialTransitStationExitSchema = z.object({
   code: z.string().trim().min(1).max(40),
   name: z.string().trim().max(120).optional(),
@@ -500,6 +525,10 @@ export const materialTransitStationExitSchema = z.object({
   order: z.number().int().min(0).max(10_000).optional(),
   description: z.string().trim().max(300).optional(),
   landmarks: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
+  /** 与 `TransitStationExitSnapshot.hasAccessibleElevator` 同义（OpenMap 设施推导）。 */
+  hasAccessibleElevator: z.boolean().optional(),
+  /** 与 `TransitStationExitSnapshot.facilities` 同义。 */
+  facilities: z.array(materialTransitStationExitFacilitySchema).max(8).optional(),
 });
 
 export const materialTransitStationStructureSchema = z.object({
@@ -543,6 +572,53 @@ export const materialTransitStationLineGroupSchema = z.object({
   exits: z.array(materialTransitStationExitSchema).max(256),
 });
 
+export const materialTransitSvgCropSchema = z.object({
+  x: z.number().finite().min(-1_000_000).max(1_000_000),
+  y: z.number().finite().min(-1_000_000).max(1_000_000),
+  width: z.number().finite().positive().max(1_000_000),
+  height: z.number().finite().positive().max(1_000_000),
+});
+
+/**
+ * 运营单位徽标素材。允许带 `<svg>` 源文本；也允许只给裁剪框，
+ * 由渲染方从同组 wordmark 裁出 logo。
+ */
+export const materialTransitSvgAssetSchema = z
+  .object({
+    svg: z.string().trim().min(1).max(200_000).optional(),
+    cropFromWordmark: materialTransitSvgCropSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (!value.svg && !value.cropFromWordmark) {
+      ctx.addIssue({ code: 'custom', message: '徽标素材需要 SVG 源或裁剪框。' });
+    }
+  });
+
+export const materialTransitOperatorProfileSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u, { message: '运营单位标识含有不支持的字符。' }),
+  name: z.string().trim().min(1).max(160),
+  nameEn: z.string().trim().max(200).optional(),
+  shortName: z.string().trim().max(80).optional(),
+  url: z.string().trim().max(400).optional(),
+  wordmark: materialTransitSvgAssetSchema.optional(),
+  logo: materialTransitSvgAssetSchema.optional(),
+});
+
+export const materialTransitLineOperatorSchema = z.object({
+  lineKey: z.string().trim().min(1).max(120),
+  operatorIds: z.array(z.string().trim().min(1).max(80)).min(1).max(8),
+});
+
+export const materialTransitNetworkOperatorsSchema = z.object({
+  operators: z.array(materialTransitOperatorProfileSchema).max(32),
+  lineOperators: z.array(materialTransitLineOperatorSchema).max(256).optional(),
+});
+
 export const materialTransitStationProfileSchema = z.object({
   nodeId: z.string().trim().min(1).max(120),
   structure: materialTransitStationStructureSchema.optional(),
@@ -553,15 +629,26 @@ export const materialTransitStationProfileSchema = z.object({
 
 export const materialTransitNetworkSupplementSchema = z.object({
   stations: z.array(materialTransitStationProfileSchema).max(2_000).optional(),
+  operators: materialTransitNetworkOperatorsSchema.optional(),
 });
 
 export const materialTransitNetworkSnapshotSchema = z
   .object({
-    format: z.literal('rmp'),
+    format: z.enum(['rmp', 'openmap']),
     version: z.number().int().positive().max(10_000),
     nodes: z.array(materialTransitNetworkNodeSchema).min(1).max(2_000),
     edges: z.array(materialTransitNetworkEdgeSchema).min(1).max(4_000),
     lineNames: z.array(materialTransitNetworkLineNameSchema).max(256).optional(),
+    /**
+     * OpenMap 专用：含暂缓开通车站的完整拓扑。`nodes/edges` 仍是已开通视图，
+     * 这里只在需要为未开通线路/车站做物料时使用（见 material-transit-network-view）。
+     */
+    unopenedTopology: z
+      .object({
+        nodes: z.array(materialTransitNetworkNodeSchema).min(1).max(2_000),
+        edges: z.array(materialTransitNetworkEdgeSchema).min(1).max(4_000),
+      })
+      .optional(),
   })
   .superRefine((value, ctx) => {
     const nodeIds = new Set(value.nodes.map((node) => node.id));
@@ -572,6 +659,21 @@ export const materialTransitNetworkSnapshotSchema = z
           code: 'custom',
           message: '线网连接引用了不存在的节点。',
           path: ['edges', index],
+        });
+      }
+      edge.colors.forEach((_color, colorIndex) => {
+        const lineKey = edge.lineKeys[colorIndex] ?? edge.lineKeys[0];
+        if (lineKey) lineIds.add(lineKey);
+      });
+    }
+    // 完整拓扑里的未开通线路可能只出现在 unopenedTopology，不应因此被判为非法。
+    const unopenedNodeIds = new Set((value.unopenedTopology?.nodes ?? []).map((node) => node.id));
+    for (const [index, edge] of (value.unopenedTopology?.edges ?? []).entries()) {
+      if (!unopenedNodeIds.has(edge.source) || !unopenedNodeIds.has(edge.target)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: '完整拓扑连接引用了不存在的节点。',
+          path: ['unopenedTopology', 'edges', index],
         });
       }
       edge.colors.forEach((_color, colorIndex) => {
@@ -605,12 +707,15 @@ export const materialTransitNetworkProjectUpdateSchema = z
     lineNames: z.array(materialTransitNetworkLineNameSchema).max(256).optional(),
     stationNames: z.array(materialTransitNetworkStationNameSchema).max(2_000).optional(),
     stationProfiles: z.array(materialTransitStationProfileSchema).max(2_000).optional(),
+    /** 运营单位资料整组覆盖；缺省表示不修改。 */
+    operators: materialTransitNetworkOperatorsSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if (
       value.lineNames === undefined &&
       value.stationNames === undefined &&
-      value.stationProfiles === undefined
+      value.stationProfiles === undefined &&
+      value.operators === undefined
     ) {
       ctx.addIssue({ code: 'custom', message: '至少需要提供一项线网补充信息。' });
     }
@@ -624,6 +729,37 @@ export const materialTransitNetworkProjectUpdateSchema = z
         });
       }
       nodeIds.add(stationName.nodeId);
+    }
+    const operatorIds = new Set<string>();
+    for (const [index, operator] of (value.operators?.operators ?? []).entries()) {
+      if (operatorIds.has(operator.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: '运营单位标识不能重复。',
+          path: ['operators', 'operators', index, 'id'],
+        });
+      }
+      operatorIds.add(operator.id);
+    }
+    const boundLineKeys = new Set<string>();
+    for (const [index, binding] of (value.operators?.lineOperators ?? []).entries()) {
+      if (boundLineKeys.has(binding.lineKey)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: '同一线路不能重复绑定运营单位。',
+          path: ['operators', 'lineOperators', index, 'lineKey'],
+        });
+      }
+      boundLineKeys.add(binding.lineKey);
+      for (const [operatorIndex, operatorId] of binding.operatorIds.entries()) {
+        if (!operatorIds.has(operatorId)) {
+          ctx.addIssue({
+            code: 'custom',
+            message: '线路绑定的运营单位不存在。',
+            path: ['operators', 'lineOperators', index, 'operatorIds', operatorIndex],
+          });
+        }
+      }
     }
     const profileNodeIds = new Set<string>();
     for (const [index, profile] of (value.stationProfiles ?? []).entries()) {
@@ -749,7 +885,7 @@ export const materialPreviewRequestSchema = z
     }
   });
 
-export const materialShareLinkDataSourceSchema = z.enum(['server', 'sample', 'project']);
+export const materialShareLinkDataSourceSchema = z.enum(['server', 'sample', 'project', 'openmap']);
 
 /**
  * 物料分享来源类型。

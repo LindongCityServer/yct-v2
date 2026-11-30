@@ -352,7 +352,7 @@ export function resolveMaterialSourceKindFromRef(
 export function isMaterialShareLinkDataSourceValue(
   value: string,
 ): value is MaterialShareLinkDataSource {
-  return value === 'server' || value === 'sample' || value === 'project';
+  return value === 'server' || value === 'sample' || value === 'project' || value === 'openmap';
 }
 
 /**

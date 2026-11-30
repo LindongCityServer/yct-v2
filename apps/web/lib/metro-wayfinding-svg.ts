@@ -5,13 +5,19 @@ import {
   METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING,
   METRO_WAYFINDING_DIVIDER_WIDTH,
   METRO_WAYFINDING_FOREGROUND,
+  METRO_WAYFINDING_FRAME_STROKE_WIDTH,
   METRO_WAYFINDING_GAP,
   METRO_WAYFINDING_HEIGHT,
+  METRO_WAYFINDING_ICON_FRAME_RADIUS,
+  METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS,
+  METRO_WAYFINDING_LARGE_TEXT_FRAME_CONTENT_INSET,
+  METRO_WAYFINDING_LARGE_TEXT_FRAME_MIN_SCALE_X,
   METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE,
   METRO_WAYFINDING_LARGE_TEXT_SUFFIX_FONT_SIZE,
   METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE,
   METRO_WAYFINDING_PADDING,
   METRO_WAYFINDING_TEXT_HEIGHT,
+  applyMetroWayfindingBrandTint,
   estimateMetroWayfindingLargeTextWidth,
   estimateMetroWayfindingTextWidth,
   hasMetroWayfindingTextRowContent,
@@ -23,10 +29,14 @@ import {
   resolveMetroArrowIconAssetName,
   resolveMetroFacilityIconAssetName,
   resolveMetroFacilityMirrorTransform,
+  resolveMetroWayfindingBrandAspectRatio,
+  resolveMetroWayfindingBrandDisplayHeight,
   resolveMetroWayfindingCombinationSizing,
   resolveMetroWayfindingElementWidth,
   resolveMetroWayfindingFacilityDefaultDirection,
   resolveMetroWayfindingIconScaleFactor,
+  resolveMetroWayfindingLargeTextContentWidth,
+  resolveMetroWayfindingLargeTextFrameDynamicWidth,
   resolveMetroWayfindingLayoutPadding,
   resolveMetroWayfindingLayoutSizing,
   resolveMetroWayfindingTextMetrics,
@@ -39,6 +49,7 @@ import {
   type MetroWayfindingFrameFillMode,
   type MetroWayfindingFrameShape,
   type MetroWayfindingLargeTextElement,
+  type MetroWayfindingLargeTextFrameShape,
   type MetroWayfindingMainSegment,
 } from './metro-wayfinding';
 
@@ -429,6 +440,26 @@ function renderMetroWayfindingElement(
       assets,
     );
   }
+  if (element.type === 'brand') {
+    const aspectRatio = resolveMetroWayfindingBrandAspectRatio(element.svgViewBox);
+    const naturalHeight = resolveMetroWayfindingBrandDisplayHeight(element.scale);
+    const naturalWidth = naturalHeight * aspectRatio;
+    // 宽度受元素盒限制时按比例整体缩小，保证 viewBox 比例不变（横向压缩交给外层 scale）。
+    const fitScale = naturalWidth > 0 ? Math.min(1, Math.max(width, 0) / naturalWidth) : 1;
+    const displayWidth = naturalWidth * fitScale;
+    const displayHeight = naturalHeight * fitScale;
+    const offsetX = Math.max(0, (width - displayWidth) / 2);
+    const offsetY = Math.max(0, (elementHeight - displayHeight) / 2);
+    const brandContent = namespaceMetroFacilityAssetMarkup(
+      element.tint === true
+        ? applyMetroWayfindingBrandTint(element.svgContent)
+        : element.svgContent,
+      `metro-brand-${element.id}`,
+    );
+    // 素材自带品牌色时保留原色；文字等 `currentColor` 元素由嵌套 svg 的 color 注入牌面前景色。
+    const brand = `<svg x="${formatNumber(offsetX)}" y="${formatNumber(offsetY)}" width="${formatNumber(displayWidth)}" height="${formatNumber(displayHeight)}" viewBox="${escapeXml(element.svgViewBox)}" preserveAspectRatio="xMidYMid meet" color="${foreground}" fill="currentColor" overflow="hidden" aria-hidden="true">${brandContent}</svg>`;
+    return `<g transform="${transform}">${backgroundRect}${brand}</g>`;
+  }
   const textAlign =
     element.align === 'left' ? 'start' : element.align === 'right' ? 'end' : 'middle';
   const textX = element.align === 'left' ? 0 : element.align === 'right' ? width : width / 2;
@@ -474,35 +505,33 @@ function renderMetroWayfindingCombination(
     foregroundColor: contentColor,
   };
   const combinationScale = Math.max(0.25, Math.min(1, element.scale));
+  // 组合框也支持动态宽度 / 宽高比（默认 128 × 1 固定正方形基底，动态宽度时随内容增长）。
   const sizing = resolveMetroWayfindingCombinationSizing(element, width / combinationScale);
   const baseWidth = sizing.width;
   const baseHeight = METRO_WAYFINDING_HEIGHT;
-  // 上下边距减半，左右仍保留 8；组合框外框高度（128 × scale）不变。
+  // 上下边距参考带框大文本；组合框外框高度（128 × scale）不变。
   const childHeight = baseHeight - METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING * 2;
   const childY = METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING;
   const combinationY = Math.max(0, (elementHeight - baseHeight * combinationScale) / 2);
   const hasFlexibleSpace = element.children.some(
     (child) => child.type === 'space' && child.mode === 'flex',
   );
+  // 先按未压缩宽度排布；关闭动态宽度且内容超宽时，整组围绕内容中心做水平压缩。
+  const contentDisplayWidth = sizing.totalDisplayWidth * sizing.textScaleX;
   let cursor =
     sizing.contentX +
-    (hasFlexibleSpace ? 0 : Math.max(0, sizing.contentWidth - sizing.totalDisplayWidth) / 2);
+    (hasFlexibleSpace ? 0 : Math.max(0, sizing.contentWidth - contentDisplayWidth) / 2);
   const children = element.children.map((child, index) => {
     const intrinsicWidth =
       child.type === 'space' && child.mode === 'flex'
         ? sizing.flexWidth
         : sizing.elementWidths[index]!;
-    const childWidth = child.type === 'text' ? intrinsicWidth * sizing.textScaleX : intrinsicWidth;
-    const childScaleX =
-      sizing.layoutScale *
-      (child.type === 'text' || child.type === 'largeText' ? sizing.textScaleX : 1);
-    const displayWidth = childWidth * childScaleX;
     const output = renderMetroWayfindingElement(
       child,
       cursor,
-      childWidth,
+      intrinsicWidth,
       childLayout,
-      childScaleX,
+      sizing.layoutScale,
       1,
       assets,
       false,
@@ -511,25 +540,35 @@ function renderMetroWayfindingCombination(
       true,
     );
     cursor +=
-      displayWidth +
+      intrinsicWidth +
       (index < element.children.length - 1
         ? METRO_WAYFINDING_COMBINATION_GAP * sizing.layoutScale
         : 0);
     return output;
   });
+  const contentCenterX = sizing.contentX + sizing.contentWidth / 2;
+  const contentMarkup =
+    sizing.textScaleX < 1
+      ? `<g transform="translate(${formatNumber(contentCenterX)} 0) scale(${formatNumber(sizing.textScaleX)} 1) translate(${formatNumber(-contentCenterX)} 0)">${children.join('')}</g>`
+      : children.join('');
   const totalScaleX = Math.max(Math.abs(scaleX * combinationScale), Number.EPSILON);
   const totalScaleY = Math.max(Math.abs(scaleY * combinationScale), Number.EPSILON);
-  const fillRadiusX = 10 / totalScaleX;
-  const fillRadiusY = 10 / totalScaleY;
-  const outlineRadiusX = 8.5 / totalScaleX;
-  const outlineRadiusY = 8.5 / totalScaleY;
+  // 圆角参照图标边框：填充外圆角 8.5 / 有描边时描边中心线圆角 7。
+  const fillRadiusX = METRO_WAYFINDING_ICON_FRAME_RADIUS / totalScaleX;
+  const fillRadiusY = METRO_WAYFINDING_ICON_FRAME_RADIUS / totalScaleY;
+  const outlineRadiusX = METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS / totalScaleX;
+  const outlineRadiusY = METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS / totalScaleY;
   const frame =
     element.frameFillMode === 'inverse' || element.frameFillMode === 'color'
       ? `<rect width="${formatNumber(baseWidth)}" height="${formatNumber(baseHeight)}" rx="${formatNumber(fillRadiusX)}" ry="${formatNumber(fillRadiusY)}" fill="${frameBackground}"/>`
       : '';
   const shouldStroke = element.frameStroke;
+  // 描边宽度参照图标边框（统一 3px）：组合框外框会随 combinationScale 一起缩放，
+  // 因此按 1 / scale 反算基础描边宽度，保证画布上的最终描边与图标边框同宽。
+  const outlineStrokeWidth = METRO_WAYFINDING_FRAME_STROKE_WIDTH / combinationScale;
+  const outlineInset = outlineStrokeWidth / 2;
   const outline = shouldStroke
-    ? `<rect x="1.5" y="1.5" width="${formatNumber(Math.max(baseWidth - 3, 0))}" height="${formatNumber(baseHeight - 3)}" rx="${formatNumber(outlineRadiusX)}" ry="${formatNumber(outlineRadiusY)}" fill="none" stroke="${foreground}" stroke-width="3"/>`
+    ? `<rect x="${formatNumber(outlineInset)}" y="${formatNumber(outlineInset)}" width="${formatNumber(Math.max(baseWidth - outlineStrokeWidth, 0))}" height="${formatNumber(Math.max(baseHeight - outlineStrokeWidth, 0))}" rx="${formatNumber(outlineRadiusX)}" ry="${formatNumber(outlineRadiusY)}" fill="none" stroke="${foreground}" stroke-width="${formatNumber(outlineStrokeWidth)}"/>`
     : '';
   const stripe =
     element.frameFillMode === 'stripe'
@@ -540,12 +579,9 @@ function renderMetroWayfindingCombination(
   const clipId = `metro-combination-clip-${element.id}`;
   const roundedBackdrop = `<defs><clipPath id="${escapeXml(clipId)}"><rect width="${formatNumber(baseWidth)}" height="${formatNumber(baseHeight)}" rx="${formatNumber(fillRadiusX)}" ry="${formatNumber(fillRadiusY)}"/></clipPath></defs><g clip-path="url(#${escapeXml(clipId)})"><rect width="${formatNumber(baseWidth)}" height="${formatNumber(baseHeight)}" fill="${background}"/>${frame}${stripe}</g>`;
   const squareBackdrop = `<rect width="${formatNumber(baseWidth)}" height="${formatNumber(baseHeight)}" fill="${background}"/>${frame}${stripe}`;
-  const backdrop =
-    element.frameFillMode === 'none' || element.frameFillMode === 'stripe'
-      ? squareBackdrop
-      : roundedBackdrop;
+  const backdrop = element.frameFillMode === 'none' ? squareBackdrop : roundedBackdrop;
   const transform = `translate(${formatNumber(x)} ${formatNumber(combinationY)}) scale(${formatNumber(scaleX * combinationScale)} ${formatNumber(scaleY * combinationScale)})`;
-  return `<g transform="${transform}">${backdrop}<g transform="translate(0 ${formatNumber(childY)})">${children.join('')}</g>${outline}</g>`;
+  return `<g transform="${transform}">${backdrop}<g transform="translate(0 ${formatNumber(childY)})">${contentMarkup}</g>${outline}</g>`;
 }
 
 function renderMetroVerticalTextRows(
@@ -855,27 +891,33 @@ function renderMetroLargeText(
     lowered = false;
   });
   const text = `<text x="${formatNumber(width / 2 - gapTotal / 2)}" y="${formatNumber(height / 2)}" fill="${color}" text-anchor="middle" dominant-baseline="central" letter-spacing="0">${markup}</text>`;
-  if (frameShape !== 'circle') {
+  // 圆框恒有固定内宽（72）；矩形只有在「关闭动态宽度」时宽度才固定，
+  // 两种情况的可用内宽不足时，整段内容（正文 + 任意位置角标）做水平压缩。
+  // 压缩围绕元素中心（cx）进行，不改变文字排布和上下角标的相对位置。
+  const compressible =
+    frameShape === 'circle' ||
+    (frameShape === 'rectangle' && !resolveMetroWayfindingLargeTextFrameDynamicWidth(element));
+  if (!compressible) {
     return text;
   }
-  const contentWidth =
-    runs.reduce(
-      (total, run) =>
-        total +
-        estimateMetroWayfindingLargeTextWidth(
-          run.value,
-          run.kind === 'suffix' ? suffixFontSize : mainFontSize,
-        ),
-      0,
-    ) + gapTotal;
-  const scaleX = contentWidth > 72 ? 72 / contentWidth : 1;
+  const contentWidth = resolveMetroWayfindingLargeTextContentWidth(element);
+  const contentLimit =
+    frameShape === 'circle'
+      ? 72
+      : Math.max(8, width - METRO_WAYFINDING_LARGE_TEXT_FRAME_CONTENT_INSET);
+  const compressedScaleX = contentWidth > contentLimit ? contentLimit / contentWidth : 1;
+  // 固定宽度的矩形设了压缩下限（0.4），超长内容宁可溢出也不压到不可读。
+  const scaleX =
+    frameShape === 'rectangle'
+      ? Math.max(compressedScaleX, METRO_WAYFINDING_LARGE_TEXT_FRAME_MIN_SCALE_X)
+      : compressedScaleX;
   return scaleX < 1
     ? `<g transform="translate(${formatNumber(width / 2)} 0) scale(${formatNumber(scaleX)} 1) translate(${formatNumber(-width / 2)} 0)">${text}</g>`
     : text;
 }
 
 function renderMetroLargeTextFrame(
-  frameShape: MetroWayfindingFrameShape,
+  frameShape: MetroWayfindingLargeTextFrameShape,
   width: number,
   color: string,
   frameFillMode: MetroWayfindingFrameFillMode,
@@ -885,19 +927,23 @@ function renderMetroLargeTextFrame(
 ): string {
   const usesFill = frameFillMode !== 'none';
   const frameY = (height - METRO_WAYFINDING_TEXT_HEIGHT) / 2;
+  // 矩形外框：高度恒为文字高 85、垂直居中，宽度由调用方的 width 参数给出
+  // （宽 = 外框高 × 宽高比，动态宽度时再随内容增长）。
   if (frameShape === 'rectangle') {
+    // 描边几何统一按共享描边宽度推导（半宽内缩），与图标边框同口径。
+    const strokeHalf = METRO_WAYFINDING_FRAME_STROKE_WIDTH / 2;
     return usesFill
       ? frameStroke
-        ? `<rect x="1.5" y="${formatNumber(frameY + 1.5)}" width="${formatNumber(width - 3)}" height="${formatNumber(METRO_WAYFINDING_TEXT_HEIGHT - 3)}" rx="8.5" fill="${frameFillColor}" stroke="${color}" stroke-width="3"/>`
+        ? `<rect x="${formatNumber(strokeHalf)}" y="${formatNumber(frameY + strokeHalf)}" width="${formatNumber(width - METRO_WAYFINDING_FRAME_STROKE_WIDTH)}" height="${formatNumber(METRO_WAYFINDING_TEXT_HEIGHT - METRO_WAYFINDING_FRAME_STROKE_WIDTH)}" rx="8.5" fill="${frameFillColor}" stroke="${color}" stroke-width="${METRO_WAYFINDING_FRAME_STROKE_WIDTH}"/>`
         : `<rect x="0" y="${formatNumber(frameY)}" width="${formatNumber(width)}" height="${METRO_WAYFINDING_TEXT_HEIGHT}" rx="10" fill="${frameFillColor}"/>`
-      : `<rect x="1.5" y="${formatNumber(frameY + 1.5)}" width="${formatNumber(width - 3)}" height="${formatNumber(METRO_WAYFINDING_TEXT_HEIGHT - 3)}" rx="8.5" fill="none" stroke="${color}" stroke-width="3"/>`;
+      : `<rect x="${formatNumber(strokeHalf)}" y="${formatNumber(frameY + strokeHalf)}" width="${formatNumber(width - METRO_WAYFINDING_FRAME_STROKE_WIDTH)}" height="${formatNumber(METRO_WAYFINDING_TEXT_HEIGHT - METRO_WAYFINDING_FRAME_STROKE_WIDTH)}" rx="8.5" fill="none" stroke="${color}" stroke-width="${METRO_WAYFINDING_FRAME_STROKE_WIDTH}"/>`;
   }
   return frameShape === 'circle'
     ? usesFill
       ? frameStroke
-        ? `<circle cx="${formatNumber(width / 2)}" cy="${formatNumber(height / 2)}" r="41" fill="${frameFillColor}" stroke="${color}" stroke-width="3"/>`
+        ? `<circle cx="${formatNumber(width / 2)}" cy="${formatNumber(height / 2)}" r="${formatNumber(42.5 - METRO_WAYFINDING_FRAME_STROKE_WIDTH / 2)}" fill="${frameFillColor}" stroke="${color}" stroke-width="${METRO_WAYFINDING_FRAME_STROKE_WIDTH}"/>`
         : `<circle cx="${formatNumber(width / 2)}" cy="${formatNumber(height / 2)}" r="42.5" fill="${frameFillColor}"/>`
-      : `<circle cx="${formatNumber(width / 2)}" cy="${formatNumber(height / 2)}" r="41" fill="none" stroke="${color}" stroke-width="3"/>`
+      : `<circle cx="${formatNumber(width / 2)}" cy="${formatNumber(height / 2)}" r="${formatNumber(42.5 - METRO_WAYFINDING_FRAME_STROKE_WIDTH / 2)}" fill="none" stroke="${color}" stroke-width="${METRO_WAYFINDING_FRAME_STROKE_WIDTH}"/>`
     : '';
 }
 
@@ -1011,17 +1057,19 @@ function renderMetroFacilityFrame(
   assets: MetroWayfindingSvgAssets,
 ): string {
   if (frameShape === 'rectangle') {
+    // 图标外框描边几何与组合框 / 大文本共用同一描边宽度口径（3px）。
+    const strokeHalf = METRO_WAYFINDING_FRAME_STROKE_WIDTH / 2;
     return frameFillMode === 'none'
       ? renderMetroFacilityAsset('frame', 'framed', color, `${instanceId}-frame`, assets)
       : frameStroke
-        ? `<rect x="1.5" y="23" width="82" height="82" rx="7" fill="${frameFillColor}" stroke="${color}" stroke-width="3"/>`
-        : `<rect x="0" y="21.5" width="85" height="85" rx="8.5" fill="${frameFillColor}"/>`;
+        ? `<rect x="${formatNumber(strokeHalf)}" y="${formatNumber(21.5 + strokeHalf)}" width="${formatNumber(85 - METRO_WAYFINDING_FRAME_STROKE_WIDTH)}" height="${formatNumber(85 - METRO_WAYFINDING_FRAME_STROKE_WIDTH)}" rx="${formatNumber(METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS)}" fill="${frameFillColor}" stroke="${color}" stroke-width="${METRO_WAYFINDING_FRAME_STROKE_WIDTH}"/>`
+        : `<rect x="0" y="21.5" width="85" height="85" rx="${formatNumber(METRO_WAYFINDING_ICON_FRAME_RADIUS)}" fill="${frameFillColor}"/>`;
   }
   return frameShape === 'circle'
     ? frameFillMode === 'none'
-      ? `<circle cx="42.5" cy="64" r="41" fill="none" stroke="${color}" stroke-width="3"/>`
+      ? `<circle cx="42.5" cy="64" r="${formatNumber(42.5 - METRO_WAYFINDING_FRAME_STROKE_WIDTH / 2)}" fill="none" stroke="${color}" stroke-width="${METRO_WAYFINDING_FRAME_STROKE_WIDTH}"/>`
       : frameStroke
-        ? `<circle cx="42.5" cy="64" r="41" fill="${frameFillColor}" stroke="${color}" stroke-width="3"/>`
+        ? `<circle cx="42.5" cy="64" r="${formatNumber(42.5 - METRO_WAYFINDING_FRAME_STROKE_WIDTH / 2)}" fill="${frameFillColor}" stroke="${color}" stroke-width="${METRO_WAYFINDING_FRAME_STROKE_WIDTH}"/>`
         : `<circle cx="42.5" cy="64" r="42.5" fill="${frameFillColor}"/>`
     : '';
 }

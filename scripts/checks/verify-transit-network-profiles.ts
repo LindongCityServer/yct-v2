@@ -14,6 +14,8 @@ import {
   getShenyangSampleStationProfile,
   SHENYANG_SAMPLE_STATION_PROFILES,
 } from '../../apps/web/lib/shenyang-sample-station-exits';
+import { buildOpenMapCityBundleFromSources } from '../../apps/web/lib/openmap-city-source';
+import { openMapCityFixtures } from './fixtures/openmap-city-fixtures';
 import { renderMetroWayfindingSvg } from '../../apps/web/lib/metro-wayfinding-svg';
 import { resolveMetroWayfindingLayoutSizing } from '../../apps/web/lib/metro-wayfinding';
 
@@ -1058,6 +1060,95 @@ check('没有出口资料时出口类模板不留下空大文本', () => {
     if (remark === '站外线路标识') continue;
     assert.equal(largeTextValues(example).filter((value) => !value).length, 0, remark);
   }
+});
+
+// ---------------------------------------------------------------------------
+// OpenMap 城市数据出入口资料（data_exits/data_facilities → supplement → 导视牌模板）
+// ---------------------------------------------------------------------------
+check('出口资料 schema 接受 hasAccessibleElevator / facilities（新增可选字段）', () => {
+  const result = materialTransitNetworkProjectUpdateSchema.safeParse({
+    stationProfiles: [
+      {
+        nodeId: '0101',
+        exits: [
+          {
+            code: 'A',
+            status: 'open',
+            description: '元江街 路东',
+            hasAccessibleElevator: true,
+            facilities: [{ symbolIcon: 'elevator', description: '无障碍电梯（地面—站厅）' }],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(result.success, true);
+});
+
+check('出口资料 schema 拒绝非法 facilities 形状', () => {
+  const result = materialTransitNetworkProjectUpdateSchema.safeParse({
+    stationProfiles: [
+      { nodeId: '0101', exits: [{ code: 'A', facilities: [{ description: '缺少图标' }] }] },
+    ],
+  });
+  assert.equal(result.success, false);
+});
+
+const openMapFixtureBundle = buildOpenMapCityBundleFromSources({
+  city: openMapCityFixtures.shenyang!.city,
+  files: openMapCityFixtures.shenyang!.files,
+  sourceUrl: 'https://centralgo.site/dev/openmap',
+  now: new Date('2026-11-29T12:00:00+08:00'),
+  fetchedAt: '2026-11-29T04:00:00.000Z',
+});
+const openMapShisanProfile = (openMapFixtureBundle.supplement?.stations ?? []).find(
+  (profile) => profile.nodeId === '0101',
+);
+check('OpenMap 站内资料：出入口 + 无障碍电梯随 supplement 下发', () => {
+  assert.ok(openMapShisanProfile);
+  assert.deepEqual(
+    openMapShisanProfile!.exits?.map((exit) => exit.code),
+    ['A', 'B', 'C'],
+  );
+  assert.equal(
+    openMapShisanProfile!.exits?.find((exit) => exit.code === 'A')?.hasAccessibleElevator,
+    true,
+  );
+});
+
+check('OpenMap 出口资料能驱动导视牌「出口编号与站内设施」模板（电梯图标按出口有无）', () => {
+  const examples = buildMetroWayfindingTemplateExamples(
+    {
+      name: '十三号街',
+      lines: [{ id: 'shenyang:SYM01', name: '1号线', color: '#CF3517' }],
+      lineExits: [
+        {
+          lineId: 'shenyang:SYM01',
+          lineName: '1号线',
+          hasElevator: openMapShisanProfile!.exits?.some((exit) => exit.hasAccessibleElevator),
+          exits: openMapShisanProfile!.exits ?? [],
+        },
+      ],
+    },
+    'shenyang:SYM01',
+  );
+  const byRemark = new Map(examples.map((example) => [example.source.remark, example]));
+  const cardA = byRemark.get('出口编号与站内设施 · A');
+  assert.ok(cardA);
+  assert.equal(
+    cardElements(cardA!).some(
+      (element) => element.type === 'facility' && element.iconId === 'elevator',
+    ),
+    true,
+  );
+  const cardB = byRemark.get('出口编号与站内设施 · B');
+  assert.ok(cardB);
+  assert.equal(
+    cardElements(cardB!).some(
+      (element) => element.type === 'facility' && element.iconId === 'elevator',
+    ),
+    false,
+  );
 });
 
 console.log(`\n通过 ${passed} 项。`);

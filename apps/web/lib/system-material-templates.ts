@@ -618,7 +618,9 @@ export const systemMaterialTemplateRecords: MaterialTemplateRecord[] = [
             required: true,
             defaultValue:
               '{"backgroundColor":"#262626","foregroundColor":"#FFFFFF","mode":"single","dividerBetweenRows":false,"rows":[[]]}',
-            maxLength: 32_000,
+            // 版式 JSON 内联运营单位 wordmark/logo 的 SVG（单个 ≤32KB），
+            // 因此上限放到 256 KB；普通文本字段仍由 schema 限制 16 KB。
+            maxLength: 262_144,
             glyph: {
               renderer: 'metro_wayfinding',
               layoutWidth: 512,

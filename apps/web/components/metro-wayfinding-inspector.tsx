@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { appPath } from '../lib/app-paths';
+import { useI18n } from '../lib/client-i18n';
 import {
   subscribeMetroWayfindingInspectorSnapshot,
   type MetroWayfindingElementAction,
@@ -9,11 +10,13 @@ import {
 } from '../lib/client-metro-wayfinding-events';
 import {
   buildMetroWayfindingLineNumberTemplateChildren,
+  createMetroWayfindingBrandElement,
   createMetroWayfindingElement,
   createMetroWayfindingTextRow,
   METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
   METRO_WAYFINDING_WARNING_FOREGROUND,
   metroWayfindingFacilityOptions,
+  normalizeMetroWayfindingBrandSvgContent,
   resolveMetroFacilityIconAssetName,
   resolveMetroFacilityMirrorAxis,
   resolveMetroWayfindingArrowBoundarySide,
@@ -22,6 +25,7 @@ import {
   resolveMetroWayfindingInsertionContextDefaults,
   resolveMetroWayfindingLayoutSizing,
   resolveMetroWayfindingVerticalLayoutSizing,
+  type MetroWayfindingBrandKind,
   type MetroWayfindingCombinationElement,
   type MetroWayfindingElement,
   type MetroWayfindingFrameShape,
@@ -32,7 +36,9 @@ import {
   type MetroWayfindingTextElement,
   type MetroWayfindingTextRow,
 } from '../lib/metro-wayfinding';
+import type { MetroWayfindingOperatorBrand } from '../lib/metro-operator-brand';
 import { resolveMetroWayfindingLineTemplateOptions } from '../lib/metro-wayfinding-line-source';
+import { escapeXml } from '../lib/metro-wayfinding-svg';
 
 /**
  * 导视牌检查器（Inspector）——编辑器之外的辅助面板宿主内容。
@@ -138,6 +144,7 @@ export function MetroWayfindingInspector({
           disabled={snapshot.disabled}
           lineColorOptions={snapshot.lineColorOptions}
           lineKeysByColor={lineKeysByColor}
+          operatorBrand={snapshot.operatorBrand}
           onAction={dispatch}
         />
       ) : null}
@@ -314,6 +321,7 @@ export function MetroWayfindingInsertionSuggestions({
   disabled,
   lineColorOptions,
   lineKeysByColor,
+  operatorBrand,
   onAction,
   compact = false,
 }: Readonly<{
@@ -323,10 +331,13 @@ export function MetroWayfindingInsertionSuggestions({
   disabled: boolean;
   lineColorOptions: Array<{ value: string; label: string; aliases?: string[] }>;
   lineKeysByColor?: ReadonlyMap<string, string>;
+  /** 当前线路运营单位品牌：有 wordmark / logo 时提供「插入运营单位标志」按钮。 */
+  operatorBrand?: MetroWayfindingOperatorBrand;
   onAction: (action: MetroWayfindingElementAction) => void;
   /** 底栏常驻模式：只保留图标与精简主文案。 */
   compact?: boolean;
 }>) {
+  const { t } = useI18n();
   const lineColors = lineColorOptions.map((option) => option.value);
   const suggestions = resolveMetroInsertionSuggestionTemplates(element, elements, lineColors);
   // 「线路编号」模板需要先选定线路：以线路名（而非颜色值）为唯一标识，避免同色线路互相覆盖。
@@ -345,7 +356,7 @@ export function MetroWayfindingInsertionSuggestions({
   const selectedTemplateLine =
     lineTemplateOptions.find((line) => line.id === templateLineId) ?? lineTemplateOptions[0];
 
-  if (!suggestions.length) return null;
+  if (!suggestions.length && !operatorBrand) return null;
   const selectedIndex = elements.findIndex((item) => item.id === element.id);
   const insertionDefaults =
     layoutMode === 'vertical'
@@ -480,6 +491,27 @@ export function MetroWayfindingInsertionSuggestions({
       },
     });
   };
+  /**
+   * 插入运营单位标志：把当前线路运营单位的 wordmark / logo 固化成 brand 元素。
+   * 资产随元素一起序列化，因此插入后即使线网数据变化，牌面也能原样导出。
+   */
+  const addBrand = (brandKind: MetroWayfindingBrandKind) => {
+    const markup = brandKind === 'logo' ? operatorBrand?.logo : operatorBrand?.wordmark;
+    if (!operatorBrand || !markup) return;
+    onAction({
+      type: 'add',
+      element: createMetroWayfindingBrandElement({
+        brandKind,
+        operatorId: operatorBrand.id,
+        operatorName: operatorBrand.name,
+        svgViewBox: markup.viewBox,
+        svgContent: markup.content,
+        // 与其它插入建议一致：继承当前元素的背景色（决定槽位底色）；
+        // 前景色不继承——标志默认跟随牌面前景色，需要时可在属性面板开启单色染色。
+        backgroundColor: element.backgroundColor,
+      }),
+    });
+  };
 
   return (
     <fieldset
@@ -487,103 +519,176 @@ export function MetroWayfindingInsertionSuggestions({
       disabled={disabled}
     >
       {compact ? null : <legend>插入建议</legend>}
-      <div>
-        {suggestions.map((suggestion) =>
-          suggestion.kind === 'line-combination' ? (
-            <div key={suggestion.id} className="metro-wayfinding-line-template-suggestion">
-              <MetroWayfindingSuggestionIcon
-                suggestion={suggestion}
-                contextDirection={suggestedFacilityDirection}
-                contextTextAlign={suggestedTextAlign}
-              />
-              <span className="metro-wayfinding-line-template-suggestion-body">
-                <strong>{suggestion.previewMain}</strong>
-                {compact ? null : <small>{suggestion.previewSecondary}</small>}
-                <span className="metro-wayfinding-line-template-suggestion-actions">
-                  <select
-                    aria-label="选择线路"
-                    value={selectedTemplateLine?.id ?? ''}
-                    disabled={disabled || !lineTemplateOptions.length}
-                    onChange={(event) => setTemplateLineId(event.currentTarget.value)}
-                  >
-                    {lineTemplateOptions.map((line) => (
-                      <option key={line.id} value={line.id}>
-                        {line.name}
-                        {line.isDerivedName ? '（推断）' : ''} · {line.color}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    aria-label={element.type === 'combination' ? '替换为颜色填充' : '添加颜色填充'}
-                    title={element.type === 'combination' ? '替换为颜色填充' : '添加颜色填充'}
-                    disabled={disabled || !selectedTemplateLine}
-                    onClick={() => applyLineNumberTemplate('color')}
-                  >
-                    <span className="material-symbols-outlined" aria-hidden="true">
-                      palette
-                    </span>
-                    {compact ? null : (
-                      <span>
-                        {element.type === 'combination' ? '替换为颜色填充' : '添加颜色填充'}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={element.type === 'combination' ? '替换为色带样式' : '添加色带样式'}
-                    title={element.type === 'combination' ? '替换为色带样式' : '添加色带样式'}
-                    disabled={disabled || !selectedTemplateLine}
-                    onClick={() => applyLineNumberTemplate('stripe')}
-                  >
-                    <span className="material-symbols-outlined" aria-hidden="true">
-                      view_sidebar
-                    </span>
-                    {compact ? null : (
-                      <span>
-                        {element.type === 'combination' ? '替换为色带样式' : '添加色带样式'}
-                      </span>
-                    )}
-                  </button>
+      {operatorBrand ? (
+        <section
+          className="metro-wayfinding-brand-suggestion"
+          aria-label={t('metroWayfindingEditor.brand.operator')}
+        >
+          <p className="metro-wayfinding-brand-suggestion-label">
+            <span className="material-symbols-outlined" aria-hidden="true">
+              branding_watermark
+            </span>
+            <span>
+              <strong>{t('metroWayfindingEditor.brand.operator')}</strong>
+              <span> · {operatorBrand.name}</span>
+            </span>
+          </p>
+          <div className="metro-wayfinding-brand-suggestion-actions">
+            {operatorBrand.wordmark ? (
+              <button
+                type="button"
+                aria-label={t('metroWayfindingEditor.brand.insertWordmark')}
+                title={t('metroWayfindingEditor.brand.insertWordmark')}
+                onClick={() => addBrand('wordmark')}
+              >
+                <MetroWayfindingBrandMark
+                  viewBox={operatorBrand.wordmark.viewBox}
+                  content={operatorBrand.wordmark.content}
+                  className="metro-wayfinding-brand-mark is-suggestion"
+                />
+                <span>
+                  <strong>{t('metroWayfindingEditor.brand.kindWordmark')}</strong>
+                  {compact ? null : (
+                    <small>{t('metroWayfindingEditor.brand.insertWordmark')}</small>
+                  )}
                 </span>
-                {!compact && lineTemplateOptions.some((line) => line.isDerivedName) ? (
-                  <small>
-                    带「推断」标记的编号由项目线路键推断得出（如 sh2 → 2），
-                    可在「配置项目线路名称」中修正为正式名称。
-                  </small>
-                ) : null}
-                {!compact && !lineTemplateOptions.length ? (
-                  <small>当前没有带标识色的地铁线路数据。</small>
-                ) : null}
-              </span>
-            </div>
-          ) : (
-            <button
-              key={suggestion.id}
-              type="button"
-              aria-label={`添加${suggestionKindLabel(suggestion)}：${suggestion.previewMain}`}
-              onClick={() => addSuggestion(suggestion)}
-            >
-              <MetroWayfindingSuggestionIcon
-                suggestion={suggestion}
-                contextDirection={suggestedFacilityDirection}
-                contextTextAlign={suggestedTextAlign}
-              />
-              <span>
-                <strong>{suggestion.previewMain}</strong>
-                {compact ? null : (
-                  <small>
-                    {suggestionKindLabel(suggestion)} · {suggestion.previewSecondary}
-                    {suggestion.kind === 'text' || !suggestion.kind
-                      ? ` · ${layoutMode === 'vertical' ? '默认横排，可改为竖排' : '双语文字元素'}`
-                      : ''}
-                  </small>
-                )}
-              </span>
-            </button>
-          ),
-        )}
-      </div>
+              </button>
+            ) : null}
+            {operatorBrand.logo ? (
+              <button
+                type="button"
+                aria-label={t('metroWayfindingEditor.brand.insertLogo')}
+                title={t('metroWayfindingEditor.brand.insertLogo')}
+                onClick={() => addBrand('logo')}
+              >
+                <MetroWayfindingBrandMark
+                  viewBox={operatorBrand.logo.viewBox}
+                  content={operatorBrand.logo.content}
+                  className="metro-wayfinding-brand-mark is-suggestion"
+                />
+                <span>
+                  <strong>{t('metroWayfindingEditor.brand.kindLogo')}</strong>
+                  {compact ? null : <small>{t('metroWayfindingEditor.brand.insertLogo')}</small>}
+                </span>
+              </button>
+            ) : null}
+            {!operatorBrand.wordmark && !operatorBrand.logo ? (
+              <p className="metro-wayfinding-brand-suggestion-empty">
+                {t('metroWayfindingEditor.brand.noBrand')}
+              </p>
+            ) : null}
+          </div>
+          {compact ? null : (
+            <small className="metro-wayfinding-brand-suggestion-hint">
+              {t('metroWayfindingEditor.brand.insertHint')}{' '}
+              {t('metroWayfindingEditor.brand.sourceOperator', { name: operatorBrand.name })}
+            </small>
+          )}
+        </section>
+      ) : null}
+      {suggestions.length ? (
+        <div>
+          {suggestions.map((suggestion) =>
+            suggestion.kind === 'line-combination' ? (
+              <div key={suggestion.id} className="metro-wayfinding-line-template-suggestion">
+                <MetroWayfindingSuggestionIcon
+                  suggestion={suggestion}
+                  contextDirection={suggestedFacilityDirection}
+                  contextTextAlign={suggestedTextAlign}
+                />
+                <span className="metro-wayfinding-line-template-suggestion-body">
+                  <strong>{suggestion.previewMain}</strong>
+                  {compact ? null : <small>{suggestion.previewSecondary}</small>}
+                  <span className="metro-wayfinding-line-template-suggestion-actions">
+                    <select
+                      aria-label="选择线路"
+                      value={selectedTemplateLine?.id ?? ''}
+                      disabled={disabled || !lineTemplateOptions.length}
+                      onChange={(event) => setTemplateLineId(event.currentTarget.value)}
+                    >
+                      {lineTemplateOptions.map((line) => (
+                        <option key={line.id} value={line.id}>
+                          {line.name}
+                          {line.isDerivedName ? '（推断）' : ''} · {line.color}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      aria-label={
+                        element.type === 'combination' ? '替换为颜色填充' : '添加颜色填充'
+                      }
+                      title={element.type === 'combination' ? '替换为颜色填充' : '添加颜色填充'}
+                      disabled={disabled || !selectedTemplateLine}
+                      onClick={() => applyLineNumberTemplate('color')}
+                    >
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        palette
+                      </span>
+                      {compact ? null : (
+                        <span>
+                          {element.type === 'combination' ? '替换为颜色填充' : '添加颜色填充'}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={
+                        element.type === 'combination' ? '替换为色带样式' : '添加色带样式'
+                      }
+                      title={element.type === 'combination' ? '替换为色带样式' : '添加色带样式'}
+                      disabled={disabled || !selectedTemplateLine}
+                      onClick={() => applyLineNumberTemplate('stripe')}
+                    >
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        view_sidebar
+                      </span>
+                      {compact ? null : (
+                        <span>
+                          {element.type === 'combination' ? '替换为色带样式' : '添加色带样式'}
+                        </span>
+                      )}
+                    </button>
+                  </span>
+                  {!compact && lineTemplateOptions.some((line) => line.isDerivedName) ? (
+                    <small>
+                      带「推断」标记的编号由项目线路键推断得出（如 sh2 → 2），
+                      可在「配置项目线路名称」中修正为正式名称。
+                    </small>
+                  ) : null}
+                  {!compact && !lineTemplateOptions.length ? (
+                    <small>当前没有带标识色的地铁线路数据。</small>
+                  ) : null}
+                </span>
+              </div>
+            ) : (
+              <button
+                key={suggestion.id}
+                type="button"
+                aria-label={`添加${suggestionKindLabel(suggestion)}：${suggestion.previewMain}`}
+                onClick={() => addSuggestion(suggestion)}
+              >
+                <MetroWayfindingSuggestionIcon
+                  suggestion={suggestion}
+                  contextDirection={suggestedFacilityDirection}
+                  contextTextAlign={suggestedTextAlign}
+                />
+                <span>
+                  <strong>{suggestion.previewMain}</strong>
+                  {compact ? null : (
+                    <small>
+                      {suggestionKindLabel(suggestion)} · {suggestion.previewSecondary}
+                      {suggestion.kind === 'text' || !suggestion.kind
+                        ? ` · ${layoutMode === 'vertical' ? '默认横排，可改为竖排' : '双语文字元素'}`
+                        : ''}
+                    </small>
+                  )}
+                </span>
+              </button>
+            ),
+          )}
+        </div>
+      ) : null}
     </fieldset>
   );
 }
@@ -852,6 +957,30 @@ function MetroFacilityAssetIcon({
           ...style,
         } as CSSProperties
       }
+    />
+  );
+}
+
+/**
+ * 运营单位标志的内联 SVG 预览（插入建议按钮 / 属性面板 / 图层树共用）。
+ *
+ * 素材本身用 `currentColor` 上色，这里不写死填充色：外层容器用 `color` 决定实际颜色，
+ * 与牌面渲染保持同一套「跟随前景色」语义。
+ */
+export function MetroWayfindingBrandMark({
+  viewBox,
+  content,
+  className,
+}: Readonly<{ viewBox: string; content: string; className?: string }>) {
+  // 预览同样走一次内容清洗：快照 / 自定义运营单位数据都可能在渲染前被改动。
+  const safeContent = normalizeMetroWayfindingBrandSvgContent(content) ?? '';
+  return (
+    <span
+      className={className ?? 'metro-wayfinding-brand-mark'}
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{
+        __html: `<svg viewBox="${escapeXml(viewBox)}" preserveAspectRatio="xMidYMid meet" fill="currentColor" overflow="hidden">${safeContent}</svg>`,
+      }}
     />
   );
 }

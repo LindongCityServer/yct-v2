@@ -3,7 +3,9 @@
 import type {
   MaterialCanvasConfig,
   MaterialGlyphConfig,
+  MaterialTransitNetworkOperators,
   MaterialTransitNetworkSnapshot,
+  MaterialTransitStationExit,
   MaterialTransitStationProfile,
   TileProviderDescriptor,
   TransitStationDetailSnapshot,
@@ -44,11 +46,17 @@ import {
 import {
   publishTransitNetworkLineNameEditorRequested,
   publishTransitNetworkSourceChanged,
+  subscribeTransitNetworkOperatorsChanged,
   subscribeTransitNetworkProfilesChanged,
   subscribeTransitNetworkProjectSnapshotChanged,
   subscribeTransitNetworkSourceChanged,
   type TransitNetworkProjectOrigin,
 } from '../lib/client-transit-network-events';
+import {
+  buildServerNetworkOperators,
+  resolveOperatorsForLine,
+  toMetroWayfindingOperatorBrand,
+} from '../lib/metro-operator-brand';
 import {
   buildMetroWayfindingProjectFileName,
   buildMetroWayfindingTextSignature,
@@ -79,13 +87,19 @@ import {
 import {
   buildMetroWayfindingTemplateExamples,
   type MetroWayfindingExample,
+  type MetroWayfindingExampleExit,
+  type MetroWayfindingExampleLineExits,
   type MetroWayfindingExampleStation,
 } from '../lib/metro-wayfinding-examples';
+import {
+  resolveMetroWayfindingCityStyleContext,
+  resolveMetroWayfindingLocalStyleUiState,
+} from '../lib/metro-wayfinding-city-style';
 import { buildMetroExampleLineExits } from '../lib/metro-wayfinding-station-exits';
 import {
   getShenyangSampleStationProfile,
   getShenyangSampleStationProfileByNodeId,
-  isShenyangSampleGroundStation,
+  toShenyangSampleMaterialProfile,
 } from '../lib/shenyang-sample-station-exits';
 import { formatServiceTimeRange, parseServiceTimeRange } from '../lib/material-service-time';
 import { composeMaterialTemplateSvg } from '../lib/material-svg';
@@ -99,7 +113,10 @@ import {
   resolveMaterialMaxPxPerMeter,
 } from '../lib/material-canvas-policy';
 import { buildMaterialTemplateTextSignature } from '../lib/material-text-signature';
-import { parseMaterialTransitLineDisplay } from '../lib/material-line-display';
+import {
+  dedupeMaterialTransitLineNumbers,
+  parseMaterialTransitLineDisplay,
+} from '../lib/material-line-display';
 import { toUppercasePinyin } from '../lib/chinese-pinyin';
 import { resolveMaterialWorkspaceAdapter } from '../lib/material-workspace-adapter';
 import {
@@ -112,6 +129,7 @@ import {
   type MaterialTransitNetworkNodeLineOption,
 } from '../lib/rmp-transit-network';
 import { resolveLineMapTransfers, type LineMapTransferResult } from '../lib/line-map-transfers';
+import { withUnopenedTransitNetworkTopology } from '../lib/material-transit-network-view';
 import { EmbeddedMapLocationPicker } from './embedded-map-location-picker';
 import { useI18n, type CommonMessageKey } from '../lib/client-i18n';
 import { publishToastRequested } from '../lib/client-toast-events';
@@ -253,6 +271,8 @@ interface TransitStationOption {
   }>;
   lines: TransitStationLineOption[];
   projectLines?: MaterialTransitNetworkNodeLineOption[];
+  /** 导入项目里的暂缓开通车站（仅在「计入未开通区段」打开时出现），用于下拉框标注。 */
+  unopened?: boolean;
 }
 
 interface ImportedTransitLineOption {
@@ -343,6 +363,50 @@ function listRmpLineTerminalStations(
       ? [{ name: node.names[0], secondaryName: node.names[1] }]
       : [],
   );
+}
+
+/** 站内资料出口 → 导视牌模板库出口（OpenMap supplement 与项目保存的资料同结构）。 */
+function toMetroExampleExits(
+  exits: readonly MaterialTransitStationExit[] | undefined,
+): MetroWayfindingExampleExit[] | undefined {
+  if (!exits?.length) return undefined;
+  return exits.map((exit) => ({
+    code: exit.code,
+    direction: exit.direction,
+    orientation: exit.orientation,
+    status: exit.status,
+    order: exit.order,
+    description: exit.description,
+    hasAccessibleElevator: exit.hasAccessibleElevator,
+  }));
+}
+
+/**
+ * 按线路分组的出口 → 模板库线路出口。
+ * lineKey 与快照 lineKeys 对齐（OpenMap 沈阳是 `shenyang:SYM01`，旧 RMP 项目是 `shenyang:sy1`），
+ * 模板库据此区分「当前线路出口」与「其它线路出口」。
+ */
+function toMetroExampleLineExits(
+  profile: MaterialTransitStationProfile,
+): MetroWayfindingExampleLineExits[] | undefined {
+  const groups = profile.lineGroups;
+  if (!groups?.length) return undefined;
+  return groups.map((group) => {
+    const exits = toMetroExampleExits(group.exits) ?? [];
+    return {
+      lineId: group.lineKey,
+      lineName: group.lineName ?? group.lineKey,
+      hasElevator: exits.some((exit) => exit.hasAccessibleElevator),
+      exits,
+    };
+  });
+}
+
+/** 站内资料是否地面/地上站（模板库据此选择进站/出站示例与地面站版式）。 */
+function isMaterialProfileOverGround(profile: MaterialTransitStationProfile | undefined): boolean {
+  const structure = profile?.structure;
+  if (!structure) return false;
+  return Boolean(structure.overGround || structure.position === 'ground');
 }
 
 /** 从分享链接载入的物料；由服务端页面查询后传入。 */
@@ -479,6 +543,37 @@ export function MaterialStudioPanel({
     useState<TransitNetworkProjectOrigin>('none');
   const [importedTransitNetwork, setImportedTransitNetwork] =
     useState<MaterialTransitNetworkSnapshot>();
+  /**
+   * 当前线网对应的城市（仅示例线网 / CGo OpenMap 官方城市有值）：
+   * - 非导视牌模板在沈阳以外城市数据源下要提示「暂不支持还原当地样式」；
+   * - 导视牌模板库据此提供本地样式还原选项（默认北京经典）。
+   */
+  const [transitSourceCity, setTransitSourceCity] = useState<
+    { id: string; name: string } | undefined
+  >();
+  /**
+   * 记住最近一次「自定义线网」的来源细分：切到服务器线网时面板来源会置 none，
+   * 再切回自定义项目要恢复示例 / 导入的真实细分，否则模板库工具条与来源文案会退化成
+   * 「自定义项目」。
+   */
+  const lastCustomTransitOriginRef = useRef<TransitNetworkProjectOrigin>('none');
+  useEffect(() => {
+    if (transitProjectOrigin !== 'none') lastCustomTransitOriginRef.current = transitProjectOrigin;
+  }, [transitProjectOrigin]);
+  // 「计入未开通区段」：OpenMap 快照默认只给已开通视图，打开后派生改用含暂缓开通车站的完整拓扑。
+  // 状态提升到这里保存，数据来源面板关闭 / 切换模板后不丢失。
+  const [includeUnopenedSegments, setIncludeUnopenedSegments] = useState(false);
+  /** 物料派生统一读这个视图：未开启开关时与 importedTransitNetwork 完全一致。 */
+  const activeTransitNetwork = useMemo(
+    () =>
+      importedTransitNetwork && includeUnopenedSegments
+        ? withUnopenedTransitNetworkTopology(importedTransitNetwork)
+        : importedTransitNetwork,
+    [importedTransitNetwork, includeUnopenedSegments],
+  );
+  // 自定义线网的运营单位资料（中英文名 + wordmark/logo）；示例线网与官方城市会随来源事件下发。
+  const [transitNetworkOperators, setTransitNetworkOperators] =
+    useState<MaterialTransitNetworkOperators>();
   // 自定义线网的车站资料（目前只有出口参与导视模板填充）。
   const [importedStationProfiles, setImportedStationProfiles] = useState<
     MaterialTransitStationProfile[]
@@ -515,6 +610,8 @@ export function MaterialStudioPanel({
   // 路牌 / 门牌来回切样式时，目标模板没有的同名字段（如怀旧没有拼音）靠这里保留。
   const materialFieldMemoryRef = useRef<Record<string, string>>({});
   const transitNetworkSourceIntentRevisionRef = useRef(0);
+  /** 会话内是否已收到过权威的数据来源状态（用于忽略后挂载面板实例重放的 initialization）。 */
+  const hasReceivedSourceStateRef = useRef(false);
   // 数据源切换时按来源切到公交站牌的默认样式，这里保存最新的版式与模板，避免闭包取到旧值。
   const activeLayoutGroupRef = useRef<MaterialTemplateLayoutGroup | undefined>(undefined);
   const selectedTemplateIdRef = useRef<string | null>(null);
@@ -606,6 +703,52 @@ export function MaterialStudioPanel({
   const workspaceAdapter = resolveMaterialWorkspaceAdapter(selected?.id);
   const isMetroWayfinding = workspaceAdapter.usesDedicatedCanvas;
   const isMetroLineMap = selected?.template.family === 'metro_line';
+  /**
+   * 沈阳以外城市的「本地样式还原」口径（交接文档 §6）：
+   * 仅 CGo OpenMap 官方城市启用，默认按北京经典样式还原；沈阳示例 / 服务器线网 /
+   * 用户导入工程都不适用。
+   */
+  const metroCityStyleContext = useMemo(
+    () =>
+      resolveMetroWayfindingCityStyleContext({
+        transitSource: transitNetworkSource,
+        transitSourceOrigin: transitProjectOrigin,
+        cityId: transitSourceCity?.id,
+        cityName: transitSourceCity?.name,
+      }),
+    [transitNetworkSource, transitProjectOrigin, transitSourceCity],
+  );
+  /**
+   * 导视牌以外的模板 + 沈阳以外城市数据源：提示暂不支持还原当地样式。
+   * 判定统一收口在 `resolveMetroWayfindingLocalStyleUiState`（离线校验脚本同源断言）。
+   */
+  const localStyleUiState = resolveMetroWayfindingLocalStyleUiState({
+    context: metroCityStyleContext,
+    templateId: selected?.id ?? '',
+  });
+  const showsNonWayfindingLocalStyleNotice = localStyleUiState.showNonWayfindingNotice;
+  const nonWayfindingLocalStyleNotice = showsNonWayfindingLocalStyleNotice ? (
+    <div className="material-local-style-notice" role="note">
+      <span className="material-symbols-outlined" aria-hidden="true">
+        info
+      </span>
+      <div className="material-local-style-notice-body">
+        <strong>
+          {t('materialStudio.localStyleNotice.title', {
+            city: metroCityStyleContext.city?.name ?? '',
+          })}
+        </strong>
+        <p>
+          {t('materialStudio.localStyleNotice.description', {
+            city: metroCityStyleContext.city?.name ?? '',
+          })}
+        </p>
+        <p className="material-local-style-notice-hint">
+          {t('materialStudio.localStyleNotice.wayfindingHint')}
+        </p>
+      </div>
+    </div>
+  ) : null;
   // 竖版地铁线路图宽度固定 1 米，只允许调节高度。
   const isMetroVerticalLineMap = selected ? isMetroLineMapVerticalTemplateId(selected.id) : false;
   // 拟真公交站牌画布高 180（128×180），对齐到 128 的整数倍会改变比例，因此禁用该选项。
@@ -865,8 +1008,8 @@ export function MaterialStudioPanel({
   // 不再把两个来源的线路合并，否则色板里会同时出现服务器线路和项目线路。
   const metroLineColorOptions = useMemo(() => {
     if (transitNetworkSource === 'rmp') {
-      if (!importedTransitNetwork) return [];
-      return listMaterialTransitNetworkLines(importedTransitNetwork).map((line) => ({
+      if (!activeTransitNetwork) return [];
+      return listMaterialTransitNetworkLines(activeTransitNetwork).map((line) => ({
         value: line.color.toUpperCase(),
         label: `${line.label}${line.secondaryLabel ? ` / ${line.secondaryLabel}` : ''} · ${line.color.toUpperCase()}`,
         // 已配置正式线路名 → 用它做候选名；未配置 → 留空，
@@ -890,19 +1033,19 @@ export function MaterialStudioPanel({
         } · ${line.color!.toUpperCase()}`,
         aliases: [line.name],
       }));
-  }, [importedTransitNetwork, transitLines, transitNetworkSource, t]);
+  }, [activeTransitNetwork, transitLines, transitNetworkSource, t]);
   // 颜色 → RMP 线路键（`#8CC220` → `sh2`）。线路键是唯一能推导出线路编号的原料：
   // RMP 存档不含线路名，但 `sh2` 的字母前缀是城市代号、数字部分就是 2 号线的编号。
   // 「线路编号选择器」在选项没有正式线路名时，靠它剥离前缀取编号。
   const metroLineKeysByColor = useMemo(() => {
-    if (transitNetworkSource !== 'rmp' || !importedTransitNetwork) return undefined;
+    if (transitNetworkSource !== 'rmp' || !activeTransitNetwork) return undefined;
     return new Map(
-      listMaterialTransitNetworkLines(importedTransitNetwork).map((line) => [
+      listMaterialTransitNetworkLines(activeTransitNetwork).map((line) => [
         line.color.toUpperCase(),
         line.lineKey,
       ]),
     );
-  }, [importedTransitNetwork, transitNetworkSource]);
+  }, [activeTransitNetwork, transitNetworkSource]);
   // 地名输入建议**只**来自当前选定的数据来源，切换来源会实时重算：
   // - 服务器线网 → 服务器 POI + 服务器线网的主站名 / 副站名
   // - 自定义线网（示例线网 / 导入项目）→ 自定义线网的主站名 / 副站名
@@ -911,7 +1054,7 @@ export function MaterialStudioPanel({
     const values =
       transitNetworkSource === 'rmp'
         ? // 自定义线网：node.names 依次是主站名、副站名、换乘/别名……
-          (importedTransitNetwork?.nodes
+          (activeTransitNetwork?.nodes
             .filter((node) => node.kind === 'station')
             .flatMap((node) => node.names) ?? [])
         : [
@@ -925,12 +1068,12 @@ export function MaterialStudioPanel({
     return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean))).sort((a, b) =>
       a.localeCompare(b, 'zh-CN'),
     );
-  }, [importedTransitNetwork, locations, transitLines, transitStations, transitNetworkSource]);
+  }, [activeTransitNetwork, locations, transitLines, transitStations, transitNetworkSource]);
   const metroExampleStationOptions = useMemo(() => {
     if (transitNetworkSource === 'rmp') {
       return Array.from(
         new Set(
-          importedTransitNetwork?.nodes
+          activeTransitNetwork?.nodes
             .filter((node) => node.kind === 'station')
             .map((node) => node.names[0]?.trim() ?? '') ?? [],
         ),
@@ -947,85 +1090,55 @@ export function MaterialStudioPanel({
     )
       .filter(Boolean)
       .sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  }, [importedTransitNetwork, transitLines, transitNetworkSource]);
+  }, [activeTransitNetwork, transitLines, transitNetworkSource]);
 
   const metroExampleStations = useMemo<MetroWayfindingExampleStation[]>(() => {
     if (transitNetworkSource === 'rmp') {
-      if (!importedTransitNetwork) return [];
-      // 初始化事件可能早于面板订阅；示例线网的线路键是稳定标记，补一层兜底。
-      const isShenyangSampleNetwork = Boolean(
-        importedTransitNetwork.lineNames?.some((line) => line.lineKey.startsWith('shenyang:sy')),
+      if (!activeTransitNetwork) return [];
+      // 示例线网已切到 CGo OpenMap 沈阳：车站资料（出口 / 无障碍电梯 / 线网分组 / 地面站）
+      // 由数据来源面板通过 supplement.stations 广播到这里（importedStationProfiles），
+      // 线路键与快照 lineNames 对齐（shenyang:SYM01…），是出口模板的主路径。
+      // 静态沈阳 JSON 只作为旧 RMP 项目/本机草稿兜底：它们的节点 ID 仍是 RMP nodeId、
+      // 线路键仍是 shenyang:sy1…；静态资料与 OpenMap 快照的键不一致，不能用于新示例。
+      const isLegacyRmpShenyangNetwork = Boolean(
+        activeTransitNetwork.lineNames?.some((line) => line.lineKey.startsWith('shenyang:sy')),
       );
-      const usesShenyangSample =
-        transitProjectOrigin === 'sample' ||
-        (transitProjectOrigin !== 'imported' && isShenyangSampleNetwork);
-      return importedTransitNetwork.nodes
+      return activeTransitNetwork.nodes
         .filter((node) => node.kind === 'station' && node.names[0])
         .map((node) => {
-          const stationProfile =
-            getShenyangSampleStationProfileByNodeId(node.id) ??
-            (usesShenyangSample ? getShenyangSampleStationProfile(node.names[0]!) : undefined);
           const importedProfile = importedStationProfiles.find(
             (profile) => profile.nodeId === node.id,
           );
-          const sampleExits = stationProfile
-            ? Array.from(
-                new Map(
-                  stationProfile.lineGroups
-                    .flatMap((group) => group.exits)
-                    .map((exit) => [exit.code, exit] as const),
-                ).values(),
-              ).map((exit) => ({
-                code: exit.code,
-                direction: exit.direction,
-                orientation: exit.orientation,
-                status: exit.status,
-                order: exit.order,
-                description: exit.description,
-                hasAccessibleElevator: exit.hasAccessibleElevator,
-              }))
+          // 旧 RMP 项目兼容：静态沈阳资料的 nodeId 都是 RMP 的 `stn_*` 形式，按 nodeId 命中时
+          // 一定是历史项目（OpenMap 沈阳车站 id 是数字），可直接兜底；按站名兜底只对旧 RMP 键生效，
+          // 避免把 `shenyang:sy*` 的静态线路分组套到 OpenMap 快照上。
+          const legacySampleProfile = importedProfile
+            ? undefined
+            : (getShenyangSampleStationProfileByNodeId(node.id) ??
+              (isLegacyRmpShenyangNetwork
+                ? getShenyangSampleStationProfile(node.names[0]!)
+                : undefined));
+          const legacyMaterialProfile = legacySampleProfile
+            ? toShenyangSampleMaterialProfile(legacySampleProfile)
             : undefined;
+          const stationProfile = importedProfile ?? legacyMaterialProfile;
           return {
             name: node.names[0]!,
             secondaryName: node.names[1],
-            exits:
-              sampleExits ??
-              importedProfile?.exits?.map((exit) => ({
-                code: exit.code,
-                direction: exit.direction,
-                orientation: exit.orientation,
-                status: exit.status,
-                order: exit.order,
-                description: exit.description,
-              })),
-            lineExits: stationProfile?.lineGroups.map((group) => ({
-              lineId: group.lineKey,
-              lineName: group.lineName,
-              hasElevator: group.exits.some((exit) => exit.hasAccessibleElevator),
-              exits: group.exits.map((exit) => ({
-                code: exit.code,
-                direction: exit.direction,
-                orientation: exit.orientation,
-                status: exit.status,
-                order: exit.order,
-                description: exit.description,
-                hasAccessibleElevator: exit.hasAccessibleElevator,
-              })),
-            })),
-            lines: listMaterialTransitNetworkNodeLines(importedTransitNetwork, node.id).map(
+            exits: toMetroExampleExits(stationProfile?.exits),
+            lineExits: stationProfile ? toMetroExampleLineExits(stationProfile) : undefined,
+            lines: listMaterialTransitNetworkNodeLines(activeTransitNetwork, node.id).map(
               (line) => ({
                 id: line.id,
                 name:
-                  stationProfile?.lineGroups.find((group) => group.lineKey === line.id)?.lineName ??
-                  line.label,
+                  stationProfile?.lineGroups?.find((group) => group.lineKey === line.id)
+                    ?.lineName ?? line.label,
                 secondaryName: line.secondaryLabel,
                 color: line.color,
-                terminalStations: listRmpLineTerminalStations(importedTransitNetwork, line.lineKey),
+                terminalStations: listRmpLineTerminalStations(activeTransitNetwork, line.lineKey),
               }),
             ),
-            overGround:
-              importedProfile?.structure?.overGround ??
-              (stationProfile ? isShenyangSampleGroundStation(node.names[0]!) : false),
+            overGround: isMaterialProfileOverGround(stationProfile),
           };
         })
         .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
@@ -1065,12 +1178,11 @@ export function MaterialStudioPanel({
       }))
       .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
   }, [
+    activeTransitNetwork,
     importedStationProfiles,
-    importedTransitNetwork,
     serverStationDetails,
     transitLines,
     transitNetworkSource,
-    transitProjectOrigin,
   ]);
 
   const selectedMetroExampleStation =
@@ -1101,6 +1213,36 @@ export function MaterialStudioPanel({
       buildMetroWayfindingTemplateExamples(selectedMetroExampleStation, selectedMetroExampleLineId),
     [selectedMetroExampleLineId, selectedMetroExampleStation],
   );
+  /**
+   * 服务器线网的运营单位：官方线路数据里只有一个中文 operator 文本，
+   * 这里按线路整理成「线路 → 运营单位」资料组，再由内置品牌目录补英文名与字标/徽标。
+   */
+  const serverNetworkOperators = useMemo(
+    () =>
+      buildServerNetworkOperators(
+        transitLines
+          .filter((line) => line.mode === 'metro')
+          .map((line) => ({ lineKey: line.id, operator: line.operator })),
+      ),
+    [transitLines],
+  );
+  /**
+   * 当前导视牌线路的运营单位品牌：自定义线网 / 示例线网 / CGo OpenMap 城市用随来源下发的
+   * operators，服务器线网用上面的实时解析结果。取不到时不传，编辑器自动隐藏插入入口。
+   */
+  const wayfindingOperatorBrand = useMemo(() => {
+    if (!isMetroWayfinding) return undefined;
+    const operators =
+      transitNetworkSource === 'rmp' ? transitNetworkOperators : serverNetworkOperators;
+    const [profile] = resolveOperatorsForLine(operators, selectedMetroExampleLineId);
+    return profile ? toMetroWayfindingOperatorBrand(profile) : undefined;
+  }, [
+    isMetroWayfinding,
+    selectedMetroExampleLineId,
+    serverNetworkOperators,
+    transitNetworkOperators,
+    transitNetworkSource,
+  ]);
 
   useEffect(() => {
     setMetroExampleStationName((current) =>
@@ -1127,12 +1269,12 @@ export function MaterialStudioPanel({
     (station) => station.markerId === selectedTransitStationMarkerId,
   );
   const importedTransitStations = useMemo<TransitStationOption[]>(() => {
-    if (!importedTransitNetwork) return [];
-    return importedTransitNetwork.nodes
+    if (!activeTransitNetwork) return [];
+    return activeTransitNetwork.nodes
       .filter((node) => node.kind === 'station' && node.names.length)
       .map((node) => {
         const directions = new Set(
-          listMaterialTransitNetworkNodeDirections(importedTransitNetwork, node.id),
+          listMaterialTransitNetworkNodeDirections(activeTransitNetwork, node.id),
         );
         return {
           markerId: node.id,
@@ -1144,11 +1286,13 @@ export function MaterialStudioPanel({
             directions.has(option.value),
           ),
           lines: [],
-          projectLines: listMaterialTransitNetworkNodeLines(importedTransitNetwork, node.id),
+          projectLines: listMaterialTransitNetworkNodeLines(activeTransitNetwork, node.id),
+          // 仅在「计入未开通区段」打开时才会出现 planned 节点，供下拉框标注。
+          unopened: node.operationStatus === 'planned',
         };
       })
       .sort((left, right) => left.stationName.localeCompare(right.stationName, 'zh-CN'));
-  }, [importedTransitNetwork, t]);
+  }, [activeTransitNetwork, t]);
   const selectedImportedTransitStation = importedTransitStations.find(
     (station) => station.markerId === selectedImportedStationNodeId,
   );
@@ -1157,8 +1301,8 @@ export function MaterialStudioPanel({
    * 此时 `isMetroLineMap` 还是旧模板的取值，不能拿它过滤候选线路。
    */
   const rmpLineOptions = useMemo(
-    () => (importedTransitNetwork ? listMaterialTransitNetworkLines(importedTransitNetwork) : []),
-    [importedTransitNetwork],
+    () => (activeTransitNetwork ? listMaterialTransitNetworkLines(activeTransitNetwork) : []),
+    [activeTransitNetwork],
   );
   const metroLineMapProjectLines = useMemo(
     () => (isMetroLineMap ? rmpLineOptions : []),
@@ -1168,20 +1312,26 @@ export function MaterialStudioPanel({
   const resolvedRmpLineKey = metroLineMapProjectLineKey || rmpLineOptions[0]?.lineKey || '';
   const metroLineMapProjectLine = useMemo(
     () =>
-      importedTransitNetwork && resolvedRmpLineKey
-        ? findMaterialTransitNetworkLineByKey(importedTransitNetwork, resolvedRmpLineKey)
+      activeTransitNetwork && resolvedRmpLineKey
+        ? findMaterialTransitNetworkLineByKey(activeTransitNetwork, resolvedRmpLineKey)
         : undefined,
-    [importedTransitNetwork, resolvedRmpLineKey],
+    [activeTransitNetwork, resolvedRmpLineKey],
   );
   const metroLineMapProjectStations = useMemo(() => {
-    if (!importedTransitNetwork || !metroLineMapProjectLine) {
+    if (!activeTransitNetwork || !metroLineMapProjectLine) {
       return [];
     }
+    const nodeById = new Map(activeTransitNetwork.nodes.map((node) => [node.id, node] as const));
     return listMaterialTransitNetworkLineStations(
-      importedTransitNetwork,
+      activeTransitNetwork,
       metroLineMapProjectLine.lineKey,
-    ).map((station) => ({ id: station.id, name: station.name }));
-  }, [importedTransitNetwork, metroLineMapProjectLine]);
+    ).map((station) => ({
+      id: station.id,
+      name: station.name,
+      /** 仅「计入未开通区段」打开时才有 planned 车站，供下拉框标注。 */
+      unopened: nodeById.get(station.id)?.operationStatus === 'planned',
+    }));
+  }, [activeTransitNetwork, metroLineMapProjectLine]);
   useEffect(() => {
     if (!metroLineMapProjectLines.length) {
       return;
@@ -1208,11 +1358,11 @@ export function MaterialStudioPanel({
       return true;
     }
     if (transitNetworkSource === 'rmp') {
-      if (!importedTransitNetwork) {
+      if (!activeTransitNetwork) {
         return true;
       }
       return (activeTransitStation.projectLines ?? []).some((line) =>
-        listRmpLineTerminalStations(importedTransitNetwork, line.lineKey).some(
+        listRmpLineTerminalStations(activeTransitNetwork, line.lineKey).some(
           (terminal) => terminal.name === activeTransitStation.stationName,
         ),
       );
@@ -1220,15 +1370,15 @@ export function MaterialStudioPanel({
     return activeTransitStation.lines.some(
       (line) => line.isOriginAtStation || line.isTerminalAtStation,
     );
-  }, [activeTransitStation, importedTransitNetwork, mode, transitNetworkSource]);
+  }, [activeTransitNetwork, activeTransitStation, mode, transitNetworkSource]);
   /** 单条线路在本站的角色：起点→始发，终点→终到，中途站→未定。 */
   const resolveLineTerminalRole = (lineId: string): 'origin' | 'terminal' | undefined => {
     if (transitNetworkSource === 'rmp') {
       const lineKey = lineId.split('\u0000')[0];
-      if (!importedTransitNetwork || !selectedImportedTransitStation || !lineKey) {
+      if (!activeTransitNetwork || !selectedImportedTransitStation || !lineKey) {
         return undefined;
       }
-      const stations = listMaterialTransitNetworkLineStations(importedTransitNetwork, lineKey);
+      const stations = listMaterialTransitNetworkLineStations(activeTransitNetwork, lineKey);
       const index = stations.findIndex(
         (station) => station.id === selectedImportedTransitStation.markerId,
       );
@@ -1277,7 +1427,7 @@ export function MaterialStudioPanel({
     }
     return { mixed: true };
   }, [
-    importedTransitNetwork,
+    activeTransitNetwork,
     requiresTransitTerminalRole,
     selectedImportedTransitStation,
     selectedTransitLineIds,
@@ -1586,23 +1736,36 @@ export function MaterialStudioPanel({
       clearPreview();
     }
   };
+  const maximumTransitLineCount = useMemo(() => {
+    // 套用向导里可能切换到线路概览等 6 线路版式，线路选择上限取整个模板入口的最大值。
+    const templates = isApplyWizardOpen
+      ? (applyWizardVariants?.map((item) => item.template) ?? [])
+      : selected
+        ? [selected.template]
+        : [];
+    const slots = templates.flatMap((template) =>
+      template.fields
+        .map((field) => field.key.match(/^route(\d+)Number$/)?.[1])
+        .filter((value): value is string => Boolean(value))
+        .map(Number),
+    );
+    return slots.length ? Math.max(...slots) : 1;
+  }, [applyWizardVariants, isApplyWizardOpen, selected?.id, selected?.template.fields]);
+  const usesSingleTransitLineSelection = maximumTransitLineCount === 1;
   const selectableImportedTransitLines = useMemo<ImportedTransitLineOption[]>(() => {
-    if (!importedTransitNetwork || !selectedImportedTransitStation) return [];
+    if (!activeTransitNetwork || !selectedImportedTransitStation) return [];
     const stationId = selectedImportedTransitStation.markerId;
     return (selectedImportedTransitStation.projectLines ?? []).flatMap((line) => {
       // 始发终到版式只能选端点站所在的线路，中途站不进入候选。
       if (requiresTransitTerminalRole) {
-        const stations = listMaterialTransitNetworkLineStations(
-          importedTransitNetwork,
-          line.lineKey,
-        );
+        const stations = listMaterialTransitNetworkLineStations(activeTransitNetwork, line.lineKey);
         const index = stations.findIndex((station) => station.id === stationId);
         if (index !== 0 && index !== stations.length - 1) {
           return [];
         }
       }
       return listMaterialTransitNetworkNodeLineDirections(
-        importedTransitNetwork,
+        activeTransitNetwork,
         stationId,
         line.lineKey,
       ).map((direction) => ({
@@ -1614,25 +1777,46 @@ export function MaterialStudioPanel({
         color: line.color,
       }));
     });
-  }, [importedTransitNetwork, requiresTransitTerminalRole, selectedImportedTransitStation]);
-  const selectableServerTransitLines = useMemo(
-    () =>
-      (selectedTransitStation?.lines ?? []).filter(
-        (line) =>
-          line.direction === transitDirection &&
-          (!requiresTransitTerminalRole || line.isOriginAtStation || line.isTerminalAtStation),
-      ),
-    [requiresTransitTerminalRole, selectedTransitStation, transitDirection],
-  );
-  const selectableTransitLines = useMemo(
+  }, [activeTransitNetwork, requiresTransitTerminalRole, selectedImportedTransitStation]);
+  const selectableImportedTransitLinesForDirection = useMemo<ImportedTransitLineOption[]>(() => {
+    const lines = selectableImportedTransitLines.filter(
+      (line) => line.direction === transitDirection,
+    );
+    return maximumTransitLineCount > 1
+      ? dedupeMaterialTransitLineNumbers(
+          lines,
+          (line) => parseMaterialTransitLineDisplay(line.name).number,
+        )
+      : lines;
+  }, [maximumTransitLineCount, selectableImportedTransitLines, transitDirection]);
+  const selectableServerTransitLines = useMemo(() => {
+    const lines = (selectedTransitStation?.lines ?? []).filter(
+      (line) =>
+        line.direction === transitDirection &&
+        (!requiresTransitTerminalRole || line.isOriginAtStation || line.isTerminalAtStation),
+    );
+    // 多槽位（线路概览）每个槽位只呈现线路编号：同号线路只保留第一条，
+    // 避免自动套用后牌面上出现两个一样的编号（牌面无法区分是哪一条线路）。
+    return maximumTransitLineCount > 1
+      ? dedupeMaterialTransitLineNumbers(
+          lines,
+          (line) => parseMaterialTransitLineDisplay(line.name).number,
+        )
+      : lines;
+  }, [
+    maximumTransitLineCount,
+    requiresTransitTerminalRole,
+    selectedTransitStation,
+    transitDirection,
+  ]);
+  const selectableTransitLines = useMemo<ReadonlyArray<{ id: string; name: string }>>(
     () =>
       transitNetworkSource === 'rmp'
-        ? selectableImportedTransitLines.filter((line) => line.direction === transitDirection)
+        ? selectableImportedTransitLinesForDirection
         : selectableServerTransitLines,
     [
-      selectableImportedTransitLines,
+      selectableImportedTransitLinesForDirection,
       selectableServerTransitLines,
-      transitDirection,
       transitNetworkSource,
     ],
   );
@@ -1649,12 +1833,14 @@ export function MaterialStudioPanel({
     transitNetworkSource === 'rmp'
       ? primarySelectedImportedLine?.color
       : primaryServerTransitLine?.color?.toUpperCase();
-  // 数据来源标签：服务器线网 / 示例项目 / 导入项目 三态，与线路选项的过滤口径一致。
+  // 数据来源标签：服务器线网 / 示例项目 / CGo OpenMap 城市 / 导入项目，与线路选项的过滤口径一致。
   const linkedDataModeLabel =
     transitNetworkSource === 'rmp'
       ? transitProjectOrigin === 'sample'
         ? t('materialStudio.sampleProject')
-        : t('materialStudio.importedProject')
+        : transitProjectOrigin === 'openmap'
+          ? t('transitNetworkSource.origin.openmap')
+          : t('materialStudio.importedProject')
       : t('materialStudio.serverNetwork');
   const activeServerSource = selected
     ? (serverSources?.[selected.template.family] ?? serverSource)
@@ -1682,23 +1868,6 @@ export function MaterialStudioPanel({
       })
       .slice(0, 100);
   }, [locationQuery, locationOptions]);
-  const maximumTransitLineCount = useMemo(() => {
-    // 套用向导里可能切换到线路概览等 6 线路版式，线路选择上限取整个模板入口的最大值。
-    const templates = isApplyWizardOpen
-      ? (applyWizardVariants?.map((item) => item.template) ?? [])
-      : selected
-        ? [selected.template]
-        : [];
-    const slots = templates.flatMap((template) =>
-      template.fields
-        .map((field) => field.key.match(/^route(\d+)Number$/)?.[1])
-        .filter((value): value is string => Boolean(value))
-        .map(Number),
-    );
-    return slots.length ? Math.max(...slots) : 1;
-  }, [applyWizardVariants, isApplyWizardOpen, selected?.id, selected?.template.fields]);
-  const usesSingleTransitLineSelection = maximumTransitLineCount === 1;
-
   /**
    * 当前线网来源下的线路站序与当前站在站序里的位置（线路类模板共用）。
    * 线路一律按「轨道线路」口径解析；当前站不属于该线路时回落到首站，
@@ -1735,7 +1904,7 @@ export function MaterialStudioPanel({
       return resolveLineMapTransfers({
         source: 'rmp',
         lineKey: resolvedRmpLineKey,
-        snapshot: importedTransitNetwork,
+        snapshot: activeTransitNetwork,
       });
     }
     const toLineInput = (item: TransitLineOption) => ({
@@ -1874,13 +2043,20 @@ export function MaterialStudioPanel({
 
     // 不再回落到“全部可选线路”：没选线路时宁可留空让用户补选，
     // 否则跨模板切换会静默套用默认的第一条线路。
-    const lineIds = selectedTransitLineIds.slice(0, maxLineCount);
-    const lineNames = lineIds.map((lineId) =>
-      transitNetworkSource === 'rmp'
-        ? (selectableImportedTransitLines.find((line) => line.id === lineId)?.name ?? '')
-        : (selectedTransitStation?.lines.find((line) => line.id === lineId)?.name ?? ''),
+    const selectedLineSlots = selectedTransitLineIds.slice(0, maxLineCount).map((lineId) => ({
+      lineId,
+      name:
+        transitNetworkSource === 'rmp'
+          ? (selectableImportedTransitLines.find((line) => line.id === lineId)?.name ?? '')
+          : (selectedTransitStation?.lines.find((line) => line.id === lineId)?.name ?? ''),
+    }));
+    // 概览牌一个槽位只写一个线路编号：同号线路（上下行重复记录、区间 / 支线）只保留
+    // 第一条，避免自动套用后牌面出现重复编号（牌面只有编号，无法区分是哪条线路）。
+    const lineSlotsToApply = dedupeMaterialTransitLineNumbers(
+      selectedLineSlots,
+      (slot) => parseMaterialTransitLineDisplay(slot.name).number,
     );
-    lineNames.forEach((name, index) => {
+    lineSlotsToApply.forEach(({ name }, index) => {
       const display = parseMaterialTransitLineDisplay(name);
       if (display.number) {
         setField(`route${index + 1}Number`, display.number);
@@ -1888,12 +2064,12 @@ export function MaterialStudioPanel({
       }
     });
 
-    const primaryLineId = lineIds[0];
+    const primaryLineId = lineSlotsToApply[0]?.lineId;
     if (transitNetworkSource === 'rmp') {
       const primaryLine = selectableImportedTransitLines.find((line) => line.id === primaryLineId);
       const lineKey = primaryLineId?.split('\u0000')[0];
-      if (primaryLine && lineKey && importedTransitNetwork && selectedImportedTransitStation) {
-        const stations = listMaterialTransitNetworkLineStations(importedTransitNetwork, lineKey);
+      if (primaryLine && lineKey && activeTransitNetwork && selectedImportedTransitStation) {
+        const stations = listMaterialTransitNetworkLineStations(activeTransitNetwork, lineKey);
         const currentIndex = stations.findIndex(
           (station) => station.id === selectedImportedTransitStation.markerId,
         );
@@ -2342,7 +2518,24 @@ export function MaterialStudioPanel({
     () =>
       subscribeTransitNetworkSourceChanged(
         studioId,
-        ({ source, reason, snapshot, clearSnapshot, projectOrigin }) => {
+        ({
+          source,
+          reason,
+          snapshot,
+          clearSnapshot,
+          projectOrigin,
+          operators,
+          cityId,
+          cityName,
+        }) => {
+          // 数据来源面板可能同时/先后挂载多份（侧栏、数据来源弹窗、模板库套用向导各一份），
+          // 每份挂载都会重放一次 `initialization` 事件。只有会话内第一份的初始化是权威状态；
+          // 后挂载实例的重放不覆盖已识别的来源细分 / 城市（否则打开套用向导会把
+          // 「OpenMap 北京」重放成「导入工程」，导视牌以外的样式提示会消失）。
+          if (reason === 'initialization' && hasReceivedSourceStateRef.current) {
+            return;
+          }
+          hasReceivedSourceStateRef.current = true;
           if (reason !== 'initialization') {
             transitNetworkSourceIntentRevisionRef.current += 1;
             // 换数据来源后，为上一个来源补录的首末班车时间就失效了；留着会盖掉
@@ -2374,11 +2567,33 @@ export function MaterialStudioPanel({
             }
           }
           if (projectOrigin) setTransitProjectOrigin(projectOrigin);
+          // 城市只由「示例线网 / OpenMap 城市」事件下发；用户导入 / 服务器线网事件没有城市。
+          // 注意：数据来源面板存在多个实例（侧栏、数据来源弹窗、模板库套用向导各挂一份），
+          // 后挂载的实例会再发一次初始化事件、但不带城市；初始化事件缺城市时必须保留
+          // 当前会话已识别的城市，否则打开模板库套用向导会把「沈阳以外」判定清掉。
+          if (cityId) {
+            setTransitSourceCity({ id: cityId, name: cityName ?? cityId });
+          } else if (reason !== 'initialization') {
+            setTransitSourceCity(undefined);
+          }
           if (snapshot) setImportedTransitNetwork(snapshot);
+          // 运营单位资料随来源事件下发；只有「项目被移除」时才清空。
+          // 切回服务器线网时保留缓存：导视牌品牌按当前 source 取服务器线网实时解析，
+          // 再切回自定义线网时不用等数据来源面板重新发布。
+          if (operators !== undefined) {
+            setTransitNetworkOperators(operators);
+          } else if (clearSnapshot) {
+            setTransitNetworkOperators(undefined);
+          }
           if (clearSnapshot) {
             setImportedTransitNetwork(undefined);
             setImportedStationProfiles([]);
             setTransitProjectOrigin('none');
+          }
+          if (reason !== 'initialization') {
+            // 「计入未开通区段」只对当前来源有效：换城市 / 换来源后回到默认的已开通视图，
+            // 避免上一个来源的开关状态误用在下一个线网上。
+            setIncludeUnopenedSegments(false);
           }
           setSelectedTransitLineIds([]);
           // 换数据来源后换乘必须重新推导，不能沿用上一个来源的手改值。
@@ -2391,8 +2606,17 @@ export function MaterialStudioPanel({
 
   useEffect(
     () =>
-      subscribeTransitNetworkProjectSnapshotChanged(studioId, ({ snapshot }) => {
+      subscribeTransitNetworkOperatorsChanged(studioId, ({ operators }) => {
+        setTransitNetworkOperators(operators);
+      }),
+    [studioId],
+  );
+
+  useEffect(
+    () =>
+      subscribeTransitNetworkProjectSnapshotChanged(studioId, ({ snapshot, operators }) => {
         setImportedTransitNetwork(snapshot);
+        if (operators !== undefined) setTransitNetworkOperators(operators);
         setSelectedTransitLineIds([]);
         setTransferLinesManual(false);
         clearPreview();
@@ -2414,22 +2638,38 @@ export function MaterialStudioPanel({
       setImportedStationProfiles([]);
       return;
     }
-    // 示例线网的资料由数据来源面板发布，不能再被「当前用户项目」的空资料覆盖。
-    const isShenyangSampleNetwork = Boolean(
-      importedTransitNetwork?.lineNames?.some((line) => line.lineKey.startsWith('shenyang:sy')),
+    // 示例线网 / 官方城市的站内资料由数据来源面板按服务端 supplement.stations 发布，
+    // 不能再被「当前用户项目」的空资料覆盖。示例线网现在是 OpenMap 沈阳（shenyang:SYM*），
+    // 旧 RMP 示例/项目仍是 shenyang:sy*，两种前缀都算「线网自带资料」。
+    const isShenyangNetwork = Boolean(
+      importedTransitNetwork?.lineNames?.some((line) => line.lineKey.startsWith('shenyang:')),
     );
-    if (transitProjectOrigin === 'sample' || isShenyangSampleNetwork) return;
+    if (
+      transitProjectOrigin === 'sample' ||
+      // CGo OpenMap 官方城市是只读快照，站内资料同样来自 supplement（不能拿用户项目去顶）。
+      transitProjectOrigin === 'openmap' ||
+      isShenyangNetwork
+    ) {
+      return;
+    }
     let cancelled = false;
     void fetch(appPath('/api/materials/transit-network-projects'), { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) return undefined;
         return (await response.json().catch(() => ({}))) as {
-          items?: Array<{ supplement?: { stations?: MaterialTransitStationProfile[] } }>;
+          items?: Array<{
+            supplement?: {
+              stations?: MaterialTransitStationProfile[];
+              operators?: MaterialTransitNetworkOperators;
+            };
+          }>;
         };
       })
       .then((data) => {
         if (!cancelled) {
           setImportedStationProfiles(data?.items?.[0]?.supplement?.stations ?? []);
+          const operators = data?.items?.[0]?.supplement?.operators;
+          if (operators) setTransitNetworkOperators(operators);
         }
       })
       .catch(() => undefined);
@@ -2531,6 +2771,9 @@ export function MaterialStudioPanel({
         canvas: activeCanvas,
         mode,
         transitNetworkSource,
+        // 官方城市不写草稿（来源回落到服务器线网）；示例 / 导入项目记录真实细分，
+        // 刷新恢复后模板库工具条仍能显示「示例线网」而不是「自定义项目」。
+        transitProjectOrigin: transitProjectOrigin === 'openmap' ? 'none' : transitProjectOrigin,
         importedTransitNetwork,
         stationProfiles: importedStationProfiles,
         transitSelection: {
@@ -2570,6 +2813,7 @@ export function MaterialStudioPanel({
     transferLinesManual,
     transitDirection,
     transitNetworkSource,
+    transitProjectOrigin,
     transitTerminalRole,
   ]);
 
@@ -2752,7 +2996,7 @@ export function MaterialStudioPanel({
         : { ...current, transferLines: nextTransferLines },
     );
   }, [
-    importedTransitNetwork,
+    activeTransitNetwork,
     localDraftReady,
     metroLineMapProjectLineKey,
     resolvedRmpLineKey,
@@ -2933,13 +3177,20 @@ export function MaterialStudioPanel({
         return;
       }
       setSelectedTransitStationMarkerId(station.markerId);
-      const lineIds = selectedLineId
-        ? station.lines.filter((line) => line.lineId === selectedLineId).map((line) => line.id)
-        : station.lines
-            .filter((line) => line.direction === transitDirection)
-            .map((line) => line.id);
+      const candidateLines = selectedLineId
+        ? station.lines.filter((line) => line.lineId === selectedLineId)
+        : station.lines.filter((line) => line.direction === transitDirection);
+      // 同一条线路的上下行记录会同时命中：多槽位版式按编号只保留一条，避免带过去重复编号。
+      const carriedLines =
+        maximumTransitLineCount > 1
+          ? dedupeMaterialTransitLineNumbers(
+              candidateLines,
+              (line) => parseMaterialTransitLineDisplay(line.name).number,
+            )
+          : candidateLines;
+      const lineIds = carriedLines.map((line) => line.id);
       setSelectedTransitLineIds(lineIds.slice(0, maximumTransitLineCount));
-      const primaryLine = station.lines.find((line) => line.id === lineIds[0]);
+      const primaryLine = carriedLines[0];
       if (primaryLine && primaryLine.direction !== 'unknown') {
         setTransitDirection(primaryLine.direction);
       }
@@ -3144,7 +3395,7 @@ export function MaterialStudioPanel({
     fields: ReadonlyArray<MaterialField>,
   ): { source: unknown; networkGeometry?: MaterialTransitNetworkSnapshot } | undefined => {
     const sourceKind = serverSources?.[family] ?? serverSource;
-    const networkGeometry = transitNetworkSource === 'rmp' ? importedTransitNetwork : undefined;
+    const networkGeometry = transitNetworkSource === 'rmp' ? activeTransitNetwork : undefined;
     if (sourceKind === 'transit_line') {
       if (transitNetworkSource === 'rmp') {
         if (!metroLineMapProjectLine) {
@@ -3658,6 +3909,10 @@ export function MaterialStudioPanel({
 
     const current = localDraftRef.current;
     const now = new Date().toISOString();
+    // CGo OpenMap 官方城市只是内存里的只读快照（没有 projectId、不写用户项目）。
+    // 若把它存进本机草稿，刷新后会被当成「导入项目」恢复，甚至与服务端项目 /
+    // 运营单位资料错配。这里只保存排版与输入，来源回落到服务器线网。
+    const persistProjectNetwork = transitProjectOrigin !== 'openmap';
     const record: MaterialOfflineDraftRecord = {
       localDraftId: current?.localDraftId ?? createMaterialOfflineDraftId(),
       studioId,
@@ -3666,9 +3921,10 @@ export function MaterialStudioPanel({
       input,
       canvas: activeCanvas,
       mode,
-      transitNetworkSource,
-      importedTransitNetwork,
-      stationProfiles: importedStationProfiles,
+      transitNetworkSource: persistProjectNetwork ? transitNetworkSource : 'server',
+      transitProjectOrigin: persistProjectNetwork ? transitProjectOrigin : 'none',
+      importedTransitNetwork: persistProjectNetwork ? importedTransitNetwork : undefined,
+      stationProfiles: persistProjectNetwork ? importedStationProfiles : undefined,
       transitSelection: {
         stationMarkerId: selectedTransitStationMarkerId || undefined,
         importedStationNodeId: selectedImportedStationNodeId || undefined,
@@ -3827,7 +4083,12 @@ export function MaterialStudioPanel({
       source: next,
       reason: 'selection',
       snapshot: next === 'rmp' ? importedTransitNetwork : undefined,
-      projectOrigin: next === 'rmp' ? transitProjectOrigin : 'none',
+      projectOrigin:
+        next === 'rmp'
+          ? transitProjectOrigin !== 'none'
+            ? transitProjectOrigin
+            : lastCustomTransitOriginRef.current
+          : 'none',
     });
   };
 
@@ -3889,7 +4150,7 @@ export function MaterialStudioPanel({
           templateVersion: selected.template.version,
           canvas: activeCanvas,
           source: source!,
-          networkGeometry: transitNetworkSource === 'rmp' ? importedTransitNetwork : undefined,
+          networkGeometry: transitNetworkSource === 'rmp' ? activeTransitNetwork : undefined,
           input: buildServerOverrides(),
         }
       : {
@@ -4247,7 +4508,7 @@ export function MaterialStudioPanel({
           templateVersion: selected.template.version,
           canvas: activeCanvas,
           source,
-          networkGeometry: transitNetworkSource === 'rmp' ? importedTransitNetwork : undefined,
+          networkGeometry: transitNetworkSource === 'rmp' ? activeTransitNetwork : undefined,
           input: buildServerOverrides(),
         }),
       });
@@ -4471,6 +4732,7 @@ export function MaterialStudioPanel({
       disabled={isBusy}
       lineColorOptions={metroLineColorOptions}
       lineKeysByColor={metroLineKeysByColor}
+      operatorBrand={wayfindingOperatorBrand}
       textSuggestions={metroTextSuggestions}
       examples={metroWayfindingExamples}
       onLoadExample={loadMetroWayfindingExample}
@@ -4745,7 +5007,8 @@ export function MaterialStudioPanel({
             {(transitNetworkSource === 'rmp' ? importedTransitStations : transitStations).map(
               (station) => (
                 <option key={station.markerId} value={station.markerId}>
-                  {station.stationName} ·
+                  {station.stationName}
+                  {station.unopened ? `（${t('materialStudio.notOpened')}）` : ''} ·
                   {transitNetworkSource === 'rmp'
                     ? t('materialStudio.projectLineCount', {
                         count: station.projectLines?.length ?? 0,
@@ -4807,52 +5070,50 @@ export function MaterialStudioPanel({
               : t('materialStudio.maxLines', { count: maximumTransitLineCount })}
           </legend>
           {transitNetworkSource === 'rmp' && selectableTransitLines.length ? (
-            selectableImportedTransitLines
-              .filter((line) => line.direction === transitDirection)
-              .map((line) => {
-                const checked = selectedTransitLineIds.includes(line.id);
-                const Row = usesSingleTransitLineSelection ? RadioRow : CheckboxRow;
-                return (
-                  <Row
-                    key={line.id}
-                    variant="material"
-                    name={
+            selectableImportedTransitLinesForDirection.map((line) => {
+              const checked = selectedTransitLineIds.includes(line.id);
+              const Row = usesSingleTransitLineSelection ? RadioRow : CheckboxRow;
+              return (
+                <Row
+                  key={line.id}
+                  variant="material"
+                  name={
+                    usesSingleTransitLineSelection
+                      ? `material-transit-line-${activeTransitStation?.markerId ?? ''}`
+                      : undefined
+                  }
+                  checked={checked}
+                  disabled={
+                    !usesSingleTransitLineSelection &&
+                    !checked &&
+                    selectedTransitLineIds.length >= maximumTransitLineCount
+                  }
+                  onChange={(event) => {
+                    const nextChecked = event.currentTarget.checked;
+                    setSelectedTransitLineIds((current) =>
                       usesSingleTransitLineSelection
-                        ? `material-transit-line-${activeTransitStation?.markerId ?? ''}`
-                        : undefined
-                    }
-                    checked={checked}
-                    disabled={
-                      !usesSingleTransitLineSelection &&
-                      !checked &&
-                      selectedTransitLineIds.length >= maximumTransitLineCount
-                    }
-                    onChange={(event) => {
-                      const nextChecked = event.currentTarget.checked;
-                      setSelectedTransitLineIds((current) =>
-                        usesSingleTransitLineSelection
-                          ? [line.id]
-                          : nextChecked
-                            ? [...current, line.id].slice(0, maximumTransitLineCount)
-                            : current.filter((lineId) => lineId !== line.id),
-                      );
-                      clearPreview();
-                    }}
-                    icon={
-                      <i
-                        className="transit-network-line-swatch"
-                        style={{ backgroundColor: line.color }}
-                        aria-hidden="true"
-                      />
-                    }
-                    label={
-                      <>
-                        {line.name} {line.secondaryName ? ` / ${line.secondaryName}` : ''}
-                      </>
-                    }
-                  />
-                );
-              })
+                        ? [line.id]
+                        : nextChecked
+                          ? [...current, line.id].slice(0, maximumTransitLineCount)
+                          : current.filter((lineId) => lineId !== line.id),
+                    );
+                    clearPreview();
+                  }}
+                  icon={
+                    <i
+                      className="transit-network-line-swatch"
+                      style={{ backgroundColor: line.color }}
+                      aria-hidden="true"
+                    />
+                  }
+                  label={
+                    <>
+                      {line.name} {line.secondaryName ? ` / ${line.secondaryName}` : ''}
+                    </>
+                  }
+                />
+              );
+            })
           ) : transitNetworkSource === 'server' && selectableServerTransitLines.length ? (
             selectableServerTransitLines.map((line) => {
               const checked = selectedTransitLineIds.includes(line.id);
@@ -4949,6 +5210,7 @@ export function MaterialStudioPanel({
               {metroLineMapProjectStations.map((station) => (
                 <option key={station.id} value={station.id}>
                   {station.name}
+                  {station.unopened ? `（${t('materialStudio.notOpened')}）` : ''}
                 </option>
               ))}
             </Select>
@@ -5200,6 +5462,11 @@ export function MaterialStudioPanel({
                     : undefined
                 }
                 initialStationProfiles={localDraftReady ? localDraft?.stationProfiles : undefined}
+                initialProjectOrigin={
+                  localDraftReady ? localDraft?.transitProjectOrigin : undefined
+                }
+                includeUnopenedSegments={includeUnopenedSegments}
+                onIncludeUnopenedSegmentsChange={setIncludeUnopenedSegments}
               />
             </ResponsiveSidebarDisclosure>
           ) : null}
@@ -5509,6 +5776,9 @@ export function MaterialStudioPanel({
               : undefined
           }
           initialStationProfiles={localDraftReady ? localDraft?.stationProfiles : undefined}
+          initialProjectOrigin={localDraftReady ? localDraft?.transitProjectOrigin : undefined}
+          includeUnopenedSegments={includeUnopenedSegments}
+          onIncludeUnopenedSegmentsChange={setIncludeUnopenedSegments}
         />
       ) : (
         // 路牌等工作台没有线网导入，直接把地点 / 坐标选择器放进全局属性的数据来源。
@@ -5611,7 +5881,9 @@ export function MaterialStudioPanel({
             {(transitNetworkSource === 'rmp'
               ? metroLineMapProjectStations.map((station) => ({
                   value: station.id,
-                  label: station.name,
+                  label: `${station.name}${
+                    station.unopened ? `（${t('materialStudio.notOpened')}）` : ''
+                  }`,
                 }))
               : (selectedLine?.stations ?? []).map((station) => ({
                   value: station.stationSourceId,
@@ -5647,6 +5919,7 @@ export function MaterialStudioPanel({
               (station) => (
                 <option key={station.markerId} value={station.markerId}>
                   {station.stationName}
+                  {station.unopened ? `（${t('materialStudio.notOpened')}）` : ''}
                 </option>
               ),
             )}
@@ -5757,6 +6030,29 @@ export function MaterialStudioPanel({
           </section>
           <section className="material-apply-wizard-section">
             <h3>{t('materialStudio.applyStepSource', { step: 1 })}</h3>
+            {metroCityStyleContext.supportsLocalStyleRestore &&
+            applyWizardTemplateId !== METRO_WAYFINDING_TEMPLATE_ID ? (
+              <div className="material-local-style-notice" role="note">
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  info
+                </span>
+                <div className="material-local-style-notice-body">
+                  <strong>
+                    {t('materialStudio.localStyleNotice.title', {
+                      city: metroCityStyleContext.city?.name ?? '',
+                    })}
+                  </strong>
+                  <p>
+                    {t('materialStudio.localStyleNotice.description', {
+                      city: metroCityStyleContext.city?.name ?? '',
+                    })}
+                  </p>
+                  <p className="material-local-style-notice-hint">
+                    {t('materialStudio.localStyleNotice.wayfindingHint')}
+                  </p>
+                </div>
+              </div>
+            ) : null}
             {allowTransitNetworkImport ? workspaceDataSourceControls : null}
             {wizardSourceControls}
           </section>
@@ -6121,6 +6417,7 @@ export function MaterialStudioPanel({
           renderField={renderWorkspaceField}
           renderStation={renderWorkspaceStation}
           sourceControls={workspaceSourceSelection}
+          localStyleNotice={nonWayfindingLocalStyleNotice}
           onOpenApplyWizard={() => openApplyWizard()}
           canApplySource={
             activeServerSource === 'transit_station'
@@ -6241,6 +6538,8 @@ export function MaterialStudioPanel({
         studioId={studioId}
         transitSource={transitNetworkSource}
         transitSourceOrigin={transitProjectOrigin}
+        transitSourceCityId={transitSourceCity?.id}
+        transitSourceCityName={transitSourceCity?.name}
         lineColorOptions={metroLineColorOptions}
         lineKeysByColor={metroLineKeysByColor}
         templateControls={workspaceTemplateControls}

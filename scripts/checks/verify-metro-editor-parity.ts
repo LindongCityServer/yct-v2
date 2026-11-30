@@ -182,7 +182,9 @@ console.log('\n── B1. 建议列表按数据来源限定 ──────�
 check(
   'metroTextSuggestions 依赖 transitNetworkSource（切换即重算）',
   /const metroTextSuggestions = useMemo\(\(\) => \{/.test(PANEL) &&
-    /\}, \[importedTransitNetwork, locations, transitLines, transitStations, transitNetworkSource\]\);/.test(
+    // 派生视图 activeTransitNetwork 是 RMP 节点真源（「计入未开通区段」会换成完整拓扑）；
+    // 依赖数组必须同时含它和 transitNetworkSource，切换来源才会立即重算。
+    /\}, \[activeTransitNetwork, locations, transitLines, transitStations, transitNetworkSource\]\);/.test(
       PANEL,
     ),
 );
@@ -197,7 +199,7 @@ check(
 );
 check(
   '自定义线网：取 RMP 站点节点的 names（主站名 / 副站名）',
-  /importedTransitNetwork\?\.nodes/.test(suggestionsBlock) &&
+  /activeTransitNetwork\?\.nodes/.test(suggestionsBlock) &&
     /\.filter\(\(node\) => node\.kind === 'station'\)/.test(suggestionsBlock) &&
     /\.flatMap\(\(node\) => node\.names\)/.test(suggestionsBlock),
 );

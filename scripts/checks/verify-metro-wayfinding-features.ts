@@ -1,23 +1,71 @@
 /**
- * 导视牌本轮新增能力：字号倍数、首尾边距、旧版箭头 / 出口图标、模板库旧版样式。
+ * 导视牌本轮新增能力：字号倍数、首尾边距、旧版箭头 / 出口图标、模板库旧版样式、
+ * 运营单位标志（brand）元素 / 单色染色、大文本矩形外框的动态宽度与宽高比
+ * （旧版「竖条矩形」已并入矩形）。
  * 只做纯函数与同构 SVG 渲染断言，不启动浏览器。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  applyMetroWayfindingBrandTint,
   applyMetroWayfindingTemplateStyle,
+  createMetroWayfindingBrandElement,
+  createMetroWayfindingElement,
+  duplicateMetroWayfindingElement,
   hasMetroWayfindingFixedTextSegments,
+  METRO_WAYFINDING_BRAND_LOGO_SCALE_DEFAULT,
+  METRO_WAYFINDING_BRAND_WORDMARK_SCALE_DEFAULT,
+  METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
+  METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_DEFAULT,
+  METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX,
+  METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MIN,
+  METRO_WAYFINDING_COMBINATION_MIN_CONTENT_SCALE_X,
+  METRO_WAYFINDING_COMBINATION_STRIPE_SCALE_FACTOR,
+  METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING,
+  METRO_WAYFINDING_FRAME_STROKE_WIDTH,
+  METRO_WAYFINDING_HEIGHT,
+  METRO_WAYFINDING_ICON_FRAME_RADIUS,
+  METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS,
+  METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_DEFAULT,
+  METRO_WAYFINDING_LARGE_TEXT_FRAME_HEIGHT,
+  METRO_WAYFINDING_LARGE_TEXT_FRAME_MIN_SCALE_X,
+  METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE,
+  METRO_WAYFINDING_TEXT_HEIGHT,
+  normalizeMetroWayfindingLargeTextAspectRatio,
+  normalizeMetroWayfindingCombinationAspectRatio,
   parseMetroWayfindingLayout,
+  parseMetroWayfindingSvgViewBox,
+  resolveMetroWayfindingBrandDisplayHeight,
+  resolveMetroWayfindingBrandDisplayWidth,
+  resolveMetroWayfindingCombinationFrameAspectRatio,
+  resolveMetroWayfindingCombinationFrameBaseWidth,
+  resolveMetroWayfindingCombinationFrameDynamicWidth,
+  resolveMetroWayfindingCombinationScaleForFillMode,
+  resolveMetroWayfindingCombinationSizing,
   resolveMetroWayfindingElementWidth,
+  resolveMetroWayfindingLargeTextContentWidth,
+  resolveMetroWayfindingLargeTextFrameAspectRatio,
+  resolveMetroWayfindingLargeTextFrameBaseWidth,
+  resolveMetroWayfindingLargeTextFrameDynamicWidth,
   resolveMetroWayfindingLayoutPadding,
   resolveMetroWayfindingLayoutSizing,
   resolveMetroWayfindingTextMetrics,
   resolveMetroWayfindingVerticalElementHeight,
+  resolveMetroWayfindingVerticalLayoutSizing,
+  reverseMetroWayfindingLayout,
   serializeMetroWayfindingLayout,
+  summarizeMetroWayfindingLayout,
+  type MetroWayfindingCombinationElement,
   type MetroWayfindingLayout,
 } from '../../apps/web/lib/metro-wayfinding';
-import { renderMetroWayfindingSvg } from '../../apps/web/lib/metro-wayfinding-svg';
+import { formatNumber, renderMetroWayfindingSvg } from '../../apps/web/lib/metro-wayfinding-svg';
 import { buildMetroWayfindingTemplateExamples } from '../../apps/web/lib/metro-wayfinding-examples';
+import { describeMetroWayfindingElementContent } from '../../apps/web/lib/metro-wayfinding-content';
+import {
+  getBuiltinOperatorBrands,
+  toMetroWayfindingOperatorBrand,
+} from '../../apps/web/lib/metro-operator-brand';
+import { readAppStyles } from './app-styles';
 
 let passed = 0;
 let failed = 0;
@@ -598,6 +646,900 @@ check(
     mergedDescription.includes('B') &&
     !mergedDescription.includes('A1') &&
     !mergedDescription.includes('A2'),
+);
+
+/* --------------------------- 运营单位标志（brand） --------------------------- */
+
+const brandProfile = getBuiltinOperatorBrands().find((profile) => profile.id === 'lindong-metro');
+const operatorBrand =
+  brandProfile === undefined ? undefined : toMetroWayfindingOperatorBrand(brandProfile);
+check(
+  '内置品牌可解析出运营单位 wordmark / logo（含品牌色 #008AED）',
+  Boolean(operatorBrand?.wordmark) &&
+    Boolean(operatorBrand?.logo) &&
+    operatorBrand!.wordmark!.content.includes('#008AED'),
+);
+
+const brandWordmark = operatorBrand!.wordmark!;
+const brandLogo = operatorBrand!.logo!;
+const brandAspectRatio = 463.74798583984375 / 128;
+check(
+  'viewBox 解析：宽高比正确、非法值拒绝',
+  parseMetroWayfindingSvgViewBox(brandWordmark.viewBox)?.width === 463.74798583984375 &&
+    parseMetroWayfindingSvgViewBox('0 0 0 10') === undefined &&
+    parseMetroWayfindingSvgViewBox('0 0 10') === undefined &&
+    parseMetroWayfindingSvgViewBox('not-a-viewbox') === undefined,
+);
+
+const brandElement = createMetroWayfindingBrandElement({
+  brandKind: 'wordmark',
+  operatorId: operatorBrand!.id,
+  operatorName: operatorBrand!.name,
+  svgViewBox: brandWordmark.viewBox,
+  svgContent: brandWordmark.content,
+});
+check(
+  'brand 默认缩放：字标 0.66（≈85px 高）/ 徽标 0.55，宽度按 viewBox 宽高比',
+  brandElement.scale === METRO_WAYFINDING_BRAND_WORDMARK_SCALE_DEFAULT &&
+    Math.round(resolveMetroWayfindingBrandDisplayHeight(brandElement.scale)) === 85 &&
+    Math.abs(
+      resolveMetroWayfindingBrandDisplayWidth(brandElement) -
+        resolveMetroWayfindingBrandDisplayHeight(brandElement.scale) * brandAspectRatio,
+    ) < 1e-6 &&
+    Math.abs(
+      resolveMetroWayfindingElementWidth(brandElement) -
+        resolveMetroWayfindingBrandDisplayWidth(brandElement),
+    ) < 1e-6 &&
+    Math.abs(
+      resolveMetroWayfindingVerticalElementHeight(brandElement) -
+        resolveMetroWayfindingBrandDisplayHeight(brandElement.scale),
+    ) < 1e-6 &&
+    createMetroWayfindingBrandElement({
+      brandKind: 'logo',
+      svgViewBox: brandLogo.viewBox,
+      svgContent: brandLogo.content,
+    }).scale === METRO_WAYFINDING_BRAND_LOGO_SCALE_DEFAULT,
+);
+
+const brandLayout: MetroWayfindingLayout = {
+  backgroundColor: '#262626',
+  foregroundColor: '#FFFFFF',
+  mode: 'single',
+  dividerBetweenRows: false,
+  rows: [[brandElement]],
+};
+const roundTripBrandLayout = parseMetroWayfindingLayout(
+  serializeMetroWayfindingLayout(brandLayout),
+);
+const roundTripBrand = roundTripBrandLayout.rows[0]?.[0];
+check(
+  'brand 序列化 / 反序列化往返保留资产、来源与缩放',
+  roundTripBrand?.type === 'brand' &&
+    roundTripBrand.svgViewBox === brandElement.svgViewBox &&
+    roundTripBrand.svgContent === brandElement.svgContent &&
+    roundTripBrand.scale === brandElement.scale &&
+    roundTripBrand.brandKind === 'wordmark' &&
+    roundTripBrand.operatorId === 'lindong-metro' &&
+    roundTripBrand.operatorName === '临东地铁',
+);
+
+const assetRequestsBeforeBrand = requestedAssets.length;
+const brandRowSvg = renderMetroWayfindingSvg(
+  serializeMetroWayfindingLayout(roundTripBrandLayout),
+  1024,
+  128,
+  assets,
+);
+check(
+  '横向版式渲染 brand：内联嵌套 svg + viewBox + 牌面前景色，且不依赖外部素材',
+  brandRowSvg.includes('data-metro-wayfinding-row="1"') &&
+    brandRowSvg.includes('viewBox="0 0 463.74798583984375 128"') &&
+    brandRowSvg.includes('preserveAspectRatio="xMidYMid meet"') &&
+    brandRowSvg.includes('color="#FFFFFF"') &&
+    brandRowSvg.includes('fill="currentColor"') &&
+    /<svg x="[0-9.]+" y="[0-9.]+" width="[0-9.]+" height="[0-9.]+"/u.test(brandRowSvg) &&
+    requestedAssets.length === assetRequestsBeforeBrand,
+);
+
+const verticalBrandLayout: MetroWayfindingLayout = { ...brandLayout, mode: 'vertical' };
+const verticalBrandSizing = resolveMetroWayfindingVerticalLayoutSizing(
+  verticalBrandLayout.rows[0]!,
+  256,
+);
+const verticalBrandSvg = renderMetroWayfindingSvg(
+  serializeMetroWayfindingLayout(verticalBrandLayout),
+  256,
+  256,
+  assets,
+);
+check(
+  '竖向版式渲染 brand：嵌套 svg + viewBox，元素高度按缩放',
+  Math.abs(
+    verticalBrandSizing.elementHeights[0]! -
+      resolveMetroWayfindingBrandDisplayHeight(brandElement.scale),
+  ) < 1e-6 &&
+    verticalBrandSvg.includes('data-metro-wayfinding-mode="vertical"') &&
+    verticalBrandSvg.includes('viewBox="0 0 463.74798583984375 128"'),
+);
+
+check(
+  'brand 的 summary 与内容描述',
+  summarizeMetroWayfindingLayout(roundTripBrandLayout).rows[0]!.content.includes('运营单位标志') &&
+    summarizeMetroWayfindingLayout(roundTripBrandLayout).rows[0]!.content.includes('临东地铁') &&
+    describeMetroWayfindingElementContent(roundTripBrand!) === '运营单位字标 · 临东地铁' &&
+    describeMetroWayfindingElementContent({
+      ...(roundTripBrand as Extract<typeof roundTripBrand, { type: 'brand' }>),
+      brandKind: 'logo',
+    }) === '运营单位徽标 · 临东地铁',
+);
+
+const brandSizing = resolveMetroWayfindingLayoutSizing([brandElement], 1024);
+const duplicatedBrand = duplicateMetroWayfindingElement(brandElement);
+const reversedBrandLayout = reverseMetroWayfindingLayout(brandLayout);
+check(
+  'brand 纳入布局宽度计算，复制 / 反转不丢元素',
+  Math.abs(brandSizing.elementWidths[0]! - resolveMetroWayfindingBrandDisplayWidth(brandElement)) <
+    1e-6 &&
+    brandSizing.textScaleX === 1 &&
+    duplicatedBrand.type === 'brand' &&
+    duplicatedBrand.id !== brandElement.id &&
+    duplicatedBrand.svgContent === brandElement.svgContent &&
+    reversedBrandLayout.rows[0]?.[0]?.type === 'brand' &&
+    reversedBrandLayout.rows[0]?.[0]?.id === brandElement.id,
+);
+
+const brandLayoutWith = (patch: Record<string, unknown>) =>
+  parseMetroWayfindingLayout(
+    JSON.stringify({
+      ...brandLayout,
+      rows: [[{ ...brandElement, ...patch }]],
+    }),
+  );
+check(
+  'normalize 拒绝 brand 的危险 / 非法内容，合法内容保留',
+  brandLayoutWith({ svgContent: '<script>alert(1)</script>' }).rows[0]!.length === 0 &&
+    brandLayoutWith({ svgContent: '<foreignObject><body>x</body></foreignObject>' }).rows[0]!
+      .length === 0 &&
+    brandLayoutWith({ svgContent: '<path d="M0 0" onload="alert(1)"/>' }).rows[0]!.length === 0 &&
+    brandLayoutWith({ svgContent: '' }).rows[0]!.length === 0 &&
+    brandLayoutWith({ svgContent: `<path d="M0 0"/>${'x'.repeat(32_001)}` }).rows[0]!.length ===
+      0 &&
+    brandLayoutWith({ svgViewBox: '0 0 0 128' }).rows[0]!.length === 0 &&
+    brandLayoutWith({ svgViewBox: '0 0 100' }).rows[0]!.length === 0 &&
+    brandLayoutWith({ svgContent: '<path d="M0 0h10v10H0z"/>' }).rows[0]!.length === 1,
+);
+
+// 旧版样式转换只处理设施 / 箭头 / 文字；brand 必须原样保留（不丢元素、不改类型）。
+const styledBrandLayout = applyMetroWayfindingTemplateStyle(roundTripBrandLayout, 'classic');
+const styledBrandElement = styledBrandLayout.rows[0]?.[0];
+check(
+  '旧版样式套用后 brand 元素原样保留',
+  styledBrandElement?.type === 'brand' &&
+    styledBrandElement.id === roundTripBrand!.id &&
+    styledBrandElement.svgContent === roundTripBrand!.svgContent,
+);
+
+// tint=false 保留品牌色；tint=true 把显式颜色改为 currentColor，但 clipPath / fill="none" 保留。
+const tintProbeSource =
+  '<defs><clipPath id="clip-test"><rect width="10" height="10"/></clipPath></defs><g clip-path="url(#clip-test)"><path d="M0 0h10v10H0z" fill="#008AED"/><path d="M2 2h6v6H2z" fill="none" stroke="rgb(0, 138, 237)" stroke-width="2"/></g>';
+const tintedProbeSource = applyMetroWayfindingBrandTint(tintProbeSource);
+check(
+  'applyMetroWayfindingBrandTint：颜色改 currentColor，保留 fill="none" / clipPath / stroke-width',
+  tintedProbeSource.includes('currentColor') &&
+    !tintedProbeSource.includes('#008AED') &&
+    !tintedProbeSource.includes('rgb(') &&
+    tintedProbeSource.includes('fill="none"') &&
+    tintedProbeSource.includes('<clipPath') &&
+    tintedProbeSource.includes('stroke-width="2"'),
+);
+
+const tintedBrandElement = createMetroWayfindingBrandElement({
+  brandKind: 'wordmark',
+  operatorId: operatorBrand!.id,
+  operatorName: operatorBrand!.name,
+  svgViewBox: brandWordmark.viewBox,
+  svgContent: brandWordmark.content,
+  tint: true,
+});
+const tintedBrandLayout = parseMetroWayfindingLayout(
+  serializeMetroWayfindingLayout({ ...brandLayout, rows: [[tintedBrandElement]] }),
+);
+const tintedBrandRoundTrip = tintedBrandLayout.rows[0]?.[0];
+const tintedBrandSvg = renderMetroWayfindingSvg(
+  serializeMetroWayfindingLayout(tintedBrandLayout),
+  1024,
+  128,
+  assets,
+);
+check(
+  'brand tint 往返：serialize / parse 保留 tint=true',
+  tintedBrandRoundTrip?.type === 'brand' && tintedBrandRoundTrip.tint === true,
+);
+check(
+  'tint=false 保留品牌色，tint=true 整枚标志改为牌面前景色且保留裁剪/比例',
+  brandRowSvg.includes('#008AED') &&
+    !tintedBrandSvg.includes('#008AED') &&
+    tintedBrandSvg.includes('currentColor') &&
+    tintedBrandSvg.includes('overflow="hidden"') &&
+    tintedBrandSvg.includes('preserveAspectRatio="xMidYMid meet"') &&
+    !brandLogo.viewBox.includes('0 0 0'),
+);
+
+/* --------------- 大文本矩形外框：动态宽度 + 宽高比（原竖条矩形） --------------- */
+
+const largeTextRectLayoutWith = (value: string, patch: Record<string, unknown> = {}) =>
+  parseMetroWayfindingLayout(
+    JSON.stringify({
+      backgroundColor: '#262626',
+      foregroundColor: '#FFFFFF',
+      mode: 'single',
+      dividerBetweenRows: false,
+      rows: [
+        [
+          {
+            id: 'lt',
+            type: 'largeText',
+            value,
+            frameShape: 'rectangle',
+            frameFillMode: 'none',
+            frameStroke: false,
+            ...patch,
+          },
+        ],
+      ],
+    }),
+  );
+
+const defaultRectLayout = largeTextRectLayoutWith('1');
+const defaultRect = defaultRectLayout.rows[0]![0]!;
+check(
+  '矩形外框：默认动态宽度 + 宽高比 1，短内容保持 85×85',
+  defaultRect.type === 'largeText' &&
+    defaultRect.frameShape === 'rectangle' &&
+    resolveMetroWayfindingLargeTextFrameDynamicWidth(defaultRect) === true &&
+    resolveMetroWayfindingLargeTextFrameAspectRatio(defaultRect) ===
+      METRO_WAYFINDING_LARGE_TEXT_FRAME_ASPECT_RATIO_DEFAULT &&
+    resolveMetroWayfindingElementWidth(defaultRect) === 85 &&
+    resolveMetroWayfindingVerticalElementHeight(defaultRect) ===
+      METRO_WAYFINDING_LARGE_TEXT_FRAME_HEIGHT,
+);
+
+const longDynamicRect = largeTextRectLayoutWith('ABCDEFGHIJ').rows[0]![0]!;
+const longDynamicContentWidth = resolveMetroWayfindingLargeTextContentWidth(longDynamicRect);
+check(
+  '矩形外框：动态宽度开启时宽度随内容增长（内容宽 + 8）',
+  longDynamicContentWidth > 0 &&
+    Math.abs(resolveMetroWayfindingElementWidth(longDynamicRect) - (longDynamicContentWidth + 8)) <
+      0.001,
+);
+
+const fixedNarrowRect = largeTextRectLayoutWith('1', {
+  frameDynamicWidth: false,
+  frameAspectRatio: 0.66,
+}).rows[0]![0]!;
+check(
+  '矩形外框：关闭动态宽度 + 宽高比 0.66 → 固定 56.1 × 85，不随字号倍数变化',
+  resolveMetroWayfindingLargeTextFrameDynamicWidth(fixedNarrowRect) === false &&
+    Math.abs(resolveMetroWayfindingLargeTextFrameBaseWidth(fixedNarrowRect) - 56.1) < 0.001 &&
+    Math.abs(resolveMetroWayfindingElementWidth(fixedNarrowRect) - 56.1) < 0.001 &&
+    resolveMetroWayfindingVerticalElementHeight(fixedNarrowRect) === 85 &&
+    Math.abs(resolveMetroWayfindingElementWidth({ ...fixedNarrowRect, scale: 2 }) - 56.1) < 0.001,
+);
+
+const wideRect = largeTextRectLayoutWith('1', { frameAspectRatio: 2 }).rows[0]![0]!;
+check(
+  '矩形外框：宽高比 2 → 170×85 宽扁形，宽高比输入按范围收敛',
+  Math.abs(resolveMetroWayfindingElementWidth(wideRect) - 170) < 0.001 &&
+    normalizeMetroWayfindingLargeTextAspectRatio(99) === 4 &&
+    normalizeMetroWayfindingLargeTextAspectRatio(0.01) === 0.35 &&
+    normalizeMetroWayfindingLargeTextAspectRatio('abc') === 1,
+);
+
+const rectRoundTrip = parseMetroWayfindingLayout(
+  serializeMetroWayfindingLayout(
+    largeTextRectLayoutWith('1', { frameDynamicWidth: false, frameAspectRatio: 0.66 }),
+  ),
+).rows[0]![0]!;
+const rectUnknownShape = largeTextRectLayoutWith('1', { frameShape: 'arc' }).rows[0]![0]!;
+check(
+  '矩形外框：序列化 → 反序列化回环保留关闭动态宽度与 0.66 宽高比，未知形状回退 none',
+  rectRoundTrip.type === 'largeText' &&
+    rectRoundTrip.frameShape === 'rectangle' &&
+    rectRoundTrip.frameDynamicWidth === false &&
+    rectRoundTrip.frameAspectRatio === 0.66 &&
+    rectUnknownShape.type === 'largeText' &&
+    rectUnknownShape.frameShape === 'none',
+);
+
+const legacyVerticalBarRect = parseMetroWayfindingLayout(
+  JSON.stringify({
+    backgroundColor: '#262626',
+    foregroundColor: '#FFFFFF',
+    mode: 'single',
+    dividerBetweenRows: false,
+    rows: [
+      [
+        {
+          id: 'vb',
+          type: 'largeText',
+          value: '1',
+          frameShape: 'verticalBar',
+          frameFillMode: 'none',
+          frameStroke: false,
+        },
+      ],
+    ],
+  }),
+).rows[0]![0]!;
+check(
+  '旧版「竖条矩形」存档迁移：矩形 + 关闭动态宽度 + 宽高比 0.66（≈56×85）',
+  legacyVerticalBarRect.type === 'largeText' &&
+    legacyVerticalBarRect.frameShape === 'rectangle' &&
+    legacyVerticalBarRect.frameDynamicWidth === false &&
+    legacyVerticalBarRect.frameAspectRatio === 0.66 &&
+    Math.abs(resolveMetroWayfindingElementWidth(legacyVerticalBarRect) - 56.1) < 0.001,
+);
+
+const rectSummary = summarizeMetroWayfindingLayout(defaultRectLayout);
+check(
+  '矩形外框：摘要输出「方框」，不再出现「竖条矩形」',
+  rectSummary.rows[0]!.content.includes('方框') &&
+    !rectSummary.rows[0]!.content.includes('竖条矩形'),
+);
+
+const fixedNarrowSvg = renderMetroWayfindingSvg(
+  serializeMetroWayfindingLayout(
+    largeTextRectLayoutWith('1', { frameDynamicWidth: false, frameAspectRatio: 0.66 }),
+  ),
+  512,
+  128,
+  assets,
+);
+check(
+  '固定宽度矩形（无填充）：SVG 输出 53.1×82 描边窄条 + 文字，单字内容不压缩',
+  fixedNarrowSvg.includes('width="53.1" height="82"') &&
+    fixedNarrowSvg.includes('rx="8.5" fill="none"') &&
+    fixedNarrowSvg.includes('stroke="#FFFFFF" stroke-width="3"') &&
+    fixedNarrowSvg.includes('>1</tspan>') &&
+    !fixedNarrowSvg.includes('scale(0.'),
+);
+
+// 无填充 / 反色 / 颜色填充 × 是否描边：6 种组合都应从 56.1 宽推导几何（描边态内缩 1.5）。
+const rectFrameCases: Array<{ patch: Record<string, unknown>; fragment: string }> = [
+  {
+    patch: { frameFillMode: 'none', frameStroke: false },
+    fragment: 'width="53.1" height="82" rx="8.5" fill="none" stroke="#FFFFFF" stroke-width="3"',
+  },
+  {
+    patch: { frameFillMode: 'none', frameStroke: true },
+    fragment: 'width="53.1" height="82" rx="8.5" fill="none" stroke="#FFFFFF" stroke-width="3"',
+  },
+  {
+    patch: { frameFillMode: 'inverse', frameStroke: false },
+    fragment: 'width="56.1" height="85" rx="10" fill="#FFFFFF"',
+  },
+  {
+    patch: { frameFillMode: 'inverse', frameStroke: true },
+    fragment: 'width="53.1" height="82" rx="8.5" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="3"',
+  },
+  {
+    patch: { frameFillMode: 'color', frameFillColor: '#E4002B', frameStroke: false },
+    fragment: 'width="56.1" height="85" rx="10" fill="#E4002B"',
+  },
+  {
+    patch: { frameFillMode: 'color', frameFillColor: '#E4002B', frameStroke: true },
+    fragment: 'width="53.1" height="82" rx="8.5" fill="#E4002B" stroke="#FFFFFF" stroke-width="3"',
+  },
+];
+check(
+  '固定宽度矩形：无填充 / 反色 / 颜色填充 × 是否描边 6 种组合都按 56.1 宽推导几何',
+  rectFrameCases.length === 6 &&
+    rectFrameCases.every((item) =>
+      renderMetroWayfindingSvg(
+        serializeMetroWayfindingLayout(
+          largeTextRectLayoutWith('1', {
+            frameDynamicWidth: false,
+            frameAspectRatio: 0.66,
+            ...item.patch,
+          }),
+        ),
+        512,
+        128,
+        assets,
+      ).includes(item.fragment),
+    ),
+);
+
+const fixedWideRect = largeTextRectLayoutWith('10', {
+  frameDynamicWidth: false,
+  frameAspectRatio: 0.66,
+}).rows[0]![0]!;
+const fixedWideContent = resolveMetroWayfindingLargeTextContentWidth(fixedWideRect);
+const expectedScaleX = formatNumber(
+  Math.max((56.1 - 12) / fixedWideContent, METRO_WAYFINDING_LARGE_TEXT_FRAME_MIN_SCALE_X),
+);
+const fixedWideSvg = renderMetroWayfindingSvg(
+  serializeMetroWayfindingLayout(
+    largeTextRectLayoutWith('10', { frameDynamicWidth: false, frameAspectRatio: 0.66 }),
+  ),
+  512,
+  128,
+  assets,
+);
+check(
+  `固定宽度矩形：内容超过内宽 44.1 时整段水平压缩（10 → scale≈${expectedScaleX}）`,
+  fixedWideSvg.includes(`scale(${expectedScaleX} 1)`),
+);
+
+const fixedOverflowSvg = renderMetroWayfindingSvg(
+  serializeMetroWayfindingLayout(
+    largeTextRectLayoutWith('ABCDEFGHIJ', { frameDynamicWidth: false, frameAspectRatio: 0.66 }),
+  ),
+  512,
+  128,
+  assets,
+);
+check('固定宽度矩形：超长内容压缩停在 0.4 下限', fixedOverflowSvg.includes('scale(0.4 1)'));
+
+const dynamicWideSvg = renderMetroWayfindingSvg(
+  serializeMetroWayfindingLayout(largeTextRectLayoutWith('ABCDEFGHIJ')),
+  512,
+  128,
+  assets,
+);
+check(
+  '动态宽度矩形：内容再长也不做水平压缩（宽度已经随内容增长）',
+  !dynamicWideSvg.includes('scale(0.'),
+);
+
+const facilityLegacyVerticalBarElement = parseMetroWayfindingLayout(
+  JSON.stringify({
+    backgroundColor: '#262626',
+    foregroundColor: '#FFFFFF',
+    mode: 'single',
+    dividerBetweenRows: false,
+    rows: [
+      [
+        {
+          id: 'f',
+          type: 'facility',
+          iconId: 'stairs',
+          frameShape: 'verticalBar',
+          frameFillMode: 'none',
+          frameStroke: false,
+        },
+      ],
+    ],
+  }),
+).rows[0]![0]!;
+check(
+  '设施外框归一化仍拒绝旧版 verticalBar（落到 none）',
+  facilityLegacyVerticalBarElement.type === 'facility' &&
+    facilityLegacyVerticalBarElement.frameShape === 'none',
+);
+
+const combinationNarrowLayout = parseMetroWayfindingLayout(
+  JSON.stringify({
+    backgroundColor: '#262626',
+    foregroundColor: '#FFFFFF',
+    mode: 'single',
+    dividerBetweenRows: false,
+    rows: [
+      [
+        {
+          id: 'c',
+          type: 'combination',
+          scale: 0.65,
+          frameFillMode: 'none',
+          frameStroke: false,
+          stripePosition: 'left',
+          children: [
+            {
+              id: 'c-lt',
+              type: 'largeText',
+              value: '10',
+              frameShape: 'rectangle',
+              frameDynamicWidth: false,
+              frameAspectRatio: 0.66,
+              frameFillMode: 'none',
+              frameStroke: false,
+            },
+            {
+              id: 'c-text',
+              type: 'text',
+              align: 'left',
+              writingMode: 'horizontal',
+              rows: [{ id: 'c-row', kind: 'main', segments: [{ kind: 'text', value: '号线' }] }],
+            },
+          ],
+        },
+      ],
+    ],
+  }),
+);
+const combinationNarrow = combinationNarrowLayout.rows[0]![0]!;
+const combinationNarrowChild =
+  combinationNarrow.type === 'combination' ? combinationNarrow.children[0] : undefined;
+check(
+  '组合框内大文本矩形：保留 56.1 宽、组合框排版按该宽度计算、SVG 渲染不报错',
+  combinationNarrowChild?.type === 'largeText' &&
+    combinationNarrowChild.frameShape === 'rectangle' &&
+    Math.abs(resolveMetroWayfindingElementWidth(combinationNarrowChild) - 56.1) < 0.001 &&
+    combinationNarrow.type === 'combination' &&
+    Math.abs(resolveMetroWayfindingCombinationSizing(combinationNarrow).elementWidths[0]! - 56.1) <
+      0.001 &&
+    renderMetroWayfindingSvg(
+      serializeMetroWayfindingLayout(combinationNarrowLayout),
+      512,
+      128,
+      assets,
+    ).includes('data-metro-wayfinding-row="1"'),
+);
+
+/* --------------------- 编辑器控件 / DOM 预览（源码级断言） --------------------- */
+
+const EDITOR_SOURCE = readFileSync(
+  new URL('../../apps/web/components/metro-wayfinding-editor.tsx', import.meta.url),
+  'utf8',
+);
+const APP_STYLES = readAppStyles();
+const frameShapeControlSource = EDITOR_SOURCE.slice(
+  EDITOR_SOURCE.indexOf('function FrameShapeControl('),
+  EDITOR_SOURCE.indexOf('function FrameFillControl('),
+);
+const largeTextFieldsSource = EDITOR_SOURCE.slice(
+  EDITOR_SOURCE.indexOf('function LargeTextElementFields('),
+  EDITOR_SOURCE.indexOf('function CombinationElementFields('),
+);
+const facilityFieldsSource = EDITOR_SOURCE.slice(
+  EDITOR_SOURCE.indexOf('function FacilityElementFields('),
+  EDITOR_SOURCE.indexOf('function BrandElementFields('),
+);
+const largeTextFrameControl =
+  largeTextFieldsSource.match(/<FrameShapeControl[\s\S]*?\/>/u)?.[0] ?? '';
+const facilityFrameControl =
+  facilityFieldsSource.match(/<FrameShapeControl[\s\S]*?\/>/u)?.[0] ?? '';
+check(
+  '编辑器：外框形状控件只提供 无 / 矩形 / 圆形（旧版竖条矩形已移除，设施调用处不出现大文本字段）',
+  frameShapeControlSource.includes("value: 'none'") &&
+    frameShapeControlSource.includes("value: 'rectangle'") &&
+    frameShapeControlSource.includes("value: 'circle'") &&
+    !frameShapeControlSource.includes('verticalBar') &&
+    !frameShapeControlSource.includes('frame.verticalBar') &&
+    largeTextFrameControl.length > 0 &&
+    !/\blargeText\b/u.test(largeTextFrameControl) &&
+    facilityFrameControl.length > 0 &&
+    !/\blargeText\b/u.test(facilityFrameControl),
+);
+check(
+  '编辑器：大文本矩形提供「动态宽度」开关与「宽高比」输入（设施属性面板不出现）',
+  largeTextFieldsSource.includes('frame.dynamicWidth') &&
+    largeTextFieldsSource.includes('frame.aspectRatio') &&
+    largeTextFieldsSource.includes('frameDynamicWidth') &&
+    largeTextFieldsSource.includes('frameAspectRatio') &&
+    !facilityFieldsSource.includes('frame.dynamicWidth') &&
+    !facilityFieldsSource.includes('frameDynamicWidth') &&
+    !facilityFieldsSource.includes('frameAspectRatio'),
+);
+check(
+  'DOM 预览：矩形按宽高比折算预览宽度（旧版 is-verticalBar / is-label-grid 样式已移除）',
+  EDITOR_SOURCE.includes('resolveMetroWayfindingLargeTextFrameAspectRatio') &&
+    !APP_STYLES.includes('is-verticalBar') &&
+    !APP_STYLES.includes('is-label-grid'),
+);
+/* --------------------- 组合框：默认缩放 / 上下边距 / 描边宽度（2026-11-30 追加） --------------------- */
+
+/**
+ * 组合框（线路标）本轮口径：
+ * - 默认 0.66 倍：128 × 0.66 ≈ 84.5px ≈ 带框大文本外框 85px；
+ * - 上下内边距参考带框大文本（外框 85 / 字号 78 → 上下各 3.5px），按 0.66 反推基础内边距；
+ * - 描边宽度参照图标边框（3px）：组合框随 scale 缩放，渲染时按 1/scale 反算基础描边。
+ */
+const combinationLayoutWith = (options: {
+  scale?: number;
+  frameStroke: boolean;
+  frameDynamicWidth?: boolean;
+  frameAspectRatio?: number;
+}): string =>
+  serializeMetroWayfindingLayout(
+    parseMetroWayfindingLayout(
+      JSON.stringify({
+        backgroundColor: '#262626',
+        foregroundColor: '#FFFFFF',
+        mode: 'single',
+        dividerBetweenRows: false,
+        rows: [
+          [
+            {
+              id: 'combo-1',
+              type: 'combination',
+              ...(options.scale === undefined ? {} : { scale: options.scale }),
+              ...(options.frameDynamicWidth === undefined
+                ? {}
+                : { frameDynamicWidth: options.frameDynamicWidth }),
+              ...(options.frameAspectRatio === undefined
+                ? {}
+                : { frameAspectRatio: options.frameAspectRatio }),
+              children: [
+                {
+                  id: 'combo-1-number',
+                  type: 'largeText',
+                  value: '8',
+                  scale: 1,
+                  suffix: '',
+                  frameShape: 'none',
+                  frameFillMode: 'none',
+                  frameStroke: false,
+                },
+                {
+                  id: 'combo-1-label',
+                  type: 'text',
+                  align: 'center',
+                  writingMode: 'horizontal',
+                  rows: [
+                    {
+                      id: 'combo-1-label-main',
+                      kind: 'main',
+                      segments: [{ kind: 'text', value: '号线' }],
+                    },
+                  ],
+                },
+              ],
+              frameFillMode: 'color',
+              frameFillColor: '#009B63',
+              frameStroke: options.frameStroke,
+              stripePosition: 'left',
+            },
+          ],
+        ],
+      }),
+    ),
+  );
+
+check(
+  '组合框默认缩放 = 0.66（128 × 0.66 ≈ 带框大文本外框 85）',
+  METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE === 0.66 &&
+    Math.abs(
+      METRO_WAYFINDING_HEIGHT * METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE -
+        METRO_WAYFINDING_LARGE_TEXT_FRAME_HEIGHT,
+    ) < 0.6,
+);
+
+const defaultScaleLayout = parseMetroWayfindingLayout(combinationLayoutWith({ frameStroke: true }));
+const defaultScaleCombination = defaultScaleLayout.rows[0]![0] as MetroWayfindingCombinationElement;
+check(
+  '组合框缺省缩放归一化为 0.66',
+  Math.abs(defaultScaleCombination.scale - METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE) < 1e-9,
+);
+
+const precisionScaleLayout = parseMetroWayfindingLayout(
+  combinationLayoutWith({ scale: 0.669, frameStroke: true }),
+);
+const precisionScaleCombination = precisionScaleLayout
+  .rows[0]![0] as MetroWayfindingCombinationElement;
+const precisionDownLayout = parseMetroWayfindingLayout(
+  combinationLayoutWith({ scale: 0.664, frameStroke: true }),
+);
+const precisionDownCombination = precisionDownLayout
+  .rows[0]![0] as MetroWayfindingCombinationElement;
+check(
+  '组合框缩放精度到 0.01（0.669 → 0.67，0.664 → 0.66）',
+  precisionScaleCombination.scale === 0.67 && precisionDownCombination.scale === 0.66,
+);
+check(
+  '色带 / 颜色填充互转与默认缩放可逆（0.66 ↔ 1）',
+  METRO_WAYFINDING_COMBINATION_STRIPE_SCALE_FACTOR === METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE &&
+    resolveMetroWayfindingCombinationScaleForFillMode(
+      METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
+      'none',
+      'stripe',
+    ) === 1 &&
+    resolveMetroWayfindingCombinationScaleForFillMode(1, 'stripe', 'color') ===
+      METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
+);
+
+const comboScaleLayoutForPadding = parseMetroWayfindingLayout(
+  combinationLayoutWith({ frameStroke: true }),
+);
+const comboScaleCombinationForPadding = comboScaleLayoutForPadding
+  .rows[0]![0] as MetroWayfindingCombinationElement;
+check(
+  '组合框上下内边距参考带框大文本（0.66 缩放后上下视觉边距 = 3.5）',
+  METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING > 4 &&
+    METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING < 6 &&
+    Math.abs(
+      METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING * comboScaleCombinationForPadding.scale -
+        (METRO_WAYFINDING_LARGE_TEXT_FRAME_HEIGHT - METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE) /
+          2,
+    ) < 1e-9,
+);
+
+check(
+  '组合框创建默认 0.66 倍 + 无描边（线路标由插入建议 / 城市样式显式开启描边）',
+  (createMetroWayfindingElement('combination') as MetroWayfindingCombinationElement).scale ===
+    METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE &&
+    (createMetroWayfindingElement('combination') as MetroWayfindingCombinationElement)
+      .frameStroke === false,
+);
+
+const comboDefaultSvg = renderMetroWayfindingSvg(
+  combinationLayoutWith({ frameStroke: true }),
+  512,
+  128,
+  assets,
+);
+const comboScaleOneSvg = renderMetroWayfindingSvg(
+  combinationLayoutWith({ scale: 1, frameStroke: true }),
+  512,
+  128,
+  assets,
+);
+check(
+  '组合框描边宽度参照图标边框（scale 1 时 3px、0.66 时反算 3/0.66）',
+  comboScaleOneSvg.includes(
+    `stroke-width="${formatNumber(METRO_WAYFINDING_FRAME_STROKE_WIDTH)}"`,
+  ) &&
+    comboDefaultSvg.includes(
+      `stroke-width="${formatNumber(METRO_WAYFINDING_FRAME_STROKE_WIDTH / METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE)}"`,
+    ),
+);
+check(
+  '组合框描边几何按反算描边宽度内缩（x = 描边半宽）',
+  comboDefaultSvg.includes(
+    `x="${formatNumber(METRO_WAYFINDING_FRAME_STROKE_WIDTH / METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE / 2)}"`,
+  ),
+);
+check(
+  '组合框内容区按新上下边距下移（translate(0 5.303)）',
+  comboDefaultSvg.includes(
+    `translate(0 ${formatNumber(METRO_WAYFINDING_COMBINATION_VERTICAL_PADDING)})`,
+  ),
+);
+
+const combinationFieldsSource = EDITOR_SOURCE.slice(
+  EDITOR_SOURCE.indexOf('function CombinationElementFields('),
+  EDITOR_SOURCE.indexOf('function CombinationFillControl('),
+);
+check(
+  '编辑器：组合框缩放输入精度 0.01（步进 / 两位小数归一化）',
+  /step="0\.01"/u.test(combinationFieldsSource) &&
+    combinationFieldsSource.includes('METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE'),
+);
+
+/* --------------------- 组合框：动态宽度 / 宽高比 / 圆角（2026-11-30 追加） --------------------- */
+
+/**
+ * 组合框宽度口径（对齐带框大文本）：
+ * - 默认动态宽度：宽度 = max(128 × 宽高比, 内容宽)；
+ * - 关闭动态宽度：宽度固定 128 × 宽高比，超宽内容整组水平压缩（下限 0.4）；
+ * - 宽高比默认 1 = 固定正方形（128 × 128，0.66 缩放后 ≈ 85 × 85）；
+ * - 圆角参照图标边框：填充外圆角 8.5、有描边时描边中心线圆角 7（按 1/scale 反算）。
+ */
+check(
+  '组合框动态宽度默认开启、宽高比默认 1（固定正方形基底 128 × 128）',
+  METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_DEFAULT === 1 &&
+    METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MIN === 0.35 &&
+    METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX === 4 &&
+    METRO_WAYFINDING_COMBINATION_MIN_CONTENT_SCALE_X === 0.4,
+);
+check(
+  '组合框宽高比归一化：两位小数 + 范围收敛',
+  normalizeMetroWayfindingCombinationAspectRatio(2.345) === 2.35 &&
+    normalizeMetroWayfindingCombinationAspectRatio(0.1) === 0.35 &&
+    normalizeMetroWayfindingCombinationAspectRatio(9) === 4 &&
+    normalizeMetroWayfindingCombinationAspectRatio('abc') === 1,
+);
+
+const defaultWidthCombination = parseMetroWayfindingLayout(
+  combinationLayoutWith({ frameStroke: true }),
+).rows[0]![0] as MetroWayfindingCombinationElement;
+check(
+  '组合框缺省字段：动态宽度开启、宽高比 1',
+  resolveMetroWayfindingCombinationFrameDynamicWidth(defaultWidthCombination) === true &&
+    resolveMetroWayfindingCombinationFrameAspectRatio(defaultWidthCombination) === 1 &&
+    resolveMetroWayfindingCombinationFrameBaseWidth(defaultWidthCombination) === 128,
+);
+check(
+  '组合框默认值不写进序列化（旧存档保持原样）',
+  !combinationLayoutWith({ frameStroke: true }).includes('frameDynamicWidth') &&
+    !combinationLayoutWith({ frameStroke: true }).includes('frameAspectRatio'),
+);
+check(
+  '组合框显式关闭动态宽度 + 宽高比 2 可序列化往返',
+  (() => {
+    const layout = parseMetroWayfindingLayout(
+      combinationLayoutWith({ frameStroke: true, frameDynamicWidth: false, frameAspectRatio: 2 }),
+    );
+    const combination = layout.rows[0]![0] as MetroWayfindingCombinationElement;
+    const roundTrip = parseMetroWayfindingLayout(serializeMetroWayfindingLayout(layout));
+    const roundTripCombination = roundTrip.rows[0]![0] as MetroWayfindingCombinationElement;
+    return (
+      resolveMetroWayfindingCombinationFrameDynamicWidth(combination) === false &&
+      resolveMetroWayfindingCombinationFrameAspectRatio(combination) === 2 &&
+      resolveMetroWayfindingCombinationFrameDynamicWidth(roundTripCombination) === false &&
+      resolveMetroWayfindingCombinationFrameAspectRatio(roundTripCombination) === 2
+    );
+  })(),
+);
+
+const dynamicSizing = resolveMetroWayfindingCombinationSizing(defaultWidthCombination);
+const fixedSquareCombination = parseMetroWayfindingLayout(
+  combinationLayoutWith({ frameStroke: true, frameDynamicWidth: false, frameAspectRatio: 1 }),
+).rows[0]![0] as MetroWayfindingCombinationElement;
+const fixedSquareSizing = resolveMetroWayfindingCombinationSizing(fixedSquareCombination);
+const fixedNarrowCombination = parseMetroWayfindingLayout(
+  combinationLayoutWith({ frameStroke: true, frameDynamicWidth: false, frameAspectRatio: 0.5 }),
+).rows[0]![0] as MetroWayfindingCombinationElement;
+const fixedNarrowSizing = resolveMetroWayfindingCombinationSizing(fixedNarrowCombination);
+const dynamicWideCombination = parseMetroWayfindingLayout(
+  combinationLayoutWith({ frameStroke: true, frameAspectRatio: 2 }),
+).rows[0]![0] as MetroWayfindingCombinationElement;
+const dynamicWideSizing = resolveMetroWayfindingCombinationSizing(dynamicWideCombination);
+check(
+  '组合框动态宽度：不小于「128 × 宽高比」，内容更长时随内容增长',
+  dynamicSizing.width >= 128 &&
+    dynamicSizing.width >= dynamicSizing.contentX + dynamicSizing.totalDisplayWidth &&
+    dynamicWideSizing.width >= 256,
+  JSON.stringify({ dynamic: dynamicSizing.width, wide: dynamicWideSizing.width }),
+);
+check(
+  '组合框关闭动态宽度：宽高比 1 → 固定 128 × 128 正方形',
+  fixedSquareSizing.width === 128 && METRO_WAYFINDING_HEIGHT === 128,
+  fixedSquareSizing.width,
+);
+check(
+  '组合框关闭动态宽度：宽高比 0.5 + 超宽内容 → 固定 64 宽且水平压缩',
+  fixedNarrowSizing.width === 64 &&
+    fixedNarrowSizing.textScaleX < 1 &&
+    fixedNarrowSizing.textScaleX >= METRO_WAYFINDING_COMBINATION_MIN_CONTENT_SCALE_X,
+  JSON.stringify({ width: fixedNarrowSizing.width, scaleX: fixedNarrowSizing.textScaleX }),
+);
+
+const fixedSquareSvg = renderMetroWayfindingSvg(
+  combinationLayoutWith({ frameStroke: true, frameDynamicWidth: false, frameAspectRatio: 1 }),
+  512,
+  128,
+  assets,
+);
+const fixedSquareScale = 0.66;
+check(
+  '组合框固定正方形 SVG：外框 128 × 128、圆角按图标边框反算（填充 8.5 / 描边 7）',
+  fixedSquareSvg.includes('width="128" height="128"') &&
+    fixedSquareSvg.includes(
+      `rx="${formatNumber(METRO_WAYFINDING_ICON_FRAME_RADIUS / fixedSquareScale)}"`,
+    ) &&
+    fixedSquareSvg.includes(
+      `rx="${formatNumber(METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS / fixedSquareScale)}"`,
+    ),
+  (fixedSquareSvg.match(/width="128" height="128"[^>]*/u) ?? [''])[0].slice(0, 160),
+);
+check(
+  '组合框固定正方形 SVG：超宽内容整体水平压缩（scale < 1 包裹子元素）',
+  renderMetroWayfindingSvg(
+    combinationLayoutWith({
+      frameStroke: true,
+      frameDynamicWidth: false,
+      frameAspectRatio: 0.5,
+    }),
+    512,
+    128,
+    assets,
+  ).includes(`scale(${formatNumber(fixedNarrowSizing.textScaleX)} 1)`),
+);
+check(
+  '组合框圆角不超出外框（圆角常量与图标边框一致）',
+  METRO_WAYFINDING_ICON_FRAME_RADIUS === 8.5 &&
+    METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS === 7 &&
+    METRO_WAYFINDING_ICON_FRAME_STROKE_RADIUS + METRO_WAYFINDING_FRAME_STROKE_WIDTH / 2 ===
+      METRO_WAYFINDING_ICON_FRAME_RADIUS,
+);
+check(
+  '编辑器：组合框提供「动态宽度」开关与「宽高比」输入（复用三语 key，0.35–4 / 0.01）',
+  /metroWayfindingEditor\.frame\.dynamicWidth/u.test(combinationFieldsSource) &&
+    /metroWayfindingEditor\.frame\.aspectRatio/u.test(combinationFieldsSource) &&
+    combinationFieldsSource.includes('METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MIN') &&
+    combinationFieldsSource.includes('METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX') &&
+    combinationFieldsSource.includes('resolveMetroWayfindingCombinationFrameAspectRatio'),
 );
 
 if (failed > 0) {

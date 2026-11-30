@@ -1,0 +1,357 @@
+# CGo OpenMap 城市数据源
+
+> 状态：已落地（2026-11-29 第二轮）。范围：公共交通导视工作台加载 CGo OpenMap 城市 / 上传 OpenMap 工程、
+> **城市出入口与设施资料**、**开通时刻/未开通/已关闭排除口径**、**示例线网切到 OpenMap 沈阳**，
+> 以及 QQ 机器人把随机物料数据源切换到官方城市（1..N 城）。
+> 相关：[CGo OpenMap 官方仓库](https://github.com/CGo-Project/CGo-OpenMap)、[官方站点](https://centralgo.site/dev/openmap/)、[运营单位品牌](METRO_OPERATOR_BRANDS.md)、[自定义线网维护与 OpenMap 导入](CUSTOM_NETWORK_MAINTENANCE_OPTIONS.md)、[城市数据补齐请求](../tmp/OPENMAP-CITY-DATA-REQUEST.md)。
+
+## 0. 先回答「之前支持吗」
+
+- 第一轮（2026-11-27）之前**不支持**：工作台只支持 RMP 上传解析，示例线网是 RMP 画廊的沈阳 JSON，
+  官方城市源只能读 `data_stations.js` / `data_lines.js` 的几何。
+- 第一轮补齐：官方城市目录、OpenMap 工程上传、QQ 机器人 `/数据源 开放地图`、模板库「计入未开通区段」开关。
+- **本轮（2026-11-29）补齐**：`data_exits.js` 出入口 + `data_facilities.js` 设施 → 导视牌站内资料；
+  `data_opening.js` / `data_notopen.js` / `data_opening_history.js` → 「当前状态」排除口径
+  （关闭「计入未开通区段」时不显示未开通、已关闭/拆除、仅动态沿革演示的线路或车站）；
+  **示例线网从 RMP 画廊切到 CGo OpenMap 沈阳**（RMP 只保留「导入工程」上传入口）；
+  数据源 `baseUrl` 选项与按数据源分开的缓存；**本地管理员 → localhost:3000 联调**（见 2.3）。
+
+## 1. 官方源是什么
+
+CGo OpenMap 是纯前端、零构建的开源城市轨道交通线路图引擎（AGPL-3.0 / ODbL）。城市数据随仓库部署：
+
+```
+city/data.js                       # 城市注册表：id / 名称 / 状态 / 官方外链 / 主理人
+city/<id>/data_stations.js         # 车站：中英文名 + 示意图坐标 + 类型（dot/tsf/no/rdot）
+city/<id>/data_lines.js            # 线路：名称 / 颜色 / 站序 / 运营公司 / 折线 / isPointOnly
+# —— 以下文件**可选**：缺失 = 该城市项目没有这项数据，服务端一律按空处理、不报错 ——
+city/<id>/data_exits.js            # 出入口：编号 / 所属线路名 / 坐标 / 描述 / 道路 / 方位 / landmarks / closed
+city/<id>/data_facilities.js       # 设施：类型 + 位置段（地面-站厅 X出入口 / 站厅-站台 …）
+city/<id>/data_opening.js          # 开通时刻表（到点自动转正，CGO_OPENING_SCHEDULE）
+city/<id>/data_notopen.js          # 未开通区段走向（NOT_OPEN_LINES，只用于渲染叠线）
+city/<id>/data_opening_history.js  # 开通沿革（CGO_OPENING_HISTORY）+ 幽灵站台点（CGO_OFFSTATION_PLATFORMS）
+```
+
+- 官方站点根：`https://centralgo.site/dev/openmap/`（默认）；
+- 仓库镜像（jsDelivr，官方站不可达时自动回落）：`https://cdn.jsdelivr.net/gh/CGo-Project/CGo-OpenMap@main`；
+- 可用环境变量覆盖官方根：`YCT_OPENMAP_BASE_URL`（只改服务端读取地址，不影响前端）；
+- 本地管理员联调另有 `YCT_OPENMAP_LOCAL_BASE_URL`（只在 development + 本地管理员会话下生效，见 2.3）。
+
+> 为什么必须服务端拉取：官方静态站没有配置 CORS 响应头，浏览器直接 `fetch` 会被跨域拦截；城市数据是 `.js`
+> （含注释、无引号键、`7 / 5.4` 这类算式），也不能直接 `JSON.parse`。
+
+## 2. 服务端数据链路
+
+```
+GET /api/materials/openmap-cities              → 城市目录（40 城）
+GET /api/materials/openmap-cities/<cityId>     → 单城市线网 + 运营单位 + 站内资料(supplement) + 许可/来源/口径审计
+        │
+        ├─ listOpenMapCities() / loadOpenMapCityBundle()      apps/web/lib/openmap-city-source.ts
+        ├─ 当前状态判定（开通时刻/沿革/未开通）                 apps/web/lib/openmap-opening-schedule.ts
+        ├─ 出入口/设施 → MaterialTransitStationProfile         apps/web/lib/openmap-station-profiles.ts
+        ├─ 快照投影（已开通视图 + unopenedTopology）           apps/web/lib/openmap-transit-network.ts
+        ├─ 安全 JS 字面量解析（不 eval）                       apps/web/lib/js-literal.ts
+        └─ 快照投影 → MaterialTransitNetworkSnapshot(format:'openmap')
+```
+
+要点：
+
+- **安全解析**：`js-literal.ts` 手写扫描对象/数组/字符串/数字/注释，支持四则运算，全程不执行远端代码；
+- **可选文件容错**：`data_exits/data_facilities/data_opening/data_notopen/data_opening_history` 全部按需拉取，
+  404 = 城市没有这项数据（哈尔滨没有 facilities/opening，呼和浩特没有 opening 等），网络失败也只在
+  `bundle.dataStatus.degradedInputs` 记一条降级说明，**不阻断城市加载**；
+- **缓存**：进程内 1 小时，官方站失败时自动回落镜像并记住可用源；**缓存键 = 数据源根地址 + 城市 id**，
+  管理员本地 `baseUrl` 联调与官方源互不污染；
+- **快照投影**：车站/线路/站序/颜色/换乘线路 → 现有 `MaterialTransitNetworkSnapshot`，物料渲染、导视牌、
+  机器人全部复用，不引入第二套渲染器；
+- **运营单位**：`data_lines.js` 的 `company` 按**已开通线路**归并，图形用 CGoUI 内置城市矢量图标
+  （24×24，单色 `currentColor`），按统一 wordmark 版式生成字标并从 wordmark 裁剪 logo；
+- **口径审计**：bundle 额外返回 `dataFiles`（哪些可选文件真的读到）、`dataStatus`
+  （开通时刻应用/未到点条目、生效未开通区段、被排除的车站/线路、出口与无障碍电梯数量、降级输入）；
+- **容量**：与 RMP 同一上限（车站 ≤ 2,000、连接 ≤ 4,000），超限报可读错误。
+
+### 2.1 `supplement`：出入口 / 设施站内资料
+
+`OpenMapCityBundle.supplement`（以及示例线网的 `MaterialTransitNetworkSample.supplement`）形状与
+`MaterialTransitNetworkProject.supplement` 一致，按 `snapshot.nodes[].id` 键：
+
+```ts
+{
+  stations: MaterialTransitStationProfile[], // nodeId / exits / lineGroups / structure
+  operators?: MaterialTransitNetworkOperators,
+}
+```
+
+- `data_exits.js`：`name` → `code`、`desc` → `description`（方位占位「北口」且有人工 `roads` 时改用
+  「元江街 路东」这类实际描述）、`closed` → `status:'closed'`（否则 `'open'`）、`bearing` 8 向中文 →
+  `orientation`（北→N … 西北→NW）、`lines` 线路名 → `lineKeys`（`${cityId}:${lineId}`，重名线路/找不到映射时
+  跳过该 lineKey）、`landmarks`、原顺序 `order`；**无坐标的联建口保留**（只是没有几何，不影响模板文本）；
+- 多线共用口按 `lineGroups` 分组（一条出口可同时出现在多条线路组），平铺 `exits` 去重兜底；
+- `data_facilities.js`：`type` 含 elevator/lift 的设施，位置段是「地面-站厅 X出入口」「地面层 X出入口」
+  「地面-过街通道-站厅 X出入口」「站厅-地面 X出入口」时，把 X 出口标成
+  `hasAccessibleElevator: true` + `facilities: [{ symbolIcon: 'elevator', … }]`；
+  **「站厅-站台 X出入口」这类站内段不算出口无障碍电梯**（实测沈阳有 152 段是这种，误判会让一半出口多出轮椅图标）；
+- 扶梯不推导 `direction`：`MaterialTransitStationExit.direction` 的仓库语义是「站厅侧（上行侧/下行侧）」，
+  与扶梯上行/下行不是同一个概念，宁可不填也不能填反（该字段由站内资料/下一轮数据提供）；
+- 契约只**新增两个可选字段**（与 `TransitStationExitSnapshot` 同名同义）：
+  `MaterialTransitStationExit.hasAccessibleElevator?`、`MaterialTransitStationExit.facilities?`，
+  同步 `packages/schemas/src/materials.ts`。
+
+### 2.2 数据源根地址（管理员 localhost:3000 联调的基础）
+
+`loadOpenMapCityBundle(cityId, { baseUrl?, now? })`、`listOpenMapCities({ baseUrl? })`、
+`fetchOpenMapFile(relativePath, { baseUrl? })` 都支持 `baseUrl`：
+
+- 传入 `baseUrl` 时**只**从该地址读取（如 `http://localhost:3000`），不回落官方站/镜像，避免「以为在看本地
+  OpenMap 数据、实际看到的是官方源」；
+- 缓存键按「根地址 + 城市」隔离（`http://localhost:3000::shenyang` 与 `official::shenyang` 各一份）；
+- 显式 `baseUrl`（本地联调源）的请求带 `cache: 'no-store'`，不写 Next data cache；官方源仍保持
+  `next: { revalidate: 3600 }`；
+- 管理员身份判定与 API 接入见 **2.3**（本模块不读取 cookie/session）。
+
+### 2.3 本地管理员 localhost:3000 联调
+
+本地管理员（雨城通开发环境的本地管理员账号）打开工作台「从官方源加载城市」时，可以让服务端改读
+**本机 OpenMap dev server**（如 `http://localhost:3000`），联调尚未发布的城市数据；
+非本地管理员 / 生产环境仍走官方源 centralgo.site。
+
+**启用条件（必须同时满足）**
+
+1. 环境变量 `YCT_OPENMAP_LOCAL_BASE_URL` 已配置且是合法 http(s) 地址（首尾空白/尾部斜杠会被归一化）：
+
+   ```powershell
+   # .env（只在本机开发时配置；不要提交到仓库）
+   YCT_OPENMAP_LOCAL_BASE_URL=http://localhost:3000
+   ```
+
+   留空 / 不配置 = **不启用**（没有隐式默认值，避免误连本机端口）。
+
+2. 当前请求的雨城通会话是**本地管理员**：`isLocalAdminUser` 成立，即 `NODE_ENV=development`
+   （`YCT_LOCAL_ADMIN_AUTH_ENABLED` 未关闭）且会话用户 id/username 命中
+   `YCT_LOCAL_ADMIN_USER_ID` / `YCT_LOCAL_ADMIN_USERNAME`。
+
+判定集中在 `apps/web/lib/openmap-local-source.ts` 的 `resolveOpenMapLocalSource(request)`：
+
+- env 未配置 / 非法 → 官方源（**不读取会话**，普通用户路径零额外开销）；
+- 会话读取失败、无会话、只读账号、非本地管理员 → 官方源；
+- 本地管理员 → `{ baseUrl: 'http://localhost:3000', sourceKind: 'local-admin' }`；
+- 只读会话（不写库、不创建 user link）；任何异常都安全回退官方源，且不会把会话内容写进响应。
+
+**接口行为**
+
+| 场景                         | 数据来源                           | `sourceKind`  | `Cache-Control`                                    |
+| ---------------------------- | ---------------------------------- | ------------- | -------------------------------------------------- |
+| 普通用户 / 未配置 env / 生产 | 官方源（centralgo.site，镜像回落） | `official`    | `public, max-age=600, stale-while-revalidate=3600` |
+| 本地管理员 + env             | 本机 dev server（`baseUrl`）       | `local-admin` | `no-store`                                         |
+| 接口失败                     | —                                  | —             | `no-store`                                         |
+
+- 两个接口（`/api/materials/openmap-cities`、`/api/materials/openmap-cities/<cityId>`）响应体都带
+  `sourceKind`；city 接口的 `sourceUrl` 指向实际命中的根地址（本地联调时是本机地址），便于核对；
+- 两个路由强制 `dynamic = 'force-dynamic'` 并统一带 `Vary: Cookie`，避免 CDN / 浏览器 / Next 静态缓存
+  把管理员本地源响应缓存后发给普通用户（缓存串味）；
+- 服务端缓存仍按「数据源根 + 城市」隔离，本地源与官方源互不污染；
+- 客户端在来源行 / OpenMap 城市弹窗标注「本地联调源」（i18n `transitNetworkSource.openmap.localAdminSource`，
+  由客户端任务接入），联调时看到该徽标即说明本次请求确实走了本地 dev server；
+- **生产不启用**：`localAdminAuthEnabled` 要求 `NODE_ENV === 'development'`，生产即使误配 env 也不会切本地源；
+- 联调自测：先在本机启动 OpenMap dev server（或一个返回 OpenMap 城市数据的临时服务），再把
+  `YCT_OPENMAP_LOCAL_BASE_URL` 配给雨城通 dev server 的进程环境并登录本地管理员账号，
+  加载城市即可在来源摘要看到本地根地址；若本机服务只监听 `127.0.0.1`，env 直接写
+  `http://127.0.0.1:3000`（`localhost` 在部分系统会先解析到 `::1` 导致连不上）；
+  离线校验脚本用注入 fetch 覆盖这条链路，不联网。
+
+## 3. 工作台怎么用
+
+### 3.1 从官方源加载城市
+
+线网数据面板 →「从官方源加载城市」→ 城市列表（含状态与站点数）→ 选择城市 → 快照、运营单位与
+**出入口/设施资料（supplement）**就位，摘要区显示来源、许可（AGPL-3.0 / ODbL）与只读状态。
+
+- 按**只读快照**使用，不写用户项目（与示例线网一致），切换服务器线网不会删除用户自己的项目；
+- 官方城市里除地铁外，还可能有「中国铁路」「有轨电车」「市郊铁路」等线路；工作台会载入**参与拓扑的线路**
+  （装饰性的 `isPointOnly` 国铁线路与整线未开通线路除外，见 3.4）；
+- 运营单位资料随快照一起加载，导视牌编辑器可直接插入该城市的字标/徽标；
+- 出入口资料随快照下发后，导视牌「出口」类模板可直接使用该城市的出口编号、描述、无障碍电梯标记。
+
+### 3.2 上传 OpenMap 工程 JSON
+
+OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直接拖入/选择导入：
+
+- 上传入口用 `sniffTransitNetworkProjectFormat()` 嗅探 RMP（`graph.nodes/edges`）与 OpenMap（`nodes/lines/segments`），
+  走对应解析器；
+- 导入后按现有流程持久化为用户项目（`format: 'openmap'`），可继续补车站资料、运营单位、线路名；
+- 工程 JSON 不含运营公司字段（`company` 在城市目录里），导入后运营单位为空，可在「管理运营单位」面板补录；
+- **RMP 现在只保留这个「导入工程」入口**：默认示例线网已改为 OpenMap 沈阳，不再从 RMP 画廊拉取。
+
+### 3.3 信息损失（如实告知）
+
+| 信息                      | 带入 | 说明                                                                                                                      |
+| ------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------- |
+| 站名 / 英文名             | ✅   | 城市数据与工程 JSON 都有                                                                                                  |
+| 线路名 / 颜色 / 站序      | ✅   | 站序来自 `stationIds`，颜色统一大写 `#RRGGBB`                                                                             |
+| 换乘线路 / 换乘站         | ✅   | 节点 lineKeys/lineColors 归并                                                                                             |
+| 出入口 / 无障碍电梯       | ✅   | 来自 `data_exits.js` / `data_facilities.js`，见 2.1；**只有城市项目提供了这些文件的城市才有**（见第 7 节数据缺口）        |
+| 未开通站 / 未开通区段     | ◐    | 默认不进入「已开通视图」（机器人不会抽到未开通站）；快照额外保存 `unopenedTopology`，模板库可勾选「计入未开通区段」后使用 |
+| 已关闭 / 拆除 / 沿革演示  | ✅   | **默认与完整拓扑都不计入**（口径见 3.4）；靠 `data_opening_history.js` 终态判定                                           |
+| 折点 / 圆角 / 并行偏移    | ❌   | 折线退化为直线（`pathKind: 'unknown'`），线路图形态与原图有差异                                                           |
+| 水域 / 图例 / 题字 / 装饰 | ❌   | 不进入快照                                                                                                                |
+| 运营单位名称              | ◐    | 城市目录有 `company`（只取参与拓扑的线路）；工程 JSON 没有                                                                |
+| 运营单位徽标              | ◐    | 有 CGoUI 内置城市图标时生成字标/徽标，否则纯文字字标                                                                      |
+
+### 3.4 当前状态口径：默认快照排除什么（本轮明确定义）
+
+判定基准是**服务端当前时刻**（离线测试可注入 `now`），规则实现集中在
+`openmap-opening-schedule.ts`，投影在 `openmap-transit-network.ts` 的城市投影里。
+**关闭「计入未开通区段」时（默认快照）不得包含**：
+
+| 对象                                                 | 判定来源                                                                                       | 默认快照                                          | 计入未开通区段                |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
+| 未开通车站（`type: "no"` / `holdStations` / 未到点） | `data_stations.js` + `data_opening.js`（到点才转正，不抢跑）                                   | ❌ 不出现                                         | ✅ planned                    |
+| 整线未开通线路                                       | 该线路所有车站都是 `type: "no"`（如沈阳 SYM06）                                                | ❌ 不进 `lineNames`/`lineCompanies`               | ✅ planned                    |
+| 部分未开通线路                                       | 只保留**已开通区段**与线路名（如沈阳 9 号线东延、10 号线南延）                                 | ◐ 保留已开通部分                                  | ✅ 补齐未开通部分             |
+| 已关闭/停运（终态 suspended 且无更晚 open）          | `data_opening_history.js` 的 `station-state{suspended}` / `line-state{state:"suspended"}` 终态 | ❌ 不出现                                         | ❌ 仍不出现（不是「未开通」） |
+| 已拆除（终态 removed，永不复活）                     | `data_opening_history.js` 的 `state:"removed"`（含 `except` 里的站级 removed）                 | ❌ 不出现                                         | ❌ 仍不出现                   |
+| 仅用于动态沿革演示的幽灵站台点                       | `CGO_OFFSTATION_PLATFORMS`（如长春 0124A/B 等 14 个）；以及**不在任何线路站序**里的车站        | ❌ 不出现                                         | ❌ 仍不出现                   |
+| 装饰性线路（`isPointOnly: true`，如 Rwy 中国铁路）   | `data_lines.js`                                                                                | ❌ 整条跳过（线路名/运营单位/国铁散点都不进快照） | ❌ 仍跳过                     |
+
+补充说明：
+
+- `data_opening.js` 条目 `opensAt <= now` 才应用：`opensAs` 转正、`merge` 并入既有站并升级
+  `mergedAs`（默认 `tsf`）、`holdStations` 仍保持未开通、`notOpenLines` 撤销 `data_notopen.js` 条目；
+  **未来条目保持未开通**（`dataStatus.pendingOpeningScheduleIds` 可审计）；
+- 已关闭/拆除/演示对象在**两种视图**（默认快照与 `unopenedTopology`）都不出现——打开开关只补
+  「未开通（planned）」，不会把已关闭/拆除对象带回来；
+- `suspended` 是「最后一笔状态」：后续 `open` 可恢复（如长春西安桥 2023-05-30 恢复），没有更晚 `open` 的
+  才算关闭；`station-state{interchange}` 只表示站内换乘启用，不改变运营状态；
+- 整线未开通线路因为不从 `lineNames`/`lineCompanies` 出去，默认摘要里的线路数、运营单位也不会带上它；
+  打开「计入未开通区段」后完整拓扑里能画出来（线路名回退为从线路键推导的名称，如 `shenyang:SYM06` → `06号线`）。
+
+### 3.5 为未开通线路 / 车站制作物料（模板库「计入未开通区段」）
+
+城市数据里 `type: "no"` 的车站表示**暂缓开通**（例如沈阳 6 号线全线、9 号线东延、10 号线南延在建站）。默认口径下：
+
+- OpenMap 快照的 `nodes/edges` 是**已开通视图**：未开通站被跳过、已关闭/拆除/演示对象被排除，
+  线路在未开通处直接跨站连接；
+- QQ 机器人、分享图等公共入口只读已开通视图，不会抽到未开通站。
+
+需要**提前制作开通后物料**时，把线网来源切到该 OpenMap 城市（或上传的 OpenMap 工程），打开模板库 →
+数据来源区 → 勾选 **「计入未开通区段」**：
+
+- 车站候选、线路候选、导视牌模板库的「当前站 / 线路」、线路图站序（`routeStations`、当前站、下一站、开往终点）
+  都会包含未开通车站（`operationStatus: 'planned'`）；
+- 已关闭/拆除/仅沿革演示对象仍然不出现（见 3.4）；
+- 预览 / 导出 / 模板库套用会把**含未开通站的完整拓扑**发给服务端解析，与开通后使用同一套站序 / 换乘 / 终点推导路径；
+- 开关只影响物料工作台，不改变已保存的项目快照与机器人数据源；官方城市仍是内存只读快照。
+
+### 3.6 示例线网 = CGo OpenMap 沈阳
+
+- `GET /api/materials/transit-network-projects/sample` 现在由服务端调用 `loadOpenMapCityBundle('shenyang')`
+  构建：`name = 沈阳示例线网`、`fileName = shenyang.json`、`sourceUrl = 实际命中的数据源根`、
+  `licenseName = AGPL-3.0 / ODbL`、`licenseUrl = OpenMap LICENSE`、`snapshot = OpenMap 沈阳已开通视图`、
+  `operators = 内置沈阳地铁官方字标 + OpenMap 城市源运营单位`、`supplement = 出入口/无障碍电梯资料`；
+- 线路键规则不变：`shenyang:<lineId>`（如 `shenyang:SYM01`）；
+- RMP 画廊沈阳示例（`railmapgen.org/rmp-gallery`）**已退役**；RMP 仍作为「导入工程」格式保留，
+  上传入口与 `rmp-transit-network.ts` 不变；
+- 旧静态文件 `data/shenyang-sample-station-exits.json` 仍留给「RMP 键（`stn_*` / `shenyang:sy*`）」的旧路径，
+  新的示例线网节点 id 是 OpenMap 车站 id（如 `0101`）、线路键是 `shenyang:SYM*`，**不要混用**。
+
+## 4. QQ 机器人：官方城市数据源（1..N 城）
+
+群主或管理员在群里：
+
+```
+/数据源                                   # 查看本群当前来源
+/数据源 服务器                            # 切回服务器线网
+/数据源 示例                              # 切回沈阳示例线网（现在是 OpenMap 沈阳）
+/数据源 开放地图 苏州                      # 只从苏州官方城市项目抽
+/数据源 开放地图 苏州 南京 天津             # 从多个城市的站点中随机抽（1..12 个）
+/数据源 开放地图 全部                      # 已上线城市 ≤12 个时一键启用；超过 12 个会提示改选城市
+```
+
+- 城市可用中文名或官方 id；机器人调 `/api/materials/openmap-cities` 解析（中文名/id 精确匹配，唯一模糊匹配），
+  找不到会列出候选；
+- 当前官方源有 39 个非 `offline` 城市，`全部` 超过 12 个上限时不会写坏配置，只回复用法并提示列出城市名；
+- 开放地图数据源与示例线网一样**只开放地铁线路图 / 导视牌**（路牌、楼牌、公交站牌请切回服务器线网）；
+- 从 N 个城市抽取时：先等概率选城市 → 再按该城市的真实数据对象（地铁站）抽样，换乘站按城市内同名站合并；
+- 卡面必须展示来源与许可：`CGo OpenMap · <城市> · AGPL-3.0 / ODbL · centralgo.site`；
+- 分享记录（`/m/...`）的 `dataSource` 也新增 `openmap`，后台「分享记录」可按「CGo OpenMap 城市」单独筛选；
+  示例线网与开放地图都按第三方授权数据带水印，除非是机器人直接出图的免审图；
+- 渲染请求体形如 `{ "kind": "metro_line", "dataSource": "openmap", "cities": ["suzhou", "nanjing"], "seed": "..." }`；
+- 官方城市数据不可用时返回 `openmap_unavailable`，群里提示「官方城市数据暂时不可用，可 /数据源 服务器 切回」；
+- 按群保存的数据源配置向后兼容：旧文件里的 `sample` / `server` 原样读取，缺 `cities` 视为空。
+
+## 5. 实现位置
+
+| 模块                                          | 文件                                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 安全 JS 字面量解析                            | `apps/web/lib/js-literal.ts`                                                                                    |
+| OpenMap 解析与快照投影（含城市排除口径）      | `apps/web/lib/openmap-transit-network.ts`                                                                       |
+| 当前状态判定（开通时刻/沿革/幽灵点）          | `apps/web/lib/openmap-opening-schedule.ts`                                                                      |
+| 出入口/设施 → 站内资料                        | `apps/web/lib/openmap-station-profiles.ts`                                                                      |
+| 官方城市源（拉取/缓存/回落/城市目录/baseUrl） | `apps/web/lib/openmap-city-source.ts`                                                                           |
+| 本地管理员 localhost 联调判定（env + 会话）   | `apps/web/lib/openmap-local-source.ts`                                                                          |
+| 示例线网（OpenMap 沈阳）                      | `apps/web/lib/material-transit-network-sample.ts`、`app/api/materials/transit-network-projects/sample/route.ts` |
+| 运营单位品牌组装                              | `apps/web/lib/metro-operator-brand.ts`、`apps/web/lib/data/metro-operator-brands.ts`                            |
+| CGoUI 城市图标 path 数据                      | `apps/web/lib/data/cgo-city-logo-paths.ts`                                                                      |
+| 城市接口                                      | `apps/web/app/api/materials/openmap-cities/route.ts`、`[cityId]/route.ts`                                       |
+| 工作台数据源 / 运营单位面板                   | `apps/web/components/transit-network-source-control.tsx`、`transit-network-operator-panel.tsx`                  |
+| 未开通拓扑视图 / 合并 helper                  | `apps/web/lib/material-transit-network-view.ts`                                                                 |
+| 机器人数据源                                  | `apps/web/lib/qq-bot-material.ts`、`integrations/qq-bot/src/material-sources.mjs`、`signage.mjs`                |
+
+## 6. 验证
+
+```powershell
+node_modules\.bin\tsx.CMD scripts\checks\verify-openmap-transit-network.ts
+node_modules\.bin\tsx.CMD scripts\checks\verify-material-unopened-sections.ts
+node_modules\.bin\tsx.CMD scripts\checks\verify-transit-network-profiles.ts
+node_modules\.bin\tsx.CMD scripts\checks\verify-material-server-source.ts
+node --test "integrations/qq-bot/test/*.test.mjs"
+node_modules\.bin\tsc.CMD -p apps\web\tsconfig.json --noEmit
+```
+
+不联网的 fixture：`scripts/checks/fixtures/openmap-city-fixtures.ts`（精简真实数据，来源与裁剪原则见
+`scripts/checks/fixtures/README.md`）。`verify-openmap-transit-network.ts` 里另有一段「真实数据可选核对」，
+只在本地存在 `tmp/openmap-data/` 时运行（CI 自动跳过）。
+
+同一脚本还覆盖**本地管理员 localhost:3000 联调**（不联网）：注入 fetch 断言 `baseUrl` 进入请求 URL、
+按数据源根隔离缓存、本地源 `cache: 'no-store'`、官方源保持 `next.revalidate`；用临时 session store
+（`os.tmpdir()`，跑完删除）断言 `resolveOpenMapLocalSource` 在「无 env / 非管理员 / 无会话 / 只读账号 /
+本地管理员」下的启用与回退，以及响应头 no-store 与 `Vary: Cookie`。
+
+需要真实联网的冒烟（可选）：
+
+```powershell
+node_modules\.bin\tsx.CMD -e "import('./apps/web/lib/openmap-city-source.ts').then(async (m) => { const b = await m.loadOpenMapCityBundle('shenyang'); console.log(b.snapshot.nodes.length, b.snapshot.edges.length, b.dataFiles, b.supplement?.stations.length, b.dataStatus); })"
+```
+
+（本机不要直接用 `pnpm`：工作区依赖检查会要求重新安装并因无 TTY 失败。）
+
+## 7. 数据缺口（城市项目侧需补齐的内容）
+
+实测五城（2026-11-29 抓取）的缺口矩阵与建议字段 schema 见
+[`tmp/OPENMAP-CITY-DATA-REQUEST.md`](../tmp/OPENMAP-CITY-DATA-REQUEST.md)（可直接转发给城市项目会话）：
+
+| 城市     | data_exits          | data_facilities              | data_opening     | 主要缺口                                                     |
+| -------- | ------------------- | ---------------------------- | ---------------- | ------------------------------------------------------------ |
+| 沈阳     | ✅                  | ✅                           | ✅（空表）       | 数据最全，示例线网采用                                       |
+| 大连     | ✅（无 lines 字段） | ✅（位置段无出口编号）       | ✅（空表）       | 出口无法按线路分组、无法推导无障碍电梯；缺 `stacard/data.js` |
+| 长春     | ✅                  | ✅（位置段无「出入口」）     | ✅（2 条已过点） | 无法推导无障碍电梯；缺 `stacard/data.js`                     |
+| 哈尔滨   | ✅                  | ❌ 无文件                    | ❌ 无文件        | 缺设施与开通语义文件                                         |
+| 呼和浩特 | ✅                  | ❌（文件是层级图，不是设施） | ❌ 无文件        | 缺设施与开通语义文件                                         |
+
+雨城通侧消费口径（建议城市项目遵循）：`data_exits.js` 每条口补 `lines`（线路名数组）；
+`data_facilities.js` 的 `location` 用「地面-站厅 X出入口」明确到出口编号；`data_opening.js` 统一到点语义；
+关闭/拆除状态首选在 `data_opening_history.js` 用终态 `removed`/`suspended` 表达，或后续新增
+`data_station_status.js`（`status` / `historyOnly` / `closedAt`）。
+
+## 8. 暂未做 / 后续
+
+- 本地管理员联调目前只切换 **「从官方源加载城市」两个接口**；示例线网接口
+  （`transit-network-projects/sample`）与 QQ 机器人仍固定读官方源（示例是公开数据，本地联调主要用于
+  核对尚未发布的城市数据）；如需示例线网也跟随本地源，需要把请求会话传入 sample 路由后复用同一判定；
+- OM 包 ZIP（`*-openmap-bundle.zip`）上传与服务端解压；
+- 完整拓扑里，整线未开通线路的线路名回退为从线路键推导（`shenyang:SYM06` → `06号线`），
+  因为 `lineNames` 是已开通视图的真源；如需精确名称可后续给 `unopenedTopology` 增补 `lineNames`；
+- 模板库的「计入未开通区段」开关不持久化到草稿/分享记录（每次打开工作台默认关闭）；
+- 导出回 OpenMap；
+- 官方城市目录与仓库的版本差异审计（当前直接跟随官方 `main`，缓存 1 小时）；
+- 机器人城市列表的本地离线缓存（接口不可用时目前只给错误提示）。

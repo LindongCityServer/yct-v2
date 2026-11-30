@@ -1,5 +1,5 @@
 /**
- * 物料工作台两条回归契约：
+ * 物料工作台三条回归契约：
  *
  * A. 标题栏「显示 / 隐藏全部面板」必须复用工具条的胶囊按钮，不再单独长成一个
  *    品牌色图标；材质不能在组件里写死，而要交给 `.editor-toolbar-group` 的通用
@@ -9,12 +9,23 @@
  *    - 线路类模板套用线网时，中文「开往终点」和下一站要按行车方向一起推导，
  *      否则方向版式会只剩「开往」两个字（预览缺字）；
  *    - 本地 SVG 预览不再叠加预览卡片的描边 / 投影 / 圆角。
+ *
+ * C. 公交站牌（线路概览）自动套用车站信息时，一个槽位只写一个线路编号：
+ *    同一条线路的上下行记录、区间 / 支线等同号线路不能再重复写入。
  */
 import { readFileSync } from 'node:fs';
 import { readAppStyles } from './app-styles';
+import {
+  dedupeMaterialTransitLineNumbers,
+  parseMaterialTransitLineDisplay,
+} from '../../apps/web/lib/material-line-display';
 
 const PANEL = readFileSync(
   new URL('../../apps/web/components/material-studio-panel.tsx', import.meta.url),
+  'utf8',
+);
+const QQ_BOT_MATERIAL = readFileSync(
+  new URL('../../apps/web/lib/qq-bot-material.ts', import.meta.url),
   'utf8',
 );
 const TOGGLE = readFileSync(
@@ -25,13 +36,13 @@ const CSS = readAppStyles();
 
 let passed = 0;
 let failed = 0;
-function check(name: string, ok: boolean) {
+function check(name: string, ok: boolean, detail?: unknown) {
   if (ok) {
     passed += 1;
     console.log(`✅ ${name}`);
   } else {
     failed += 1;
-    console.log(`❌ ${name}`);
+    console.log(`❌ ${name}`, detail === undefined ? '' : JSON.stringify(detail));
   }
 }
 
@@ -176,6 +187,104 @@ check(
   /if \(!localDraftReady \|\| !selected \|\| transferLinesManual\) \{[\s\S]*?computeLineMapTransfers\(\)/.test(
     PANEL,
   ),
+);
+
+console.log('\n── 5. 模板库出口资料：优先 OpenMap supplement 动态资料 ───────');
+
+check(
+  '示例线网车站资料优先用 importedStationProfiles（OpenMap supplement.stations 广播）',
+  /const importedProfile = importedStationProfiles\.find\(/.test(PANEL),
+);
+check(
+  '按线路分组出口与快照 lineKeys 对齐（lineGroups → lineExits）',
+  /toMetroExampleLineExits\(stationProfile\)/.test(PANEL) && /lineId: group\.lineKey/.test(PANEL),
+);
+check(
+  '静态沈阳 JSON 只作旧 RMP 项目兼容兜底（不再用 shenyang:sy 前缀当主判定）',
+  /isLegacyRmpShenyangNetwork/.test(PANEL) && !/usesShenyangSample/.test(PANEL),
+);
+check(
+  '无障碍电梯资料透传到模板库出口（hasAccessibleElevator 与 hasElevator）',
+  /hasAccessibleElevator: exit\.hasAccessibleElevator/.test(PANEL) &&
+    /hasElevator: exits\.some\(\(exit\) => exit\.hasAccessibleElevator\)/.test(PANEL),
+);
+
+console.log('\n── 6. 公交站牌（线路概览）：同一显示编号只写一个槽位 ───────');
+
+/** 真实数据里的重复形态：同一条线路的上下行记录 + 区间 / 支线等不同线路同号。 */
+const overviewLineCandidates = [
+  { id: 'bus:9:152路:forward', name: '152路' },
+  { id: 'bus:9:152路:reverse', name: '152路' },
+  { id: 'bus:39:152路区间:forward', name: '152路区间' },
+  { id: 'bus:54:环路:forward', name: '环路' },
+  { id: 'bus:54:环路:reverse', name: '环路' },
+  { id: 'bus:60:环1路:forward', name: '环1路' },
+];
+const dedupedOverviewLines = dedupeMaterialTransitLineNumbers(
+  overviewLineCandidates,
+  (line) => parseMaterialTransitLineDisplay(line.name).number,
+);
+check(
+  '同号线路只保留第一条（上下行重复 + 区间同号）',
+  JSON.stringify(dedupedOverviewLines.map((line) => line.id)) ===
+    JSON.stringify(['bus:9:152路:forward', 'bus:54:环路:forward', 'bus:60:环1路:forward']),
+  dedupedOverviewLines.map((line) => line.id),
+);
+check('不同编号的线路全部保留', dedupedOverviewLines.length === 3, dedupedOverviewLines.length);
+check(
+  '空编号不参与去重（不会误吞无编号线路）',
+  dedupeMaterialTransitLineNumbers(
+    [{ name: '' }, { name: '' }, { name: '152路' }],
+    (line) => parseMaterialTransitLineDisplay(line.name).number,
+  ).length === 3,
+);
+check(
+  '服务端站点解析（服务器线网 + 导入项目）都按显示编号去重',
+  (TRANSIT_SOURCE.match(/dedupeMaterialTransitLineNumbers\(/gu)?.length ?? 0) === 2 &&
+    /slot\.display\.number \|\| slot\.line\.name/.test(TRANSIT_SOURCE),
+);
+check(
+  '工作台线路候选与套用字段都按显示编号去重',
+  (PANEL.match(/dedupeMaterialTransitLineNumbers\(/gu)?.length ?? 0) >= 3 &&
+    /lineSlotsToApply\.forEach/.test(PANEL),
+);
+check(
+  '模板库跨入口带过去的线路同样去重',
+  /carriedLines[\s\S]{0,400}?dedupeMaterialTransitLineNumbers\(/u.test(PANEL),
+);
+check(
+  '机器人概览候选按显示编号去重，摘要按实际写入编号数计数',
+  /dedupeMaterialTransitLineNumbers\(\s*group\.lines/u.test(QQ_BOT_MATERIAL) &&
+    /同向停靠 \$\{routeNumbers\.length\} 条线路/u.test(QQ_BOT_MATERIAL),
+);
+
+console.log('\n── 6. 运行时 TDZ 防护：先声明后引用 ─────────────');
+
+// 曾出现过的运行时错误：`Cannot access 'maximumTransitLineCount' before initialization`
+// ——依赖数组在组件执行时立即求值，若 const 声明晚于引用它的 useMemo 就会抛 TDZ。
+// 这里锁住声明顺序：第一次出现必须是声明本身，且声明必须早于所有引用它的 useMemo。
+const maxCountDeclarationIndex = PANEL.indexOf('const maximumTransitLineCount');
+const maxCountFirstMentionIndex = PANEL.indexOf('maximumTransitLineCount');
+const selectableServerDeclarationIndex = PANEL.indexOf('const selectableServerTransitLines');
+check(
+  'maximumTransitLineCount 先声明后引用（防 ReferenceError: before initialization）',
+  maxCountDeclarationIndex >= 0 &&
+    // 第一次出现必须就是声明本身：「const maximumTransitLineCount」里的标识符位置。
+    maxCountFirstMentionIndex === maxCountDeclarationIndex + 'const '.length &&
+    selectableServerDeclarationIndex > maxCountDeclarationIndex,
+  { maxCountDeclarationIndex, maxCountFirstMentionIndex, selectableServerDeclarationIndex },
+);
+check(
+  '引用 maximumTransitLineCount 的 useMemo 都声明在它之后（依赖数组不提前求值）',
+  (() => {
+    const referenceIndexes = Array.from(
+      PANEL.matchAll(/maximumTransitLineCount/gu),
+      (match) => match.index ?? -1,
+    ).filter((index) => index >= 0);
+    return referenceIndexes.every(
+      (index) => index === maxCountDeclarationIndex || index > maxCountDeclarationIndex,
+    );
+  })(),
 );
 
 console.log(`\n${passed}/${passed + failed} 通过`);

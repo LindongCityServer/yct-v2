@@ -7,7 +7,9 @@ import { publishToastRequested } from '../lib/client-toast-events';
 import {
   dispatchMetroWayfindingCompositionAction,
   dispatchMetroWayfindingWorkspaceCommand,
+  publishMetroWayfindingDataSourceContext,
   subscribeMetroWayfindingInspectorSnapshot,
+  subscribeMetroWayfindingWorkspaceCommands,
   type MetroWayfindingElementAction,
   type MetroWayfindingInspectorSnapshot,
 } from '../lib/client-metro-wayfinding-events';
@@ -96,6 +98,8 @@ export function TransitWayfindingWorkspace({
   onDownload,
   transitSource,
   transitSourceOrigin,
+  transitSourceCityId,
+  transitSourceCityName,
   onToggleTransitSource,
   saveBusy = false,
 }: Readonly<{
@@ -131,7 +135,11 @@ export function TransitWayfindingWorkspace({
   onDownload?: () => void;
   /** 公共交通网络来源：服务器或自定义项目。 */
   transitSource?: 'server' | 'rmp';
-  transitSourceOrigin?: 'none' | 'sample' | 'imported';
+  /** 自定义项目来源：示例线网 / 用户导入 / CGo OpenMap 官方城市（打开态为只读）。 */
+  transitSourceOrigin?: 'none' | 'sample' | 'imported' | 'openmap';
+  /** 当前线网对应的城市（仅示例线网 / 官方城市有值）；模板库据此提供本地样式还原。 */
+  transitSourceCityId?: string;
+  transitSourceCityName?: string;
   onToggleTransitSource?: () => void;
   saveBusy?: boolean;
 }>) {
@@ -160,6 +168,44 @@ export function TransitWayfindingWorkspace({
   ]);
 
   useEffect(() => subscribeMetroWayfindingInspectorSnapshot(editorId, setSnapshot), [editorId]);
+
+  // 数据来源命令由模板库工具条（编辑器内核）发出：工作台持有切换回调与弹窗状态，负责执行。
+  const toggleTransitSourceRef = useRef(onToggleTransitSource);
+  toggleTransitSourceRef.current = onToggleTransitSource;
+  useEffect(
+    () =>
+      subscribeMetroWayfindingWorkspaceCommands(editorId, (command) => {
+        if (command.type === 'toggle-transit-source') {
+          toggleTransitSourceRef.current?.();
+          return;
+        }
+        if (command.type === 'open-data-source-dialog') {
+          setDataSourceDialogOpen(true);
+        }
+      }),
+    [editorId],
+  );
+
+  // 把当前数据来源发布给编辑器内核里的模板库工具条：两处不在同一 React 子树层级，
+  // 复用既有事件总线（留存快照 + 补发），不新增跨层 props。
+  const canToggleTransitSource = Boolean(onToggleTransitSource);
+  useEffect(() => {
+    publishMetroWayfindingDataSourceContext({
+      editorId,
+      transitSource: transitSource ?? 'server',
+      transitSourceOrigin: transitSourceOrigin ?? 'none',
+      ...(transitSourceCityId ? { cityId: transitSourceCityId } : {}),
+      ...(transitSourceCityName ? { cityName: transitSourceCityName } : {}),
+      canToggle: canToggleTransitSource,
+    });
+  }, [
+    editorId,
+    transitSource,
+    transitSourceOrigin,
+    transitSourceCityId,
+    transitSourceCityName,
+    canToggleTransitSource,
+  ]);
 
   // 导出 / 预览失败统一转 toast：导视牌工作台不经过表单工作台的拦截订阅。
   useEffect(
@@ -401,37 +447,9 @@ export function TransitWayfindingWorkspace({
     onClick: () => setExportDialogOpen(true),
   };
   const materialItems = [exportEntryItem, ...(historyItem ? [historyItem] : [])];
-  // 图标直接反映当前数据来源：服务器=立方体，示例=线路，导入项目=上传文件。
-  const sourceToggleGlyph =
-    transitSource === 'server'
-      ? 'view_in_ar'
-      : transitSourceOrigin === 'imported'
-        ? 'upload_file'
-        : 'route';
-  const dataSourceLabel =
-    transitSource === 'server'
-      ? '服务器线网 · 点击切换到自定义'
-      : `${transitSourceOrigin === 'sample' ? '示例线网' : '自定义项目'} · 点击切换到服务器`;
-  const dataSourceItems: EditorToolbarOverflowItem[] = [
-    {
-      id: 'data-source-toggle',
-      icon: sourceToggleGlyph,
-      label: dataSourceLabel,
-      disabled: !onToggleTransitSource,
-      onClick: () => onToggleTransitSource?.(),
-    },
-    {
-      id: 'data-source-settings',
-      icon: 'database',
-      badgeIcon: 'more_horiz',
-      label: '数据来源设置',
-      onClick: () => setDataSourceDialogOpen(true),
-    },
-  ];
   const operationGroups = [
     { id: 'add', ariaLabel: '添加元素', items: addElementItems },
     { id: 'arrange', ariaLabel: '牌面结构', items: arrangeItems },
-    { id: 'data', ariaLabel: '数据来源', items: dataSourceItems },
     { id: 'material', ariaLabel: '保存与下载', items: materialItems },
   ];
 
@@ -536,7 +554,6 @@ export function TransitWayfindingWorkspace({
         sections={[
           { id: 'add', priority: 80, items: addElementItems },
           { id: 'arrange', priority: 70, items: arrangeItems },
-          { id: 'data', priority: 65, items: dataSourceItems },
           { id: 'material', priority: 60, items: materialItems },
         ]}
         tools={tools}
@@ -798,6 +815,7 @@ export function TransitWayfindingWorkspace({
                 disabled={disabled}
                 lineColorOptions={snapshot?.lineColorOptions ?? []}
                 lineKeysByColor={lineKeysByColor}
+                operatorBrand={snapshot?.operatorBrand}
                 onAction={(action) => dispatchElement(selectedRowIndex, action)}
               />
             </div>
@@ -853,6 +871,7 @@ export function TransitWayfindingWorkspace({
                     inheritedForegroundColor={layout.foregroundColor}
                     layoutMode={layout.mode}
                     lineColorOptions={lineColorOptions}
+                    operatorBrand={snapshot?.operatorBrand}
                     onAction={(action) => {
                       if (action.type === 'update') {
                         dispatchCombinationChild(selectedRowIndex, selectedElement, {
@@ -873,6 +892,7 @@ export function TransitWayfindingWorkspace({
                     inheritedForegroundColor={layout.foregroundColor}
                     layoutMode={layout.mode}
                     lineColorOptions={lineColorOptions}
+                    operatorBrand={snapshot?.operatorBrand}
                     onAction={(action) => dispatchElement(selectedRowIndex, action)}
                     textSuggestions={textSuggestions}
                   />

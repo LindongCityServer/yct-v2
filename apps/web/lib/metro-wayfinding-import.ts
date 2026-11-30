@@ -4,7 +4,7 @@ import {
   createMetroWayfindingId,
   extractMetroWayfindingLineNumber,
   resolveMetroLargeTextSuffixes,
-  METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
+  METRO_WAYFINDING_IMPORT_CLASSIC_COMBINATION_SCALE,
   METRO_WAYFINDING_COMBINATION_MAX_SCALE,
   METRO_WAYFINDING_COMBINATION_MIN_SCALE,
   METRO_WAYFINDING_BACKGROUND,
@@ -1877,6 +1877,8 @@ function toNalWallCombinationChildren(
   const children: MetroWayfindingCombinationChild[] = [];
   for (const element of elements) {
     if (element.type === 'divider') continue;
+    // 运营单位标志不是组合框子元素类型；墙面标志导入也不会产生它，这里只做类型收窄。
+    if (element.type === 'brand') continue;
     if (element.type === 'combination') {
       children.push(...element.children);
       continue;
@@ -3869,14 +3871,15 @@ function createMultilineTextElement(
 /**
  * 线路组合框的缩放口径。
  *
- * 默认 0.65 是**本模板的视觉基准**（组合框高度按 0.65 倍高设计）。
+ * 经典风格导入沿用 0.65：这是 NaL 经典线路标素材的**视觉基准**（组合框高度按 0.65 倍高设计），
+ * 与模板库 / 新建线路标默认的 0.66 只差 0.01，保持导入结果不漂移。
  * 但**实验风格（`line@` 色带）与重庆风格（Chitose）的线路标识在原工程里就是满倍高**，
  * 沿用 0.65 会让导入后的线路记号明显偏小、与源工程观感不一致。
  * 因此这两种风格一律用 1 倍；经典风格（`clss@` / `cls@` 填充框）仍走默认值。
  */
 function resolveRouteCombinationScale(style: 'classic' | 'experimental' | 'chongqing'): number {
   return style === 'classic'
-    ? METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE
+    ? METRO_WAYFINDING_IMPORT_CLASSIC_COMBINATION_SCALE
     : METRO_WAYFINDING_COMBINATION_MAX_SCALE;
 }
 

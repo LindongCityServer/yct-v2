@@ -92,6 +92,7 @@ export const adminMaterialShareLinkDataSourceValues: MaterialShareLinkDataSource
   'server',
   'sample',
   'project',
+  'openmap',
 ];
 export const adminMaterialShareLinkOriginValues: MaterialShareLinkOrigin[] = ['bot', 'workbench'];
 

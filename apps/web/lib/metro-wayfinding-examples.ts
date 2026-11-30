@@ -1,6 +1,7 @@
 import type {
   MetroWayfindingColor,
   MetroWayfindingElement,
+  MetroWayfindingLargeTextFrameShape,
   MetroWayfindingLayout,
   MetroWayfindingLayoutSummary,
   MetroWayfindingMainSegment,
@@ -10,6 +11,7 @@ import {
   applyMetroWayfindingTemplateStyle,
   createMetroWayfindingId,
   extractMetroWayfindingLineNumber,
+  METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
   METRO_WAYFINDING_FOREGROUND,
   METRO_WAYFINDING_PROJECT_FORMAT,
   METRO_WAYFINDING_PROJECT_SCHEMA_VERSION,
@@ -38,6 +40,12 @@ export interface MetroWayfindingExample {
   summary: MetroWayfindingLayoutSummary;
   /** 当前线路色：模板库旧版样式给单线路地铁图标填外框用。 */
   lineColor?: string;
+  /**
+   * 当前线路名 / 次行（可选）：沈阳以外城市的「本地样式还原」需要用它把
+   * 「乘车」这类没有线路编号的入口模板补成「车头标 + 乘车」（北京经典口径）。
+   */
+  lineName?: string;
+  lineSecondaryName?: string;
   /** 双侧出口信息，供旧版样式生成「方框编号 + 描述」和电梯设施图标。 */
   exitSides?: MetroWayfindingExampleExitSide;
   /** 当前线路可用出口，供旧版「出口与上楼」生成描述组。 */
@@ -104,7 +112,7 @@ interface MetroExampleBuilder {
     value: string,
     options?: {
       suffix?: string;
-      frameShape?: 'none' | 'rectangle' | 'circle';
+      frameShape?: MetroWayfindingLargeTextFrameShape;
       frameFillMode?: 'none' | 'inverse' | 'color';
       frameFillColor?: string;
     },
@@ -172,7 +180,7 @@ function createMetroExampleBuilder(): MetroExampleBuilder {
     value: string,
     options: {
       suffix?: string;
-      frameShape?: 'none' | 'rectangle' | 'circle';
+      frameShape?: MetroWayfindingLargeTextFrameShape;
       frameFillMode?: 'none' | 'inverse' | 'color';
       frameFillColor?: string;
     } = {},
@@ -199,7 +207,8 @@ function createMetroExampleBuilder(): MetroExampleBuilder {
   ) => ({
     id: nextId('combination'),
     type: 'combination' as const,
-    scale: 0.65,
+    // 组合框 / 线路标默认 0.66 倍：128 × 0.66 ≈ 85px，与带框大文本外框同高。
+    scale: METRO_WAYFINDING_COMBINATION_DEFAULT_SCALE,
     children: children as Extract<MetroWayfindingElement, { type: 'combination' }>['children'],
     frameFillMode: 'none' as const,
     frameStroke: false,
@@ -913,6 +922,8 @@ export function buildMetroWayfindingTemplateExamples(
       project,
       summary: summarizeMetroWayfindingLayout(layout, project.canvas),
       lineColor: selectedLine?.color,
+      lineName: selectedLine?.name,
+      lineSecondaryName: selectedLine?.secondaryName,
       exitSides: sideExitInfos,
       currentExits: sortedCurrentExits,
     });

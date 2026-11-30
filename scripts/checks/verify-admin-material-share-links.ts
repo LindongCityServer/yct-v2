@@ -126,7 +126,12 @@ test('分享记录查询参数：非法枚举与页码返回可读 400 文案', 
     'custom',
   ]);
   assert.deepEqual(adminMaterialShareLinkStatusValues, ['active', 'expired', 'revoked']);
-  assert.deepEqual(adminMaterialShareLinkDataSourceValues, ['server', 'sample', 'project']);
+  assert.deepEqual(adminMaterialShareLinkDataSourceValues, [
+    'server',
+    'sample',
+    'project',
+    'openmap',
+  ]);
   assert.deepEqual(adminMaterialShareLinkOriginValues, ['bot', 'workbench']);
 });
 

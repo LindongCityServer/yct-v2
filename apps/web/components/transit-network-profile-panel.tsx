@@ -12,7 +12,7 @@ import { appPath } from '../lib/app-paths';
 import { EditorDialogPortal } from './editor/editor-dialog-portal';
 import { SegmentedControl } from './segmented-control';
 import { Button, IconButton } from './ui/button';
-import { Input, SearchField, Select, Textarea } from './ui/field';
+import { FieldErrorMessage, Input, SearchField, Select, Textarea } from './ui/field';
 import { Modal } from './ui/modal';
 
 /**
@@ -640,9 +640,7 @@ export function TransitNetworkProfilePanel({
         <footer className="transit-network-profile-footer">
           <div>
             {errorMessage ? (
-              <span className="form-error-text" role="alert">
-                {errorMessage}
-              </span>
+              <FieldErrorMessage>{errorMessage}</FieldErrorMessage>
             ) : notice ? (
               <span className="transit-network-profile-notice">{notice}</span>
             ) : !projectId ? (

@@ -19,6 +19,9 @@ import {
   formatServiceTimeRange,
   parseServiceTimeRange,
 } from '../../apps/web/lib/material-service-time';
+import { buildOpenMapCityBundleFromSources } from '../../apps/web/lib/openmap-city-source';
+import { createMaterialTransitNetworkSample } from '../../apps/web/lib/material-transit-network-sample';
+import { openMapCityFixtures } from './fixtures/openmap-city-fixtures';
 import {
   isMaterialFieldEditableInServerMode,
   validateMaterialInput,
@@ -218,6 +221,75 @@ check(
     parseServiceTimeRange('首 06:00').first === '06:00' &&
     formatServiceTimeRange(undefined, '22:30') === '末 22:30' &&
     parseServiceTimeRange('末 22:30').last === '22:30',
+);
+
+/*
+ * 9. 示例线网来源已切到 CGo OpenMap 沈阳（服务端构建）。
+ *
+ * 旧示例是 RMP 画廊的沈阳 JSON（railmapgen.org），站名/出口靠静态兜底表；本轮改为
+ * `loadOpenMapCityBundle('shenyang')`，RMP 只保留「导入工程」上传入口。这里固定：
+ * - 示例模块不再引用 RMP 画廊 URL；
+ * - 示例响应带 `supplement`（出入口/无障碍电梯），许可换成 OpenMap 的 AGPL-3.0 / ODbL；
+ * - 示例快照是 OpenMap 沈阳（不含整线未开通线路、不是 RMP 站键）；
+ * - 示例接口响应带合理缓存头。
+ */
+const sampleModulePath = resolve(
+  import.meta.dirname,
+  '../../apps/web/lib/material-transit-network-sample.ts',
+);
+const sampleModuleSource = readFileSync(sampleModulePath, 'utf8');
+check(
+  '示例线网改由 OpenMap 沈阳城市项目构建（不再有 RMP 示例 URL / fetch）',
+  sampleModuleSource.includes("loadOpenMapCityBundle('shenyang')") &&
+    !sampleModuleSource.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
+    !/fetch\(/u.test(sampleModuleSource),
+);
+check(
+  '示例线网返回 supplement（出入口/无障碍电梯站内资料）',
+  /supplement\?: MaterialTransitNetworkSupplement/u.test(sampleModuleSource),
+);
+check(
+  '示例线网许可换成 OpenMap（AGPL-3.0 / ODbL）与官方许可链接',
+  sampleModuleSource.includes('OPENMAP_LICENSE_NAME') &&
+    sampleModuleSource.includes('OPENMAP_LICENSE_URL') &&
+    !sampleModuleSource.includes("LICENSE_NAME = 'CC"),
+);
+const sampleRouteSource = readFileSync(
+  resolve(
+    import.meta.dirname,
+    '../../apps/web/app/api/materials/transit-network-projects/sample/route.ts',
+  ),
+  'utf8',
+);
+check(
+  '示例线网接口带缓存头（浏览器 5 分钟 + 回源 1 小时）',
+  /'Cache-Control':\s*'public, max-age=300, stale-while-revalidate=3600'/u.test(sampleRouteSource),
+);
+const fixtureSample = createMaterialTransitNetworkSample(
+  buildOpenMapCityBundleFromSources({
+    city: openMapCityFixtures.shenyang!.city,
+    files: openMapCityFixtures.shenyang!.files,
+    sourceUrl: 'https://centralgo.site/dev/openmap',
+    now: new Date('2026-11-29T12:00:00+08:00'),
+    fetchedAt: '2026-11-29T04:00:00.000Z',
+  }),
+);
+check(
+  '示例响应形状：name/fileName/license/sourceUrl/snapshot/operators/supplement 齐全',
+  fixtureSample.name === '沈阳示例线网' &&
+    fixtureSample.fileName === 'shenyang.json' &&
+    fixtureSample.licenseName === 'AGPL-3.0 / ODbL' &&
+    fixtureSample.sourceUrl.startsWith('https://') &&
+    fixtureSample.snapshot.nodes.length > 0 &&
+    (fixtureSample.operators?.operators.length ?? 0) > 0 &&
+    (fixtureSample.supplement?.stations?.length ?? 0) > 0,
+);
+check(
+  '示例快照是 OpenMap 沈阳（无 RMP 站键、无整线未开通线路）',
+  fixtureSample.snapshot.nodes.every((node) => !node.id.startsWith('stn_')) &&
+    !(fixtureSample.snapshot.lineNames ?? []).some((line) =>
+      line.lineKey.startsWith('shenyang:SYM06'),
+    ),
 );
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项。`);

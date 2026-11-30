@@ -95,7 +95,9 @@ check(
 );
 check(
   '模板库旧版样式隐藏换乘类模板',
-  /templateStyle === 'classic'/.test(EDITOR) &&
+  // 本地样式还原（沈阳以外城市）开启时固定按现代示例 + 车头标还原，因此可用样式取
+  // `effectiveTemplateStyle`；仅语义仍是「旧版样式隐藏换乘类模板」。
+  /(?:effectiveTemplateStyle|templateStyle) === 'classic'/.test(EDITOR) &&
     /category !== 'transfer'/.test(EDITOR) &&
     /availableExamples/.test(EDITOR),
 );

@@ -1265,6 +1265,53 @@
 }
 
 /* ===== 公共交通物料通用工作台：服务端出图预览 + 字段树 + 属性检查器 ===== */
+/* 沈阳以外城市数据源下非导视牌模板的提示：浮在画布上方、不拦截画布手势。 */
+.material-local-style-notice {
+  position: absolute;
+  top: calc(var(--editor-top-inset) + var(--yct-space-3));
+  right: calc(var(--editor-right-panel-width) + var(--yct-space-4));
+  left: calc(var(--editor-left-panel-width) + var(--yct-space-4));
+  z-index: 6;
+  display: flex;
+  gap: var(--yct-space-2);
+  align-items: flex-start;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--yct-space-3) var(--yct-space-4);
+  border: 1px solid color-mix(in srgb, var(--yct-color-warning) 34%, transparent);
+  border-radius: var(--yct-radius-md);
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 94%, transparent);
+  box-shadow: var(--yct-shadow-floating);
+  pointer-events: none;
+}
+
+.material-local-style-notice > .material-symbols-outlined {
+  flex: 0 0 auto;
+  color: var(--yct-color-warning);
+  font-size: var(--yct-font-size-18);
+}
+
+.material-local-style-notice-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.material-local-style-notice-body strong {
+  font-size: var(--yct-font-size-13);
+}
+
+.material-local-style-notice-body p {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.5;
+}
+
+.material-local-style-notice-body .material-local-style-notice-hint {
+  color: var(--yct-color-text-muted);
+}
+
 .transit-material-preview-stage {
   position: absolute;
   inset: 0;
@@ -1929,6 +1976,113 @@
   font-size: var(--yct-font-size-12);
 }
 
+/* 运营单位标志：插入建议块、属性面板预览、图层树缩略图共用同一套内联 SVG 预览。 */
+.metro-wayfinding-brand-suggestion {
+  display: grid;
+  gap: var(--yct-space-2);
+  min-width: 0;
+}
+
+.metro-wayfinding-brand-suggestion-label {
+  display: flex;
+  align-items: center;
+  gap: var(--yct-space-1);
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.metro-wayfinding-brand-suggestion-label strong {
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-12);
+}
+
+.metro-wayfinding-brand-suggestion-label .material-symbols-outlined {
+  font-size: var(--yct-font-size-18);
+}
+
+.metro-wayfinding-brand-suggestion-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--yct-space-2);
+}
+
+/* 插入建议按钮的通用样式是 18px 图标列；标志预览更宽，单独放宽图标列。
+   底栏常驻（.transit-wayfinding-suggestions）里还有一处更高优先级的按钮样式，
+   这里显式覆盖，避免字标被压成 18px 宽的小图标。 */
+.metro-wayfinding-text-suggestions .metro-wayfinding-brand-suggestion-actions button,
+.transit-wayfinding-suggestions
+  .metro-wayfinding-text-suggestions
+  .metro-wayfinding-brand-suggestion-actions
+  button {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.metro-wayfinding-brand-suggestion-empty,
+.metro-wayfinding-brand-suggestion-hint {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.metro-wayfinding-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  color: inherit;
+}
+
+.metro-wayfinding-brand-mark > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.metro-wayfinding-brand-mark.is-suggestion {
+  height: 22px;
+}
+
+.metro-wayfinding-brand-mark.is-tab {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 18px;
+}
+
+.metro-wayfinding-brand-mark.is-glyph {
+  width: 44px;
+  height: 22px;
+}
+
+.metro-wayfinding-brand-preview-field {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--yct-space-1) var(--yct-space-2);
+}
+
+.metro-wayfinding-brand-preview-field > span,
+.metro-wayfinding-brand-preview-field > small {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.metro-wayfinding-brand-mark.is-element-preview {
+  grid-column: 1 / -1;
+  height: 56px;
+  padding: var(--yct-space-2);
+  border-radius: var(--yct-radius-sm);
+  background: var(--yct-material-hover-state);
+  color: var(--yct-color-text);
+}
+
+.metro-wayfinding-brand-tint-hint {
+  grid-column: 1 / -1;
+}
+
 /* 保存与下载 / 数据来源弹窗 */
 .modal-panel.transit-wayfinding-export-dialog,
 .modal-panel.transit-wayfinding-data-source-dialog {
@@ -2310,6 +2464,236 @@
 
   .transit-network-profile-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 自定义线网运营单位维护面板（中英文名 + wordmark / 从字标裁剪 logo / 线路绑定） */
+.modal-panel.transit-network-operator-dialog {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: min(1080px, calc(100vw - 32px));
+  max-height: min(90vh, 900px);
+  overflow: hidden;
+}
+
+.transit-network-operator-svg-input {
+  min-height: 96px;
+  font-family: ui-monospace, SFMono-Regular, 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--yct-font-size-11);
+  line-height: 1.5;
+}
+
+.transit-network-operator-wordmark-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--yct-space-2);
+}
+
+.transit-network-operator-wordmark-meta small {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.transit-network-operator-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 96px;
+  min-height: 52px;
+  padding: 6px 10px;
+  border: 1px dashed var(--yct-color-border);
+  border-radius: var(--yct-radius-sm);
+  background: var(--yct-color-surface-panel);
+  color: var(--yct-color-text);
+}
+
+.transit-network-operator-preview-svg {
+  display: block;
+  width: auto;
+  max-width: min(100%, 320px);
+  height: 44px;
+}
+
+.transit-network-operator-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-12);
+  cursor: pointer;
+}
+
+.transit-network-operator-crop-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--yct-space-2);
+}
+
+.transit-network-operator-lines {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px;
+}
+
+.transit-network-operator-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-sm);
+  background: var(--yct-color-surface-panel);
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-12);
+  cursor: pointer;
+}
+
+.transit-network-operator-line.is-active {
+  border-color: var(--yct-color-primary);
+  background: var(--yct-color-primary-soft);
+}
+
+.transit-network-operator-line i {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.transit-network-operator-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transit-network-operator-line small {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-10);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「从官方源加载城市」弹窗 */
+.modal-panel.transit-network-openmap-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yct-space-3);
+  width: min(760px, calc(100vw - 32px));
+  max-height: min(86vh, 860px);
+  overflow: hidden;
+}
+
+.transit-network-openmap-hint {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.6;
+}
+
+.transit-network-openmap-status {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.transit-network-openmap-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.transit-network-openmap-city {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--yct-space-2);
+  padding: 8px 10px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+  color: var(--yct-color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.transit-network-openmap-city:is(:hover, :focus-visible) {
+  background: var(--yct-color-surface-muted);
+}
+
+.transit-network-openmap-city.is-active {
+  border-color: var(--yct-color-primary);
+  background: var(--yct-color-primary-soft);
+}
+
+.transit-network-openmap-city:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.transit-network-openmap-city > span:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.transit-network-openmap-city strong,
+.transit-network-openmap-city small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transit-network-openmap-city small {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.transit-network-openmap-city-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.transit-network-openmap-city-meta em {
+  padding: 1px 6px;
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-surface-muted);
+  font-size: var(--yct-font-size-10);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.transit-network-openmap-meta {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.transit-network-openmap-meta a {
+  color: var(--yct-color-primary);
+}
+
+/* 线网数据操作区（原标题行图标按钮组已并入操作行，见 20-layout.css）。
+
+@media (max-width: 900px) {
+  .modal-panel.transit-network-operator-dialog {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .transit-network-operator-crop-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

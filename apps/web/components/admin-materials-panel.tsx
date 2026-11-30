@@ -90,7 +90,7 @@ interface MaterialActor {
 }
 
 type MaterialShareLinkKind = MaterialFamily;
-type MaterialShareLinkDataSource = 'server' | 'sample' | 'project';
+type MaterialShareLinkDataSource = 'server' | 'sample' | 'project' | 'openmap';
 type MaterialShareLinkOrigin = 'bot' | 'workbench';
 type MaterialShareLinkEffectiveStatus = 'active' | 'expired' | 'revoked';
 
@@ -924,6 +924,7 @@ export function AdminMaterialsPanel() {
                 <option value="server">服务器线网</option>
                 <option value="sample">示例线网</option>
                 <option value="project">群共享线网</option>
+                <option value="openmap">CGo OpenMap 城市</option>
               </select>
             </div>
             <div className="admin-material-audit-filter">
@@ -1385,6 +1386,7 @@ function shareLinkDataSourceLabel(item: AdminMaterialShareLinkItem): string {
     server: '服务器线网',
     sample: '示例线网',
     project: '群共享线网',
+    openmap: 'CGo OpenMap 城市',
   }[item.dataSource];
   return item.networkName ? `${label}（${item.networkName}）` : label;
 }

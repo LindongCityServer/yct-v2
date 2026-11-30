@@ -1548,6 +1548,54 @@ export type MaterialSourceKind =
 export type MaterialTransitNetworkPathKind =
   'simple' | 'diagonal' | 'perpendicular' | 'rotate-perpendicular' | 'unknown';
 
+/** 运营单位徽标素材的取景框（使用 wordmark 自身 viewBox 坐标）。 */
+export interface MaterialTransitSvgCrop {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 运营单位的受限 SVG 徽标。
+ *
+ * `wordmark` 是完整字标（图形 + 运营单位中英文名），`logo` 是单独的图形徽标。
+ * 允许只提供 wordmark，再用 `cropFromWordmark` 裁出 logo —— 这正是
+ * “logo 允许从 wordmark 裁剪”的落点，避免为同一个运营单位维护两份几何。
+ */
+export interface MaterialTransitSvgAsset {
+  /** 完整 `<svg>` 源文本；渲染时按 viewBox 内联，不发起额外请求。 */
+  svg?: string;
+  /** 从同组 wordmark 裁剪 logo 的取景框；`svg` 缺省时生效。 */
+  cropFromWordmark?: MaterialTransitSvgCrop;
+}
+
+/** 一个运营单位的资料：中英文名 + 可选的 wordmark / logo。 */
+export interface MaterialTransitOperatorProfile {
+  /** 稳定标识，如 `shenyang-metro`。 */
+  id: string;
+  /** 中文名 */
+  name: string;
+  /** 英文名 */
+  nameEn?: string;
+  shortName?: string;
+  url?: string;
+  wordmark?: MaterialTransitSvgAsset;
+  logo?: MaterialTransitSvgAsset;
+}
+
+/** 线路 → 运营单位绑定；显式绑定优先于运营单位自身声明的默认线路。 */
+export interface MaterialTransitLineOperator {
+  lineKey: string;
+  operatorIds: string[];
+}
+
+/** 一条线网（服务器 / 示例 / 自定义）的运营单位资料组。 */
+export interface MaterialTransitNetworkOperators {
+  operators: MaterialTransitOperatorProfile[];
+  lineOperators?: MaterialTransitLineOperator[];
+}
+
 export interface MaterialTransitNetworkNode {
   id: string;
   kind: 'station' | 'junction';
@@ -1556,6 +1604,11 @@ export interface MaterialTransitNetworkNode {
   y: number;
   lineKeys: string[];
   lineColors: string[];
+  /**
+   * 运营状态，语义同 `TransitStationSnapshot.operationStatus`：未设置按 operating 解释。
+   * 目前仅 OpenMap 来源的 `unopenedTopology` 会给暂缓开通车站写入 planned。
+   */
+  operationStatus?: TransitOperationStatus;
 }
 
 export interface MaterialTransitNetworkEdge {
@@ -1580,13 +1633,25 @@ export interface MaterialTransitNetworkLineName {
 /**
  * 物料渲染使用的只读线网几何快照。导入时会丢弃 RMP 图片和站点视觉属性，
  * 只保留坐标、拓扑、换乘线路标识与颜色。
+ *
+ * `format` 表示几何来源：RMP 工程 / CGo OpenMap 城市工程。快照不承载运营单位
+ * 资料，运营单位在示例线网模块或自定义线网的 `supplement.operators` 中维护。
+ *
+ * `nodes/edges` 始终是「已开通视图」：暂缓开通（未开通）车站不进入，默认消费者
+ * 只看到已开通区段。OpenMap 来源额外提供 `unopenedTopology`，需要为未开通线路/
+ * 车站制作物料时，用 `withUnopenedTransitNetworkTopology` 把它替换成 nodes/edges。
  */
 export interface MaterialTransitNetworkSnapshot {
-  format: 'rmp';
+  format: 'rmp' | 'openmap';
   version: number;
   nodes: MaterialTransitNetworkNode[];
   edges: MaterialTransitNetworkEdge[];
   lineNames?: MaterialTransitNetworkLineName[];
+  /** OpenMap 专用：含暂缓开通车站的完整拓扑；nodes/edges 仍是「已开通视图」，默认消费者不受影响。 */
+  unopenedTopology?: {
+    nodes: MaterialTransitNetworkNode[];
+    edges: MaterialTransitNetworkEdge[];
+  };
 }
 
 export type MaterialTransitStationOrientation = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW';
@@ -1595,6 +1660,7 @@ export interface MaterialTransitStationExit {
   code: string;
   name?: string;
   floor?: string;
+  /** 站厅侧（上行侧 / 下行侧），供双侧出口模板分左右；**不是**扶梯运行方向。 */
   direction?: 'upwards' | 'downwards';
   orientation?: MaterialTransitStationOrientation;
   status?: 'open' | 'closed' | 'reserved';
@@ -1602,6 +1668,16 @@ export interface MaterialTransitStationExit {
   order?: number;
   description?: string;
   landmarks?: string[];
+  /**
+   * 该出口是否带无障碍电梯/升降机。与 `TransitStationExitSnapshot.hasAccessibleElevator`
+   * 同名同义：OpenMap 城市数据里由 `data_facilities.js` 的「地面-站厅 X出入口」段推导。
+   */
+  hasAccessibleElevator?: boolean;
+  /**
+   * 出口设施（无障碍电梯等）。与 `TransitStationExitSnapshot.facilities` 同名同义，
+   * 只填站内资料明确挂在出入口上的设施，不猜测方向。
+   */
+  facilities?: PoiFacilitySnapshot[];
 }
 
 export interface MaterialTransitStationStructure {
@@ -1642,6 +1718,8 @@ export interface MaterialTransitStationProfile {
 
 export interface MaterialTransitNetworkSupplement {
   stations?: MaterialTransitStationProfile[];
+  /** 运营单位资料（中英文名 + wordmark/logo）；自定义线网可编辑。 */
+  operators?: MaterialTransitNetworkOperators;
 }
 
 export interface MaterialTransitNetworkProject {
@@ -1810,7 +1888,7 @@ export type MaterialShareLinkKind =
 export type MaterialShareLinkStatus = 'active' | 'revoked';
 /** 有效状态：后台「分享记录」列表里展示的派生状态（status + 30 天有效期）。 */
 export type MaterialShareLinkEffectiveStatus = 'active' | 'expired' | 'revoked';
-export type MaterialShareLinkDataSource = 'server' | 'sample' | 'project';
+export type MaterialShareLinkDataSource = 'server' | 'sample' | 'project' | 'openmap';
 export type MaterialShareLinkOrigin = 'bot' | 'workbench';
 
 /**

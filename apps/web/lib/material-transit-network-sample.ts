@@ -1,87 +1,124 @@
-import type { MaterialTransitNetworkSnapshot } from '@yct/contracts';
+import type {
+  MaterialTransitNetworkOperators,
+  MaterialTransitNetworkSnapshot,
+  MaterialTransitNetworkSupplement,
+} from '@yct/contracts';
+import { getShenyangSampleOperators } from './metro-operator-brand';
 import {
-  parseRmpTransitNetworkProject,
-  RMP_TRANSIT_NETWORK_MAX_FILE_SIZE,
-} from './rmp-transit-network';
+  loadOpenMapCityBundle,
+  OPENMAP_LICENSE_NAME,
+  OPENMAP_LICENSE_URL,
+  type OpenMapCityBundle,
+} from './openmap-city-source';
 
-export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL =
-  'https://railmapgen.org/rmp-gallery/resources/real_world/shenyang.json';
-export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_FILE_NAME = 'shenyang.json';
+/**
+ * 默认示例线网：CGo OpenMap 官方源里的沈阳城市项目（server 端构建）。
+ *
+ * 历史：这里曾是 RMP 画廊的沈阳示例（`railmapgen.org/rmp-gallery/resources/real_world/
+ * shenyang.json`，CC BY-NC-SA 4.0），站名靠一张静态兜底表、出口靠另一份 RMP 键的静态 JSON。
+ * 本轮按用户需求把**示例线网切到 OpenMap 沈阳**：几何、线路名、出入口、无障碍电梯与
+ * 运营单位全部来自 OpenMap 城市数据，RMP 只保留「导入工程」上传入口（`rmp-transit-network.ts`），
+ * 不再有 RMP 示例 URL。
+ *
+ * 返回结构保持客户端既有字段（fileName / name / sourceUrl / licenseName / licenseUrl /
+ * snapshot / operators），并新增可选 `supplement`（出入口与障碍电梯等站内资料）。
+ */
 export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_NAME = '沈阳示例线网';
-export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_LICENSE_NAME = 'CC BY-NC-SA 4.0';
-export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_LICENSE_URL =
-  'https://creativecommons.org/licenses/by-nc-sa/4.0/';
-
-const defaultMaterialTransitNetworkSampleLineNames = [
-  { lineKey: 'shenyang:sy1', name: '1号线' },
-  { lineKey: 'shenyang:sy2', name: '2号线' },
-  { lineKey: 'shenyang:sy3', name: '3号线' },
-  { lineKey: 'shenyang:sy4', name: '4号线' },
-  { lineKey: 'shenyang:sy9', name: '9号线' },
-  { lineKey: 'shenyang:sy10', name: '10号线' },
-] as const;
-
-const defaultMaterialTransitNetworkSampleStationNames: Readonly<
-  Record<string, readonly [string, string]>
-> = {
-  stn_VNNsGRDTf9: ['淮河街沈医二院', 'HUAIHEJIESHENYIERYUAN'],
-  stn_OBJ6zErfdk: ['中医药大学', 'ZHONGYIYAODAXUE'],
-  stn_KcMsq7IsNK: ['合作街', 'HEZUOJIE'],
-  stn_HqfRyU013Q: ['沈阳北站', 'SHENYANGBEIZHAN'],
-  stn_P0JnfuV6Bu: ['铁西广场', 'TIEXIGUANGCHANG'],
-  stn_0yFFOqOEe_: ['太原街', 'TAIYUANJIE'],
-  stn_PXpxx35kME: ['青年大街', 'QINGNIANDAJIE'],
-  stn_IveDZluXqP: ['滂江街', 'PANGJIANGJIE'],
-  stn_lKATsOrbt5: ['大通湖街', 'DATONGHUJIE'],
-  stn_dn2SAsJBXZ: ['砂阳', 'SHAYANG'],
-  stn_qlkT5VkbRd: ['工业展览馆', 'GONGYEZHANLANGUAN'],
-  stn_x9mwSY7T7F: ['江东街', 'JIANGDONGJIE'],
-  stn_LxttgPKYoR: ['长白南', 'CHANGBAINAN'],
-  stn_Oyp8Ar6Lra: ['奥体中心', 'AOTIZHONGXIN'],
-  stn_EyLKeA45CV: ['长青南街', 'CHANGQINGNANJIE'],
-};
+export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_FILE_NAME = 'shenyang.json';
+/** 许可与来源：CGo OpenMap 官方城市数据（AGPL-3.0 / ODbL）。 */
+export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_LICENSE_NAME = OPENMAP_LICENSE_NAME;
+export const DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_LICENSE_URL = OPENMAP_LICENSE_URL;
 
 export interface MaterialTransitNetworkSample {
   fileName: string;
   name: string;
+  /** 实际命中的数据源根地址（OpenMap 官方站或镜像）。 */
   sourceUrl: string;
   licenseName: string;
   licenseUrl: string;
   snapshot: MaterialTransitNetworkSnapshot;
+  /** 示例线网的运营单位资料（中英文名 + wordmark/logo）。 */
+  operators?: MaterialTransitNetworkOperators;
+  /** 站内资料：出入口 + 无障碍电梯等，按 `snapshot.nodes[].id` 键。 */
+  supplement?: MaterialTransitNetworkSupplement;
 }
 
-export async function loadDefaultMaterialTransitNetworkSample(): Promise<MaterialTransitNetworkSample> {
-  const response = await fetch(DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL, {
-    next: { revalidate: 60 * 60 },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) {
-    throw new Error(`RMP 画廊示例返回 HTTP ${response.status}。`);
+/**
+ * 沈阳示例线网的运营单位资料。
+ *
+ * OpenMap 城市源按 `data_lines.js` 的 `company` 生成各分公司/有轨公司的文字字标，
+ * 而沈阳地铁的官方 wordmark 在仓库内置品牌里。这里合并两者：
+ * 1. 内置「沈阳地铁」品牌 + 把 RMP 时代的 `shenyang:sy1…sy10` 线路绑定按「N号线」同名
+ *    改指 OpenMap 线路键（`shenyang:SYM01…`）；
+ * 2. 其余已开通线路（例如有轨 5 号线）用 OpenMap 城市源自带的运营单位补绑；
+ * 3. 内置品牌缺失时整体回退到 OpenMap 城市源自带的运营单位组。
+ */
+export function buildShenyangSampleOperators(
+  bundle: Pick<OpenMapCityBundle, 'snapshot' | 'operators' | 'lineCompanies'>,
+): MaterialTransitNetworkOperators | undefined {
+  const bundled = bundle.operators;
+  const builtin = getShenyangSampleOperators();
+  const operators = [...builtin.operators];
+  const operatorIds = new Set(operators.map((operator) => operator.id));
+  const lineOperators: Array<{ lineKey: string; operatorIds: string[] }> = [];
+  for (const binding of builtin.lineOperators ?? []) {
+    const matched = /^shenyang:sy(\d+)$/u.exec(binding.lineKey);
+    if (!matched) continue;
+    // RMP 时代示例的线路编号与 OpenMap 线路名一一对应（1号线、2号线…）。
+    const target = bundle.snapshot.lineNames?.find((line) => line.name === `${matched[1]}号线`);
+    if (!target || lineOperators.some((item) => item.lineKey === target.lineKey)) continue;
+    const ids = binding.operatorIds.filter((id) => operatorIds.has(id));
+    if (ids.length) lineOperators.push({ lineKey: target.lineKey, operatorIds: ids });
   }
-  const declaredLength = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declaredLength) && declaredLength > RMP_TRANSIT_NETWORK_MAX_FILE_SIZE) {
-    throw new Error('RMP 画廊示例超过 5 MB。');
+  // 未覆盖的已开通线路（有轨电车等）：用 OpenMap 城市源按 company 生成的运营单位补绑。
+  for (const lineName of bundle.snapshot.lineNames ?? []) {
+    if (lineOperators.some((item) => item.lineKey === lineName.lineKey)) continue;
+    const company = bundle.lineCompanies
+      .find((item) => item.lineKey === lineName.lineKey)
+      ?.company?.trim();
+    if (!company) continue;
+    const profile = bundled?.operators.find((operator) => operator.name.trim() === company);
+    if (!profile) continue;
+    if (!operatorIds.has(profile.id)) {
+      operatorIds.add(profile.id);
+      operators.push(profile);
+    }
+    lineOperators.push({ lineKey: lineName.lineKey, operatorIds: [profile.id] });
   }
-  const source = await response.text();
-  if (new TextEncoder().encode(source).byteLength > RMP_TRANSIT_NETWORK_MAX_FILE_SIZE) {
-    throw new Error('RMP 画廊示例超过 5 MB。');
-  }
-  const parsedSnapshot = parseRmpTransitNetworkProject(source);
+  if (!operators.length) return bundled;
+  return {
+    operators,
+    ...(lineOperators.length ? { lineOperators } : {}),
+  };
+}
+
+/** 把一个 OpenMap 城市 bundle 投影成「示例线网」响应（纯函数，便于离线测试）。 */
+export function createMaterialTransitNetworkSample(
+  bundle: OpenMapCityBundle,
+): MaterialTransitNetworkSample {
+  const operators = buildShenyangSampleOperators(bundle);
+  const stations = bundle.supplement?.stations;
+  const supplement: MaterialTransitNetworkSupplement | undefined =
+    stations?.length || operators
+      ? {
+          ...(stations?.length ? { stations } : {}),
+          ...(operators ? { operators } : {}),
+        }
+      : undefined;
   return {
     fileName: DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_FILE_NAME,
     name: DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_NAME,
-    sourceUrl: DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL,
+    sourceUrl: bundle.sourceUrl,
     licenseName: DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_LICENSE_NAME,
     licenseUrl: DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_LICENSE_URL,
-    snapshot: {
-      ...parsedSnapshot,
-      lineNames: defaultMaterialTransitNetworkSampleLineNames.map((line) => ({ ...line })),
-      nodes: parsedSnapshot.nodes.map((node) => {
-        const fallbackNames = defaultMaterialTransitNetworkSampleStationNames[node.id];
-        return node.kind === 'station' && node.names.length === 0 && fallbackNames
-          ? { ...node, names: [...fallbackNames] }
-          : node;
-      }),
-    },
+    snapshot: bundle.snapshot,
+    ...(operators ? { operators } : {}),
+    ...(supplement ? { supplement } : {}),
   };
+}
+
+/** 加载默认示例线网：CGo OpenMap 官方源 · 沈阳（服务端缓存 1 小时）。 */
+export async function loadDefaultMaterialTransitNetworkSample(): Promise<MaterialTransitNetworkSample> {
+  const bundle = await loadOpenMapCityBundle('shenyang');
+  return createMaterialTransitNetworkSample(bundle);
 }

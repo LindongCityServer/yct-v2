@@ -173,3 +173,18 @@ export function Textarea(props: TextareaProps) {
   const proxied = useFieldControl<'textarea'>(props);
   return <textarea {...props} {...proxied} />;
 }
+
+/**
+ * 独立的表单错误提示：不依附单个控件（例如弹窗 footer / 整组校验失败）。
+ * 与 Field 的 error 使用同一标准类名与 role=alert，避免在业务组件里直写类名。
+ */
+export function FieldErrorMessage({
+  children,
+  className,
+}: Readonly<{ children: ReactNode; className?: string }>) {
+  return (
+    <span className={['form-error-text', className].filter(Boolean).join(' ')} role="alert">
+      {children}
+    </span>
+  );
+}

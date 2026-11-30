@@ -96,6 +96,7 @@ export function TransitMaterialFormWorkspace({
   renderField,
   renderStation,
   sourceControls,
+  localStyleNotice,
   onOpenApplyWizard,
   canApplySource = false,
   canvasSettings,
@@ -133,6 +134,11 @@ export function TransitMaterialFormWorkspace({
   renderStation?: (index: number) => ReactNode;
   /** 服务器站点 / 线路 / 地点等真实数据源选择器。 */
   sourceControls?: ReactNode;
+  /**
+   * 沈阳以外城市数据源 + 非导视牌模板时的提示：
+   * 暂不支持还原当地物料样式，导视牌以外的模板仍按沈阳 / 辽宁标准生成。
+   */
+  localStyleNotice?: ReactNode;
   /** 打开「模板库」向导。 */
   onOpenApplyWizard?: () => void;
   canApplySource?: boolean;
@@ -384,6 +390,7 @@ export function TransitMaterialFormWorkspace({
         hasSelection ? ' has-layer-selection' : ''
       }`}
     >
+      {localStyleNotice}
       <section
         className={`transit-material-preview-stage${viewport.spacePanning ? ' is-pan-ready' : ''}${
           activeTool === 'pan' ? ' is-pan-tool' : ''

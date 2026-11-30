@@ -1,0 +1,19 @@
+{
+  "type": "nalstasign",
+  "schemaVersion": 2,
+  "exportedAt": "2026-11-27T14:00:00.000Z",
+  "app": {
+    "name": "NaL Vitool",
+    "version": "4.0.0"
+  },
+  "design": "beijing",
+  "state": {
+    "cn": "西直门",
+    "en": "Xizhimen",
+    "lineColor": "02",
+    "multiLine": false,
+    "nextCn": "积水潭",
+    "nextEn": "JISHUITAN",
+    "isTerminus": false
+  }
+}

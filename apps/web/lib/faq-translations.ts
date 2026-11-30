@@ -171,7 +171,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-materials': {
             question: 'QQ 機器人能隨機產生路牌、站牌這些物料嗎？',
             answer:
-              '可以。群裡 @機器人 傳送 /物料 查看入口：/盲盒 從 19 個系統模板隨機一張，/路牌、/樓牌、/站牌、/地鐵 按族抽。每張圖帶編號和 QR 碼，30 天內掃碼可回到工作台繼續編輯，過期後仍會按原模板打開。產生的是「非正式物料」，改字後需要審核才能下載無浮水印圖；群主或管理員可用 /数据源 在本群切換伺服器線網或瀋陽示例線網（示例只開放地鐵物料，並標註 CC BY-NC-SA 4.0），也可以用 /模块 關閉本群物料功能。',
+              '可以。群裡 @機器人 傳送 /物料 查看入口：/盲盒 從 19 個系統模板隨機一張，/路牌、/樓牌、/站牌、/地鐵 按族抽。每張圖帶編號和 QR 碼，30 天內掃碼可回到工作台繼續編輯，過期後仍會按原模板打開。產生的是「非正式物料」，改字後需要審核才能下載無浮水印圖；群主或管理員可用 /数据源 在本群切換伺服器線網、瀋陽示例線網或 CGo OpenMap 官方城市（示例與官方城市只開放地鐵物料，並標註 AGPL-3.0 / ODbL），也可以用 /模块 關閉本群物料功能。注意：OpenMap 官方城市如果啟用了瀋陽以外的城市，隨機物料暫只抽「地鐵導視牌」範本（本機樣式還原目前只涵蓋導視牌），瀋陽示例與伺服器線網不受影響。',
             keywords: [
               '物料盲盒',
               '隨機物料',
@@ -185,6 +185,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '分享',
               '数据源',
               '示例線網',
+              'OpenMap 城市',
             ],
           },
         },
@@ -600,6 +601,21 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '月台站名標誌',
             ],
           },
+          'material-local-style-restore': {
+            question: '選用北京、上海、大連等瀋陽以外的城市資料時，為什麼其他物料不還原當地樣式？',
+            answer:
+              'CGo OpenMap 官方城市只提供線網與站內資料，不含各地物料的版式與配色。目前只有「地鐵導視牌」的版式範本庫提供「本機樣式還原」：在瀋陽以外的城市資料來源下預設按北京經典樣式近似還原——線路標以線路色「車頭標」組合框容納（編號與「號線」反白），單線路地鐵圖示同步染色；也可以切換回瀋陽標準（不還原）。地鐵路線圖、月台站名標誌、公車站牌、路牌、門牌等範本暫不支援還原當地樣式，仍按瀋陽 / 遼寧標準樣式產生，工作台會顯示「暫不支援還原當地樣式」的提示。瀋陽示例線網與伺服器線網維持原有新版 / 舊版樣式切換，不受影響。',
+            keywords: [
+              '本機樣式',
+              '當地樣式',
+              '樣式還原',
+              '北京經典',
+              '車頭標',
+              '線路標組合框',
+              '瀋陽以外',
+              'OpenMap 城市',
+            ],
+          },
           'material-workspace-actions': {
             question: '物料工作台頂端的圖示按鈕分別做什麼？',
             answer: [
@@ -745,7 +761,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               { text: '大眾運輸導視', href: '/services/transit-materials' },
               '的「線網資料」區域使用',
               { icon: 'upload_file', label: '匯入自己的專案' },
-              '，不要使用地鐵導視編輯器中的「匯入工程」。請選擇 JSON 格式的 RMP 專案檔案。目前支援 RMP v77 及以下版本，檔案不能超過 5 MB，最多包含 2,000 個節點和 4,000 條連接；專案還需要至少一個帶名稱的可識別車站，以及一條帶有效線路配色的連接。其他缺少名稱的站點可以在匯入後補全。也可以先使用頁面自動載入的 RMP 畫廊範例熟悉專案資料模式。',
+              '，不要使用地鐵導視編輯器中的「匯入工程」。請選擇 JSON 格式的 RMP 專案檔案。目前支援 RMP v77 及以下版本，檔案不能超過 5 MB，最多包含 2,000 個節點和 4,000 條連接；專案還需要至少一個帶名稱的可識別車站，以及一條帶有效線路配色的連接。其他缺少名稱的站點可以在匯入後補全。也可以先使用頁面自動載入的 OpenMap 瀋陽範例熟悉專案資料模式。',
             ],
             keywords: ['RMP', 'JSON', '匯入失敗', '5 MB', 'v77', '線網專案', '畫廊範例'],
           },
@@ -765,7 +781,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'rmp-project-storage': {
             question: '匯入的 RMP 專案會保留嗎？切回伺服器線網會刪除它嗎？',
             answer: [
-              '有效專案會立即用於目前頁面。帳號處於可用登入狀態時，系統還會嘗試把它暫存為目前使用者的線網草稿：「已暫存」表示重新開啟頁面後可以恢復，「僅本頁」表示沒有儲存成功。沒有已暫存專案時，頁面可能載入帶來源和授權資訊的 RMP 畫廊範例，範例上的名稱調整只在本頁有效。切換到伺服器線網不會刪除草稿，只有使用',
+              '有效專案會立即用於目前頁面。帳號處於可用登入狀態時，系統還會嘗試把它暫存為目前使用者的線網草稿：「已暫存」表示重新開啟頁面後可以恢復，「僅本頁」表示沒有儲存成功。沒有已暫存專案時，頁面可能載入帶來源和授權資訊的 CGo OpenMap 瀋陽範例，範例上的名稱調整只在本頁有效。切換到伺服器線網不會刪除草稿，只有使用',
               { icon: 'close', label: '移除已匯入專案' },
               '才會清除已匯入專案並回到範例或伺服器線網。',
             ],
@@ -831,7 +847,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'material-network-source': {
             question: '物料工作台的伺服器線網和自訂專案有什麼差別？',
             answer:
-              '伺服器線網讀取已發布的站點、線路、線路色和站名，作為預設資料來源；範例線網和匯入專案屬於自訂線網，來自 RMP 等外部專案，匯入後按專案線路和站點選材。大眾運輸網路只提供站點、線路、線路色與站名建議；切換來源不會刪除已暫存的專案草稿，使用「移除已匯入專案」才會清除。',
+              '伺服器線網讀取已發布的站點、線路、線路色和站名，作為預設資料來源；範例線網（CGo OpenMap 瀋陽）和匯入專案屬於自訂線網，來自 OpenMap / RMP 等外部專案，匯入後按專案線路和站點選材。大眾運輸網路只提供站點、線路、線路色與站名建議；切換來源不會刪除已暫存的專案草稿，使用「移除已匯入專案」才會清除。',
             keywords: [
               '伺服器線網',
               '自訂專案',
@@ -1002,7 +1018,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-materials': {
             question: 'Can the QQ bot generate random road signs, stop signs and other materials?',
             answer:
-              'Yes. Mention the bot in a group and send /物料 for the entry points: /盲盒 picks one of 19 system templates, while /路牌, /楼牌, /站牌 and /地铁 pick within a family. Every image carries a code and a QR link that opens the workbench for 30 days; after expiry the same template still opens. Output is marked as unofficial material, and edited text needs review before a watermark-free download. Group owners and admins can switch the group between the server network and the Shenyang sample network with /数据源 (the sample only exposes metro materials and keeps the CC BY-NC-SA 4.0 notice); they can also disable the feature with /模块.',
+              'Yes. Mention the bot in a group and send /物料 for the entry points: /盲盒 picks one of 19 system templates, while /路牌, /楼牌, /站牌 and /地铁 pick within a family. Every image carries a code and a QR link that opens the workbench for 30 days; after expiry the same template still opens. Output is marked as unofficial material, and edited text needs review before a watermark-free download. Group owners and admins can switch the group between the server network, the Shenyang sample network and CGo OpenMap official cities with /数据源 (samples and official cities only expose metro materials and keep the AGPL-3.0 / ODbL notice); they can also disable the feature with /模块. Note: when an OpenMap data source enables cities other than Shenyang, random materials currently only draw metro wayfinding sign templates (local style restore only covers wayfinding signs for now); the Shenyang sample and the server network are unaffected.',
             keywords: [
               'material',
               'blind box',
@@ -1016,6 +1032,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               'share',
               'data source',
               'sample network',
+              'OpenMap city',
             ],
           },
         },
@@ -1541,6 +1558,21 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               'platform station name sign',
             ],
           },
+          'material-local-style-restore': {
+            question:
+              'Why do other materials not restore the local style when I use city data outside Shenyang (Beijing, Shanghai, Dalian, …)?',
+            answer:
+              'CGo OpenMap official cities provide network geometry and station profiles only, not the local layout and palette of each city’s materials. Currently only the metro wayfinding sign template library offers “local style restore”: with a data source outside Shenyang it approximates the Beijing classic style by default — line badges are shown as line-colour train-head plate combinations (the number and “号线” reversed out), and single-line metro icons are tinted; you can also switch back to the Shenyang standard (no restore). Metro line maps, platform name signs, bus stop signs, road signs and address plates cannot restore the local style yet and still use the Shenyang / Liaoning standard style, with a “local style restore is not supported” notice in the workspace. The Shenyang sample network and the server network keep their existing new / classic style switch and are unaffected.',
+            keywords: [
+              'local style',
+              'style restore',
+              'Beijing classic',
+              'train-head plate',
+              'line badge combination',
+              'outside Shenyang',
+              'OpenMap city',
+            ],
+          },
           'material-workspace-actions': {
             question: 'What do the icon buttons at the top of the material workspace do?',
             answer: [
@@ -1694,7 +1726,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               },
               ', use ',
               { icon: 'upload_file', label: 'Import your own project' },
-              ' in Network Data, not Import project in the metro wayfinding editor. Choose an RMP JSON file. The importer supports RMP v77 and earlier, files up to 5 MB, 2,000 nodes, and 4,000 edges. A project needs at least one recognized named station and one edge with valid line colors; other unnamed stations can be completed after import. You can also start with the RMP Gallery example loaded by the page to learn Project Data mode.',
+              ' in Network Data, not Import project in the metro wayfinding editor. Choose an RMP JSON file. The importer supports RMP v77 and earlier, files up to 5 MB, 2,000 nodes, and 4,000 edges. A project needs at least one recognized named station and one edge with valid line colors; other unnamed stations can be completed after import. You can also start with the OpenMap Shenyang sample loaded by the page to learn Project Data mode.',
             ],
             keywords: [
               'RMP',
@@ -1731,7 +1763,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
             question:
               'Is an imported RMP project kept, and does switching to server data delete it?',
             answer: [
-              'A valid project is available on the current page immediately. With an active signed-in account, the app also tries to store a network draft for that user. "Stored" means it can be restored after reopening the page; "This page only" means it was not saved. When no stored project exists, the page may load an RMP Gallery example with source and license details; name changes to that example last only on the current page. Switching to Server Network does not delete the draft. Only ',
+              'A valid project is available on the current page immediately. With an active signed-in account, the app also tries to store a network draft for that user. "Stored" means it can be restored after reopening the page; "This page only" means it was not saved. When no stored project exists, the page may load the CGo OpenMap Shenyang sample with source and license details; name changes to that example last only on the current page. Switching to Server Network does not delete the draft. Only ',
               { icon: 'close', label: 'Remove imported project' },
               ' clears the imported project and returns to the example or server network.',
             ],
@@ -1826,7 +1858,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'material-network-source': {
             question: 'What is the difference between the server network and a custom project?',
             answer:
-              'The server network reads published stops, lines, line colors, and station names as the default source. Sample and imported projects are custom networks from RMP and similar sources, used for picking stations and lines after import. The transit network only supplies stops, lines, line colors, and station-name suggestions. Switching sources does not delete a stored project draft; use “Remove imported project” to clear it.',
+              'The server network reads published stops, lines, line colors, and station names as the default source. Sample and imported projects are custom networks from OpenMap, RMP and similar sources, used for picking stations and lines after import. The transit network only supplies stops, lines, line colors, and station-name suggestions. Switching sources does not delete a stored project draft; use “Remove imported project” to clear it.',
             keywords: [
               'server network',
               'custom project',
