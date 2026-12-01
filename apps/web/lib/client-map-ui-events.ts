@@ -70,6 +70,13 @@ export const mapShortcutContextChangedEventName = 'yct:map-shortcut-context-chan
 export interface MapShortcutContextChangedPayload {
   canPlanFocusedMarker: boolean;
   canSwapRouteEndpoints: boolean;
+  /** 当前地图页是否真的渲染了搜索框（有路线草稿或聚焦标记时搜索框不存在）。 */
+  canFocusSearch: boolean;
+  /** 是否满足收藏 / 附近搜索的完整条件（含分享、投稿、图层面板未打开）。 */
+  canToggleFavorite: boolean;
+  canSearchNearby: boolean;
+  /** 历史版本视图里是否还有可切换的相邻版本。 */
+  canSwitchHistory: boolean;
 }
 
 let currentMapRoutePanelVisibility = false;
@@ -80,6 +87,10 @@ let currentMapTileProviderId = '';
 let currentMapShortcutContext: MapShortcutContextChangedPayload = {
   canPlanFocusedMarker: false,
   canSwapRouteEndpoints: false,
+  canFocusSearch: false,
+  canToggleFavorite: false,
+  canSearchNearby: false,
+  canSwitchHistory: false,
 };
 
 export function publishAppNavigationToggleRequested(

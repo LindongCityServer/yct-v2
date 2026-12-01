@@ -4,6 +4,10 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import {
+  readAssistantEntryPreference,
+  subscribeAssistantEntryPreferenceChanged,
+} from '../lib/client-assistant-entry-preference';
+import {
   publishAppNavigationToggleRequested,
   publishMapRouteShortcutRequested,
   publishMapViewShortcutRequested,
@@ -45,16 +49,24 @@ export function KeyboardShortcutBridge() {
   const router = useRouter();
   const { t } = useI18n();
   const [shortcutDialogOpen, setShortcutDialogOpen] = useState(false);
+  const [assistantEntryEnabled, setAssistantEntryEnabled] = useState(
+    () => readAssistantEntryPreference().enabled,
+  );
   const [mapShortcutContext, setMapShortcutContext] = useState({
     canPlanFocusedMarker: false,
     canSwapRouteEndpoints: false,
+    canFocusSearch: false,
+    canToggleFavorite: false,
+    canSearchNearby: false,
+    canSwitchHistory: false,
   });
   const controlTimer = useRef<number | null>(null);
   const controlHeld = useRef(false);
   const slashTimer = useRef<number | null>(null);
   const lastSlashAt = useRef(0);
   const mapPath = appPath('/map');
-  const isMapPage = pathname === mapPath || pathname.startsWith(`${mapPath}/`);
+  // 只有 /map 本体挂载 MapStage；/map/lines/[id] 是线路详情页，没有地图快捷键。
+  const isMapPage = pathname === mapPath;
   const isLineEditorPage =
     pathname.startsWith(appPath('/admin/transit/lines/')) && pathname.endsWith('/edit');
   const isTripWorkbenchPage =
@@ -65,23 +77,23 @@ export function KeyboardShortcutBridge() {
   const isTransitWayfindingPage = pathname === appPath('/services/transit-materials');
   const isPoiIntroEditorPage = pathname === appPath('/admin/map-poi/intro-editor');
   const isMarkdownEditorPage = pathname === appPath('/admin/operations/editor');
-  const isVisualEditorPage =
-    (pathname.startsWith(appPath('/admin/map-poi')) ||
-      pathname.startsWith(`${appPath('/admin/operations')}/`) ||
-      pathname === appPath('/admin/map-areas/editor')) &&
-    !isPoiIntroEditorPage &&
-    !isMarkdownEditorPage;
   const isGeometryEditorPage = pathname === appPath('/admin/map-poi/editor');
   const isAreaEditorPage = pathname === appPath('/admin/map-areas/editor');
   const showGlobalSearchShortcut =
     !pathname.startsWith(appPath('/admin')) && !pathname.startsWith(appPath('/auth'));
-  const isAdminReviewPage =
-    pathname === appPath('/admin/map-poi') || pathname === appPath('/admin/operations');
+  // 列表页快捷键只在 /admin/operations 生效；/admin/map-poi 的列表 Hook 在面板模式下关闭。
+  const isAdminReviewPage = pathname === appPath('/admin/operations');
   const isTravelPage = pathname === appPath('/travel/schedules');
   const isDocumentTocPage =
     pathname.startsWith(`${appPath('/operations')}/`) || pathname === appPath('/services/faq');
 
   useEffect(() => subscribeMapShortcutContextChanged(setMapShortcutContext), []);
+
+  useEffect(() => {
+    const sync = () => setAssistantEntryEnabled(readAssistantEntryPreference().enabled);
+    sync();
+    return subscribeAssistantEntryPreferenceChanged(sync);
+  }, []);
 
   useEffect(() => {
     const clearControlTimer = () => {
@@ -329,6 +341,19 @@ export function KeyboardShortcutBridge() {
   const availableNavigationShortcuts = navigationShortcuts.filter(
     (shortcut) => !isCurrentNavigationPath(pathname, appPath(shortcut.href)),
   );
+  // 问一问界面已经打开时才提示它的专属快捷键（语音按住 Shift、结果间移动等）。
+  const assistantPanelVisible = hasVisibleAssistantPanel();
+  // 只有桌面侧栏存在时 Alt+\ 才有可见效果（二级页、窄屏都没有侧栏）。
+  const hasDesktopSidebar =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(min-width: 761px)').matches &&
+    Boolean(document.querySelector('.rail'));
+  const travelPanelVisible = Boolean(document.querySelector('.travel-schedule-panel'));
+  const documentTocVisible = Boolean(document.querySelector('#operation-table-of-contents'));
+  // 公交物料页可能切到公交/线路图等表单模板，此时导视编辑器不在 DOM 里，对应键位也不生效。
+  const transitWayfindingEditorVisible = Boolean(
+    document.querySelector('.metro-wayfinding-editor'),
+  );
 
   return (
     <Modal
@@ -345,7 +370,7 @@ export function KeyboardShortcutBridge() {
       </header>
 
       <div className="shortcut-columns">
-        {showGlobalSearchShortcut ? (
+        {showGlobalSearchShortcut && assistantEntryEnabled ? (
           <section className="shortcut-section" aria-labelledby="shortcut-global-title">
             <h3 id="shortcut-global-title">{t('shortcut.global')}</h3>
             <dl className="shortcut-list">
@@ -355,12 +380,28 @@ export function KeyboardShortcutBridge() {
                   <KeyboardKeys keys={[t('shortcut.doubleShift')]} />
                 </dd>
               </div>
-              <div>
-                <dt>{t('shortcut.searchResults')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['↑', '↓']} />
-                </dd>
-              </div>
+              {assistantPanelVisible ? (
+                <>
+                  <div>
+                    <dt>{t('shortcut.voiceInputPanel')}</dt>
+                    <dd>
+                      <KeyboardKeys keys={[t('shortcut.voiceHold')]} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('shortcut.voiceInputGlobal')}</dt>
+                    <dd>
+                      <KeyboardKeys keys={[t('shortcut.voiceDoubleTapHold')]} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('shortcut.searchResults')}</dt>
+                    <dd>
+                      <KeyboardKeys keys={['↑', '↓']} />
+                    </dd>
+                  </div>
+                </>
+              ) : null}
             </dl>
           </section>
         ) : null}
@@ -369,30 +410,38 @@ export function KeyboardShortcutBridge() {
           <section className="shortcut-section" aria-labelledby="shortcut-navigation-title">
             <h3 id="shortcut-navigation-title">{t('nav.label')}</h3>
             <dl className="shortcut-list">
-              <div>
-                <dt>{t('shortcut.focusMapSearch')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['/']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.doubleSlashExplore')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['/ /']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.resetMapView')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['0']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.toggleNavigation')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Alt', '\\']} />
-                </dd>
-              </div>
+              {isMapPage ? (
+                <>
+                  {mapShortcutContext.canFocusSearch ? (
+                    <div>
+                      <dt>{t('shortcut.focusMapSearch')}</dt>
+                      <dd>
+                        <KeyboardKeys keys={['/']} />
+                      </dd>
+                    </div>
+                  ) : null}
+                  <div>
+                    <dt>{t('shortcut.doubleSlashExplore')}</dt>
+                    <dd>
+                      <KeyboardKeys keys={['/ /']} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('shortcut.resetMapView')}</dt>
+                    <dd>
+                      <KeyboardKeys keys={['0']} />
+                    </dd>
+                  </div>
+                </>
+              ) : null}
+              {hasDesktopSidebar ? (
+                <div>
+                  <dt>{t('shortcut.toggleNavigation')}</dt>
+                  <dd>
+                    <KeyboardKeys keys={['Alt', '\\']} />
+                  </dd>
+                </div>
+              ) : null}
               {availableNavigationShortcuts.map((shortcut) => (
                 <div key={shortcut.digit}>
                   <dt>{t(shortcut.labelKey)}</dt>
@@ -412,7 +461,7 @@ export function KeyboardShortcutBridge() {
               <div>
                 <dt>{t('map.toolbar.zoomIn')}</dt>
                 <dd>
-                  <KeyboardKeys keys={['=']} />
+                  <KeyboardKeys keys={['+ / =']} />
                 </dd>
               </div>
               <div>
@@ -433,21 +482,29 @@ export function KeyboardShortcutBridge() {
                   <KeyboardKeys keys={['L']} />
                 </dd>
               </div>
-              {mapShortcutContext.canPlanFocusedMarker ? (
-                <>
-                  <div>
-                    <dt>{t('shortcut.toggleFavorite')}</dt>
-                    <dd>
-                      <KeyboardKeys keys={['F']} />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{t('shortcut.searchNearby')}</dt>
-                    <dd>
-                      <KeyboardKeys keys={['N']} />
-                    </dd>
-                  </div>
-                </>
+              {mapShortcutContext.canSwitchHistory ? (
+                <div>
+                  <dt>{t('shortcut.switchMapHistory')}</dt>
+                  <dd>
+                    <KeyboardKeys keys={['Alt', '← / →']} />
+                  </dd>
+                </div>
+              ) : null}
+              {mapShortcutContext.canToggleFavorite ? (
+                <div>
+                  <dt>{t('shortcut.toggleFavorite')}</dt>
+                  <dd>
+                    <KeyboardKeys keys={['F']} />
+                  </dd>
+                </div>
+              ) : null}
+              {mapShortcutContext.canSearchNearby ? (
+                <div>
+                  <dt>{t('shortcut.searchNearby')}</dt>
+                  <dd>
+                    <KeyboardKeys keys={['N']} />
+                  </dd>
+                </div>
               ) : null}
               <div>
                 <dt>{t('shortcut.dismissLayers')}</dt>
@@ -507,7 +564,7 @@ export function KeyboardShortcutBridge() {
             })
           : null}
 
-        {isTransitWayfindingPage
+        {isTransitWayfindingPage && transitWayfindingEditorVisible
           ? EDITOR_SHORTCUT_GROUPS.map((group) => {
               const shortcuts = METRO_WAYFINDING_SHORTCUT_IDS.map(
                 (key) => EDITOR_SHORTCUT_CATALOG[key],
@@ -539,93 +596,11 @@ export function KeyboardShortcutBridge() {
             })
           : null}
 
-        {isWayfindingPage ? (
-          <section className="shortcut-section" aria-labelledby="shortcut-wayfinding-title">
-            <h3 id="shortcut-wayfinding-title">{t('shortcut.wayfinding')}</h3>
-            <dl className="shortcut-list">
-              <div>
-                <dt>{t('shortcut.undo')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Ctrl', 'Z']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.redo')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Ctrl + Shift + Z / Ctrl + Y']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.deleteSelected')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Delete']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.acceptSuggestion')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Tab']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.duplicateElement')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Alt', 'C']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.moveElement')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Alt', '↑↓←→']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.reverseElements')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Alt', 'R']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.switchRow')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Ctrl', '↑ / ↓']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.openTemplateLibrary')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Alt', 'O']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.previewMaterial')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Ctrl', 'Enter']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.exportProject')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Ctrl', 'Shift', 'E']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.switchTemplate')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['[ / ]']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.switchDataSource')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Alt', 'M']} />
-                </dd>
-              </div>
-            </dl>
-          </section>
+        {isWayfindingPage || (isTransitWayfindingPage && !transitWayfindingEditorVisible) ? (
+          <MaterialWorkspaceShortcutSection title={t('shortcut.wayfinding')} />
         ) : null}
 
-        {isTravelPage ? (
+        {isTravelPage && travelPanelVisible ? (
           <section className="shortcut-section" aria-labelledby="shortcut-travel-title">
             <h3 id="shortcut-travel-title">{t('shortcut.travel')}</h3>
             <dl className="shortcut-list">
@@ -651,7 +626,7 @@ export function KeyboardShortcutBridge() {
           </section>
         ) : null}
 
-        {isDocumentTocPage ? (
+        {isDocumentTocPage && documentTocVisible ? (
           <section className="shortcut-section" aria-labelledby="shortcut-operation-detail-title">
             <h3 id="shortcut-operation-detail-title">{t('shortcut.documentToc')}</h3>
             <dl className="shortcut-list">
@@ -665,26 +640,6 @@ export function KeyboardShortcutBridge() {
                 <dt>{t('shortcut.firstLastSection')}</dt>
                 <dd>
                   <KeyboardKeys keys={['G / Shift+G']} />
-                </dd>
-              </div>
-            </dl>
-          </section>
-        ) : null}
-
-        {isVisualEditorPage ? (
-          <section className="shortcut-section" aria-labelledby="shortcut-editor-title">
-            <h3 id="shortcut-editor-title">{t('shortcut.editor')}</h3>
-            <dl className="shortcut-list">
-              <div>
-                <dt>{t('shortcut.save')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Ctrl', 'S']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.saveAndBack')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['Ctrl', 'Enter']} />
                 </dd>
               </div>
             </dl>
@@ -787,7 +742,7 @@ export function KeyboardShortcutBridge() {
               <div>
                 <dt>{t('shortcut.listNavigate')}</dt>
                 <dd>
-                  <KeyboardKeys keys={['J', 'K']} />
+                  <KeyboardKeys keys={['J / K / ↑ / ↓']} />
                 </dd>
               </div>
               <div>
@@ -800,24 +755,6 @@ export function KeyboardShortcutBridge() {
                 <dt>{t('shortcut.listSelect')}</dt>
                 <dd>
                   <KeyboardKeys keys={['Shift', 'Space']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.insertPrepend')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['[']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.insertAppend')}</dt>
-                <dd>
-                  <KeyboardKeys keys={[']']} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t('shortcut.insertNearest')}</dt>
-                <dd>
-                  <KeyboardKeys keys={['\\']} />
                 </dd>
               </div>
               <div>
@@ -883,6 +820,39 @@ export function KeyboardShortcutBridge() {
   );
 }
 
+/** 材料工作台（表单模板：路牌、门牌、公交等）里实际生效的共享快捷键。 */
+const materialWorkspaceShortcutKeys = [
+  'toolSelect',
+  'toolPan',
+  'temporaryPan',
+  'middleMousePan',
+  'canvasFit',
+  'acceptSuggestion',
+  'save',
+  'saveAndBack',
+] as const;
+
+function MaterialWorkspaceShortcutSection({ title }: Readonly<{ title: string }>) {
+  return (
+    <section className="shortcut-section" aria-labelledby="shortcut-material-workspace-title">
+      <h3 id="shortcut-material-workspace-title">{title}</h3>
+      <dl className="shortcut-list">
+        {materialWorkspaceShortcutKeys.map((key) => {
+          const shortcut = EDITOR_SHORTCUT_CATALOG[key];
+          return (
+            <div key={shortcut.id}>
+              <dt>{shortcut.label}</dt>
+              <dd>
+                <KeyboardKeys keys={[...shortcut.displayKeys]} />
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+}
+
 function KeyboardKeys({ keys }: Readonly<{ keys: string[] }>) {
   return (
     <span className="keyboard-keys">
@@ -909,6 +879,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
  */
 function hasOpenGlobalOverlay(): boolean {
   return Boolean(document.querySelector('.global-search-panel, .shortcut-dialog'));
+}
+
+/** 问一问浮层或 /ask 页面正在展示时，才把它的专属快捷键列进提示。 */
+function hasVisibleAssistantPanel(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.querySelector('.global-search-panel'));
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {

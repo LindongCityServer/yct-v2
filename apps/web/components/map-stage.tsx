@@ -1107,6 +1107,10 @@ export function MapStage() {
       publishMapShortcutContextChanged({
         canPlanFocusedMarker: false,
         canSwapRouteEndpoints: false,
+        canFocusSearch: false,
+        canToggleFavorite: false,
+        canSearchNearby: false,
+        canSwitchHistory: false,
       });
     },
     [],
@@ -2085,14 +2089,6 @@ export function MapStage() {
     () => markerSnapshot.find((marker) => marker.id === focusedMarkerId),
     [focusedMarkerId, markerSnapshot],
   );
-  useEffect(() => {
-    publishMapShortcutContextChanged({
-      canPlanFocusedMarker: Boolean(
-        !routePlanDraft && focusedMarker && isCenterableMarker(focusedMarker),
-      ),
-      canSwapRouteEndpoints: Boolean(routePlanDraft),
-    });
-  }, [focusedMarker, routePlanDraft]);
   // 移动端以浮层方式展开侧栏面板：按实际渲染优先级判断（路书 > POI 详情 > 结果列表），
   // 避免路书折叠时仍被残留的 POI 选中态误判为展开。
   const sidebarPanelExpanded = routePlanDraft
@@ -2617,6 +2613,35 @@ export function MapStage() {
     Boolean(routePlanDraft?.originId && routePlanDraft?.destinationId) &&
     isLinearDetailMarkerId(routePlanDraft?.originId, centerableMarkerById) &&
     isLinearDetailMarkerId(routePlanDraft?.destinationId, centerableMarkerById);
+  // 把地图快捷键的“可用条件”同步给快捷键面板：面板只在真正可用时列 F/N、Shift+Enter 等。
+  useEffect(() => {
+    const canUseFocusedMarker = Boolean(
+      !routePlanDraft && focusedMarker && isCenterableMarker(focusedMarker),
+    );
+    // 收藏 / 附近搜索还会被分享、投稿弹窗和图层面板挡住。
+    const markerActionsAvailable =
+      canUseFocusedMarker && !shareTarget && !poiSubmitDialogOpen && !layerPanelOpen;
+    publishMapShortcutContextChanged({
+      canPlanFocusedMarker: canUseFocusedMarker,
+      canSwapRouteEndpoints: Boolean(routePlanDraft) && !routePlanHasTwoLinearEndpoints,
+      canFocusSearch: !routePlanDraft && !focusedMarker,
+      canToggleFavorite: markerActionsAvailable,
+      canSearchNearby: markerActionsAvailable,
+      canSwitchHistory: Boolean(
+        activeHistoryVersion && (previousHistoryVersion || nextHistoryVersion),
+      ),
+    });
+  }, [
+    activeHistoryVersion,
+    focusedMarker,
+    layerPanelOpen,
+    nextHistoryVersion,
+    poiSubmitDialogOpen,
+    previousHistoryVersion,
+    routePlanDraft,
+    routePlanHasTwoLinearEndpoints,
+    shareTarget,
+  ]);
   const currentRoutePlanOptions = useMemo(
     () =>
       routePlanCalculationKey && routePlanOptionsKey === routePlanCalculationKey

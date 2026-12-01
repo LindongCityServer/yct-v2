@@ -177,11 +177,11 @@ export function OperationTableOfContents({
     if (headings.length === 0) {
       return;
     }
-    if (!event.shiftKey && (event.key === 'j' || event.key === 'k')) {
+    if (!event.shiftKey && (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k')) {
       event.preventDefault();
       const currentIndex = headings.findIndex((heading) => heading.id === activeHeadingId);
       const nextIndex =
-        event.key === 'j'
+        event.key.toLowerCase() === 'j'
           ? Math.min(headings.length - 1, currentIndex + 1)
           : Math.max(0, currentIndex <= 0 ? 0 : currentIndex - 1);
       const next = headings[nextIndex];
