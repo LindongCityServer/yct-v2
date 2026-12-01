@@ -95,7 +95,11 @@ export class QQGateway {
 
     this.ws = null;
     this.stopped = false;
-    this.suppressClose = false;
+    /**
+     * 主动关闭的 WebSocket 集合。这些连接的 close 事件是"我们自己关的"，
+     * 只应被忽略，不能清掉新连接已经安排好的握手 / 心跳 / 重连计时器。
+     */
+    this.intentionalCloses = new WeakSet();
     this.seq = null;
     this.sessionId = '';
     this.lastAckAt = 0;
@@ -153,13 +157,14 @@ export class QQGateway {
     this.stopped = true;
     this.clearTimers();
     if (this.ws) {
-      this.suppressClose = true;
+      const closing = this.ws;
+      this.ws = null;
+      this.intentionalCloses.add(closing);
       try {
-        this.ws.close(1000, 'shutdown');
+        closing.close(1000, 'shutdown');
       } catch {
         // 已经关闭。
       }
-      this.ws = null;
     }
   }
 
@@ -185,6 +190,10 @@ export class QQGateway {
     });
 
     ws.addEventListener('message', (event) => {
+      // 已被替换的旧连接迟到的消息（例如旧 READY / RESUME）不应影响新连接的 seq 与 session。
+      if (ws !== this.ws) {
+        return;
+      }
       this.handleMessage(event).catch((error) => {
         this.logger.error('处理网关消息失败：', error);
       });
@@ -195,6 +204,16 @@ export class QQGateway {
     });
 
     ws.addEventListener('close', (event) => {
+      // 主动关闭的连接 / 已被替换的旧连接：close 事件只做忽略处理，不能动当前连接的计时器。
+      if (this.intentionalCloses.has(ws)) {
+        this.intentionalCloses.delete(ws);
+        this.logger.debug('主动关闭的 WebSocket 已关闭。');
+        return;
+      }
+      if (ws !== this.ws) {
+        this.logger.debug('忽略旧 WebSocket 的关闭事件。');
+        return;
+      }
       this.handleClose(event).catch((error) => {
         this.logger.error('处理断线失败：', error);
       });
@@ -337,11 +356,10 @@ export class QQGateway {
   }
 
   async handleClose(event) {
-    this.clearTimers();
-    if (this.suppressClose) {
-      this.suppressClose = false;
-      return;
-    }
+    // 只清理当前连接自己的握手 / 心跳计时器；reconnectTimer 由 scheduleReconnect() / stop()
+    // 管理，不能被旧连接（或被主动关闭的连接）迟到的 close 事件顺手取消，否则会永远不再重连。
+    this.clearHandshakeTimer();
+    this.clearHeartbeatTimers();
     if (this.stopped) {
       return;
     }
@@ -380,13 +398,14 @@ export class QQGateway {
     }
     this.clearTimers();
     if (this.ws) {
-      this.suppressClose = true;
+      const closing = this.ws;
+      this.ws = null;
+      this.intentionalCloses.add(closing);
       try {
-        this.ws.close(1000, 'reconnect');
+        closing.close(1000, 'reconnect');
       } catch {
         // 忽略：连接可能已经断开。
       }
-      this.ws = null;
     }
     const delay = backoffDelay(this.attempt);
     this.attempt += 1;
