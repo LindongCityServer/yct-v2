@@ -3,6 +3,30 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.30.2",
+      "releasedAt": "2026-12-01T09:54:38.149Z",
+      "sourceFingerprint": "ac2753bfe0f08925d5bb648b945dd025c658cb31c1ab2aff407cdd3587fffc24",
+      "themes": ["qqbot"],
+      "changes": [
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "铁路漫游车次时刻改为 RailGo 优先、失败自动回退 12306；选车时先校验时刻可查，当前车次时刻暂时取不到时提示自动重试，不再误报结算"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人新增 /随机车站：从本地 3400+ 车站快照随机抽站并返回档案卡，可按城市 / 站名筛选；车站 / 大屏 / 车次卡片互相补充查询入口"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "铁路漫游支持指定下车站（下车 / 换乘 / 返航 站名）与「留在车上」撤单，指定站或下一站在基地城市时提示到达即结算"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.30.1",
       "releasedAt": "2026-12-01T08:58:16.682Z",
       "sourceFingerprint": "8ece17fea70e1e900f5b621f0da49f79877d82efe7a0d709627804dd9f1875cf",
