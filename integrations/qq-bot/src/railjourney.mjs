@@ -70,6 +70,7 @@ let stationIndexCache = null;
 const boardCache = new Map();
 const trainCache = new Map();
 const emuCache = new Map();
+let activeRandom = Math.random;
 
 // ---------------------------------------------------------------------------
 // 时间 / 文本 / 状态
@@ -332,11 +333,22 @@ async function loadStationBoard({ fetchImpl, config, station, dateKey }) {
     if (!trainCode || !startTime) {
       continue;
     }
+    const arriveTime = minuteText(row?.arrive_time);
+    const endStation = textValue(row?.end_station_name);
+    // 终到本站的「到达行」在 12306 大屏里 start_time 与 arrive_time 相同（如 G712 大连北 16:03），
+    // 这种不能当作可上车班次；终到站就是本站的行也排除。
+    if (arriveTime && arriveTime === startTime) {
+      continue;
+    }
+    if (endStation && endStation === station.name) {
+      continue;
+    }
     departures.push({
       trainCode,
       startTime,
+      arriveTime,
       startStation: textValue(row?.start_station_name),
-      endStation: textValue(row?.end_station_name),
+      endStation,
       carType: textValue(row?.train_style) || textValue(row?.jiaolu_train_style),
       originDateKey: parseOriginDateKey(row?.start_train_date ?? row?.start_date) || dateKey,
     });
@@ -424,11 +436,13 @@ async function findNextDeparture({
   afterMs,
   targetCities,
   excludeTrainCodes = [],
+  randomWindowMs = 0,
+  random = activeRandom,
 }) {
   const exclude = new Set(excludeTrainCodes.map((code) => code.toUpperCase()));
   let dateKey = beijingDateKey(afterMs);
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    let best = null;
+    const candidates = [];
     for (const station of stations) {
       let departures;
       try {
@@ -450,13 +464,21 @@ async function findNextDeparture({
             continue;
           }
         }
-        if (!best || epoch < best.departureEpoch) {
-          best = { station, departure, departureEpoch: epoch, dateKey };
-        }
+        candidates.push({ station, departure, departureEpoch: epoch, dateKey });
       }
     }
-    if (best) {
-      return best;
+    if (candidates.length > 0) {
+      candidates.sort((left, right) => left.departureEpoch - right.departureEpoch);
+      // 上车/换乘：从最近可用班次起，在 30 分钟窗口内随机挑一班；返航（窗口 0）保持最近一班。
+      if (randomWindowMs > 0) {
+        const firstEpoch = candidates[0].departureEpoch;
+        const pool = candidates.filter(
+          (candidate) => candidate.departureEpoch < firstEpoch + randomWindowMs,
+        );
+        const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
+        return pool[Math.max(0, index)] ?? candidates[0];
+      }
+      return candidates[0];
     }
     dateKey = shiftDateKey(dateKey, 1);
   }
@@ -869,6 +891,8 @@ async function applyAlightAction({
     afterMs: stop.epoch + LEAD_TRANSFER_MS,
     targetCities,
     excludeTrainCodes: journey.current ? [journey.current.trainCode] : [],
+    // 换乘随机 30 分钟窗口；返航随机窗为 0（取最近一班）。
+    randomWindowMs: action === 'transfer' ? 30 * 60 * 1000 : 0,
   });
   const currentCode = journey.current ? journey.current.trainCode : '';
   if (!found) {
@@ -1308,6 +1332,7 @@ async function handleStartJourney({
     config,
     stations,
     afterMs: nowMs + LEAD_BOARD_MS,
+    randomWindowMs: 30 * 60 * 1000,
   });
   if (!found) {
     return { reply: `基地城市 ${city} 今明两天暂时没有 10 分钟后发车的车次。` };
@@ -1374,6 +1399,7 @@ async function handleWaitingBoard({
     config,
     stations: [station],
     afterMs: nowMs + LEAD_BOARD_MS,
+    randomWindowMs: 30 * 60 * 1000,
   });
   if (!found) {
     return { reply: `${station.name} 今明两天暂时没有 10 分钟后发车的车次。` };
@@ -1429,6 +1455,7 @@ export async function handleJourneyCommand({
   logger,
   now = Date.now,
   baseCity = '',
+  random = Math.random,
 } = {}) {
   void text;
   void args;
@@ -1437,6 +1464,7 @@ export async function handleJourneyCommand({
       return { handled: true, reply: '铁路漫游只能在群里玩，先在群里 @我 使用。' };
     }
     const groupId = String(context.groupId);
+    activeRandom = typeof random === 'function' ? random : Math.random;
     const nowMs = resolveNow(now);
     const state = loadState(config);
     const settled = await settleCurrent({ fetchImpl, config, state, groupId, nowMs });

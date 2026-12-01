@@ -146,7 +146,10 @@ function config() {
   };
 }
 
-function run(command, { fetchImpl, now = NOW, baseCity = '北京', context = CONTEXT } = {}) {
+function run(
+  command,
+  { fetchImpl, now = NOW, baseCity = '北京', context = CONTEXT, random = () => 0 } = {},
+) {
   return handleJourneyCommand({
     text: command,
     args: '',
@@ -156,6 +159,7 @@ function run(command, { fetchImpl, now = NOW, baseCity = '北京', context = CON
     fetchImpl,
     now,
     baseCity,
+    random,
     logger: { warn() {} },
   });
 }
@@ -331,4 +335,51 @@ test('指令解析：斜杠与自然语言都能进入铁路旅行', () => {
     const parsed = parseIncomingCommand(text);
     assert.equal(parsed?.command, command, text);
   }
+});
+
+test('终到本站的到达行不能被当成上车班次', async () => {
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      const code = /train_station_code=([^&]+)/u.exec(String(options.body ?? ''))?.[1] ?? '';
+      if (code === 'VNP') {
+        return boardRows([
+          { ...departure('G999', '11:00', '北京南'), arrive_time: '11:00' },
+          departure('G200', '10:20', '济南西'),
+        ]);
+      }
+      return boardRows([]);
+    }
+    if (url.includes('getTrainMain')) return response(G200_TIMETABLE);
+    if (url.includes('api/query?keyword=')) return response({ data: [] });
+    throw new Error(`未预期：${url}`);
+  };
+  const result = await run('journeyStart', { fetchImpl });
+  assert.match(result.reply, /G200/);
+  assert.doesNotMatch(result.reply, /G999/);
+});
+
+test('上车在最近可用班次后 30 分钟内随机（返航仍取最近）', async () => {
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      const code = /train_station_code=([^&]+)/u.exec(String(options.body ?? ''))?.[1] ?? '';
+      if (code === 'VNP') {
+        return boardRows([
+          departure('G200', '10:20', '济南西'),
+          departure('G210', '10:40', '济南西'),
+        ]);
+      }
+      return boardRows([]);
+    }
+    if (url.includes('getTrainMain')) return response(G200_TIMETABLE);
+    if (url.includes('api/query?keyword=')) return response({ data: [] });
+    throw new Error(`未预期：${url}`);
+  };
+  const first = await run('journeyStart', { fetchImpl, random: () => 0 });
+  assert.match(first.reply, /G200/);
+  clearJourneyCaches();
+  statePath = join(mkdtempSync(join(tmpdir(), 'journey-random-')), 'state.json');
+  const later = await run('journeyStart', { fetchImpl, random: () => 0.99 });
+  assert.match(later.reply, /G210/);
 });
