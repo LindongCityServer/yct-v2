@@ -148,11 +148,11 @@ function config() {
 
 function run(
   command,
-  { fetchImpl, now = NOW, baseCity = '北京', context = CONTEXT, random = () => 0 } = {},
+  { fetchImpl, now = NOW, baseCity = '北京', context = CONTEXT, random = () => 0, args = '' } = {},
 ) {
   return handleJourneyCommand({
     text: command,
-    args: '',
+    args,
     command,
     config: config(),
     context,
@@ -330,11 +330,21 @@ test('指令解析：斜杠与自然语言都能进入铁路旅行', () => {
     ['上车', 'journeyStart'],
     ['行程', 'journeyStatus'],
     ['旅行榜', 'journeyBoard'],
+    ['留在车上', 'journeyStay'],
+    ['继续乘坐', 'journeyStay'],
   ];
   for (const [text, command] of cases) {
     const parsed = parseIncomingCommand(text);
     assert.equal(parsed?.command, command, text);
   }
+  const withStation = parseIncomingCommand('/下车 济南西');
+  assert.equal(withStation?.command, 'journeyAlight');
+  assert.equal(withStation?.args, '济南西');
+  const naturalStation = parseIncomingCommand('换乘 天津南');
+  assert.equal(naturalStation?.command, 'journeyTransfer');
+  assert.equal(naturalStation?.args, '天津南');
+  const staySlash = parseIncomingCommand('/留在车上');
+  assert.equal(staySlash?.command, 'journeyStay');
 });
 
 test('终到本站的到达行不能被当成上车班次', async () => {
@@ -469,4 +479,48 @@ test('时刻源都失败时状态卡显示当前车次并提示重试，不再�
   assert.match(status.card?.title ?? '', /当前车次 G200/);
   assert.match(status.reply, /时刻暂时取不到|正在自动重试/);
   assert.doesNotMatch(status.reply, /已结算/);
+});
+
+test('留在车上：取消待定下车，继续乘坐', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  await run('journeyAlight', { fetchImpl });
+  const stay = await run('journeyStay', { fetchImpl });
+  assert.match(stay.reply, /取消/);
+  let journey = readState().groups[GROUP_ID];
+  assert.equal(journey.pending, null);
+  const status = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T03:10:00Z'),
+  });
+  assert.equal(status.card?.type, 'train');
+  journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'riding');
+});
+
+test('指定下车站：在选中的站执行下车，而不是下一站', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  const set = await run('journeyAlight', { fetchImpl, args: '济南西' });
+  assert.match(set.reply, /济南西/);
+  let journey = readState().groups[GROUP_ID];
+  assert.equal(journey.pending.targetStation.name, '济南西');
+  await run('journeyStatus', { fetchImpl, now: Date.parse('2026-12-01T03:10:00Z') });
+  journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'riding');
+  assert.equal(journey.legs.length, 0);
+  await run('journeyStatus', { fetchImpl, now: Date.parse('2026-12-01T04:20:00Z') });
+  journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'waiting');
+  assert.equal(journey.waiting.station.name, '济南西');
+});
+
+test('指定下车站：不存在的站会列出前方可选站', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  const result = await run('journeyAlight', { fetchImpl, args: '哈尔滨西' });
+  assert.match(result.reply, /不在当前车次前方/);
+  assert.match(result.reply, /可选：/);
+  const journey = readState().groups[GROUP_ID];
+  assert.equal(journey.pending, null);
 });

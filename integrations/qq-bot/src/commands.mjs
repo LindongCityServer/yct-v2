@@ -179,6 +179,11 @@ const commandAliases = new Map([
   ['下车', 'journeyAlight'],
   ['换乘', 'journeyTransfer'],
   ['返航', 'journeyReturn'],
+  ['留在车上', 'journeyStay'],
+  ['继续乘坐', 'journeyStay'],
+  ['留在车上继续坐', 'journeyStay'],
+  ['撤销', 'journeyStay'],
+  ['journeyStay', 'journeyStay'],
   ['旅行榜', 'journeyBoard'],
   ['旅行排行榜', 'journeyBoard'],
   ['结束旅行', 'journeyEnd'],
@@ -1651,13 +1656,29 @@ function parseJourneyNatural(input) {
     下车: 'journeyAlight',
     换乘: 'journeyTransfer',
     返航: 'journeyReturn',
+    留在车上: 'journeyStay',
+    继续乘坐: 'journeyStay',
+    留在车上继续坐: 'journeyStay',
+    撤销: 'journeyStay',
     旅行榜: 'journeyBoard',
     旅行排行榜: 'journeyBoard',
     结束旅行: 'journeyEnd',
     结束旅程: 'journeyEnd',
   };
   const command = mapping[input];
-  return command ? { command, args: '', label: input } : null;
+  if (command) {
+    return { command, args: '', label: input };
+  }
+  const action = /^(下车|换乘|返航)(?:\s+(.+))?$/u.exec(input);
+  if (action) {
+    const actionCommands = {
+      下车: 'journeyAlight',
+      换乘: 'journeyTransfer',
+      返航: 'journeyReturn',
+    };
+    return { command: actionCommands[action[1]], args: action[2]?.trim() ?? '', label: action[1] };
+  }
+  return null;
 }
 
 function parseRailwayNatural(input) {

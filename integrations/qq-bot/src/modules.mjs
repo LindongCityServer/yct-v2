@@ -70,6 +70,7 @@ export const commandLabels = {
   journeyAlight: '下车',
   journeyTransfer: '换乘',
   journeyReturn: '返航',
+  journeyStay: '留在车上',
   journeyBoard: '旅行榜',
   journeyEnd: '结束旅行',
 };
@@ -213,6 +214,7 @@ const commandModuleDefinitions = [
       'journeyAlight',
       'journeyTransfer',
       'journeyReturn',
+      'journeyStay',
       'journeyBoard',
       'journeyEnd',
     ],

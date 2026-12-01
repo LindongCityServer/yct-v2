@@ -3,7 +3,7 @@
  *
  * 规则摘要：
  * - 基地城市 = 群默认天气城市；任何人可从基地城市候选站找最近一班车（≥10 分钟）；
- * - 所有人可抢操作，到站前最后一条指令生效，动作统一在下一停靠站执行；
+ * - 所有人可抢操作，到站前最后一条指令生效；动作默认在下一停靠站执行，也可指定前方下车站，发「留在车上」可撤单；
  * - 下车在站内等待（≥10 分钟可再上车），在站等待超过 24 小时旅程结束；
  * - 换乘 = 同站 ≥5 分钟后最近一班；返航 = 同站往基地城市或铁路枢纽方向的最近一班；
  * - 在基地城市下车、坐到重复车次、管理员结束、等待超时都会结算；
@@ -23,12 +23,13 @@ export const journeyCommands = [
   'journeyAlight',
   'journeyTransfer',
   'journeyReturn',
+  'journeyStay',
   'journeyBoard',
   'journeyEnd',
 ];
 
 export const journeyHelpLine =
-  '铁路漫游：上车 → 行程 → 下车 / 换乘 / 返航 → 旅行榜（群里 @我 发送，/模块 开 铁路漫游 后可用）';
+  '铁路漫游：上车 → 行程 → 下车 / 换乘 / 返航 [下车站] → 留在车上 / 旅行榜（群里 @我 发送，/模块 开 铁路漫游 后可用）';
 
 const BOT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STATION_SNAPSHOT_PATH = join(BOT_ROOT, 'data', 'railway-stations.json');
@@ -910,8 +911,11 @@ async function advanceJourney({ fetchImpl, config, state, journey, nowMs }) {
     for (const { stop, index } of passed) {
       const isTerminus = index === endIndex;
       const pending = journey.pending;
+      const hasTargetStop = pending && Number.isInteger(pending.targetIndex);
       const pendingApplies =
-        pending && stop.epoch >= pending.at - 1_000 && stop.epoch <= nowMs + 1_000;
+        pending &&
+        stop.epoch <= nowMs + 1_000 &&
+        (hasTargetStop ? index >= pending.targetIndex : stop.epoch >= pending.at - 1_000);
       if (pendingApplies) {
         const from = leg.boardStation;
         const to = stationOfStop(stop);
@@ -1147,6 +1151,46 @@ async function buildAlightNotice({
   });
 }
 
+function pendingActionText(journey, nowMs) {
+  const pending = journey.pending;
+  if (!pending) {
+    return '无待定指令，到站继续乘坐';
+  }
+  if (pending.targetStation) {
+    return `待定「${actionLabel(pending.type)}」将于 ${pending.targetStation.name} ${beijingDateTime(
+      pending.targetEpoch,
+      nowMs,
+    )} 执行`;
+  }
+  return `待定「${actionLabel(pending.type)}」，将在下一停靠站执行`;
+}
+
+/** 当前车次前方还没到的停靠站（含终点站）。 */
+function upcomingTargetStops(journey, nowMs) {
+  const view = journey.currentView;
+  if (!view) {
+    return [];
+  }
+  const list = [];
+  for (let index = view.boardIndex + 1; index <= view.endIndex; index += 1) {
+    const stop = view.stops[index];
+    if (!stop || stop.epoch <= nowMs) {
+      continue;
+    }
+    list.push({ index, stop, station: stationOfStop(stop) });
+  }
+  return list;
+}
+
+function resolveTargetStop(journey, targetName, nowMs) {
+  const name = textValue(targetName).replace(/站$/u, '');
+  const candidates = upcomingTargetStops(journey, nowMs);
+  const exact = candidates.filter((item) => item.station.name.replace(/站$/u, '') === name);
+  const matches =
+    exact.length > 0 ? exact : candidates.filter((item) => item.station.name.includes(name));
+  return { matches, candidates };
+}
+
 function autoNodeText(journey, nowMs) {
   if (journey.status === 'waiting' && journey.waiting) {
     return `等待中：${beijingDateTime(journey.waiting.since + WAIT_LIMIT_MS, nowMs)} 前无人上车将结算（超时）`;
@@ -1155,9 +1199,7 @@ function autoNodeText(journey, nowMs) {
     const view = journey.currentView;
     const nextStop = view && view.stops[view.nextIndex] ? view.stops[view.nextIndex] : null;
     const terminus = view && view.stops[view.endIndex] ? view.stops[view.endIndex] : null;
-    const pendingText = journey.pending
-      ? `待定「${actionLabel(journey.pending.type)}」，将在下一停靠站执行`
-      : '无待定指令，到站继续乘坐';
+    const pendingText = pendingActionText(journey, nowMs);
     const parts = [];
     if (nextStop) {
       parts.push(`下一站 ${nextStop.station} ${beijingDateTime(nextStop.epoch, nowMs)} 到`);
@@ -1274,7 +1316,11 @@ function buildStatusCard(journey, nowMs) {
       meta: [
         journey.current.carType,
         journey.current.unit ? `车组 ${journey.current.unit}` : '',
-        journey.pending ? `待定 ${actionLabel(journey.pending.type)}` : '继续乘坐',
+        journey.pending
+          ? journey.pending.targetStation
+            ? `待定 ${actionLabel(journey.pending.type)} @ ${journey.pending.targetStation.name}`
+            : `待定 ${actionLabel(journey.pending.type)}`
+          : '继续乘坐',
       ].filter(Boolean),
       schedule: [
         view.stops[view.nextIndex]
@@ -1719,6 +1765,25 @@ export async function handleJourneyCommand({
         reply: '已经下车了，发送「上车」从当前站继续；「旅行榜」查看排行榜。',
       };
     }
+    if (command === 'journeyStay') {
+      if (!journey.pending) {
+        return {
+          handled: true,
+          reply: '当前没有待定的下车 / 换乘 / 返航指令，继续在车上即可。',
+          card: buildStatusCard(journey, nowMs),
+        };
+      }
+      const label = actionLabel(journey.pending.type);
+      journey.pending = null;
+      noteActor(journey, actorFromContext(context));
+      state.groups[groupId] = journey;
+      saveState(config, state);
+      return {
+        handled: true,
+        reply: `已取消「${label}」，继续留在车上。`,
+        card: buildStatusCard(journey, nowMs),
+      };
+    }
     const type = { journeyAlight: 'alight', journeyTransfer: 'transfer', journeyReturn: 'return' }[
       command
     ];
@@ -1726,31 +1791,88 @@ export async function handleJourneyCommand({
       return { handled: true, reply: '未知动作，发送「行程」查看可用操作。' };
     }
     const actor = actorFromContext(context);
-    journey.pending = { type, by: actor, at: nowMs };
+    const targetName = textValue(args);
+    let targetInfo = null;
+    const pending = { type, by: actor, at: nowMs };
+    if (targetName) {
+      if (!journey.currentView) {
+        return {
+          handled: true,
+          reply:
+            '当前车次的时刻还没取到，暂时不能指定下车站；稍后再试，或直接发「下车」在下一站下。',
+        };
+      }
+      const { matches, candidates } = resolveTargetStop(journey, targetName, nowMs);
+      if (matches.length === 0) {
+        const options = candidates
+          .slice(0, 6)
+          .map((item) => item.station.name)
+          .join('、');
+        return {
+          handled: true,
+          reply: `「${targetName}」不在当前车次前方停靠站里。${options ? `可选：${options}` : ''}`,
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          handled: true,
+          reply: `「${targetName}」匹配到多个站：${matches
+            .map((item) => item.station.name)
+            .join('、')}，请写完整站名。`,
+        };
+      }
+      targetInfo = matches[0];
+      pending.targetIndex = targetInfo.index;
+      pending.targetStation = targetInfo.station;
+      pending.targetEpoch = targetInfo.stop.epoch;
+    }
+    journey.pending = pending;
     noteActor(journey, actor);
+    let warning = '';
+    if (targetInfo?.station.city === journey.baseCity) {
+      warning = `\n注意：${targetInfo.station.name} 在基地城市，到达即结算完赛${
+        type === 'alight' ? '' : '，不会执行换乘 / 返航'
+      }。`;
+    } else if (!targetInfo && (type === 'transfer' || type === 'return') && journey.currentView) {
+      const view = journey.currentView;
+      const nextStop = view.stops[view.nextIndex] ?? view.stops[view.endIndex];
+      const nextStation = nextStop ? stationOfStop(nextStop) : null;
+      if (nextStation?.city === journey.baseCity) {
+        warning = `\n注意：下一站 ${nextStation.name} 在基地城市，到达即结算完赛，不会执行换乘 / 返航。`;
+      }
+    }
     state.groups[groupId] = journey;
     saveState(config, state);
     let card = buildStatusCard(journey, nowMs);
     if (type === 'alight' && journey.currentView) {
       const view = journey.currentView;
-      const nextStop = view.stops[view.nextIndex] ?? view.stops[view.endIndex];
-      if (nextStop) {
-        const station = stationOfStop(nextStop);
+      const alightStop = targetInfo
+        ? targetInfo.stop
+        : (view.stops[view.nextIndex] ?? view.stops[view.endIndex]);
+      if (alightStop) {
+        const station = targetInfo ? targetInfo.station : stationOfStop(alightStop);
         card = await buildAlightNotice({
           fetchImpl,
           config,
           logger,
           baseCity: journey.baseCity,
           station,
-          title: `将在下一站 ${station.name} 下车`,
-          description: [`预计 ${beijingDateTime(nextStop.epoch, nowMs)} 到达；到站前可以改主意。`],
+          title: targetInfo ? `将在 ${station.name} 下车` : `将在下一站 ${station.name} 下车`,
+          description: [
+            `预计 ${beijingDateTime(alightStop.epoch, nowMs)} 到达；到站前可以改主意。`,
+          ],
           nowMs,
         });
       }
     }
     return {
       handled: true,
-      reply: `已记录「${actionLabel(type)}」，将在下一停靠站执行；到站前可以再改。`,
+      reply: targetInfo
+        ? `已记录「${actionLabel(type)}」：${targetInfo.station.name} ${beijingDateTime(
+            targetInfo.stop.epoch,
+            nowMs,
+          )} 执行；到站前发「留在车上」可取消。${warning}`
+        : `已记录「${actionLabel(type)}」，将在下一停靠站执行；到站前发「留在车上」可取消。${warning}`,
       card,
     };
   } catch (error) {
