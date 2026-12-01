@@ -2675,6 +2675,132 @@
   font-weight: 700;
 }
 
+/* 城市 chip 语义化：本地样式准备程度标记（2026-12-01 用户要求）。 */
+.transit-network-openmap-city-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.transit-network-openmap-city-style {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-10);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.transit-network-openmap-city-style.is-implemented {
+  background: var(--yct-color-primary-soft);
+  color: var(--yct-color-primary);
+}
+
+.transit-network-openmap-city-style.is-pending-evidence {
+  background: color-mix(in srgb, var(--yct-color-warning) 14%, transparent);
+  color: var(--yct-color-warning);
+}
+
+/* 「加载城市」第二步：勾选要加载的线路。 */
+.transit-network-openmap-lines {
+  display: grid;
+  gap: var(--yct-space-2);
+  min-width: 0;
+}
+
+.transit-network-openmap-lines-title {
+  margin: 0;
+  font-size: var(--yct-font-size-14);
+}
+
+.transit-network-openmap-line-list {
+  display: grid;
+  gap: 4px;
+  max-height: min(46vh, 380px);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+}
+
+.transit-network-openmap-line-legend {
+  padding: 0 4px;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.transit-network-openmap-line {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--yct-radius-sm);
+  cursor: pointer;
+}
+
+.transit-network-openmap-line:hover {
+  background: var(--yct-color-surface-muted);
+}
+
+.transit-network-openmap-line input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.transit-network-openmap-line-color {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.transit-network-openmap-line-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.transit-network-openmap-line-label strong,
+.transit-network-openmap-line-label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transit-network-openmap-line-label small {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.transit-network-openmap-line-mode {
+  padding: 1px 6px;
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-10);
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.transit-network-openmap-line-mode.is-tram {
+  background: color-mix(in srgb, var(--yct-color-warning) 14%, transparent);
+  color: var(--yct-color-warning);
+}
+
+.transit-network-openmap-line-count {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+  white-space: nowrap;
+}
 .transit-network-openmap-meta {
   margin: 0;
   color: var(--yct-color-text-muted);

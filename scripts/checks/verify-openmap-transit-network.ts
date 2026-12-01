@@ -35,12 +35,14 @@ import {
   materialTransitNetworkSupplementSchema,
 } from '../../packages/schemas/src/materials';
 import {
+  buildOpenMapCityOperators,
   buildServerNetworkOperators,
   composeOperatorWordmarkSvg,
   createFallbackOperatorProfile,
   cropMetroWayfindingSvgMarkup,
   getShenyangSampleOperators,
   parseOperatorAssetMarkup,
+  resolveOpenMapOperatorShortName,
   sanitizeOperatorSvgSource,
   toMetroWayfindingOperatorBrand,
 } from '../../apps/web/lib/metro-operator-brand';
@@ -517,6 +519,34 @@ check(
     Boolean(parsedBrand.wordmark?.content.includes('#CD0F1B')),
 );
 check('沈阳地铁：logo 从字标图形区裁剪（0 0 51 51）', parsedBrand?.logo?.viewBox === '0 0 51 51');
+
+// OpenMap 运营单位名称：工商全称 → 导视牌简称（2026-11-30）。
+check(
+  'OpenMap 运营单位简称：工商全称 → 「城市 + 业务」',
+  resolveOpenMapOperatorShortName('北京市地铁运营有限公司', '北京') === '北京地铁' &&
+    resolveOpenMapOperatorShortName('苏州市轨道交通集团有限公司', '苏州') === '苏州轨道交通' &&
+    resolveOpenMapOperatorShortName('呼和浩特市城市轨道交通建设管理有限责任公司', '呼和浩特') ===
+      '呼和浩特轨道交通',
+);
+check(
+  'OpenMap 运营单位简称：带运营方差异的地区名保留（北京京港地铁）',
+  resolveOpenMapOperatorShortName('北京京港地铁有限公司', '北京') === '北京京港地铁',
+);
+const openmapOperators = buildOpenMapCityOperators({
+  cityId: 'beijing',
+  cityName: '北京',
+  lines: [{ lineKey: 'beijing:BJ1', company: '北京市地铁运营有限公司' }],
+});
+check(
+  'OpenMap 运营单位：name 保留全称、shortName 用简称',
+  openmapOperators?.operators[0]?.name === '北京市地铁运营有限公司' &&
+    openmapOperators?.operators[0]?.shortName === '北京地铁',
+);
+check(
+  'OpenMap 运营单位 wordmark 按简称拼版（不再印工商全称）',
+  Boolean(openmapOperators?.operators[0]?.wordmark?.svg?.includes('北京地铁')) &&
+    !openmapOperators?.operators[0]?.wordmark?.svg?.includes('运营有限公司'),
+);
 
 // 导视牌版式内联 wordmark 后单字段会超过 16KB：layout 字段放宽到 256KB，其余字段仍限 16KB。
 check(

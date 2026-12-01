@@ -10,6 +10,10 @@ import type {
   MaterialTransitStationProfile,
 } from '@yct/contracts';
 import { appPath } from '../lib/app-paths';
+import {
+  inferRestoredTransitProjectOrigin,
+  inferRestoredTransitSourceCity,
+} from '../lib/client-material-offline-drafts';
 import { publishLoginRequiredForResponse } from '../lib/client-auth-events';
 import {
   publishTransitNetworkImportFailed,
@@ -25,11 +29,18 @@ import {
 import {
   listMaterialTransitNetworkPalette,
   listMaterialTransitNetworkLines,
+  listMaterialTransitNetworkLineStations,
   listMaterialTransitNetworkNearbyStationNames,
   parseRmpTransitNetworkProject,
   RMP_TRANSIT_NETWORK_MAX_FILE_SIZE,
   resolveMaterialTransitNetworkLineNames,
 } from '../lib/rmp-transit-network';
+import {
+  filterMaterialTransitNetworkSnapshotByLineKeys,
+  resolveDefaultMaterialTransitLineKeys,
+  resolveMaterialTransitLineMode,
+  type MaterialTransitLineMode,
+} from '../lib/material-transit-line-mode';
 import {
   OPENMAP_TRANSIT_NETWORK_MAX_FILE_SIZE,
   parseOpenMapProjectSource,
@@ -114,6 +125,21 @@ interface OpenMapCityListItem {
   themeColor?: string;
   officialMapUrl?: string;
   available: boolean;
+  /** 机器人随机物料白名单（已有本地样式且允许机器人抽取）。 */
+  localStyleSupported?: boolean;
+  localStyleId?: string | null;
+  /** 样式准备程度（2026-12-01 用户要求：chip 要能反映）。 */
+  localStyleReadiness?: 'implemented' | 'pending-evidence' | 'fallback';
+}
+
+/** 「加载城市」第二步：按线路勾选后过滤快照。 */
+interface OpenMapLineChoice {
+  lineKey: string;
+  label: string;
+  secondaryLabel?: string;
+  color: string;
+  mode: MaterialTransitLineMode;
+  stationCount: number;
 }
 
 /** `GET /api/materials/openmap-cities/[cityId]` 的只读城市线网。 */
@@ -184,22 +210,6 @@ function mergeLegacyShenyangSampleProfiles(
 }
 
 /**
- * 旧草稿没有记录来源细分（`transitProjectOrigin`）。恢复时按快照特征推断：
- * 沈阳示例线网的线路键是 `shenyang:sy*`（RMP 时代）或 `shenyang:SYM*`（OpenMap 时代），
- * 用户自己导入的工程一般不是这个形态。推断只影响「示例线网 / 自定义项目」文案与样式，
- * 不改快照数据；新草稿会直接持久化真实来源。
- */
-function inferRestoredProjectOrigin(
-  snapshot: MaterialTransitNetworkSnapshot,
-): 'sample' | 'imported' {
-  const lineKeys = (snapshot.lineNames ?? []).map((line) => line.lineKey);
-  if (lineKeys.length && lineKeys.every((key) => /^shenyang:(?:sy\d+|SYM\d+)$/u.test(key))) {
-    return 'sample';
-  }
-  return 'imported';
-}
-
-/**
  * 示例线网 / 官方城市的站内资料统一从服务端 `supplement.stations` 取：
  * 示例线网现在是 OpenMap 沈阳，出入口、无障碍电梯、线网分组都随 supplement 动态下发。
  */
@@ -232,12 +242,31 @@ async function readJsonResponse<T>(response: Response): Promise<T | undefined> {
   }
 }
 
+/**
+ * 旧草稿只推断出城市 id（线路键前缀）时，从官方城市目录补一次中文名；
+ * 失败就返回 undefined，由调用方回退为用 id 显示，不阻断草稿恢复。
+ */
+async function resolveOpenMapCityDisplayName(
+  cityId: string,
+): Promise<{ id: string; name: string } | undefined> {
+  try {
+    const response = await fetch(appPath('/api/materials/openmap-cities'), { cache: 'no-store' });
+    const data = (await readJsonResponse<{ items?: OpenMapCityListItem[] }>(response)) ?? {};
+    const item = data.items?.find((city) => city.id === cityId);
+    return item ? { id: item.id, name: item.name } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function TransitNetworkSourceControl({
   studioId,
   initialSource,
   initialSnapshot,
   initialStationProfiles,
   initialProjectOrigin,
+  initialSourceCity,
+  initialStateReady,
   includeUnopenedSegments,
   onIncludeUnopenedSegmentsChange,
 }: Readonly<{
@@ -245,8 +274,16 @@ export function TransitNetworkSourceControl({
   initialSource?: TransitNetworkSourceKind;
   initialSnapshot?: MaterialTransitNetworkSnapshot;
   initialStationProfiles?: MaterialTransitStationProfile[];
-  /** 本机草稿记录的来源细分；缺省时由 `inferRestoredProjectOrigin` 按快照推断。 */
+  /** 本机草稿记录的来源细分；缺省时由 `inferRestoredTransitProjectOrigin` 按快照推断。 */
   initialProjectOrigin?: 'none' | 'sample' | 'imported' | 'openmap';
+  /** 本机草稿记录的城市（示例线网 = 沈阳；官方城市 = 城市目录 id / 中文名）。 */
+  initialSourceCity?: { id: string; name: string };
+  /**
+   * 父级是否已读完本机草稿。草稿未就绪前**不要做来源初始化**，否则会先按「无草稿」
+   * 回落到服务器项目 / 示例线网（沈阳）；等草稿就绪后的来源事件又会被「仅首次初始化生效」
+   * 的守卫丢掉，表现为「本地草稿被默认当成沈阳线网」。
+   */
+  initialStateReady?: boolean;
   /** 「计入未开通区段」开关：状态由父组件持有，弹窗关闭后不丢。 */
   includeUnopenedSegments?: boolean;
   onIncludeUnopenedSegmentsChange?: (next: boolean) => void;
@@ -269,6 +306,12 @@ export function TransitNetworkSourceControl({
   const [openMapDialogError, setOpenMapDialogError] = useState('');
   const [selectedOpenMapCityId, setSelectedOpenMapCityId] = useState('');
   const [isOpenMapCityLoading, setIsOpenMapCityLoading] = useState(false);
+  /** 已取回但还没应用的官方城市 bundle：等用户勾选线路后再应用。 */
+  const [openMapPendingBundle, setOpenMapPendingBundle] = useState<
+    OpenMapCityBundleResponse | undefined
+  >();
+  const [openMapLineChoices, setOpenMapLineChoices] = useState<OpenMapLineChoice[]>([]);
+  const [openMapSelectedLineKeys, setOpenMapSelectedLineKeys] = useState<string[]>([]);
   /** 当前官方城市的数据源类型（本地管理员联调时是 local-admin）；示例线网没有该字段。 */
   const [openMapSourceKind, setOpenMapSourceKind] = useState<OpenMapSourceKind>();
   /** 城市目录接口返回的数据源类型，供弹窗内标注「本地联调源」。 */
@@ -535,6 +578,63 @@ export function TransitNetworkSourceControl({
    * 加载官方城市：只取快照 + 运营单位，不写用户项目（与示例线网一样是只读快照）。
    * 成功后清空 projectId，避免“管理运营单位 / 车站资料”误以为官方城市可写。
    */
+  const applyOpenMapBundle = (
+    data: OpenMapCityBundleResponse,
+    snapshot: MaterialTransitNetworkSnapshot,
+    lineCompanies: OpenMapCityBundleResponse['lineCompanies'],
+  ): void => {
+    projectLoadRevisionRef.current += 1;
+    setSnapshot(snapshot);
+    setProjectId('');
+    setProjectOrigin('openmap');
+    // 官方城市的运营单位与站内资料都随 bundle 下发（supplement.stations 按键与快照 nodeId 一致）。
+    const openMapOperators = data.operators ?? data.supplement?.operators;
+    const openMapProfiles = resolveSupplementStationProfiles(data.supplement);
+    const cityId = data.city?.id ?? '';
+    const loadedCity = { id: cityId, name: data.city?.name ?? cityId };
+    setActiveOpenMapCity(loadedCity);
+    setOperators(openMapOperators);
+    setStationProfiles(openMapProfiles);
+    setOpenMapSourceKind(data.sourceKind);
+    if (data.sourceKind) setOpenMapListSourceKind(data.sourceKind);
+    setFileName(`${cityId || 'openmap'}.json`);
+    setSampleName(data.city?.name ?? cityId);
+    setSampleSourceUrl(data.sourceUrl ?? '');
+    setSampleLicenseName(data.licenseName);
+    setSampleLicenseUrl(data.licenseUrl);
+    setErrorMessage('');
+    setIsProjectLoading(false);
+    setIsLineNameEditorOpen(false);
+    setIsStationNameEditorOpen(false);
+    hasUserSelectedSourceRef.current = true;
+    setActiveSource('rmp');
+    publishTransitNetworkProfilesChanged({ studioId, stationProfiles: openMapProfiles });
+    publishTransitNetworkSourceChanged({
+      studioId,
+      source: 'rmp',
+      reason: 'openmap-load',
+      snapshot,
+      projectOrigin: 'openmap',
+      operators: openMapOperators,
+      ...resolveSourceCityPayload('openmap', loadedCity),
+    });
+    setIsOpenMapDialogOpen(false);
+  };
+
+  const buildOpenMapLineChoices = (snapshot: MaterialTransitNetworkSnapshot): OpenMapLineChoice[] =>
+    listMaterialTransitNetworkLines(snapshot).map((line) => ({
+      lineKey: line.lineKey,
+      label: line.label,
+      secondaryLabel: line.secondaryLabel,
+      color: line.color,
+      mode: resolveMaterialTransitLineMode(line.label, line.secondaryLabel),
+      stationCount: listMaterialTransitNetworkLineStations(snapshot, line.lineKey).length,
+    }));
+
+  /**
+   * 加载官方城市：先取 bundle，再让用户勾选要加载的线路（默认只勾地铁，若只有有轨则勾有轨），
+   * 确认后才应用过滤后的快照。只取快照 + 运营单位，不写用户项目（与示例线网一样是只读快照）。
+   */
   const loadOpenMapCity = async (cityId: string): Promise<void> => {
     if (!cityId || isOpenMapCityLoading) return;
     setIsOpenMapCityLoading(true);
@@ -550,41 +650,14 @@ export function TransitNetworkSourceControl({
       if (!response.ok || !data.snapshot) {
         throw new Error(data.message ?? t('transitNetworkSource.error.openmapLoadFailed'));
       }
-      projectLoadRevisionRef.current += 1;
-      setSnapshot(data.snapshot);
-      setProjectId('');
-      setProjectOrigin('openmap');
-      // 官方城市的运营单位与站内资料都随 bundle 下发（supplement.stations 按键与快照 nodeId 一致）。
-      const openMapOperators = data.operators ?? data.supplement?.operators;
-      const openMapProfiles = resolveSupplementStationProfiles(data.supplement);
-      const loadedCity = { id: data.city?.id ?? cityId, name: data.city?.name ?? cityId };
-      setActiveOpenMapCity(loadedCity);
-      setOperators(openMapOperators);
-      setStationProfiles(openMapProfiles);
-      setOpenMapSourceKind(data.sourceKind);
-      if (data.sourceKind) setOpenMapListSourceKind(data.sourceKind);
-      setFileName(`${data.city?.id ?? cityId}.json`);
-      setSampleName(data.city?.name ?? cityId);
-      setSampleSourceUrl(data.sourceUrl ?? '');
-      setSampleLicenseName(data.licenseName);
-      setSampleLicenseUrl(data.licenseUrl);
-      setErrorMessage('');
-      setIsProjectLoading(false);
-      setIsLineNameEditorOpen(false);
-      setIsStationNameEditorOpen(false);
-      hasUserSelectedSourceRef.current = true;
-      setActiveSource('rmp');
-      publishTransitNetworkProfilesChanged({ studioId, stationProfiles: openMapProfiles });
-      publishTransitNetworkSourceChanged({
-        studioId,
-        source: 'rmp',
-        reason: 'openmap-load',
-        snapshot: data.snapshot,
-        projectOrigin: 'openmap',
-        operators: openMapOperators,
-        ...resolveSourceCityPayload('openmap', loadedCity),
-      });
-      setIsOpenMapDialogOpen(false);
+      const choices = buildOpenMapLineChoices(data.snapshot);
+      if (!choices.length) {
+        applyOpenMapBundle(data, data.snapshot, data.lineCompanies ?? []);
+        return;
+      }
+      setOpenMapPendingBundle(data);
+      setOpenMapLineChoices(choices);
+      setOpenMapSelectedLineKeys(resolveDefaultMaterialTransitLineKeys(choices));
     } catch (error) {
       setOpenMapDialogError(
         error instanceof Error ? error.message : t('transitNetworkSource.error.openmapLoadFailed'),
@@ -593,6 +666,37 @@ export function TransitNetworkSourceControl({
       setIsOpenMapCityLoading(false);
     }
   };
+
+  const confirmOpenMapLineSelection = (): void => {
+    const data = openMapPendingBundle;
+    if (!data?.snapshot || !openMapSelectedLineKeys.length) return;
+    const selected = new Set(openMapSelectedLineKeys);
+    const filteredSnapshot = filterMaterialTransitNetworkSnapshotByLineKeys(
+      data.snapshot,
+      openMapSelectedLineKeys,
+    );
+    const filteredCompanies = (data.lineCompanies ?? []).filter((item) =>
+      selected.has(item.lineKey),
+    );
+    applyOpenMapBundle(data, filteredSnapshot, filteredCompanies);
+    setOpenMapPendingBundle(undefined);
+    setOpenMapLineChoices([]);
+    setOpenMapSelectedLineKeys([]);
+  };
+
+  const cancelOpenMapLineSelection = (): void => {
+    setOpenMapPendingBundle(undefined);
+    setOpenMapLineChoices([]);
+    setOpenMapSelectedLineKeys([]);
+    setOpenMapDialogError('');
+  };
+
+  useEffect(() => {
+    if (isOpenMapDialogOpen) return;
+    setOpenMapPendingBundle(undefined);
+    setOpenMapLineChoices([]);
+    setOpenMapSelectedLineKeys([]);
+  }, [isOpenMapDialogOpen]);
 
   const removeProject = async (): Promise<void> => {
     const loadRevision = ++projectLoadRevisionRef.current;
@@ -873,6 +977,11 @@ export function TransitNetworkSourceControl({
     if (hasUserSelectedSourceRef.current) {
       return;
     }
+    // 本机草稿还没读完：先不初始化。否则会先按「无草稿」回落到示例线网（沈阳），
+    // 草稿随后恢复时再发来的来源事件会被父级的「仅首次初始化生效」守卫丢掉。
+    if (initialStateReady === false) {
+      return;
+    }
     const loadRevision = ++projectLoadRevisionRef.current;
     if (!hasUserSelectedSourceRef.current) {
       setActiveSource(initialSource ?? 'rmp');
@@ -880,12 +989,24 @@ export function TransitNetworkSourceControl({
     const loadInitialProject = async (): Promise<void> => {
       if (initialSource === 'rmp' && initialSnapshot) {
         setSnapshot(initialSnapshot);
-        // 本机草稿恢复：示例线网与用户导入项目都要保留真实来源细分（否则模板库/工具条
-        // 会把「示例线网」显示成「自定义项目」）。官方城市不写草稿，不会走到这里。
+        // 本机草稿恢复：示例线网 / 用户导入项目 / 官方城市都要保留真实来源细分与城市，
+        // 否则模板库 / 工具条会把来源判错（官方城市被当成沈阳示例线网时不出现本地样式）。
         const restoredOrigin =
           initialProjectOrigin && initialProjectOrigin !== 'none'
             ? initialProjectOrigin
-            : inferRestoredProjectOrigin(initialSnapshot);
+            : inferRestoredTransitProjectOrigin(initialSnapshot);
+        let restoredCity = initialSourceCity ?? inferRestoredTransitSourceCity(initialSnapshot);
+        if (restoredOrigin === 'openmap' && restoredCity && !restoredCity.name) {
+          // 旧草稿只推断出城市 id：从官方城市目录补中文名（失败就先用 id）。
+          restoredCity = (await resolveOpenMapCityDisplayName(restoredCity.id)) ?? restoredCity;
+        }
+        if (restoredOrigin === 'openmap' && restoredCity) {
+          setActiveOpenMapCity(restoredCity);
+          activeOpenMapCityRef.current = restoredCity;
+        } else if (restoredOrigin !== 'openmap') {
+          setActiveOpenMapCity(undefined);
+          activeOpenMapCityRef.current = undefined;
+        }
         setProjectOrigin(restoredOrigin);
         setProjectId('');
         setFileName(t('transitNetworkSource.localDraftName'));
@@ -902,7 +1023,7 @@ export function TransitNetworkSourceControl({
             reason: 'initialization',
             snapshot: initialSnapshot,
             projectOrigin: restoredOrigin,
-            ...resolveSourceCityPayload(restoredOrigin),
+            ...resolveSourceCityPayload(restoredOrigin, restoredCity),
           });
         }
         // 本地草稿只存了几何快照；车站资料仍从服务器项目补一次，否则刷新后出口会“消失”。
@@ -1036,7 +1157,15 @@ export function TransitNetworkSourceControl({
     return () => {
       cancelled = true;
     };
-  }, [initialProjectOrigin, initialSnapshot, initialSource, setActiveSource, studioId]);
+  }, [
+    initialProjectOrigin,
+    initialSourceCity,
+    initialStateReady,
+    initialSnapshot,
+    initialSource,
+    setActiveSource,
+    studioId,
+  ]);
 
   useEffect(() => {
     if (!isLineNameEditorOpen && !isStationNameEditorOpen && !isOpenMapDialogOpen) return;
@@ -1543,7 +1672,91 @@ export function TransitNetworkSourceControl({
               {openMapDialogError}
             </p>
           ) : null}
-          {openMapCities.length ? (
+          {openMapPendingBundle ? (
+            <div className="transit-network-openmap-lines">
+              <h3 className="transit-network-openmap-lines-title">
+                {openMapPendingBundle.city?.name ?? openMapPendingBundle.city?.id} ·{' '}
+                {t('transitNetworkSource.openmap.lineTitle')}
+              </h3>
+              <p className="transit-network-openmap-hint">
+                {t('transitNetworkSource.openmap.lineHint')}
+              </p>
+              <fieldset className="transit-network-openmap-line-list">
+                <legend className="transit-network-openmap-line-legend">
+                  {t('transitNetworkSource.openmap.lineTitle')}
+                </legend>
+                {openMapLineChoices.map((line) => {
+                  const checked = openMapSelectedLineKeys.includes(line.lineKey);
+                  const modeLabel = t(
+                    line.mode === 'metro'
+                      ? 'transitNetworkSource.openmap.lineMode.metro'
+                      : line.mode === 'tram'
+                        ? 'transitNetworkSource.openmap.lineMode.tram'
+                        : 'transitNetworkSource.openmap.lineMode.other',
+                  );
+                  return (
+                    <label key={line.lineKey} className="transit-network-openmap-line">
+                      <input
+                        checked={checked}
+                        disabled={isOpenMapCityLoading}
+                        type="checkbox"
+                        onChange={() =>
+                          setOpenMapSelectedLineKeys((current) =>
+                            checked
+                              ? current.filter((lineKey) => lineKey !== line.lineKey)
+                              : [...current, line.lineKey],
+                          )
+                        }
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="transit-network-openmap-line-color"
+                        style={{ background: line.color }}
+                      />
+                      <span className="transit-network-openmap-line-label">
+                        <strong>{line.label}</strong>
+                        {line.secondaryLabel ? <small>{line.secondaryLabel}</small> : null}
+                      </span>
+                      <em
+                        className={`transit-network-openmap-line-mode is-${line.mode}`}
+                        title={modeLabel}
+                      >
+                        {modeLabel}
+                      </em>
+                      <span className="transit-network-openmap-line-count">
+                        {t('transitNetworkSource.summary.stationCount', {
+                          count: line.stationCount,
+                        })}
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+              <p className="transit-network-openmap-status" role="status">
+                {openMapSelectedLineKeys.length
+                  ? t('transitNetworkSource.openmap.lineSelectedCount', {
+                      count: openMapSelectedLineKeys.length,
+                    })
+                  : t('transitNetworkSource.openmap.lineEmpty')}
+              </p>
+              <div className="material-action-row">
+                <button type="button" onClick={cancelOpenMapLineSelection}>
+                  {t('transitNetworkSource.openmap.lineBack')}
+                </button>
+                <Button
+                  type="button"
+                  loading={isOpenMapCityLoading}
+                  disabled={!openMapSelectedLineKeys.length}
+                  onClick={confirmOpenMapLineSelection}
+                >
+                  {isOpenMapCityLoading
+                    ? t('transitNetworkSource.openmap.loading')
+                    : t('transitNetworkSource.openmap.lineConfirm')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {!openMapPendingBundle && openMapCities.length ? (
             <>
               <p className="transit-network-openmap-status">
                 {t('transitNetworkSource.openmap.available', {
@@ -1564,34 +1777,49 @@ export function TransitNetworkSourceControl({
                 role="listbox"
                 aria-label={t('transitNetworkSource.openmap.cityLabel')}
               >
-                {openMapCities.map((city) => (
-                  <button
-                    key={city.id}
-                    type="button"
-                    role="option"
-                    aria-selected={city.id === selectedOpenMapCityId}
-                    className={
-                      city.id === selectedOpenMapCityId
-                        ? 'transit-network-openmap-city is-active'
-                        : 'transit-network-openmap-city'
-                    }
-                    disabled={isOpenMapCityLoading || !city.available}
-                    onClick={() => setSelectedOpenMapCityId(city.id)}
-                  >
-                    <span>
-                      <strong>{city.name}</strong>
-                      <small>{city.id}</small>
-                    </span>
-                    <span className="transit-network-openmap-city-meta">
-                      {typeof city.stationCount === 'number'
-                        ? t('transitNetworkSource.summary.stationCount', {
-                            count: city.stationCount,
-                          })
-                        : null}
-                      {city.status ? <em>{city.status}</em> : null}
-                    </span>
-                  </button>
-                ))}
+                {openMapCities.map((city) => {
+                  // 城市 chip 语义化：默认数据源城市没有本地样式时明确写「北京经典兜底」，
+                  // 已实现 / 待实拍也各有一枚状态标记，不再展示无意义的城市 id。
+                  const readiness = city.localStyleReadiness ?? 'fallback';
+                  const readinessLabel = t(
+                    readiness === 'implemented'
+                      ? 'transitNetworkSource.openmap.styleReadiness.implemented'
+                      : readiness === 'pending-evidence'
+                        ? 'transitNetworkSource.openmap.styleReadiness.pending'
+                        : 'transitNetworkSource.openmap.styleReadiness.fallback',
+                  );
+                  return (
+                    <button
+                      key={city.id}
+                      type="button"
+                      role="option"
+                      aria-label={`${city.name} · ${readinessLabel}`}
+                      aria-selected={city.id === selectedOpenMapCityId}
+                      className={
+                        city.id === selectedOpenMapCityId
+                          ? 'transit-network-openmap-city is-active'
+                          : 'transit-network-openmap-city'
+                      }
+                      disabled={isOpenMapCityLoading || !city.available}
+                      onClick={() => setSelectedOpenMapCityId(city.id)}
+                    >
+                      <span className="transit-network-openmap-city-main">
+                        <strong>{city.name}</strong>
+                        <span className={`transit-network-openmap-city-style is-${readiness}`}>
+                          {readinessLabel}
+                        </span>
+                      </span>
+                      <span className="transit-network-openmap-city-meta">
+                        {typeof city.stationCount === 'number'
+                          ? t('transitNetworkSource.summary.stationCount', {
+                              count: city.stationCount,
+                            })
+                          : null}
+                        {city.status ? <em>{city.status}</em> : null}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
               <p className="transit-network-openmap-meta">
                 {t('transitNetworkSource.openmap.license')} · {OPENMAP_LICENSE_NAME}
@@ -1606,21 +1834,23 @@ export function TransitNetworkSourceControl({
               </p>
             </>
           ) : null}
-          <div className="material-action-row">
-            <button type="button" onClick={() => setIsOpenMapDialogOpen(false)}>
-              {t('transitNetworkSource.action.cancel')}
-            </button>
-            <Button
-              type="button"
-              loading={isOpenMapCityLoading}
-              disabled={!selectedOpenMapCityId}
-              onClick={() => void loadOpenMapCity(selectedOpenMapCityId)}
-            >
-              {isOpenMapCityLoading
-                ? t('transitNetworkSource.openmap.loading')
-                : t('transitNetworkSource.openmap.confirm')}
-            </Button>
-          </div>
+          {!openMapPendingBundle ? (
+            <div className="material-action-row">
+              <button type="button" onClick={() => setIsOpenMapDialogOpen(false)}>
+                {t('transitNetworkSource.action.cancel')}
+              </button>
+              <Button
+                type="button"
+                loading={isOpenMapCityLoading}
+                disabled={!selectedOpenMapCityId}
+                onClick={() => void loadOpenMapCity(selectedOpenMapCityId)}
+              >
+                {isOpenMapCityLoading
+                  ? t('transitNetworkSource.openmap.loading')
+                  : t('transitNetworkSource.openmap.confirm')}
+              </Button>
+            </div>
+          ) : null}
         </PortaledModal>
       ) : null}
 

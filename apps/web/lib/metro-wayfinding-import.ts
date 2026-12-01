@@ -53,6 +53,12 @@ import {
   type NalDesignWallLayer,
   type NalTextAlign,
 } from './nal-design-format';
+import {
+  applyMetroWayfindingBeijingClassicExitFacility,
+  createMetroWayfindingBeijingClassicLineBadge,
+  resolveMetroWayfindingReadableForeground as resolveReadableForeground,
+  METRO_WAYFINDING_BEIJING_CLASSIC_STYLE,
+} from './metro-wayfinding-city-style-spec';
 
 export const METRO_WAYFINDING_IMPORT_MAX_FILES = 2;
 export const METRO_WAYFINDING_IMPORT_MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -159,9 +165,10 @@ const CHITOSE_BACKGROUND = '#FFFFFF';
 const CHITOSE_FOREGROUND = '#111111';
 const CHITOSE_EXIT_BACKGROUND = '#FFD701';
 const CHITOSE_FACILITY_BACKGROUND = '#333F48';
-const NAL_BACKGROUND = '#092F52';
+// 北京经典主题色统一由 `metro-wayfinding-city-style-spec.ts` 提供（导入与模板库还原共用一份）。
+const NAL_BACKGROUND = METRO_WAYFINDING_BEIJING_CLASSIC_STYLE.backgroundColor;
 const NAL_LINE_10_COLOR = '#009BC0';
-const NAL_EXIT_COLOR = '#009F3C';
+const NAL_EXIT_COLOR = METRO_WAYFINDING_BEIJING_CLASSIC_STYLE.exitFillColor;
 const NAL_ACCENT_BLUE = '#00A0E9';
 const NAL_ACCENT_PINK = '#E6007E';
 // `oth@hub*` 经典系列方框底色（取自素材 SVG 实际 fill，勿凭观感改）。
@@ -274,8 +281,10 @@ const nalRouteAssetMap: Record<string, string> = {
   'line@30.svg': '亦庄T1线',
   'line@31.svg': '首都机场线',
   'line@32.svg': '大兴机场线',
-  // —— 车头标 cls@NN（顺序同 clss@，号段另有偏移）——
-  'cls@27.svg': '17号线',
+  // —— 车头标 cls@NN（CGo ViTool 5.0 导出复核）——
+  // `cls@NN` = 「NN−10」号线的车头标，`cls@10` 是通用列车图标（块底色走主题变量）。
+  // 详见 `resolveNalClassicLineHeadLineName` 上方注释；车头标由 `parseNalAsset` 直接
+  // 产出「列车图标」设施元素，不再当线路组合框（编号由同一栏的 `clss@` 承载）。
 };
 
 /**
@@ -372,6 +381,43 @@ const nalLineColorMap: Record<string, string> = {
 /** 取线路名对应的标识色；未收录时回退到 10 号线色占位。 */
 function resolveNalLineColor(lineName: string): string {
   return nalLineColorMap[lineName] ?? NAL_LINE_10_COLOR;
+}
+
+/**
+ * 车头标 `cls@NN` → 线路名：**`cls@NN` = (NN−10) 号线**。
+ *
+ * 2026-11-30 用用户提供的 CGo ViTool 5.0 导出复核（旧研究只确证过 `cls@27`）：
+ * - `cls@15` ↔ 同一牌面的 `clss@05`（5 号线）、`cls@19` ↔ `clss@09`（9 号线）、
+ *   `cls@25` ↔ `clss@15`（15 号线）、`cls@27` = 17 号线；
+ * - 线上素材 fill 与 `nalLineColorMap` 逐一吻合（`cls@15`=#a6217f=5号线、
+ *   `cls@19`=#8fc31f=9号线、`cls@25`=#6a357d=15号线）。
+ *
+ * 只确认到 `cls@11..27`（1–17 号线）；`cls@10` 是**通用列车图标**（非线路），
+ * `cls@28+` 的线路对应关系未确证，导入时按「无色车头标」近似（不猜线路色）。
+ */
+function resolveNalClassicLineHeadLineName(assetName: string): string | undefined {
+  const match = /^cls@(\d{2})\.svg$/u.exec(assetName);
+  if (!match) return undefined;
+  const lineNumber = Number(match[1]) - 10;
+  return lineNumber >= 1 && lineNumber <= 17 ? `${lineNumber}号线` : undefined;
+}
+
+/** 车头标里「可读前景色」：亮色线路底用深色字（与线路标同口径）。 */
+function createNalTrainHeadElement(color?: string): MetroWayfindingFacilityElement {
+  if (!color) {
+    // 通用列车图标（`cls@10`）：无填充，交给「带外框」素材画白框 + 车头图形。
+    return createFacilityElement('train-head', {
+      frameShape: 'rectangle',
+      frameFillMode: 'none',
+    });
+  }
+  return createFacilityElement('train-head', {
+    frameShape: 'rectangle',
+    frameFillMode: 'color',
+    frameFillColor: color,
+    frameStroke: true,
+    foregroundColor: resolveReadableForeground(color),
+  });
 }
 
 /**
@@ -2366,13 +2412,26 @@ function parseNalAsset(
       ),
     ];
   }
-  // 单色分割线 / 空白（`oth@yl` / `oth@space`）与其余 `oth@` 号段统一在下方
+  // 单色分割线 / 空白（`oth@yl` / `oth@bw` / `oth@space`）与其余 `oth@` 号段统一在下方
   // 「其他 / 枢纽 / 字母」分支处理（那里有完整号段表）。
-  // 历史实现里的 `oth@bw` 是纯臆造，vitool 任何来源都查不到，勿再加回。
+  // 注：`oth@bw` 在旧版素材清单里没有，曾被误判为「臆造」；CGo ViTool 5.0 导出的
+  // 真实工程（2026-11-30 用户提供）确实带 `oth@bw.svg`，线上素材是 8×132 的白色竖条
+  // （`fill: var(--mode-item)`），即组间竖分割线，按下方的分割线处理。
   // 色带线路标 / 车头标。新版用 `line@*`，经典用 `clss@*`，`cls@*` 是车头标。
   // 线路名一律**查 `nalRouteAssetMap`**（三源交叉验证所得），
   // 千万不要用正则从素材号里抠数字当线路号：素材号是入库流水号，
   // 例如 clss@10 才是 10 号线、而新版同一线路是 line@12，号段本身有偏移。
+  //
+  // —— 车头标（`cls@`）是**列车图标块**，不是线路组合框 ——
+  // `cls@10` = 通用列车图标；`cls@11–27` = (NN−10) 号线的车头标块。
+  // 真实牌面里车头标与线路标是**两个相邻块**（`cls@` 车头图形 + `clss@` 编号/号线），
+  // 因此这里产出「列车图标」设施元素，编号与「号线」仍由 `clss@` 组合框承载。
+  if (assetName.startsWith('cls@')) {
+    const headLineName = resolveNalClassicLineHeadLineName(assetName);
+    return [
+      createNalTrainHeadElement(headLineName ? resolveNalLineColor(headLineName) : undefined),
+    ];
+  }
   const routeLineName = nalRouteAssetMap[assetName];
   if (routeLineName) {
     return [
@@ -2431,16 +2490,13 @@ function parseNalAsset(
     return [];
   }
   // —— 方向指示（way@）——
-  // 四个出口图标方向各异，统一转「向上出口」。
+  // 四个出口图标方向各异，统一转「向上出口」；绿底白字口径与模板库还原共用
+  // （`applyMetroWayfindingBeijingClassicExitFacility`）。
   if (nalDirectionExitAssets.has(assetName)) {
     return [
-      createFacilityElement('exit', {
-        direction: 'up',
-        frameShape: 'rectangle',
-        frameFillMode: 'color',
-        frameFillColor: NAL_EXIT_COLOR,
-        foregroundColor: METRO_WAYFINDING_FOREGROUND,
-      }),
+      applyMetroWayfindingBeijingClassicExitFacility(
+        createFacilityElement('exit', { direction: 'up' }),
+      ),
     ];
   }
   // 步行小人 / 禁止通行图形：按需求忽略，不进画布（也不报未识别告警）。
@@ -2493,6 +2549,10 @@ function parseNalAsset(
     // 位次 10 / 11：单色分割线。黄 / 白由主题变量决定，故两种观感是同一素材。
     if (assetName === 'oth@yl.svg') {
       return [createDividerElement('#FFF100')];
+    }
+    // CGo ViTool 5.0 的组间竖分割条（8×132 白条，主题变量 `--mode-item`）。
+    if (assetName === 'oth@bw.svg') {
+      return [createDividerElement()];
     }
     // 位次 12：空白占位。
     if (assetName === 'oth@space.svg') {
@@ -3892,6 +3952,23 @@ function createRouteCombinationElement(
   align: MetroWayfindingTextAlign = 'left',
   colors: ElementColors = {},
 ): MetroWayfindingCombinationElement {
+  // 经典系列（`clss@` / `cls@`）= 北京经典车头标：与模板库「本地样式还原」共用同一
+  // 构造器（`metro-wayfinding-city-style-spec.ts`），只在缩放（导入 0.65 / 还原 0.66）
+  // 与文本对齐上分叉。
+  if (style === 'classic') {
+    return {
+      ...createMetroWayfindingBeijingClassicLineBadge({
+        number: lineNumber,
+        suffix,
+        secondary,
+        color,
+        scale: resolveRouteCombinationScale('classic'),
+        align,
+        foregroundColor: colors.foregroundColor,
+      }),
+      backgroundColor: colors.backgroundColor,
+    };
+  }
   const foregroundColor = colors.foregroundColor ?? resolveReadableForeground(color);
   const children: MetroWayfindingCombinationChild[] = [
     createLargeTextElement(lineNumber, 'none'),
@@ -3902,9 +3979,9 @@ function createRouteCombinationElement(
     type: 'combination',
     scale: resolveRouteCombinationScale(style),
     children,
-    frameFillMode: style === 'classic' ? 'color' : 'stripe',
+    frameFillMode: 'stripe',
     frameFillColor: color,
-    frameStroke: style === 'classic',
+    frameStroke: false,
     stripePosition: style === 'experimental' ? 'bottom' : 'left',
     backgroundColor: colors.backgroundColor,
     foregroundColor,
@@ -4279,6 +4356,7 @@ function normalizeImportedTextElement(
 
 function normalizeImportedTextRow(row: MetroWayfindingTextRow): MetroWayfindingTextRow {
   if (row.kind === 'secondary') return { ...row, bold: false };
+  if (row.kind === 'mn') return row;
   return {
     ...row,
     segments: row.segments.map((segment) =>
@@ -4452,17 +4530,6 @@ function createDividerElement(
     foregroundColor,
     backgroundColor,
   };
-}
-
-function resolveReadableForeground(color: string | undefined): string {
-  if (!color) return METRO_WAYFINDING_FOREGROUND;
-  const hex = color.trim().replace(/^#/u, '');
-  if (!/^[0-9a-f]{6}$/iu.test(hex)) return METRO_WAYFINDING_FOREGROUND;
-  const red = Number.parseInt(hex.slice(0, 2), 16);
-  const green = Number.parseInt(hex.slice(2, 4), 16);
-  const blue = Number.parseInt(hex.slice(4, 6), 16);
-  const luminance = (red * 299 + green * 587 + blue * 114) / 1000;
-  return luminance >= 168 ? CHITOSE_FOREGROUND : METRO_WAYFINDING_FOREGROUND;
 }
 
 function buildRowSources(

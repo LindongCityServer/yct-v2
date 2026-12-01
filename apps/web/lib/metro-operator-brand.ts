@@ -257,11 +257,66 @@ export function getShenyangSampleOperators(): MaterialTransitNetworkOperators {
 }
 
 /**
+ * OpenMap `data_lines.js` 里的运营单位是**工商全称**（如「北京市地铁运营有限公司」「苏州市轨道交通集团有限公司」），
+ * 直接拼成 wordmark 会又长又难认。导视牌上一般用简称（「北京地铁」「苏州轨道交通」），
+ * 这里按「地区 + 业务类型」推导简称；拿不到结构时再退回去掉法务后缀的名称。
+ *
+ * 规则（按顺序）：
+ * 1. 去括号注释与空白；
+ * 2. 匹配「地区 +（城市）+ 地铁 / 轨道交通 / 有轨电车 / 公交 / 巴士 / 轮渡」：
+ *    - 地区恰好等于当前城市名 → `${城市}${业务}`（北京市…有限公司 → 北京地铁）；
+ *    - 地区还带其它字（如「北京京港」「上海申通」）→ 保留 `${地区}${业务}`，不吞掉运营方差异；
+ * 3. 无业务词 → 去掉「有限公司 / 集团 / 运营分公司」等法务后缀，长度可接受时直接使用；
+ * 4. 仍过长 → `${城市}地铁 / ${城市}轨道交通` 兜底。
+ */
+export function resolveOpenMapOperatorShortName(companyName: string, cityName?: string): string {
+  const city = cityName?.trim() ?? '';
+  const cleaned = companyName
+    .replace(/（[^）]*）/gu, '')
+    .replace(/\([^)]*\)/gu, '')
+    .replace(/\s+/gu, '')
+    .trim();
+  if (!cleaned) return city ? `${city}地铁` : '';
+  const modeMatch = /^(.*?)(?:城市)?(地铁|轨道交通|有轨电车|公交|巴士|轮渡)/u.exec(cleaned);
+  if (modeMatch) {
+    const region = modeMatch[1]!.replace(REGION_SUFFIX, '').trim();
+    const mode = modeMatch[2]!;
+    if (region && region === city) return `${city}${mode}`;
+    if (region.length >= 2 && region.length <= 8) return `${region}${mode}`;
+    if (city) return `${city}${mode}`;
+  }
+  let stripped = cleaned;
+  for (const pattern of OPERATOR_LEGAL_SUFFIXES) stripped = stripped.replace(pattern, '');
+  stripped = stripped.replace(REGION_SUFFIX, '').trim();
+  if (stripped && stripped.length <= 10) return stripped;
+  if (city) return /地铁/u.test(cleaned) ? `${city}地铁` : `${city}轨道交通`;
+  return stripped || cleaned;
+}
+
+const REGION_SUFFIX = /(?:省|市|自治区|特别行政区)$/u;
+
+const OPERATOR_LEGAL_SUFFIXES: readonly RegExp[] = [
+  /(?:股份)?有限公司$/u,
+  /有限责任公司$/u,
+  /集团公司$/u,
+  /集团$/u,
+  /运营分公司$/u,
+  /运营公司$/u,
+  /分公司$/u,
+  /公司$/u,
+  /运营$/u,
+];
+
+/**
  * CGo OpenMap 城市工程的运营单位资料组。
  *
  * OpenMap 城市目录里 `data_lines.js` 的 `company` 是运营单位中文名
  * （如「苏州市轨道交通集团」），线路徽标 `svg` 是线路标而不是公司标；
  * 公司徽标优先用 CGoUI 内置城市矢量图标，没有就生成纯文字字标。
+ *
+ * 名称口径：`name` 保留 OpenMap 原始全称（数据保真），`shortName` 用
+ * {@link resolveOpenMapOperatorShortName} 推导的导视牌简称，**wordmark 按简称拼版**
+ * （否则牌面上会印出「北京市地铁运营有限公司」这种工商全称）。
  */
 export function buildOpenMapCityOperators(input: {
   cityId: string;
@@ -294,10 +349,15 @@ export function buildOpenMapCityOperators(input: {
         if (builtin) {
           profile = builtin;
         } else {
-          const wordmark = composeOperatorWordmarkSvg({ name, logoSvg });
+          const shortName = resolveOpenMapOperatorShortName(name, input.cityName);
+          const wordmark = composeOperatorWordmarkSvg({
+            name: shortName || name,
+            logoSvg,
+          });
           profile = {
             id: `openmap-${input.cityId}-${hashOperatorName(name)}`,
             name,
+            ...(shortName && shortName !== name ? { shortName } : {}),
             wordmark: { svg: wordmark.svg },
             ...(wordmark.logoBox ? { logo: { cropFromWordmark: wordmark.logoBox } } : {}),
           };

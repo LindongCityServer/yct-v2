@@ -59,13 +59,16 @@ export async function renderMaterialTemplateToPng(input: {
       )
     : rendered.svg;
   const fallbackFontFiles = resolveMaterialFallbackFontFiles();
+  // 香港本地样式的站名 / 线名用仓库打包的扁平宋体（YctChillJinshuSong，约 16MB）；
+  // 只在 SVG 真正引用该字体时才交给 resvg，避免所有物料都承担字体解析成本。
+  const extraFontFiles = svg.includes('YctChillJinshuSong') ? resolveSerifFontFiles() : [];
   // 用 renderAsync 而不是同步 render：同步渲染会阻塞 Node 事件循环，
   // 一个复杂线路图就能把整个 Web 进程卡住几十秒。
   const image = await renderAsync(
     svg,
     {
       font: {
-        fontFiles: [...resolveMaterialFontFiles(), ...fallbackFontFiles],
+        fontFiles: [...resolveMaterialFontFiles(), ...fallbackFontFiles, ...extraFontFiles],
         // 模板里的 Arial 单独加载，避免 resvg 每次扫描整个系统字体目录
         // （Windows 上实测每次多花 0.5–1 秒，是出图超时的主要固定成本之一）。
         loadSystemFonts: fallbackFontFiles.length === 0,
@@ -190,7 +193,41 @@ function resolveMaterialFontFiles(): string[] {
   return [
     resolveMaterialFontPath('HarmonyOS_Sans_SC_Regular.ttf'),
     resolveMaterialFontPath('HarmonyOS_Sans_SC_Bold.ttf'),
+    ...resolveMongolianFontFiles(),
   ];
+}
+
+/** 仓库打包的扁平宋体（怀旧楼栋地名同款）：`apps/web/public/fonts/chill-jinshu-song-wide-bold.otf`。 */
+function resolveSerifFontFiles(): string[] {
+  try {
+    return [resolveMaterialFontPath('chill-jinshu-song-wide-bold.otf', '')];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 传统蒙古文（呼和浩特站名 / 线路名竖排）字体。
+ *
+ * 优先级与 SVG 的 `font-family` 一致：**系统 Mongolian Baiti 优先**（Windows 自带，
+ * 不进货、不打包），缺失时回退仓库内打包的 Noto Sans Mongolian。
+ * 两个都拿不到时返回空数组 —— 只影响蒙文行，不回退到「假蒙文」，也不影响其它模板。
+ */
+function resolveMongolianFontFiles(): string[] {
+  const files: string[] = [];
+  const systemBaiti =
+    process.platform === 'win32'
+      ? resolve(process.env.WINDIR ?? 'C:\\Windows', 'Fonts', 'monbaiti.ttf')
+      : '';
+  if (systemBaiti && existsSync(systemBaiti)) {
+    files.push(systemBaiti);
+  }
+  try {
+    files.push(resolveMaterialFontPath('NotoSansMongolian-Regular.ttf', 'noto-sans-mongolian'));
+  } catch {
+    // 仓库内字体缺失：只剩系统 Baiti（非 Windows 部署时为空）。
+  }
+  return files;
 }
 
 /**
@@ -213,8 +250,8 @@ function resolveMaterialFallbackFontFiles(): string[] {
   return candidates.filter((candidate) => existsSync(candidate));
 }
 
-function resolveMaterialFontPath(fileName: string): string {
-  const relativePath = ['harmonyos-sans', fileName];
+function resolveMaterialFontPath(fileName: string, familyDir = 'harmonyos-sans'): string {
+  const relativePath = [familyDir, fileName];
   const candidates = [
     resolve(process.cwd(), 'public', 'fonts', ...relativePath),
     resolve(process.cwd(), 'apps', 'web', 'public', 'fonts', ...relativePath),

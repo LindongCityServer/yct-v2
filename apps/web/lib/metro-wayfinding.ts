@@ -7,6 +7,32 @@ export const METRO_WAYFINDING_PADDING = 22;
 export const METRO_WAYFINDING_HEIGHT = 128;
 export const METRO_WAYFINDING_TEXT_HEIGHT = 85;
 export const METRO_WAYFINDING_SECONDARY_TEXT_MAX_HEIGHT = 28;
+/**
+ * 蒙文竖排行（`kind: 'mn'`）的列高：主文本行高的 1.5 倍。
+ *
+ * 口径直接沿用 CGo `city/hohhot/modules/hohhot_mongolian.js` 的「1.5 个汉字高」
+ * （站名 11.5px → 蒙文列 17.25px）：它同时是列长的上限，超出时按 scaleY 上下压缩，
+ * 不改字号、不断词。
+ */
+export const METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR = 1.5;
+/**
+ * 一列蒙文的墨迹宽度（竖排旋转后成为列宽）≈ 0.75 个字号；
+ * 列间距 ≈ 0.54 个字号（原口径 0.9 的 60%，实测够用且不再把列拉散），
+ * 故列距（pitch）= 1.29 个字号。
+ *
+ * 这两个比例来自已确认的视觉样张 `tmp/mn-sample.mjs` 与后续实拍对比，改口径要同时改样张。
+ */
+export const METRO_WAYFINDING_MN_COLUMN_INK_RATIO = 0.75;
+export const METRO_WAYFINDING_MN_COLUMN_GAP_RATIO = 0.54;
+/** 压缩比下限：再长的词也最多压到 0.25，避免糊成一条线（同 CGo fitVertical）。 */
+export const METRO_WAYFINDING_MN_MIN_SCALE_Y = 0.25;
+/**
+ * 列长超出列高多少以内**不压缩**（相对比例）。
+ *
+ * 1.5 倍主行高的列高对 4 个字母以上的词天然不够，差一点点就压会把字白白压扁；
+ * 8% ≈ 1–2px 的溢出，肉眼看不出来（行间还有 spacing），故留作容差。
+ */
+export const METRO_WAYFINDING_MN_COMPRESS_TOLERANCE = 0.08;
 export const METRO_WAYFINDING_DIVIDER_WIDTH = 4;
 export const METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE = 78;
 export const METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE = 85;
@@ -158,6 +184,7 @@ export type MetroFacilityIconAssetName =
   | 'exit'
   | 'exit-classic'
   | 'subway'
+  | 'train-head'
   | 'passenger-service-center'
   | 'ticket-machine'
   | 'meeting-point';
@@ -317,6 +344,15 @@ export const metroWayfindingIconOptions: MetroWayfindingIconOption[] = [
     assetName: 'exit-classic',
   },
   { id: 'subway', label: '地铁', symbol: 'subway', group: 'facility', assetName: 'subway' },
+  // 列车车头标（北京经典）：NaL `cls@` 素材里的车头图形，各线通用、只换颜色；
+  // 与线路标组合框并排使用（车头标块 + 编号 / 号线块）。
+  {
+    id: 'train-head',
+    label: '列车（车头标）',
+    symbol: 'train',
+    group: 'facility',
+    assetName: 'train-head',
+  },
   { id: 'airplane', label: '飞机', symbol: 'flight', group: 'facility' },
   { id: 'boat', label: '轮船', symbol: 'directions_boat', group: 'facility' },
   { id: 'train', label: '火车', symbol: 'train', group: 'facility' },
@@ -386,6 +422,7 @@ export const metroWayfindingArrowOptions = metroWayfindingIconOptions.filter(
 export type MetroWayfindingTextAlign = 'left' | 'center' | 'right';
 export type MetroWayfindingTextWritingMode = 'horizontal' | 'vertical';
 export type MetroWayfindingSpaceMode = 'fixed' | 'flex';
+/** 箭头样式。值保持不变（旧工程兼容），展示名见「15 方向 / 8 方向」。 */
 export type MetroWayfindingArrowStyle = 'modern' | 'classic';
 export const METRO_WAYFINDING_TEXT_SCALE_MIN = 0.5;
 export const METRO_WAYFINDING_TEXT_SCALE_MAX = 2;
@@ -751,12 +788,79 @@ export interface MetroWayfindingSecondaryTextRow {
   bold: boolean;
 }
 
-export type MetroWayfindingTextRow = MetroWayfindingMainTextRow | MetroWayfindingSecondaryTextRow;
+/**
+ * 传统蒙古文（胡都木文）竖排行，**只用在呼和浩特本地样式**。
+ *
+ * - 位置：始终排在最上（蒙文 / 中文 / 英文），归一化时会被提到行首；
+ * - 字号：取**主文本字号**档（`mainFontSize`），比中文行更醒目；
+ * - 版式：按词分列、列自左向右、列间距约 0.9 个字号；每列整体旋转 90°；
+ * - 列高：主文本行高的 1.5 倍，超出按 scaleY 上下压缩，最多 3 轮收敛。
+ *
+ * 竖排（`writingMode: 'vertical'`）文本元素不单独占一列，蒙文会并进副文本行
+ * （见 `applyMetroWayfindingLocalStyle`）。
+ */
+export interface MetroWayfindingMnTextRow {
+  id: string;
+  kind: 'mn';
+  value: string;
+}
+
+export type MetroWayfindingTextRow =
+  MetroWayfindingMainTextRow | MetroWayfindingSecondaryTextRow | MetroWayfindingMnTextRow;
+
+export function isMetroWayfindingMainTextRow(
+  row: MetroWayfindingTextRow,
+): row is MetroWayfindingMainTextRow {
+  return row.kind === 'main';
+}
+
+export function isMetroWayfindingSecondaryTextRow(
+  row: MetroWayfindingTextRow,
+): row is MetroWayfindingSecondaryTextRow {
+  return row.kind === 'secondary';
+}
+
+export function isMetroWayfindingMnTextRow(
+  row: MetroWayfindingTextRow,
+): row is MetroWayfindingMnTextRow {
+  return row.kind === 'mn';
+}
 
 export function hasMetroWayfindingTextRowContent(row: MetroWayfindingTextRow): boolean {
   return row.kind === 'main'
     ? row.segments.some((segment) => segment.kind !== 'text' || segment.value.trim().length > 0)
     : row.value.trim().length > 0;
+}
+
+/** 行的排版次序：蒙文钉在最上，其余保持各自相对顺序。 */
+export function sortMetroWayfindingTextRowsForLayout(
+  rows: readonly MetroWayfindingTextRow[],
+): MetroWayfindingTextRow[] {
+  const mn = rows.filter(isMetroWayfindingMnTextRow);
+  return mn.length === rows.length || mn.length === 0
+    ? [...rows]
+    : [...mn, ...rows.filter((row) => row.kind !== 'mn')];
+}
+
+/** 行用的字号：蒙文取**主文本字号**（比中文更醒目，Hohhot 实际牌面同口径）。 */
+export function resolveMetroWayfindingTextRowFontSize(
+  row: MetroWayfindingTextRow,
+  metrics: Pick<MetroWayfindingTextMetrics, 'mainFontSize' | 'secondaryFontSize'>,
+): number {
+  return row.kind === 'secondary' ? metrics.secondaryFontSize : metrics.mainFontSize;
+}
+
+/** 行占用的高度：蒙文行取 1.5 倍主文本行高（= 列高上限）。 */
+export function resolveMetroWayfindingTextRowHeight(
+  row: MetroWayfindingTextRow,
+  metrics: Pick<
+    MetroWayfindingTextMetrics,
+    'mainFontSize' | 'secondaryFontSize' | 'mnColumnHeight'
+  >,
+): number {
+  if (row.kind === 'main') return metrics.mainFontSize;
+  if (row.kind === 'mn') return metrics.mnColumnHeight;
+  return metrics.secondaryFontSize;
 }
 
 /**
@@ -791,6 +895,11 @@ export function resolveMetroWayfindingTextWidthParts(
   let fixed = 0;
   let flexible = 0;
   for (const row of element.rows) {
+    if (isMetroWayfindingMnTextRow(row)) {
+      // 蒙文竖排列宽不参与横向压缩：压窄会把整列字模压成细条，改由列高上限负责收敛。
+      fixed = Math.max(fixed, measureMetroWayfindingMnRowWidth(row.value, metrics.mainFontSize));
+      continue;
+    }
     if (row.kind !== 'main') {
       flexible = Math.max(
         flexible,
@@ -856,7 +965,12 @@ export interface MetroWayfindingArrowElement {
   iconId: string;
   /** 图标缩放，1 = 撑满 128px 高度；默认 85/128 = 原始大小。 */
   scale?: number;
-  /** 箭头样式：modern = 新版 15 方向；classic = 旧版 8 方向。 */
+  /**
+   * 箭头样式（序列化值保持 `modern` / `classic` 不变，旧工程照常打开）：
+   * - `modern` = **15 方向**箭头（`public/metro-arrows/*.svg`，8 个方位 + 4 个转弯 + 2 个掉头 + 禁行）；
+   * - `classic` = **8 方向**箭头（内置路径绘制）。
+   * UI 上不再叫「新版 / 旧版」。
+   */
   style?: MetroWayfindingArrowStyle;
   framed: boolean;
   frameFillMode: MetroWayfindingFrameFillMode;
@@ -865,6 +979,13 @@ export interface MetroWayfindingArrowElement {
   backgroundColor?: MetroWayfindingColor;
   foregroundColor?: MetroWayfindingColor;
 }
+
+/**
+ * 文字元素可选字体（2026-12-01 用户指定）：
+ * - `chill-jinshu-song`：仓库打包的「扁平宋体」`YctChillJinshuSong`（怀旧楼栋地名模板同款），
+ *   香港站名 / 线名用它与港铁宋体近似；其它城市不设置，保持 HarmonyOS Sans。
+ */
+export type MetroWayfindingTextFontFamily = 'chill-jinshu-song';
 
 export interface MetroWayfindingTextElement {
   id: string;
@@ -876,6 +997,8 @@ export interface MetroWayfindingTextElement {
   rows: MetroWayfindingTextRow[];
   backgroundColor?: MetroWayfindingColor;
   foregroundColor?: MetroWayfindingColor;
+  /** 可选字体；缺省 = HarmonyOS Sans（中文）/ Arial（拉丁）。 */
+  fontFamily?: MetroWayfindingTextFontFamily;
 }
 
 export interface MetroWayfindingTextMetrics {
@@ -883,6 +1006,8 @@ export interface MetroWayfindingTextMetrics {
   secondaryFontSize: number;
   spacing: number;
   contentHeight: number;
+  /** 蒙文竖排一列的高度上限（主文本行高 × 1.5）；没有蒙文行时仅作参考值。 */
+  mnColumnHeight: number;
 }
 
 /**
@@ -1299,11 +1424,20 @@ function collectMetroLineColors(layout: MetroWayfindingLayout): Set<string> {
   return new Set(Array.from(colors).map((color) => color.toUpperCase()));
 }
 
-function isExitOnlyTextElement(element: MetroWayfindingElement): boolean {
+/**
+ * 是否「只写出口 / EXIT」的纯标注文本（如模板里的「出口 / EXIT」小字）。
+ *
+ * 旧版微调与北京经典本地样式都会删掉这类文本：绿色出口字标本身就带 EXIT 字样，
+ * 再排一行「出口 / EXIT」会重复。
+ */
+export function isMetroWayfindingExitOnlyTextElement(element: MetroWayfindingElement): boolean {
   if (element.type !== 'text') return false;
-  const values = element.rows.flatMap((row) =>
-    row.kind === 'main' ? row.segments.map((segment) => segment.value) : [row.value],
-  );
+  // 蒙文行是同内容的译文，不参与「是否只写出口」的判定，否则本地样式会把标签留下。
+  const values = element.rows
+    .filter((row) => !isMetroWayfindingMnTextRow(row))
+    .flatMap((row) =>
+      row.kind === 'main' ? row.segments.map((segment) => segment.value) : [row.value],
+    );
   return (
     values.some((value) => value.trim()) &&
     values.every((value) => !value.trim() || /^(?:出口|exit)$/iu.test(value.trim()))
@@ -1312,7 +1446,7 @@ function isExitOnlyTextElement(element: MetroWayfindingElement): boolean {
 
 /**
  * 把模板库示例切换成旧版微调样式：
- * 箭头改八方向旧版、出口改绿底旧图标并去掉出口/EXIT 文本、单线路地铁图标用线路色。
+ * 箭头改 8 方向、出口改绿底旧图标并去掉出口/EXIT 文本、单线路地铁图标用线路色。
  */
 export function applyMetroWayfindingTemplateStyle(
   layout: MetroWayfindingLayout,
@@ -1338,7 +1472,7 @@ export function applyMetroWayfindingTemplateStyle(
   const singleLineColor =
     options.lineColor ?? (lineColors.size === 1 ? Array.from(lineColors)[0] : undefined);
   const mapElement = (element: MetroWayfindingElement): MetroWayfindingElement | undefined => {
-    if (isExitOnlyTextElement(element)) {
+    if (isMetroWayfindingExitOnlyTextElement(element)) {
       return undefined;
     }
     if (element.type === 'arrow') {
@@ -1610,15 +1744,50 @@ export function createMetroWayfindingId(prefix = 'metro'): string {
 export function createMetroWayfindingTextRow(
   kind: MetroWayfindingTextRow['kind'],
 ): MetroWayfindingTextRow {
-  return kind === 'main'
-    ? {
-        id: createMetroWayfindingId('text-main'),
-        kind,
-        segments: [{ kind: 'text', value: '' }],
-      }
-    : { id: createMetroWayfindingId('text-secondary'), kind, value: '', bold: false };
+  if (kind === 'main') {
+    return {
+      id: createMetroWayfindingId('text-main'),
+      kind,
+      segments: [{ kind: 'text', value: '' }],
+    };
+  }
+  if (kind === 'mn') {
+    return { id: createMetroWayfindingId('text-mn'), kind, value: '' };
+  }
+  return { id: createMetroWayfindingId('text-secondary'), kind, value: '', bold: false };
 }
 
+/**
+ * 给文本元素写入蒙文行（钉在最上）。
+ *
+ * - `mnValue` 为空 → 不插行；元素里原有的蒙文行也会被去掉（幂等，可反复套样式）；
+ * - 已有蒙文行 → 复用其 id 只改文案，避免每次重画换 id。
+ */
+export function withMetroWayfindingMnTextRow(
+  element: MetroWayfindingTextElement,
+  mnValue: string,
+): MetroWayfindingTextElement {
+  const value = mnValue.trim();
+  const otherRows = element.rows.filter((row) => !isMetroWayfindingMnTextRow(row));
+  if (!value) {
+    return otherRows.length === element.rows.length ? element : { ...element, rows: otherRows };
+  }
+  const existing = element.rows.find(isMetroWayfindingMnTextRow);
+  const row: MetroWayfindingMnTextRow = {
+    id: existing?.id ?? createMetroWayfindingId('text-mn'),
+    kind: 'mn',
+    value,
+  };
+  return { ...element, rows: [row, ...otherRows] };
+}
+
+/**
+ * 蒙文行在两种版式下的排法不同，渲染层按 `writingMode` 分支处理：
+ * - 横排（`horizontal`）：按词分列、列自左向右、列高 = 主文本行高 × 1.5；
+ * - 竖排（`vertical`）：整句连写成**一根竖列**（竖排元素里每行就是一列，
+ *   「一词一列」放到 128px 宽的竖向牌面会把整块挤到不及一半），超出牌面高度按 scaleY 压缩。
+ * 两者共用同一个 `kind: 'mn'` 行，不另建一套数据。
+ */
 export function duplicateMetroWayfindingElement(
   element: MetroWayfindingElement,
 ): MetroWayfindingElement {
@@ -1637,15 +1806,19 @@ export function duplicateMetroWayfindingElement(
   return {
     ...element,
     id: createMetroWayfindingId(element.type),
-    rows: element.rows.map((row) =>
-      row.kind === 'main'
-        ? {
-            ...row,
-            id: createMetroWayfindingId('text-main'),
-            segments: row.segments.map((segment) => ({ ...segment })),
-          }
-        : { ...row, id: createMetroWayfindingId('text-secondary') },
-    ),
+    rows: element.rows.map((row) => {
+      if (isMetroWayfindingMainTextRow(row)) {
+        return {
+          ...row,
+          id: createMetroWayfindingId('text-main'),
+          segments: row.segments.map((segment) => ({ ...segment })),
+        };
+      }
+      if (isMetroWayfindingMnTextRow(row)) {
+        return { ...row, id: createMetroWayfindingId('text-mn') };
+      }
+      return { ...row, id: createMetroWayfindingId('text-secondary') };
+    }),
   };
 }
 
@@ -1654,10 +1827,16 @@ export function resolveMetroWayfindingTextMetrics(
   scale = METRO_WAYFINDING_TEXT_SCALE_DEFAULT,
 ): MetroWayfindingTextMetrics {
   const factor = normalizeMetroWayfindingTextScale(scale);
-  const mainRowCount = rows.filter((row) => row.kind === 'main').length;
-  const secondaryRowCount = rows.length - mainRowCount;
+  const mainRowCount = rows.filter(isMetroWayfindingMainTextRow).length;
+  const mnRowCount = rows.filter(isMetroWayfindingMnTextRow).length;
+  const secondaryRowCount = rows.length - mainRowCount - mnRowCount;
+  // 高度预算按「主行 1 + 副行 2/3 + 蒙文行 1.5」累加：蒙文行是竖排列，占高固定为主行 1.5 倍，
+  // 不随字数变化，与 CGo hohhot 的固定 1.5 汉字高一致。
   const heightFactor =
-    mainRowCount + (secondaryRowCount * 2) / 3 + (Math.max(rows.length, 1) + 1) / 6;
+    mainRowCount +
+    (secondaryRowCount * 2) / 3 +
+    mnRowCount * METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR +
+    (Math.max(rows.length, 1) + 1) / 6;
   const mainFontSize = (METRO_WAYFINDING_TEXT_HEIGHT / Math.max(heightFactor, 1 / 3)) * factor;
   return {
     mainFontSize,
@@ -1667,6 +1846,7 @@ export function resolveMetroWayfindingTextMetrics(
     ),
     spacing: (mainFontSize / 6) * 1,
     contentHeight: METRO_WAYFINDING_TEXT_HEIGHT * factor,
+    mnColumnHeight: mainFontSize * METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR,
   };
 }
 
@@ -1687,13 +1867,19 @@ export function resolveMetroWayfindingLayoutSizing(
   let textWidth = 0;
   let nonTextWidth = 0;
   let flexCount = 0;
+  /** 行内是否有「按自身框决定尺寸」的元素（组合框 / 带框大文字）：它们不参与行级横向压缩。 */
+  let hasFrameElement = false;
   const flexibleCombinationIndexes: number[] = [];
 
   elements.forEach((element, index) => {
     if (element.type === 'space' && element.mode === 'flex') {
       flexCount += 1;
     } else if (element.type === 'largeText' && element.frameShape !== 'none') {
-      // 带方框/圆框的大文本保持原尺寸，宽度不足时只压一般文本。
+      // 带方框/圆框的大文本按**框本身**决定尺寸：
+      // - 动态宽度（矩形默认）：框宽随内容增长，不参与行级横向压缩；
+      // - 固定宽度：框宽固定，内容超出时由渲染层按框内宽度压缩。
+      // 两种情况都不该被「本行剩余宽度」统一压扁。
+      hasFrameElement = true;
       nonTextWidth += naturalElementWidths[index] ?? 0;
     } else if (element.type === 'text') {
       const parts = resolveMetroWayfindingTextWidthParts(element);
@@ -1702,14 +1888,17 @@ export function resolveMetroWayfindingLayoutSizing(
       // 固定段（线路 chip / 方框文本）始终不压；普通主/副文本分配到压缩宽度。
       nonTextWidth += parts.fixed;
       textWidth += parts.flexible;
-    } else if (element.type === 'largeText' || element.type === 'combination') {
-      textWidth += naturalElementWidths[index] ?? 0;
-      if (
-        element.type === 'combination' &&
-        element.children.some((child) => child.type === 'space' && child.mode === 'flex')
-      ) {
+    } else if (element.type === 'combination') {
+      // 组合框同理：是否横向压缩由组合框自身决定（动态宽度不压、固定宽度压框内内容），
+      // 不再按行剩余宽度统一缩放整块框。
+      hasFrameElement = true;
+      nonTextWidth += naturalElementWidths[index] ?? 0;
+      if (element.children.some((child) => child.type === 'space' && child.mode === 'flex')) {
         flexibleCombinationIndexes.push(index);
       }
+    } else if (element.type === 'largeText') {
+      // 无框大文本仍按普通文字处理（内容可随行宽压缩）。
+      textWidth += naturalElementWidths[index] ?? 0;
     } else {
       nonTextWidth += naturalElementWidths[index] ?? 0;
     }
@@ -1722,7 +1911,11 @@ export function resolveMetroWayfindingLayoutSizing(
     : 1;
   const hasFixedText = textFixedWidths.some((width) => width > 0);
   const layoutScale =
-    textWidth === 0 && naturalFixedWidth > innerWidth && naturalFixedWidth > 0 && !hasFixedText
+    textWidth === 0 &&
+    naturalFixedWidth > innerWidth &&
+    naturalFixedWidth > 0 &&
+    !hasFixedText &&
+    !hasFrameElement
       ? innerWidth / naturalFixedWidth
       : 1;
   const displayedFixedWidth = (nonTextWidth + textWidth * textScaleX + gapWidth) * layoutScale;
@@ -1832,18 +2025,23 @@ export function resolveMetroWayfindingVerticalElementHeight(
   }
   const metrics = resolveMetroWayfindingTextMetrics(rows, element.scale);
   if (element.writingMode !== 'vertical') {
-    return rows.reduce(
+    // 蒙文行钉在最上：高度按行的实际类型累加（蒙文行 = 1.5 倍主文本行高）。
+    const layoutRows = sortMetroWayfindingTextRowsForLayout(rows);
+    return layoutRows.reduce(
       (height, row, index) =>
         height +
-        (row.kind === 'main' ? metrics.mainFontSize : metrics.secondaryFontSize) +
-        (index < rows.length - 1 ? metrics.spacing : 0),
+        resolveMetroWayfindingTextRowHeight(row, metrics) +
+        (index < layoutRows.length - 1 ? metrics.spacing : 0),
       0,
     );
   }
   const rowHeights = rows.map((row) =>
-    row.kind === 'main'
-      ? measureMetroWayfindingMainSegments(row.segments, metrics.mainFontSize)
-      : measureMetroWayfindingSecondaryText(row.value, metrics.secondaryFontSize, row.bold),
+    isMetroWayfindingMnTextRow(row)
+      ? // 竖排里蒙文是一根竖列：高度就是整句连写的长度（超出由渲染层 scaleY 压缩）。
+        measureMetroWayfindingMnLineAdvance(row.value, metrics.mainFontSize)
+      : row.kind === 'main'
+        ? measureMetroWayfindingMainSegments(row.segments, metrics.mainFontSize)
+        : measureMetroWayfindingSecondaryText(row.value, metrics.secondaryFontSize, row.bold),
   );
   return Math.max(0, ...rowHeights);
 }
@@ -1995,11 +2193,17 @@ export function resolveMetroWayfindingElementWidth(element: MetroWayfindingEleme
     return element.mode === 'fixed' ? Math.max(1, element.units) * METRO_WAYFINDING_GAP : 0;
   }
   const metrics = resolveMetroWayfindingTextMetrics(element.rows, element.scale);
-  const rowWidths = element.rows.map((row) =>
-    row.kind === 'main'
+  const rowWidths = element.rows.map((row) => {
+    if (isMetroWayfindingMnTextRow(row)) {
+      // 竖排里蒙文只占一列（列宽 = 字号）；横排按词分列、宽度是整块列宽。
+      return element.writingMode === 'vertical'
+        ? metrics.mainFontSize
+        : measureMetroWayfindingMnRowWidth(row.value, metrics.mainFontSize);
+    }
+    return row.kind === 'main'
       ? measureMetroWayfindingMainSegments(row.segments, metrics.mainFontSize)
-      : measureMetroWayfindingSecondaryText(row.value, metrics.secondaryFontSize, row.bold),
-  );
+      : measureMetroWayfindingSecondaryText(row.value, metrics.secondaryFontSize, row.bold);
+  });
   return Math.max(0, ...rowWidths);
 }
 
@@ -2212,6 +2416,123 @@ export function measureMetroWayfindingSecondaryText(
   _bold: boolean,
 ): number {
   return estimateMetroWayfindingTextWidth(value, fontSize);
+}
+
+/** 蒙文按词分列：半角 / 全角空白都算词边界，空词丢弃。 */
+export function splitMetroWayfindingMnWords(value: string): string[] {
+  return value.split(/[\s\u3000]+/u).filter(Boolean);
+}
+
+/** 一列蒙文的墨迹宽度（旋转 90° 后成为列宽）。 */
+export function resolveMetroWayfindingMnColumnInk(fontSize: number): number {
+  return fontSize * METRO_WAYFINDING_MN_COLUMN_INK_RATIO;
+}
+
+/** 相邻两列的列距（pitch）=（墨迹宽 0.75 + 列间距 0.9）× 字号。 */
+export function resolveMetroWayfindingMnColumnPitch(fontSize: number): number {
+  return fontSize * (METRO_WAYFINDING_MN_COLUMN_INK_RATIO + METRO_WAYFINDING_MN_COLUMN_GAP_RATIO);
+}
+
+/** 整行蒙文占的宽度：n 列 → (n-1) 个列距 + 一列墨迹宽。 */
+export function measureMetroWayfindingMnRowWidth(value: string, fontSize: number): number {
+  const columns = splitMetroWayfindingMnWords(value).length;
+  if (!columns) return 0;
+  return (
+    resolveMetroWayfindingMnColumnPitch(fontSize) * (columns - 1) +
+    resolveMetroWayfindingMnColumnInk(fontSize)
+  );
+}
+
+/**
+ * 单个蒙文词的书写长度：旋转 90° 后就是这一列的自然长度。
+ *
+ * 系数按**真实渲染实测**标定（`tmp/render-mn-advance.ts` 出图 +
+ * `tmp/measure-mn-rendered.py` 量墨迹）：harfbuzz 连写后每个蒙文字母的推进量
+ * - Mongolian Baiti（Windows 首选字体）中位 **0.260 em**；
+ * - Noto Sans Mongolian 中位 **0.473 em**（约 1.8 倍）。
+ *
+ * 这里取 **0.30**：以 Baiti 为主并留 ~15% 余量。原先按 0.52 估是**高估近 2 倍**，
+ * 于是 4–5 个字母的常见词被误判溢出、白压一道 —— 用户实测反馈「压缩阈值还差些」即此。
+ *
+ * ⚠️ 非 Windows 回退到 Noto 时实际推进量接近 2 倍，本估算会偏短（列会被略微高估为「放得下」）；
+ * 真要跨平台精确，得按当前可用字体给两套系数。
+ */
+export const METRO_WAYFINDING_MN_ADVANCE_PER_GLYPH = 0.3;
+
+export function measureMetroWayfindingMnWordAdvance(value: string, fontSize: number): number {
+  let advance = 0;
+  for (const character of Array.from(value)) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (
+      (codePoint >= 0x180b && codePoint <= 0x180e) ||
+      codePoint === 0x200c ||
+      codePoint === 0x200d
+    ) {
+      continue;
+    }
+    advance +=
+      codePoint >= 0x1800 && codePoint <= 0x18af ? METRO_WAYFINDING_MN_ADVANCE_PER_GLYPH : 0.56;
+  }
+  return advance * fontSize;
+}
+
+/**
+ * 竖排元素里蒙文只排**一列**时的书写长度（整句连写）。
+ *
+ * 传统蒙文的一「行」就是一根竖列，词与词之间用空白隔开；它的长度决定这一列有多长。
+ * 词间空白按 0.34 字号估（与拉丁空白一致）。
+ */
+export function measureMetroWayfindingMnLineAdvance(value: string, fontSize: number): number {
+  let advance = 0;
+  for (const character of Array.from(value)) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (
+      (codePoint >= 0x180b && codePoint <= 0x180e) ||
+      codePoint === 0x200c ||
+      codePoint === 0x200d
+    ) {
+      continue;
+    }
+    if (/\s/u.test(character)) {
+      advance += 0.34;
+      continue;
+    }
+    advance +=
+      codePoint >= 0x1800 && codePoint <= 0x18af ? METRO_WAYFINDING_MN_ADVANCE_PER_GLYPH : 0.56;
+  }
+  return advance * fontSize;
+}
+
+/**
+ * 蒙文列超出列高时的纵向压缩比（最多 3 轮收敛，口径同 CGo `fitVertical`）。
+ *
+ * 与参考实现同一套闭环：先按「列高上限 / 自然长度」压一次，再按实测回算一次比值，
+ * 把首量偏大带来的误差收敛掉。**不改字号、不断词**；下限 0.25 避免糊成一条线。
+ */
+export function resolveMetroWayfindingMnColumnScaleY(
+  value: string,
+  fontSize: number,
+  columnHeight: number,
+): number {
+  const natural = measureMetroWayfindingMnWordAdvance(value, fontSize);
+  if (!(columnHeight > 0) || !(natural > columnHeight)) return 1;
+  // 差一点点就压会把字白白压扁：容差内的溢出直接放过（行间还有 spacing 兜着）。
+  if (natural <= columnHeight * (1 + METRO_WAYFINDING_MN_COMPRESS_TOLERANCE)) return 1;
+  let ratio = Math.max(
+    METRO_WAYFINDING_MN_MIN_SCALE_Y,
+    Math.min(1, columnHeight / Math.max(natural, Number.EPSILON)),
+  );
+  for (let round = 0; round < 3; round += 1) {
+    const measured = natural * ratio;
+    if (Math.abs(measured - columnHeight) <= 0.5) return ratio;
+    const next = Math.min(
+      1,
+      Math.max(METRO_WAYFINDING_MN_MIN_SCALE_Y, ratio * (columnHeight / measured)),
+    );
+    if (next >= 0.999) return 1;
+    ratio = next;
+  }
+  return ratio;
 }
 
 export function estimateMetroWayfindingLargeTextWidth(value: string, fontSize: number): number {
@@ -2766,6 +3087,8 @@ function summarizeMetroWayfindingElement(element: MetroWayfindingElement): strin
     const alignmentLabel = { left: '左对齐', center: '居中', right: '右对齐' }[element.align];
     const writingModeLabel = element.writingMode === 'vertical' ? '竖排' : '横排';
     const value = element.rows
+      // 摘要只用中文 / 英文两行；蒙文行是译文，拼进去会让摘要变成三行噪声。
+      .filter((row) => !isMetroWayfindingMnTextRow(row))
       .map((row) =>
         row.kind === 'main'
           ? row.segments
@@ -2804,9 +3127,11 @@ function summarizeMetroWayfindingElement(element: MetroWayfindingElement): strin
 
 function extractMetroWayfindingElementDescriptors(element: MetroWayfindingElement): string[] {
   if (element.type === 'text') {
-    return element.rows.flatMap((row) =>
-      row.kind === 'main' ? row.segments.map((segment) => segment.value) : [row.value],
-    );
+    return element.rows
+      .filter((row) => !isMetroWayfindingMnTextRow(row))
+      .flatMap((row) =>
+        row.kind === 'main' ? row.segments.map((segment) => segment.value) : [row.value],
+      );
   }
   if (element.type === 'largeText') return [concatMetroLargeTextValue(element)];
   if (element.type === 'facility' || element.type === 'arrow') {
@@ -2977,6 +3302,9 @@ function normalizeMetroWayfindingElement(value: unknown): MetroWayfindingElement
       rows,
       backgroundColor,
       foregroundColor,
+      ...(textCandidate.fontFamily === 'chill-jinshu-song'
+        ? { fontFamily: 'chill-jinshu-song' as const }
+        : {}),
     };
   }
   if (candidate.type === 'largeText') {
@@ -3237,6 +3565,13 @@ function normalizeTextRows(value: unknown[], elementId: string): MetroWayfinding
           bold: false,
         };
       }
+      if (candidate.kind === 'mn') {
+        return {
+          id,
+          kind: 'mn',
+          value: normalizeString(candidate.value, 200),
+        };
+      }
       if (candidate.kind === 'main') {
         return {
           id,
@@ -3244,24 +3579,27 @@ function normalizeTextRows(value: unknown[], elementId: string): MetroWayfinding
           segments: normalizeMainSegments(candidate.segments),
         };
       }
+      // 未知 kind：丢弃该行而不是整块元素，保证新工程读到旧版本不认识的行也不崩。
       return null;
     })
     .filter((row): row is MetroWayfindingTextRow => Boolean(row));
-  return rows.length
-    ? rows
-    : [
-        {
-          id: legacyTextRowId(elementId, 'main-1'),
-          kind: 'main',
-          segments: [{ kind: 'text', value: '' }],
-        },
-        {
-          id: legacyTextRowId(elementId, 'secondary-1'),
-          kind: 'secondary',
-          value: '',
-          bold: false,
-        },
-      ];
+  if (!rows.length) {
+    return [
+      {
+        id: legacyTextRowId(elementId, 'main-1'),
+        kind: 'main',
+        segments: [{ kind: 'text', value: '' }],
+      },
+      {
+        id: legacyTextRowId(elementId, 'secondary-1'),
+        kind: 'secondary',
+        value: '',
+        bold: false,
+      },
+    ];
+  }
+  // 蒙文行一律钉在最上（蒙文 / 中文 / 英文），旧工程没有 mn 行时顺序原样不变。
+  return sortMetroWayfindingTextRowsForLayout(rows);
 }
 
 function migrateLegacyTextRows(

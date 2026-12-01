@@ -36,10 +36,15 @@ export interface MaterialOfflineDraftRecord {
   transitNetworkSource: 'server' | 'rmp';
   /**
    * 自定义线网的来源细分（示例 / 导入 / 官方城市）。
-   * 旧草稿没有这个字段：恢复时按快照特征推断（见 transit-network-source-control 的
-   * `inferRestoredProjectOrigin`），仅影响「示例线网 / 自定义项目」文案与模板过滤，不改数据。
+   * 旧草稿没有这个字段：恢复时按快照特征推断（见下方的
+   * `inferRestoredTransitProjectOrigin`），仅影响「示例线网 / 自定义项目」文案与模板过滤，不改数据。
    */
   transitProjectOrigin?: 'none' | 'sample' | 'imported' | 'openmap';
+  /**
+   * 上次数据来源对应的城市（示例线网 = 沈阳；OpenMap 官方城市 = 城市目录 id / 中文名）。
+   * 旧草稿没有这个字段；恢复时可由快照推断城市 id，名称再从城市目录补。
+   */
+  transitSourceCity?: { id: string; name: string };
   importedTransitNetwork?: MaterialTransitNetworkSnapshot;
   /** 自定义线网的车站资料；本机草稿也要能回填出口/结构。 */
   stationProfiles?: MaterialTransitStationProfile[];
@@ -180,4 +185,54 @@ function writeFallbackRecords(records: MaterialOfflineDraftRecord[]): void {
 
 function isBrowser(): boolean {
   return typeof window !== 'undefined';
+}
+
+/** 示例线网城市（沈阳）：旧草稿推断时用，不在文件里散落字符串。 */
+const SHENYANG_CITY = { id: 'shenyang', name: '沈阳' } as const;
+
+function resolveSnapshotLineKeyPrefixes(
+  snapshot: Pick<MaterialTransitNetworkSnapshot, 'lineNames'>,
+): Set<string> {
+  const prefixes = new Set<string>();
+  for (const line of snapshot.lineNames ?? []) {
+    const prefix = line.lineKey.split(':')[0]?.trim();
+    if (prefix) prefixes.add(prefix);
+  }
+  return prefixes;
+}
+
+/**
+ * 旧草稿没记录来源细分时，按快照特征推断真实来源。
+ *
+ * - 线路键全部是 `shenyang:*` → 示例线网（RMP 时代 `shenyang:sy*` / OpenMap 时代 `shenyang:SYM*`）；
+ * - OpenMap 快照且线路键是**城市前缀**（如 `beijing:BJ1`）→ 官方城市；
+ *   OpenMap 工程导入的线路键带 `openmap:` 前缀，仍算「导入工程」；
+ * - 其余（RMP 快照 / 混合前缀）→ 导入工程。
+ *
+ * 关键教训：不能「拿不到细分就当示例线网」——以前草稿恢复会先回落到示例线网（沈阳），
+ * 导致其它城市的数据被误判成沈阳、模板库不出现本地样式还原。
+ */
+export function inferRestoredTransitProjectOrigin(
+  snapshot: Pick<MaterialTransitNetworkSnapshot, 'format' | 'lineNames'>,
+): 'sample' | 'imported' | 'openmap' {
+  const prefixes = resolveSnapshotLineKeyPrefixes(snapshot);
+  if (prefixes.size === 1 && prefixes.has(SHENYANG_CITY.id)) return 'sample';
+  if (snapshot.format === 'openmap' && prefixes.size === 1) {
+    const [prefix] = [...prefixes];
+    if (prefix && prefix !== 'openmap') return 'openmap';
+  }
+  return 'imported';
+}
+
+/** 旧草稿没记录城市时，按快照线路键前缀推断城市；官方城市只知道 id，名称由调用方补。 */
+export function inferRestoredTransitSourceCity(
+  snapshot: Pick<MaterialTransitNetworkSnapshot, 'lineNames'>,
+): { id: string; name: string } | undefined {
+  const prefixes = resolveSnapshotLineKeyPrefixes(snapshot);
+  if (prefixes.size !== 1) return undefined;
+  const [prefix] = [...prefixes];
+  if (!prefix) return undefined;
+  if (prefix === SHENYANG_CITY.id) return { ...SHENYANG_CITY };
+  if (prefix === 'openmap') return undefined;
+  return { id: prefix, name: '' };
 }

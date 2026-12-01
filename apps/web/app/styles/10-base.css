@@ -5439,3 +5439,11 @@ img.map-player-list-avatar.is-offline {
   color: var(--yct-color-text-secondary);
   font-size: var(--yct-font-size-11);
 }
+/* 呼和浩特：传统蒙古文（胡都木文）竖排站名 / 线路名 */
+@font-face {
+  font-family: 'Noto Sans Mongolian';
+  src: url('../fonts/noto-sans-mongolian/NotoSansMongolian-Regular.ttf') format('truetype');
+  font-display: swap;
+  font-style: normal;
+  font-weight: 400;
+}

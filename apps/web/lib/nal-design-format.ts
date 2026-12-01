@@ -23,11 +23,14 @@
 
 export const NAL_DESIGN_SCHEMA_VERSION = 2;
 
-export type NalDesignToolType = 'nalvitool' | 'nalwall' | 'nalstasign';
+export type NalDesignToolType = 'nalvitool' | 'nalmainsign' | 'nalwall' | 'nalstasign';
 export type NalDesignTool = 'vitool' | 'wall' | 'stasign';
 
 const NAL_DESIGN_TOOL_BY_TYPE: Record<NalDesignToolType, NalDesignTool> = {
+  // CGo ViTool 5.0 起，导向标志导出的 `type` 从 `nalvitool` 改名为 `nalmainsign`，
+  // 信封与元素模型不变（同一套 v2 结构），照旧按 vitool 解析。
   nalvitool: 'vitool',
+  nalmainsign: 'vitool',
   nalwall: 'wall',
   nalstasign: 'stasign',
 };

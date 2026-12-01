@@ -2781,14 +2781,63 @@
   background: var(--yct-color-surface-panel);
 }
 
+/* 折叠后的一行摘要：只收起「站点 / 线路 / 样式」选择区，模板列表保持可见（方便移动端滚动）。 */
+.material-template-example-context-summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .material-template-example-context-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  /* 套用车站 / 套用线路 / 样式三个下拉同排；窄屏自动换行。 */
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: var(--yct-space-2);
   min-width: 0;
 }
 
-/* 模板库「本地样式还原」：仅沈阳以外 OpenMap 城市出现，默认北京经典。 */
+/* 模板库折叠 / 展开：只保留标题行，给画布让出高度。 */
+.material-template-examples-collapse {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--yct-control-height-dense);
+  height: var(--yct-control-height-dense);
+  padding: 0;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text-secondary);
+  cursor: pointer;
+  transition:
+    border-color var(--yct-motion-duration-fast) var(--yct-motion-easing-standard),
+    color var(--yct-motion-duration-fast) var(--yct-motion-easing-standard);
+}
+
+.material-template-examples-collapse:hover {
+  border-color: var(--yct-color-primary);
+  color: var(--yct-color-primary);
+}
+
+.material-template-examples-collapse:focus-visible {
+  outline: 0;
+  border-color: var(--yct-color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--yct-color-primary) 18%, transparent);
+}
+
+.material-template-examples-collapse .material-symbols-outlined {
+  font-size: var(--yct-font-size-18);
+}
+
+.material-template-examples.is-collapsed .material-template-examples-toolbar {
+  padding-block: var(--yct-space-2);
+}
+
+/* 模板库「本地样式还原」：仅沈阳以外 OpenMap 城市出现，默认当地样式。 */
 .material-template-local-style {
   display: grid;
   gap: var(--yct-space-1);
@@ -3122,6 +3171,14 @@
 
 .metro-wayfinding-example-preview-element.is-text small {
   font-size: 5px;
+}
+
+/* 蒙文行（呼和浩特）：模板库缩略图里也用蒙文字体栈，避免落到中文字体渲染成缺字方块。 */
+.metro-wayfinding-example-preview-element.is-text small.is-mn {
+  font-family: 'Mongolian Baiti', 'Noto Sans Mongolian', sans-serif;
+  font-size: 4px;
+  line-height: 1;
+  opacity: 0.9;
 }
 
 .metro-wayfinding-example-preview-element.is-text.is-center strong,

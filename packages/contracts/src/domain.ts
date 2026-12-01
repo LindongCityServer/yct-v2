@@ -1600,6 +1600,11 @@ export interface MaterialTransitNetworkNode {
   id: string;
   kind: 'station' | 'junction';
   names: string[];
+  /**
+   * 传统蒙古文（胡都木文）站名：只有 OpenMap 里带 `mn` 的城市（呼和浩特等）才有。
+   * 导视牌本地样式用它插蒙文竖排行，其它模板忽略。
+   */
+  mn?: string;
   x: number;
   y: number;
   lineKeys: string[];
@@ -1655,6 +1660,18 @@ export interface MaterialTransitNetworkSnapshot {
 }
 
 export type MaterialTransitStationOrientation = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW';
+
+/**
+ * 站内设施（CGo OpenMap `data_facilities.js` 归一化后的最小口径）。
+ *
+ * `type` 保留数据源原始类型（如 `elevator` / `escalator_up` / `toilet`），
+ * `locations` 是位置段原文数组（如「站台层 开往双马方向车头位置」），
+ * 供模板库判定「站台层 / 站台端」等语义；不做图标映射，渲染侧按 `type` 自行归一化。
+ */
+export interface MaterialTransitStationFacility {
+  type: string;
+  locations?: string[];
+}
 
 export interface MaterialTransitStationExit {
   code: string;
@@ -1713,6 +1730,11 @@ export interface MaterialTransitStationProfile {
   exits?: MaterialTransitStationExit[];
   /** 按线路分组的出口；示例线网/换乘站使用，平铺 exits 仍作为兜底。 */
   lineGroups?: MaterialTransitStationLineGroup[];
+  /**
+   * 站内设施（类型 + 位置段原文）。来自 OpenMap `data_facilities.js`；没有该文件的
+   * 城市（如哈尔滨 / 呼和浩特）不填。模板库「站台设施」类模板据此按实际设施拆牌。
+   */
+  facilities?: MaterialTransitStationFacility[];
   note?: string;
 }
 

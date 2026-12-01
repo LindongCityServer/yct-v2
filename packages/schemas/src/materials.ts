@@ -619,11 +619,19 @@ export const materialTransitNetworkOperatorsSchema = z.object({
   lineOperators: z.array(materialTransitLineOperatorSchema).max(256).optional(),
 });
 
+/** 站内设施（OpenMap `data_facilities.js`）：类型 + 位置段原文，供站台设施类模板拆牌。 */
+export const materialTransitStationFacilitySchema = z.object({
+  type: z.string().trim().min(1).max(80),
+  locations: z.array(z.string().trim().min(1).max(200)).max(64).optional(),
+});
+
 export const materialTransitStationProfileSchema = z.object({
   nodeId: z.string().trim().min(1).max(120),
   structure: materialTransitStationStructureSchema.optional(),
   exits: z.array(materialTransitStationExitSchema).max(256).optional(),
   lineGroups: z.array(materialTransitStationLineGroupSchema).max(16).optional(),
+  /** 站内设施（类型 + 位置段原文）：没有 data_facilities.js 的城市不填。 */
+  facilities: z.array(materialTransitStationFacilitySchema).max(64).optional(),
   note: z.string().trim().max(500).optional(),
 });
 

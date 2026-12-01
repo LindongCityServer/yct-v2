@@ -112,11 +112,22 @@ export function MetroWayfindingInspector({
             warning
           </span>
           <span>
-            当前尺寸宽度不足，文字、大文字与组合框已统一横向压缩至
-            {Math.round(layoutSizing.textScaleX * 100)}%，文字行按需适配。
+            当前尺寸宽度不足，文字与无框大文字已横向压缩至
+            {Math.round(layoutSizing.textScaleX * 100)}
+            %；组合框与带框大文字按自身框宽排布（动态宽度不压缩）。
             {layoutSizing.hasUnresolvedOverflow
-              ? '非文字元素仍超出可用宽度，请增加导视牌宽度。'
+              ? '组合框 / 带框大文字仍超出可用宽度，请增加导视牌宽度或关闭动态宽度。'
               : ''}
+          </span>
+        </p>
+      ) : layout.mode !== 'vertical' && layoutSizing.hasUnresolvedOverflow ? (
+        <p className="metro-wayfinding-width-warning" role="status">
+          <span className="material-symbols-outlined" aria-hidden="true">
+            warning
+          </span>
+          <span>
+            当前尺寸宽度不足：组合框 /
+            带框大文字已按自身框宽保留原尺寸仍超出画布，请增加导视牌宽度或关闭动态宽度。
           </span>
         </p>
       ) : null}
@@ -503,7 +514,8 @@ export function MetroWayfindingInsertionSuggestions({
       element: createMetroWayfindingBrandElement({
         brandKind,
         operatorId: operatorBrand.id,
-        operatorName: operatorBrand.name,
+        // 牌面用简称（OpenMap 原始全称只留在运营单位资料里）。
+        operatorName: operatorBrand.shortName?.trim() || operatorBrand.name,
         svgViewBox: markup.viewBox,
         svgContent: markup.content,
         // 与其它插入建议一致：继承当前元素的背景色（决定槽位底色）；

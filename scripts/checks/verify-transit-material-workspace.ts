@@ -19,9 +19,17 @@ import {
   dedupeMaterialTransitLineNumbers,
   parseMaterialTransitLineDisplay,
 } from '../../apps/web/lib/material-line-display';
+import {
+  inferRestoredTransitProjectOrigin,
+  inferRestoredTransitSourceCity,
+} from '../../apps/web/lib/client-material-offline-drafts';
 
 const PANEL = readFileSync(
   new URL('../../apps/web/components/material-studio-panel.tsx', import.meta.url),
+  'utf8',
+);
+const SOURCE_CONTROL = readFileSync(
+  new URL('../../apps/web/components/transit-network-source-control.tsx', import.meta.url),
   'utf8',
 );
 const QQ_BOT_MATERIAL = readFileSync(
@@ -285,6 +293,80 @@ check(
       (index) => index === maxCountDeclarationIndex || index > maxCountDeclarationIndex,
     );
   })(),
+);
+
+/* -------------------- 本地草稿恢复：来源细分 / 城市不能被默认当成沈阳（2026-11-30） -------------------- */
+
+// 旧草稿没有来源细分时按快照推断：只有真正的沈阳示例线网才算 sample。
+const inferredSample = inferRestoredTransitProjectOrigin({
+  format: 'openmap',
+  lineNames: [
+    { lineKey: 'shenyang:SYM01', name: '1号线' },
+    { lineKey: 'shenyang:SYM02', name: '2号线' },
+  ],
+});
+const inferredSampleCity = inferRestoredTransitSourceCity({
+  lineNames: [{ lineKey: 'shenyang:SYM01', name: '1号线' }],
+});
+const inferredBeijing = inferRestoredTransitProjectOrigin({
+  format: 'openmap',
+  lineNames: [
+    { lineKey: 'beijing:BJ1', name: '1号线' },
+    { lineKey: 'beijing:BJ2', name: '2号线' },
+  ],
+});
+const inferredBeijingCity = inferRestoredTransitSourceCity({
+  lineNames: [{ lineKey: 'beijing:BJ1', name: '1号线' }],
+});
+const inferredImportedOpenMap = inferRestoredTransitProjectOrigin({
+  format: 'openmap',
+  lineNames: [{ lineKey: 'openmap:L1', name: '1号线' }],
+});
+const inferredRmp = inferRestoredTransitProjectOrigin({
+  format: 'rmp',
+  lineNames: [{ lineKey: 'stn_1', name: '1号线' }],
+});
+check(
+  '旧草稿推断：只有沈阳示例线网的线路键才算 sample（并带沈阳城市）',
+  inferredSample === 'sample' && inferredSampleCity?.id === 'shenyang',
+  { inferredSample, inferredSampleCity },
+);
+check(
+  '旧草稿推断：OpenMap 官方城市 → openmap + 城市 id（不再回落到沈阳）',
+  inferredBeijing === 'openmap' &&
+    inferredBeijingCity?.id === 'beijing' &&
+    inferredBeijingCity.name === '',
+  { inferredBeijing, inferredBeijingCity },
+);
+check(
+  '旧草稿推断：OpenMap 工程导入 / RMP 快照 → imported，不误判成沈阳',
+  inferredImportedOpenMap === 'imported' &&
+    inferredRmp === 'imported' &&
+    inferRestoredTransitSourceCity({ lineNames: [{ lineKey: 'openmap:L1', name: '1号线' }] }) ===
+      undefined,
+  { inferredImportedOpenMap, inferredRmp },
+);
+check(
+  '本机草稿保存真实来源细分与城市（官方城市不再降级成 none）',
+  /transitProjectOrigin,\s*\.\.\.\(transitSourceCity \? \{ transitSourceCity \} : \{\}\),/u.test(
+    PANEL,
+  ) && !/transitProjectOrigin === 'openmap' \? 'none'/u.test(PANEL),
+);
+check(
+  '草稿恢复时回填来源细分 / 城市',
+  /setTransitProjectOrigin\(record\.transitProjectOrigin \?\? 'none'\)/u.test(PANEL) &&
+    /setTransitSourceCity\(record\.transitSourceCity\)/u.test(PANEL),
+);
+check(
+  '数据来源面板等草稿就绪后再初始化（避免先回落示例线网并被只认首次初始化的守卫锁住）',
+  /if \(initialStateReady === false\) \{/u.test(SOURCE_CONTROL) &&
+    (PANEL.match(/initialStateReady=\{localDraftReady\}/gu) ?? []).length === 2 &&
+    /inferRestoredTransitProjectOrigin\(initialSnapshot\)/u.test(SOURCE_CONTROL),
+);
+check(
+  '恢复官方城市时补城市中文名并广播城市字段',
+  /resolveOpenMapCityDisplayName/u.test(SOURCE_CONTROL) &&
+    /resolveSourceCityPayload\(restoredOrigin, restoredCity\)/u.test(SOURCE_CONTROL),
 );
 
 console.log(`\n${passed}/${passed + failed} 通过`);

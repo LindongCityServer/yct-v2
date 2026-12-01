@@ -3,10 +3,13 @@
  *
  * 背景：这两个上游工程都不是本项目的数据源，字段名只能靠其导出的工程文件反推。
  * 历史上 NaL 分支的设施映射表**大面积引用了 vitool 里并不存在的素材号**
- * （如 stn@01 / stn@02 / stn@07 / stn@11 / stn@12 / stn@17 / stn@18 / stn@24 /
- * stn@26 / stn@27 / stn@28 / stn@29 / stn@34 / cls@20 / oth@04 / oth@hub04 /
- * way@01 / way@24 / oth@bw / oth@yl），导致这些分支从未生效，且多层文本框
+ * （如 stn@07 / stn@11 / stn@12 / stn@17 / stn@18 / stn@24 / stn@26 / stn@27 /
+ * stn@28 / stn@29 / stn@34 / cls@20 等），导致这些分支从未生效，且多层文本框
  * （a-cn / c-en1 等字段）会被整段丢弃。
+ *
+ * 2026-11-30 用户提供的 CGo ViTool 5.0 导出工程（`type: nalmainsign`）修正了两处旧结论：
+ * 旧清单漏判的 `stn@01` / `way@01` / `oth@yl` 真实存在（官方模板在用），
+ * `oth@bw` 也出现在 5.0 导出里（线上为 8×132 白色竖条 = 组间分割线）。
  *
  * 判定素材号是否真实存在，一律以 vitool 线上包内嵌素材清单（`'file':…` 字段）
  * 与包内明文的 `oth@(0[1-9]|1[0-9]|2[0-9]|30|A)` 正则为准，不凭印象推断。
@@ -126,7 +129,8 @@ function findRouteCombination(
  *
  * 重要教训：**只看 A 会漏判**。`oth@yl`、`stn@24`、`stn@32`、`line@03`
  * 等素材在 A 里查不到，但 C（官方模板）确实在用，属于真实素材。
- * 反之 `oth@bw` / `oth@hub04` / `stn@01` 等在三份来源里**都不存在**，才是臆造。
+ * 同理，旧清单查不到的号也可能是真实素材：CGo ViTool 5.0 导出工程直接引用了
+ * `oth@bw.svg`（组间白色竖分割条），已在 2026-11-30 登记（见下方 `oth@bw` 注释）。
  *
  * 其他口径：
  * - `oth@one` / `oth@two` / `oth@thr` / `oth@fou` 是**运行时拼接**的后缀标记
@@ -292,6 +296,9 @@ const NAL_REAL_ASSETS = new Set([
   // oth@yl 是经典分割线：不在素材清单里，但官方模板 1-5-4 / 1-6-2 / 1-7-2 /
   // 1-8-1 / 1-8-2 / 1-8-3 / 2-5-1 / 2-8-1 都在 elements 中单独占一栏使用。
   'oth@yl.svg',
+  // oth@bw 是 CGo ViTool 5.0 导出的组间白色竖分割条（8×132，fill: var(--mode-item)）。
+  // 旧素材清单没有它，曾因此被误判为「臆造」并清除；5.0 真实工程在用（用户 2026-11-30 导出）。
+  'oth@bw.svg',
   // sub@ 色带字母 A-N（04-17）+ 图标（01/18/19/20/21）+ 分隔点（03）+ 空白
   'sub@01.svg',
   'sub@02.svg',
@@ -410,8 +417,12 @@ check(
   ghostAssets.length === 0,
   ghostAssets,
 );
-// oth@bw 在三份来源里都不存在，是纯臆造；oth@yl 反之——官方模板在用，必须保留。
-check('历史臆造的 oth@bw 已被清除', !nalLiteralAssets.has('oth@bw.svg'));
+// oth@bw 曾因旧素材清单漏判被当作「臆造」清除；CGo ViTool 5.0 的真实工程证明它存在，
+// 线上为 8×132 白色竖条 = 组间分割线。
+check(
+  'CGo ViTool 5.0 的 oth@bw（组间竖分割条）已登记并映射为分割线',
+  NAL_REAL_ASSETS.has('oth@bw.svg') && nalLiteralAssets.has('oth@bw.svg'),
+);
 check('真实存在的 oth@yl（官方模板分割线）未被误删', nalLiteralAssets.has('oth@yl.svg'));
 // oth@hub03 / oth@hub05 是清单 file 字段明文可查的真实素材，曾被误删，必须保留。
 check('真实存在的 oth@hub03 未被误删', nalLiteralAssets.has('oth@hub03.svg'));
@@ -1851,6 +1862,85 @@ function elementRowValues(element: unknown): string[] {
     '未支持的 NaL 工具类型：给出专属提示而不是「格式不支持」',
     message.includes('nalstaline') && message.includes('站名站牌'),
     message,
+  );
+}
+
+{
+  // CGo ViTool 5.0（原 NaL 导向标志）导出：`type` 从 `nalvitool` 改名 `nalmainsign`，
+  // 且真实工程里会出现 `oth@bw`（组间白色竖分割条）。两者都按 v2 口径入库。
+  const preview = previewNalV2({
+    ...createNalV2Vitool({
+      groups: [
+        [
+          nalV2Group([
+            nalV2Asset('way@05.svg'),
+            nalV2Asset('way@01.svg'),
+            nalV2Asset('oth@bw.svg'),
+            nalV2Asset('stn@01.svg'),
+            nalV2Text('开往 鼓楼大街', 'To Guloudajie'),
+          ]),
+        ],
+      ],
+    }),
+    type: 'nalmainsign',
+    app: { name: 'CGo ViTool', version: '5.0.0' },
+  });
+  check(
+    'CGo ViTool 5.0（nalmainsign）：按导向标志导入',
+    preview.source === 'nal-vitool',
+    preview.source,
+  );
+  const row = preview.layout.rows[0]!;
+  check(
+    'nalmainsign：way@05 上箭头 / way@01 出口 / stn@01 电梯 / oth@bw 分割线',
+    row.some((element) => element.type === 'arrow' && element.iconId === 'north') &&
+      row.some((element) => element.type === 'facility' && element.iconId === 'exit') &&
+      row.some((element) => element.type === 'facility' && element.iconId === 'elevator') &&
+      row.some((element) => element.type === 'divider'),
+    row.map((element) => element.type),
+  );
+  check(
+    'nalmainsign / oth@bw：无未识别素材告警',
+    !preview.warnings.some((warning) => warning.code === 'nal-unknown-asset'),
+    preview.warnings,
+  );
+}
+
+{
+  // CGo ViTool 5.0 的车头标：`cls@15` = 5 号线车头标块（线路色 + 列车图形），
+  // `cls@10` = 通用列车图标（不填色）；编号 / 号线仍由 `clss@` 组合框承载。
+  const preview = previewNalV2(
+    createNalV2Vitool({
+      groups: [
+        [
+          nalV2Group([
+            nalV2Asset('cls@15.svg'),
+            nalV2Asset('clss@05.svg'),
+            nalV2Asset('cls@10.svg'),
+          ]),
+        ],
+      ],
+    }),
+  );
+  const row = preview.layout.rows[0]!;
+  const trainHeads = row.filter(
+    (element) =>
+      element.type === 'facility' && (element as { iconId?: string }).iconId === 'train-head',
+  ) as Array<{ frameFillMode?: string; frameFillColor?: string }>;
+  check(
+    'CGo 车头标 cls@15 → 5 号线色车头标块；cls@10 → 通用列车图标',
+    trainHeads.length === 2 &&
+      trainHeads.some(
+        (element) => element.frameFillMode === 'color' && element.frameFillColor === '#a6217f',
+      ) &&
+      trainHeads.some((element) => element.frameFillMode === 'none'),
+    trainHeads,
+  );
+  check(
+    '车头标不再报「线路号未确证」，且 clss@05 线路标组合框保留',
+    !preview.warnings.some((warning) => warning.code === 'nal-unconfirmed-line') &&
+      Boolean(findRouteCombination(row)),
+    preview.warnings,
   );
 }
 

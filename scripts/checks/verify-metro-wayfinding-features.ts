@@ -62,6 +62,19 @@ import { formatNumber, renderMetroWayfindingSvg } from '../../apps/web/lib/metro
 import { buildMetroWayfindingTemplateExamples } from '../../apps/web/lib/metro-wayfinding-examples';
 import { describeMetroWayfindingElementContent } from '../../apps/web/lib/metro-wayfinding-content';
 import {
+  compareMetroWayfindingCityStyleReadiness,
+  resolveMetroWayfindingCityStyleReadiness,
+  supportsMetroWayfindingCityRobotMaterial,
+} from '../../apps/web/lib/metro-wayfinding-city-style';
+import {
+  filterMaterialTransitNetworkSnapshotByLineKeys,
+  resolveDefaultMaterialTransitLineKeys,
+  resolveMaterialTransitLineMode,
+  type MaterialTransitLineMode,
+} from '../../apps/web/lib/material-transit-line-mode';
+import { commonCatalogs } from '../../apps/web/lib/i18n-catalog';
+import type { MaterialTransitNetworkSnapshot } from '@yct/contracts';
+import {
   getBuiltinOperatorBrands,
   toMetroWayfindingOperatorBrand,
 } from '../../apps/web/lib/metro-operator-brand';
@@ -1541,6 +1554,494 @@ check(
     combinationFieldsSource.includes('METRO_WAYFINDING_COMBINATION_FRAME_ASPECT_RATIO_MAX') &&
     combinationFieldsSource.includes('resolveMetroWayfindingCombinationFrameAspectRatio'),
 );
+
+/* --------------------- 压缩判定基于框本身（2026-11-30 追加） --------------------- */
+
+/**
+ * 宽度不足时的压缩判定改为「基于框本身」：
+ * - 组合框 / 带框大文字：动态宽度开启时不参与行级横向压缩（框随内容增长，允许溢出并提示）；
+ *   关闭动态宽度时宽度固定，内容在框内按自身框宽压缩；
+ * - 行级 textScaleX 只作用于普通文字与无框大文字。
+ */
+const frameOnlyLayoutValue = serializeMetroWayfindingLayout(
+  parseMetroWayfindingLayout(
+    JSON.stringify({
+      backgroundColor: '#262626',
+      foregroundColor: '#FFFFFF',
+      mode: 'single',
+      dividerBetweenRows: false,
+      rows: [
+        [
+          {
+            id: 'combo-dynamic',
+            type: 'combination',
+            frameStroke: true,
+            frameFillMode: 'color',
+            frameFillColor: '#006098',
+            stripePosition: 'left',
+            scale: 0.66,
+            foregroundColor: '#FFFFFF',
+            children: [
+              {
+                id: 'combo-number',
+                type: 'largeText',
+                value: '2',
+                suffix: '',
+                frameShape: 'none',
+                frameFillMode: 'none',
+                frameStroke: false,
+              },
+              {
+                id: 'combo-label',
+                type: 'text',
+                align: 'center',
+                writingMode: 'horizontal',
+                rows: [
+                  {
+                    id: 'combo-label-main',
+                    kind: 'main',
+                    segments: [{ kind: 'text', value: '号线' }],
+                  },
+                  {
+                    id: 'combo-label-secondary',
+                    kind: 'secondary',
+                    value: 'Line 2',
+                    bold: false,
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            id: 'text-1',
+            type: 'text',
+            align: 'left',
+            writingMode: 'horizontal',
+            rows: [
+              {
+                id: 'text-1-main',
+                kind: 'main',
+                segments: [{ kind: 'text', value: '这是一个很长的站名文本用于触发横向压缩' }],
+              },
+            ],
+          },
+        ],
+      ],
+    }),
+  ),
+);
+const frameOnlySizing = resolveMetroWayfindingLayoutSizing(
+  parseMetroWayfindingLayout(frameOnlyLayoutValue).rows[0]!,
+  512,
+);
+check('宽度不足：普通文字仍横向压缩', frameOnlySizing.textScaleX < 1, frameOnlySizing.textScaleX);
+check(
+  '宽度不足：动态宽度组合框不参与行级压缩（SVG 仍按自身 0.66 缩放）',
+  renderMetroWayfindingSvg(frameOnlyLayoutValue, 512, 128, assets).includes('scale(0.66 0.66)'),
+);
+
+const dynamicCombinationOnlySizing = resolveMetroWayfindingLayoutSizing(
+  [parseMetroWayfindingLayout(combinationLayoutWith({ frameStroke: true })).rows[0]![0]!],
+  80,
+);
+check(
+  '仅动态宽度组合框 + 窄画布：不做行级压缩，标记溢出待加宽',
+  dynamicCombinationOnlySizing.textScaleX === 1 &&
+    dynamicCombinationOnlySizing.layoutScale === 1 &&
+    dynamicCombinationOnlySizing.hasUnresolvedOverflow,
+  JSON.stringify({
+    textScaleX: dynamicCombinationOnlySizing.textScaleX,
+    layoutScale: dynamicCombinationOnlySizing.layoutScale,
+    overflow: dynamicCombinationOnlySizing.hasUnresolvedOverflow,
+  }),
+);
+
+const framedLargeTextLayout = serializeMetroWayfindingLayout(
+  parseMetroWayfindingLayout(
+    JSON.stringify({
+      backgroundColor: '#262626',
+      foregroundColor: '#FFFFFF',
+      mode: 'single',
+      dividerBetweenRows: false,
+      rows: [
+        [
+          {
+            id: 'large-dynamic',
+            type: 'largeText',
+            value: '很长的带框大文字内容',
+            suffix: '',
+            frameShape: 'rectangle',
+            frameFillMode: 'none',
+            frameStroke: true,
+          },
+        ],
+      ],
+    }),
+  ),
+);
+const framedLargeTextSizing = resolveMetroWayfindingLayoutSizing(
+  parseMetroWayfindingLayout(framedLargeTextLayout).rows[0]!,
+  120,
+);
+check(
+  '仅动态宽度带框大文字 + 窄画布：不做行级压缩，标记溢出待加宽',
+  framedLargeTextSizing.textScaleX === 1 &&
+    framedLargeTextSizing.layoutScale === 1 &&
+    framedLargeTextSizing.hasUnresolvedOverflow,
+);
+
+// ---------------------------------------------------------------------------
+// 模板库 UI（2026-12-01 用户指定）：样式下拉与套用车站/线路同排 + 折叠/展开 + 说明精简
+// ---------------------------------------------------------------------------
+{
+  const editorSource = readFileSync(
+    new URL('../../apps/web/components/metro-wayfinding-editor.tsx', import.meta.url),
+    'utf8',
+  );
+  const contextRowIndex = editorSource.indexOf('material-template-example-context-fields');
+  const styleFieldIndex = editorSource.indexOf("t('metroWayfindingEditor.examples.style')");
+  const contextRowEndIndex = editorSource.indexOf('material-template-example-category-tabs');
+  check(
+    '模板库 UI：样式下拉与套用车站 / 套用线路同排（样式字段位于上下文行内）',
+    contextRowIndex >= 0 &&
+      styleFieldIndex > contextRowIndex &&
+      contextRowEndIndex > styleFieldIndex,
+  );
+  check(
+    '模板库 UI：工具条有折叠 / 展开按钮（aria-expanded + 图标切换）',
+    editorSource.includes('material-template-examples-collapse') &&
+      editorSource.includes('aria-expanded={!collapsed}') &&
+      editorSource.includes("collapsed ? 'expand_more' : 'expand_less'"),
+  );
+  check(
+    '模板库 UI：折叠只收起「车站 / 线路 / 样式」选择区（留一行摘要），模板列表始终可见',
+    editorSource.includes('material-template-example-context-summary') &&
+      editorSource.includes('selectionSummary') &&
+      !editorSource.includes('collapsed ? null : (') &&
+      /<div className="material-template-example-list">/.test(editorSource),
+  );
+  check(
+    '模板库 UI：本地样式说明精简为一句折损提示（不再逐项罗列）',
+    editorSource.includes("t('metroWayfindingEditor.examples.localStyleNote')") &&
+      !editorSource.includes('localStyleCanvasLabelKey') &&
+      !editorSource.includes('examples.localStyleFallbackNote'),
+  );
+  const layoutStyles = readFileSync(
+    new URL('../../apps/web/app/styles/20-layout.css', import.meta.url),
+    'utf8',
+  );
+  check(
+    '模板库 UI：上下文三列同排（窄屏自动换行）+ 折叠按钮样式已入库',
+    layoutStyles.includes('minmax(min(150px, 100%), 1fr)') &&
+      layoutStyles.includes('.material-template-examples-collapse {'),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 外框颜色（2026-12-01 用户指定）：图标 / 大文本 / 组合框的外框取上一级前景色
+// ---------------------------------------------------------------------------
+{
+  const framedLayoutValue = serializeMetroWayfindingLayout(
+    parseMetroWayfindingLayout(
+      JSON.stringify({
+        backgroundColor: '#262626',
+        foregroundColor: '#FFFFFF',
+        mode: 'single',
+        dividerBetweenRows: false,
+        rows: [
+          [
+            {
+              id: 'frame-large',
+              type: 'largeText',
+              value: '3',
+              suffix: '',
+              frameShape: 'rectangle',
+              frameFillMode: 'color',
+              frameFillColor: '#FFD100',
+              frameStroke: true,
+              foregroundColor: '#002538',
+            },
+            {
+              id: 'frame-combination',
+              type: 'combination',
+              scale: 1,
+              children: [
+                {
+                  id: 'frame-combination-number',
+                  type: 'largeText',
+                  value: '3',
+                  suffix: '',
+                  frameShape: 'none',
+                  frameFillMode: 'none',
+                  frameStroke: false,
+                  foregroundColor: '#002538',
+                },
+              ],
+              frameFillMode: 'color',
+              frameFillColor: '#FFD100',
+              frameStroke: true,
+              stripePosition: 'left',
+              foregroundColor: '#002538',
+            },
+            {
+              id: 'frame-facility',
+              type: 'facility',
+              iconId: 'escalator',
+              frameShape: 'rectangle',
+              frameFillMode: 'color',
+              frameFillColor: '#FFD100',
+              frameStroke: true,
+              foregroundColor: '#002538',
+            },
+          ],
+        ],
+      }),
+    ),
+  );
+  const framedSvg = renderMetroWayfindingSvg(framedLayoutValue, 384, 128, assets);
+  check(
+    '外框颜色：填充框 / 组合框 / 图标描边取上一级前景色（白），框内字形仍为可读深色',
+    framedSvg.includes('stroke="#FFFFFF"') &&
+      framedSvg.includes('fill="#002538"') &&
+      !framedSvg.includes('stroke="#002538"'),
+    framedSvg,
+  );
+  // 布局前景色变化时外框颜色跟着变（不是写死白色）。
+  const yellowParentSvg = renderMetroWayfindingSvg(
+    serializeMetroWayfindingLayout({
+      ...parseMetroWayfindingLayout(framedLayoutValue),
+      foregroundColor: '#FFD100',
+    }),
+    384,
+    128,
+    assets,
+  );
+  check(
+    '外框颜色：跟随布局前景色（上层改黄则描边变黄）',
+    yellowParentSvg.includes('stroke="#FFD100"'),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 站台设施牌（2026-12-01 需求 3）：按实际楼梯 / 扶梯 / 电梯拆牌 + 站台端向上标识 + 50% 反转
+// ---------------------------------------------------------------------------
+{
+  const facilityStation = {
+    name: '青年大街',
+    secondaryName: 'QINGNIANDAJIE',
+    lines: [
+      {
+        id: 'L1',
+        name: '1号线',
+        color: '#009B4C',
+        secondaryName: 'Line 1',
+        terminalStations: [{ name: '十三号街' }, { name: '双马' }],
+      },
+    ],
+    exits: [{ code: 'A', description: '青年大街 路东' }],
+    facilities: [
+      { type: 'escalator_up', locations: ['站台层 开往双马方向车头位置'] },
+      { type: 'escalator_down', locations: ['站台层 开往十三号街方向车尾位置'] },
+      { type: 'elevator', locations: ['站台层 开往双马方向车尾位置'] },
+      // 同一卫生间分别在「A 方向车头」与「B 方向车尾」出现：同一物理端，只应出一次。
+      { type: 'toilet', locations: ['站台层 开往双马方向车头位置'] },
+      { type: 'toilet', locations: ['站台层 开往十三号街方向车尾位置'] },
+      { type: 'nursing_room', locations: ['站台层 开往十三号街方向车尾位置'] },
+    ],
+  };
+  const facilityExamples = buildMetroWayfindingTemplateExamples(facilityStation, 'L1');
+  const facilitySigns = facilityExamples.filter((example) =>
+    example.source.remark.startsWith('站台设施 · '),
+  );
+  check(
+    '站台设施：按实际设施拆牌（扶梯 / 下行扶梯 / 电梯各一块，不再出固定「出口与卫生间」）',
+    facilitySigns.length === 3 &&
+      facilitySigns.some((example) => example.source.remark === '站台设施 · 出口与扶梯') &&
+      facilitySigns.some((example) => example.source.remark === '站台设施 · 出口与下行扶梯') &&
+      facilitySigns.some((example) => example.source.remark === '站台设施 · 出口与无障碍电梯') &&
+      !facilityExamples.some((example) => example.source.remark === '出口与卫生间'),
+    facilitySigns.map((example) => example.source.remark),
+  );
+  const escalatorSign = facilitySigns.find(
+    (example) => example.source.remark === '站台设施 · 出口与扶梯',
+  );
+  const signRow = escalatorSign?.project.layout.rows[0] ?? [];
+  check(
+    '站台设施：向左出口牌 = 向西箭头 + 出口图标 + 该设施图标',
+    signRow[0]?.type === 'arrow' &&
+      signRow[0].iconId === 'west' &&
+      signRow[1]?.type === 'facility' &&
+      signRow[1].iconId === 'exit' &&
+      signRow[2]?.type === 'facility' &&
+      signRow[2].iconId === 'escalator',
+    signRow.map((element) => `${element.type}:${'iconId' in element ? element.iconId : ''}`),
+  );
+  const endFacilityIcons = signRow.flatMap((element) =>
+    element.type === 'facility' && ['restroom', 'nursing-room'].includes(element.iconId)
+      ? [element.iconId]
+      : [],
+  );
+  check(
+    '站台设施：站台端设施在右侧加向上标识（同一物理端只出一次）',
+    endFacilityIcons.length === 2 &&
+      new Set(endFacilityIcons).size === 2 &&
+      signRow.at(-1)?.type === 'arrow' &&
+      signRow.at(-1)?.iconId === 'north',
+    endFacilityIcons,
+  );
+  check(
+    '站台设施：模板标记 flipEligible（机器人抽中 50% 反转）',
+    facilitySigns.every((example) => example.flipEligible === true),
+  );
+  if (escalatorSign) {
+    const flipped = reverseMetroWayfindingLayout(escalatorSign.project.layout);
+    const flippedRow = flipped.rows[0] ?? [];
+    const flippedEscalator = flippedRow.find(
+      (element) => element.type === 'facility' && element.iconId === 'escalator',
+    );
+    check(
+      '站台设施 50% 反转：箭头换向、设施朝向镜像、向上标识保留朝上',
+      flippedRow.some((element) => element.type === 'arrow' && element.iconId === 'east') &&
+        !flippedRow.some((element) => element.type === 'arrow' && element.iconId === 'west') &&
+        flippedEscalator?.type === 'facility' &&
+        flippedEscalator.direction === 'right' &&
+        flippedRow.some((element) => element.type === 'arrow' && element.iconId === 'north'),
+      flippedRow.map((element) => `${element.type}:${'iconId' in element ? element.iconId : ''}`),
+    );
+  }
+  const noFacilityExamples = buildMetroWayfindingTemplateExamples(
+    { ...facilityStation, facilities: undefined },
+    'L1',
+  );
+  check(
+    '站台设施：没有设施数据时保留原来的固定「出口与卫生间 / 出口、电梯与卫生间」模板',
+    noFacilityExamples.some((example) => example.source.remark === '出口与卫生间') &&
+      noFacilityExamples.some((example) => example.source.remark === '出口、电梯与卫生间') &&
+      !noFacilityExamples.some((example) => example.source.remark.startsWith('站台设施 · ')),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 2026-12-01 用户要求：OpenMap 城市 chip 语义化 / 样式准备度排序；加载线网可按线路勾选
+// ---------------------------------------------------------------------------
+{
+  const implementedCities = [
+    'shenyang',
+    'beijing',
+    'dalian',
+    'changchun',
+    'harbin',
+    'hohhot',
+    'shanghai',
+    'hongkong',
+    'nanjing',
+  ] as const;
+  check(
+    '城市样式准备度：完善中（含沈阳当地样式）/ 已注册待实拍 / 北京经典兜底 三档',
+    implementedCities.every(
+      (cityId) => resolveMetroWayfindingCityStyleReadiness(cityId) === 'implemented',
+    ) &&
+      resolveMetroWayfindingCityStyleReadiness('fuzhou') === 'pending-evidence' &&
+      resolveMetroWayfindingCityStyleReadiness('suzhou') === 'fallback' &&
+      resolveMetroWayfindingCityStyleReadiness('chengdu') === 'fallback',
+  );
+  check(
+    '完善中的城市（含沈阳）允许机器人抽取；待实拍福州暂不抽取',
+    implementedCities.every((cityId) => supportsMetroWayfindingCityRobotMaterial(cityId)) &&
+      !supportsMetroWayfindingCityRobotMaterial('fuzhou') &&
+      !supportsMetroWayfindingCityRobotMaterial('suzhou'),
+  );
+  check(
+    '城市 chip 的「完善中」文案与口径一致（中文 / 英文）',
+    commonCatalogs['zh-CN']['transitNetworkSource.openmap.styleReadiness.implemented'] ===
+      '完善中' &&
+      commonCatalogs['en']['transitNetworkSource.openmap.styleReadiness.implemented'] ===
+        'In progress',
+  );
+  const readinessOrder = (['fallback', 'pending-evidence', 'implemented'] as const).sort(
+    compareMetroWayfindingCityStyleReadiness,
+  );
+  check(
+    '城市列表排序：有本地样式的排前面（完善中 → 待实拍 → 兜底）',
+    readinessOrder.join(',') === 'implemented,pending-evidence,fallback',
+  );
+  const lineModes: MaterialTransitLineMode[] = [
+    resolveMaterialTransitLineMode('1号线', 'Line 1'),
+    resolveMaterialTransitLineMode('有轨电车1号线'),
+    resolveMaterialTransitLineMode('中国铁路'),
+  ];
+  check(
+    '线路类型判定：地铁 / 有轨 / 其他（按线路名与英文名）',
+    lineModes.join(',') === 'metro,tram,other',
+  );
+  check(
+    '默认勾选线路：优先地铁；只有有轨线路时勾有轨',
+    resolveDefaultMaterialTransitLineKeys([
+      { lineKey: 'm1', mode: 'metro' },
+      { lineKey: 'm2', mode: 'metro' },
+      { lineKey: 't1', mode: 'tram' },
+      { lineKey: 'o1', mode: 'other' },
+    ]).join(',') === 'm1,m2' &&
+      resolveDefaultMaterialTransitLineKeys([
+        { lineKey: 't1', mode: 'tram' },
+        { lineKey: 'o1', mode: 'other' },
+      ]).join(',') === 't1',
+  );
+  const filterFixture = {
+    format: 'openmap',
+    version: 1,
+    nodes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
+    edges: [
+      { id: 'e1', source: 'a', target: 'b', lineKeys: ['L1'], colors: ['#FF0000'] },
+      { id: 'e2', source: 'b', target: 'c', lineKeys: ['L2'], colors: ['#00FF00'] },
+    ],
+    lineNames: [
+      { lineKey: 'L1', name: '1号线' },
+      { lineKey: 'L2', name: '2号线' },
+    ],
+  } as unknown as MaterialTransitNetworkSnapshot;
+  const filtered = filterMaterialTransitNetworkSnapshotByLineKeys(filterFixture, ['L1']);
+  check(
+    '按线路过滤快照：只保留选中线路的边 / 站点 / 线路名（未开通拓扑同步）',
+    filtered.edges.length === 1 &&
+      filtered.nodes.map((node) => node.id).join(',') === 'a,b' &&
+      filtered.lineNames?.map((line) => line.lineKey).join(',') === 'L1',
+  );
+  const controlSource = readFileSync(
+    new URL('../../apps/web/components/transit-network-source-control.tsx', import.meta.url),
+    'utf8',
+  );
+  check(
+    '城市 chip 语义化：状态标记 + aria-label（不再展示城市 id）',
+    controlSource.includes('transit-network-openmap-city-style') &&
+      controlSource.includes('aria-label={`${city.name} · ${readinessLabel}`}') &&
+      !controlSource.includes('<small>{city.id}</small>'),
+  );
+  check(
+    '加载城市第二步：线路勾选列表 + 默认地铁 / 有轨 + 按选择过滤快照',
+    controlSource.includes('transit-network-openmap-line-list') &&
+      controlSource.includes('resolveDefaultMaterialTransitLineKeys') &&
+      controlSource.includes('filterMaterialTransitNetworkSnapshotByLineKeys'),
+  );
+  const readinessKeys = [
+    'transitNetworkSource.openmap.styleReadiness.implemented',
+    'transitNetworkSource.openmap.styleReadiness.pending',
+    'transitNetworkSource.openmap.styleReadiness.fallback',
+    'transitNetworkSource.openmap.lineTitle',
+    'transitNetworkSource.openmap.lineHint',
+    'transitNetworkSource.openmap.lineConfirm',
+    'transitNetworkSource.openmap.lineEmpty',
+    'transitNetworkSource.openmap.lineMode.metro',
+    'transitNetworkSource.openmap.lineMode.tram',
+    'transitNetworkSource.openmap.lineMode.other',
+  ] as const;
+  check(
+    '城市 chip / 线路选择文案三语齐全',
+    (['zh-CN', 'zh-Hant', 'en'] as const).every((locale) =>
+      readinessKeys.every((key) => Boolean(commonCatalogs[locale][key])),
+    ),
+  );
+}
 
 if (failed > 0) {
   console.error(`\n${passed}/${passed + failed} 通过，${failed} 项失败。`);

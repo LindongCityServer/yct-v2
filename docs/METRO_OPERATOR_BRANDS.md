@@ -42,6 +42,21 @@
 
 沈阳示例线网（2026-11-29 起）来自 **CGo OpenMap 官方源的沈阳城市项目**，不再是 RMP 画廊的沈阳 JSON：服务端 `loadOpenMapCityBundle('shenyang')` 构建快照，并合并两组运营单位资料——内置「沈阳地铁集团有限公司」官方 wordmark（`getShenyangSampleOperators()` 生成，线路绑定按「N号线」同名改指 OpenMap 线路键 `shenyang:SYM01…`）+ OpenMap 城市源按 `company` 自动生成的有轨公司文字字标（如沈阳浑南现代有轨电车），随 `/api/materials/transit-network-projects/sample` 的 `operators` / `supplement.operators` 返回，工作台拿到后广播给导视牌编辑器。RMP 只保留「导入工程」上传入口。
 
+#### 2.2.1 OpenMap 运营单位简称（2026-11-30）
+
+OpenMap `data_lines.js` 的 `company` 是工商全称（「北京市地铁运营有限公司」「苏州市轨道交通集团有限公司」
+「呼和浩特市城市轨道交通建设管理有限责任公司」），直接拼进 wordmark 会在牌面上印出一长串法务全称。
+`buildOpenMapCityOperators` 现在按 `resolveOpenMapOperatorShortName` 推导导视牌简称：
+
+- 规则：`地区 +（城市）+ 地铁 / 轨道交通 / 有轨电车 / 公交 / 巴士 / 轮渡`；地区恰好等于当前城市名时
+  归并为「城市 + 业务」（北京市…有限公司 → **北京地铁**），地区还带其它字时保留差异
+  （北京京港地铁有限公司 → **北京京港地铁**）；
+- 没有业务词时去掉「有限公司 / 集团 / 运营分公司」等法务后缀，过长再回落到「城市 + 地铁 / 轨道交通」；
+- **`name` 保留 OpenMap 原始全称**（数据保真，运营单位面板可继续编辑「简称」），`shortName` 存推导结果，
+  **wordmark 按简称拼版**；导视牌品牌元素的 `operatorName` 用简称。
+
+回归：`verify-openmap-transit-network.ts`（173 项，含简称推导与 wordmark 按简称拼版断言）。
+
 ### 2.3 自定义线网
 
 自定义线网的运营单位存在项目「资料层」`supplement.operators` 里，和车站出口/结构并列，随 PATCH 持久化：

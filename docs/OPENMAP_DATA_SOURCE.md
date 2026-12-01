@@ -9,7 +9,7 @@
 
 - 第一轮（2026-11-27）之前**不支持**：工作台只支持 RMP 上传解析，示例线网是 RMP 画廊的沈阳 JSON，
   官方城市源只能读 `data_stations.js` / `data_lines.js` 的几何。
-- 第一轮补齐：官方城市目录、OpenMap 工程上传、QQ 机器人 `/数据源 开放地图`、模板库「计入未开通区段」开关。
+- 第一轮补齐：官方城市目录、OpenMap 工程上传、QQ 机器人 `/数据源 苏州`（旧写法 `/数据源 开放地图 苏州` 仍兼容）、模板库「计入未开通区段」开关。
 - **本轮（2026-11-29）补齐**：`data_exits.js` 出入口 + `data_facilities.js` 设施 → 导视牌站内资料；
   `data_opening.js` / `data_notopen.js` / `data_opening_history.js` → 「当前状态」排除口径
   （关闭「计入未开通区段」时不显示未开通、已关闭/拆除、仅动态沿革演示的线路或车站）；
@@ -45,6 +45,13 @@ city/<id>/data_opening_history.js  # 开通沿革（CGO_OPENING_HISTORY）+ 幽�
 ```
 GET /api/materials/openmap-cities              → 城市目录（40 城）
 GET /api/materials/openmap-cities/<cityId>     → 单城市线网 + 运营单位 + 站内资料(supplement) + 许可/来源/口径审计
+
+城市目录每条数据除 `id/name/stationCount/available` 外，还带导视牌本地样式字段（2026-12-01）：
+`localStyleSupported`（机器人随机物料白名单）、`localStyleId`（已登记样式 id）与
+`localStyleReadiness`（`implemented` 完善中（已有可用本地样式，含沈阳当地样式，可参与机器人抽取）/ `pending-evidence` 已注册待实拍（如福州，暂不参与机器人）/ `fallback` 北京经典兜底）。
+目录按「已实现 → 待实拍 → 兜底」排序，同档按城市名；工作台城市 chip 据此显示样式准备度。
+工作台「从官方源加载城市」为两步：选城市 → 勾选要加载的线路（默认只勾地铁，城市没有地铁时勾有轨，
+确认后按所选线路过滤快照再加载）。
         │
         ├─ listOpenMapCities() / loadOpenMapCityBundle()      apps/web/lib/openmap-city-source.ts
         ├─ 当前状态判定（开通时刻/沿革/未开通）                 apps/web/lib/openmap-opening-schedule.ts
@@ -77,7 +84,7 @@ GET /api/materials/openmap-cities/<cityId>     → 单城市线网 + 运营单�
 
 ```ts
 {
-  stations: MaterialTransitStationProfile[], // nodeId / exits / lineGroups / structure
+  stations: MaterialTransitStationProfile[], // nodeId / exits / lineGroups / structure / facilities
   operators?: MaterialTransitNetworkOperators,
 }
 ```
@@ -87,15 +94,21 @@ GET /api/materials/openmap-cities/<cityId>     → 单城市线网 + 运营单�
   `orientation`（北→N … 西北→NW）、`lines` 线路名 → `lineKeys`（`${cityId}:${lineId}`，重名线路/找不到映射时
   跳过该 lineKey）、`landmarks`、原顺序 `order`；**无坐标的联建口保留**（只是没有几何，不影响模板文本）；
 - 多线共用口按 `lineGroups` 分组（一条出口可同时出现在多条线路组），平铺 `exits` 去重兜底；
-- `data_facilities.js`：`type` 含 elevator/lift 的设施，位置段是「地面-站厅 X出入口」「地面层 X出入口」
-  「地面-过街通道-站厅 X出入口」「站厅-地面 X出入口」时，把 X 出口标成
-  `hasAccessibleElevator: true` + `facilities: [{ symbolIcon: 'elevator', … }]`；
-  **「站厅-站台 X出入口」这类站内段不算出口无障碍电梯**（实测沈阳有 152 段是这种，误判会让一半出口多出轮椅图标）；
+- `data_facilities.js`：
+  - 「无障碍电梯推导」：`type` 含 elevator/lift 的设施，位置段是「地面-站厅 X出入口」「地面层 X出入口」
+    「地面-过街通道-站厅 X出入口」「站厅-地面 X出入口」时，把 X 出口标成
+    `hasAccessibleElevator: true` + `facilities: [{ symbolIcon: 'elevator', … }]`；
+    **「站厅-站台 X出入口」这类站内段不算出口无障碍电梯**（实测沈阳有 152 段是这种，误判会让一半出口多出轮椅图标）；
+  - 「站内设施」原样下发：每条设施归一化为 `MaterialTransitStationFacility { type, locations[] }`
+    （`location` 位置段原文；换乘站的 `{ line, text }` 段只取 `text`），挂在
+    `MaterialTransitStationProfile.facilities`。导视牌模板库据此按实际楼梯 / 扶梯 / 电梯拆「站台设施」牌，
+    并用「站台层 … 开往 X 方向车头 / 车尾位置」判定站台端（A 方向车头与 B 方向车尾是同一物理端）；
+    解析层不做图标映射，语义留给模板层；
 - 扶梯不推导 `direction`：`MaterialTransitStationExit.direction` 的仓库语义是「站厅侧（上行侧/下行侧）」，
   与扶梯上行/下行不是同一个概念，宁可不填也不能填反（该字段由站内资料/下一轮数据提供）；
-- 契约只**新增两个可选字段**（与 `TransitStationExitSnapshot` 同名同义）：
-  `MaterialTransitStationExit.hasAccessibleElevator?`、`MaterialTransitStationExit.facilities?`，
-  同步 `packages/schemas/src/materials.ts`。
+- 契约只**新增可选字段**（与 `TransitStationExitSnapshot` 同名同义）：
+  `MaterialTransitStationExit.hasAccessibleElevator?`、`MaterialTransitStationExit.facilities?`、
+  `MaterialTransitStationProfile.facilities?`，同步 `packages/schemas/src/materials.ts`。
 
 ### 2.2 数据源根地址（管理员 localhost:3000 联调的基础）
 
@@ -248,6 +261,10 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
   构建：`name = 沈阳示例线网`、`fileName = shenyang.json`、`sourceUrl = 实际命中的数据源根`、
   `licenseName = AGPL-3.0 / ODbL`、`licenseUrl = OpenMap LICENSE`、`snapshot = OpenMap 沈阳已开通视图`、
   `operators = 内置沈阳地铁官方字标 + OpenMap 城市源运营单位`、`supplement = 出入口/无障碍电梯资料`；
+- **机器人侧「沈阳示例（sample）」与「官方城市 shenyang」现在等价**：两条链路都读同一个 bundle，
+  都接 `supplement.stations`（出口 / 无障碍电梯 / 地面站）并按沈阳旧版 / 过渡样式历史区段生成候选；
+  差别只在来源名称（`沈阳示例线网` / `CGo OpenMap · 沈阳`）与分享记录的 `dataSource` 分类。
+  `/数据源 沈阳` 与 `/数据源 开放地图 沈阳` 统一存为 `sample`；
 - 线路键规则不变：`shenyang:<lineId>`（如 `shenyang:SYM01`）；
 - RMP 画廊沈阳示例（`railmapgen.org/rmp-gallery`）**已退役**；RMP 仍作为「导入工程」格式保留，
   上传入口与 `rmp-transit-network.ts` 不变；
@@ -261,21 +278,32 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 ```
 /数据源                                   # 查看本群当前来源
 /数据源 服务器                            # 切回服务器线网
-/数据源 示例                              # 切回沈阳示例线网（现在是 OpenMap 沈阳）
-/数据源 开放地图 苏州                      # 只从苏州官方城市项目抽
-/数据源 开放地图 苏州 南京 天津             # 从多个城市的站点中随机抽（1..12 个）
-/数据源 开放地图 全部                      # 已上线城市 ≤12 个时一键启用；超过 12 个会提示改选城市
+/数据源 示例                              # 切回沈阳示例线网（现在是 OpenMap 沈阳；/数据源 沈阳 同义）
+/数据源 北京                              # 只从北京官方城市项目抽（「开放地图」前缀可省）
+/数据源 北京 大连 长春                     # 从多个城市的站点中随机抽（1..12 个）
+/数据源 全部                              # 只启用「已有本地样式」的城市，最多 12 个；超过会提示改选
+/数据源 开放地图 北京                      # 兼容旧写法，前缀已可省
 ```
 
 - 城市可用中文名或官方 id；机器人调 `/api/materials/openmap-cities` 解析（中文名/id 精确匹配，唯一模糊匹配），
   找不到会列出候选；
-- 当前官方源有 39 个非 `offline` 城市，`全部` 超过 12 个上限时不会写坏配置，只回复用法并提示列出城市名；
-- 开放地图数据源与示例线网一样**只开放地铁线路图 / 导视牌**（路牌、楼牌、公交站牌请切回服务器线网）；
+- **2026-12-01 起：随机物料的 OpenMap 数据源只从「已有本地样式」或「已确认可直接复用其他城市样式」的城市抽取**
+  （`METRO_WAYFINDING_CITY_LOCAL_STYLES` 登记表；当前为北京 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / 上海 / 香港 / 南京，沈阳走示例线网；福州已注册样式但 `robotMaterialEligible: false`，机器人暂不抽）。
+  城市目录接口给每个城市下发 `localStyleSupported` / `localStyleId`，机器人据此在 `/数据源` 阶段就提示；
+  未登记城市即使旧配置里已启用，随机物料也会返回 `openmap_city_unsupported` 并列出可抽取城市；
+- 沈阳单城统一存为示例线网（`/数据源 沈阳`、`/数据源 开放地图 沈阳` 等价），避免同一城市两套配置与两种牌面；
+- 官方城市与示例线网一样**只开放地铁物料**（路牌、楼牌、公交站牌请切回服务器线网）；
+- **沈阳以外的城市只出「已有本地样式能力」的模板（当前＝导视牌），并套当地本地样式**：机器人侧与工作台共用
+  `metro-wayfinding-city-style.ts` 的本地样式口径（大连 / 长春为北京经典版式 + 沈阳默认深灰底，
+  哈尔滨 / 呼和浩特为专属样式，未登记城市在网页模板库以北京经典兜底；本地样式均为近似还原、效果会有折损）；
+  模板白名单是 `qqBotMaterialLocalStyleTemplateIds`，以后补齐本地样式的模板会自动放开；
+- **多城混选按城市分别处理**：沈阳城市出全部地铁模板（含旧版 / 过渡样式历史区段），非沈阳城市只出本地样式导视牌；
+  只有非沈阳城市时 `/盲盒` 保持 random、`/地铁` 映射为导视牌族，保证仍能出图；
 - 从 N 个城市抽取时：先等概率选城市 → 再按该城市的真实数据对象（地铁站）抽样，换乘站按城市内同名站合并；
 - 卡面必须展示来源与许可：`CGo OpenMap · <城市> · AGPL-3.0 / ODbL · centralgo.site`；
 - 分享记录（`/m/...`）的 `dataSource` 也新增 `openmap`，后台「分享记录」可按「CGo OpenMap 城市」单独筛选；
-  示例线网与开放地图都按第三方授权数据带水印，除非是机器人直接出图的免审图；
-- 渲染请求体形如 `{ "kind": "metro_line", "dataSource": "openmap", "cities": ["suzhou", "nanjing"], "seed": "..." }`；
+  示例线网与官方城市都按第三方授权数据带水印，除非是机器人直接出图的免审图；
+- 渲染请求体形如 `{ "kind": "metro_line", "dataSource": "openmap", "cities": ["beijing", "dalian"], "seed": "..." }`；
 - 官方城市数据不可用时返回 `openmap_unavailable`，群里提示「官方城市数据暂时不可用，可 /数据源 服务器 切回」；
 - 按群保存的数据源配置向后兼容：旧文件里的 `sample` / `server` 原样读取，缺 `cities` 视为空。
 

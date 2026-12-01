@@ -22,6 +22,9 @@ import {
   estimateMetroWayfindingTextWidth,
   hasMetroWayfindingTextRowContent,
   measureMetroWayfindingMainSegments,
+  measureMetroWayfindingMnLineAdvance,
+  measureMetroWayfindingMnRowWidth,
+  measureMetroWayfindingMnWordAdvance,
   measureMetroWayfindingSecondaryText,
   metroWayfindingIconOptions,
   normalizeColor,
@@ -39,9 +42,15 @@ import {
   resolveMetroWayfindingLargeTextFrameDynamicWidth,
   resolveMetroWayfindingLayoutPadding,
   resolveMetroWayfindingLayoutSizing,
+  resolveMetroWayfindingMnColumnPitch,
+  resolveMetroWayfindingMnColumnScaleY,
   resolveMetroWayfindingTextMetrics,
+  resolveMetroWayfindingTextRowFontSize,
+  resolveMetroWayfindingTextRowHeight,
   resolveMetroWayfindingVerticalLayoutSizing,
+  sortMetroWayfindingTextRowsForLayout,
   splitMetroLargeTextRuns,
+  splitMetroWayfindingMnWords,
   type MetroArrowIconAssetName,
   type MetroFacilityIconAssetName,
   type MetroWayfindingCombinationElement,
@@ -51,7 +60,31 @@ import {
   type MetroWayfindingLargeTextElement,
   type MetroWayfindingLargeTextFrameShape,
   type MetroWayfindingMainSegment,
+  type MetroWayfindingMnTextRow,
+  type MetroWayfindingTextRow,
+  type MetroWayfindingTextFontFamily,
 } from './metro-wayfinding';
+
+/**
+ * 文字元素的字体栈：缺省 Arial（拉丁）/ HarmonyOS Sans（中文）；
+ * `chill-jinshu-song` = 仓库打包的扁平宋体（怀旧楼栋地名模板同款，香港站名近似港铁宋体）。
+ */
+function resolveMetroTextFontStack(fontFamily?: MetroWayfindingTextFontFamily): string {
+  // resvg 只认字体内部 family 名（这篇 OTF 的 typographic family = 「寒蝉锦书宋」），
+  // 浏览器则用 @font-face 的别名 `YctChillJinshuSong`：两个都写，按引擎各自命中。
+  return fontFamily === 'chill-jinshu-song'
+    ? "'寒蝉锦书宋', 'YctChillJinshuSong', 'HarmonyOS Sans SC', serif"
+    : "Arial, 'HarmonyOS Sans SC', sans-serif";
+}
+
+/**
+ * 传统蒙古文字体栈：优先系统 **Mongolian Baiti**（Windows 自带、不进货），
+ * 缺失时回退仓库内打包的 **Noto Sans Mongolian**（`app/fonts/noto-sans-mongolian`）。
+ * 两段都没有时浏览器/resvg 会回落成不连写的「假蒙文」，故渲染前由数据侧保证只在
+ * 拿得到蒙文时才插行。
+ */
+export const METRO_WAYFINDING_MN_FONT_FAMILY =
+  "'Mongolian Baiti', 'Noto Sans Mongolian', sans-serif";
 
 /** 渲染所需的 SVG 素材片段；服务端从文件读取，浏览器从 public 资源获取。 */
 export interface MetroWayfindingSvgMarkup {
@@ -247,12 +280,15 @@ function renderMetroWayfindingRow(
         ? (sizing.textFixedWidths[index] ?? 0) +
           (sizing.textFlexibleWidths[index] ?? 0) * sizing.textScaleX
         : intrinsicElementWidth;
-    const isFramedLargeText = element.type === 'largeText' && element.frameShape !== 'none';
-    const elementScaleX = isFramedLargeText
+    const isFrameElement =
+      element.type === 'combination' ||
+      (element.type === 'largeText' && element.frameShape !== 'none');
+    // 组合框 / 带框大文字按「框本身」决定尺寸：动态宽度随内容增长、固定宽度在框内压缩，
+    // 两者都不参与行级横向压缩（textScaleX 只作用于普通文字与无框大文字）。
+    const elementScaleX = isFrameElement
       ? 1
-      : sizing.layoutScale *
-        (element.type === 'largeText' || element.type === 'combination' ? sizing.textScaleX : 1);
-    const elementScaleY = isFramedLargeText ? 1 : sizing.layoutScale;
+      : sizing.layoutScale * (element.type === 'largeText' ? sizing.textScaleX : 1);
+    const elementScaleY = isFrameElement ? 1 : sizing.layoutScale;
     const displayWidth = elementWidth * elementScaleX;
     const output = renderMetroWayfindingElement(
       element,
@@ -323,6 +359,15 @@ function renderMetroWayfindingElement(
     element.foregroundColor,
     layout.foregroundColor || METRO_WAYFINDING_FOREGROUND,
   );
+  /**
+   * 外框颜色取「上一级元素的前景色」（行 / 布局；组合框内为组合框内容色）：
+   * 元素自身的 `foregroundColor` 只染色图形 / 文字，不再连带把描边一起改色。
+   *
+   * 依据：北京经典规格「组合框 / 车头标外框恒为白描边、框内字形各自取可读色」；
+   * 本地样式下会出现「线路色填充 + 深色可读字」的框，如果描边也取可读色（深色），
+   * 在深色画布上边框会消失，观感与当地「白 / 浅色描边」的牌面不符。
+   */
+  const parentForeground = normalizeColor(layout.foregroundColor, METRO_WAYFINDING_FOREGROUND);
   const background = normalizeColor(element.backgroundColor, layout.backgroundColor);
   const backgroundRect =
     suppressInheritedBackground && element.backgroundColor === undefined
@@ -370,6 +415,7 @@ function renderMetroWayfindingElement(
               frameFillColor,
               element.frameStroke,
               assets,
+              parentForeground,
             )
           : renderMetroArrowAsset(
               resolveMetroArrowIconAssetName(element.iconId) ?? 'south-west',
@@ -380,6 +426,7 @@ function renderMetroWayfindingElement(
               frameFillColor,
               element.frameStroke,
               assets,
+              parentForeground,
             )
         : renderMetroIcon(
             icon.symbol,
@@ -393,6 +440,7 @@ function renderMetroWayfindingElement(
             frameFillColor,
             element.frameStroke,
             element.variant,
+            parentForeground,
           );
     const dataAttribute =
       element.type === 'arrow'
@@ -420,7 +468,7 @@ function renderMetroWayfindingElement(
     const frame = renderMetroLargeTextFrame(
       element.frameShape,
       width,
-      foreground,
+      parentForeground,
       element.frameFillMode,
       frameFillColor,
       elementHeight,
@@ -490,6 +538,9 @@ function renderMetroWayfindingCombination(
     element.foregroundColor,
     layout.foregroundColor || METRO_WAYFINDING_FOREGROUND,
   );
+  // 组合框外框描边取上一级前景色（行 / 布局；嵌套时为外层组合框的内容色），
+  // 框内子元素仍按 `contentColor` 各自染色（北京经典：白描边 + 深 / 浅可读字）。
+  const frameForeground = normalizeColor(layout.foregroundColor, METRO_WAYFINDING_FOREGROUND);
   const background = normalizeColor(element.backgroundColor, layout.backgroundColor);
   const fillColor = normalizeColor(element.frameFillColor, foreground);
   const frameBackground =
@@ -568,7 +619,7 @@ function renderMetroWayfindingCombination(
   const outlineStrokeWidth = METRO_WAYFINDING_FRAME_STROKE_WIDTH / combinationScale;
   const outlineInset = outlineStrokeWidth / 2;
   const outline = shouldStroke
-    ? `<rect x="${formatNumber(outlineInset)}" y="${formatNumber(outlineInset)}" width="${formatNumber(Math.max(baseWidth - outlineStrokeWidth, 0))}" height="${formatNumber(Math.max(baseHeight - outlineStrokeWidth, 0))}" rx="${formatNumber(outlineRadiusX)}" ry="${formatNumber(outlineRadiusY)}" fill="none" stroke="${foreground}" stroke-width="${formatNumber(outlineStrokeWidth)}"/>`
+    ? `<rect x="${formatNumber(outlineInset)}" y="${formatNumber(outlineInset)}" width="${formatNumber(Math.max(baseWidth - outlineStrokeWidth, 0))}" height="${formatNumber(Math.max(baseHeight - outlineStrokeWidth, 0))}" rx="${formatNumber(outlineRadiusX)}" ry="${formatNumber(outlineRadiusY)}" fill="none" stroke="${frameForeground}" stroke-width="${formatNumber(outlineStrokeWidth)}"/>`
     : '';
   const stripe =
     element.frameFillMode === 'stripe'
@@ -591,19 +642,29 @@ function renderMetroVerticalTextRows(
   background: string,
   maxHeight = Number.POSITIVE_INFINITY,
 ): string {
-  const rows = element.rows.filter(hasMetroWayfindingTextRowContent);
+  // 竖排元素的行 = 列。蒙文行在这里排成**一根竖列**（整句连写），不按词分列：
+  // 128px 宽的竖向牌面放不下「一词一列」的蒙文块。
+  // 竖排列自左向右：数组顺序即「右 → 左」的落列顺序，故蒙文行放到数组末尾 = 最左一列
+  //（传统蒙文行文即列自左向右，蒙文排在中 / 英文左侧才符合阅读方向）。
+  const orderedRows = [
+    ...element.rows.filter((row) => row.kind !== 'mn'),
+    ...element.rows.filter((row) => row.kind === 'mn'),
+  ];
+  const rows = orderedRows.filter(hasMetroWayfindingTextRowContent);
   if (rows.length === 0) {
     return '';
   }
   const metrics = resolveMetroWayfindingTextMetrics(rows, element.scale);
-  const columns = rows.map((row) => ({
-    row,
-    fontSize: row.kind === 'main' ? metrics.mainFontSize : metrics.secondaryFontSize,
-    height:
-      row.kind === 'main'
-        ? measureMetroWayfindingMainSegments(row.segments, metrics.mainFontSize)
-        : measureMetroWayfindingSecondaryText(row.value, metrics.secondaryFontSize, row.bold),
-  }));
+  const columns = rows.map((row) => {
+    const fontSize = resolveMetroWayfindingTextRowFontSize(row, metrics);
+    const height =
+      row.kind === 'mn'
+        ? measureMetroWayfindingMnLineAdvance(row.value, fontSize)
+        : row.kind === 'main'
+          ? measureMetroWayfindingMainSegments(row.segments, metrics.mainFontSize)
+          : measureMetroWayfindingSecondaryText(row.value, metrics.secondaryFontSize, row.bold);
+    return { row, fontSize, height };
+  });
   const contentWidth =
     columns.reduce((total, column) => total + column.fontSize, 0) +
     Math.max(columns.length - 1, 0) * metrics.spacing;
@@ -616,14 +677,42 @@ function renderMetroVerticalTextRows(
       const x = cursorRight - fontSize / 2;
       cursorRight -= fontSize + metrics.spacing;
       const columnMarkup =
-        row.kind === 'main'
-          ? renderMetroVerticalMainSegments(row.segments, fontSize, color, background, x)
-          : renderMetroVerticalTextRun(row.value, fontSize, color, x, 0, 400);
+        row.kind === 'mn'
+          ? renderMetroVerticalMnRun(row.value, fontSize, color, x)
+          : row.kind === 'main'
+            ? renderMetroVerticalMainSegments(
+                row.segments,
+                fontSize,
+                color,
+                background,
+                x,
+                element.fontFamily,
+              )
+            : renderMetroVerticalTextRun(row.value, fontSize, color, x, 0, 400);
       const columnScaleY = height > maxHeight && height > 0 ? maxHeight / height : 1;
       return `<g transform="scale(1 ${formatNumber(columnScaleY)})">${columnMarkup}</g>`;
     })
     .join('');
   return `<g transform="translate(${formatNumber(contentX)} 0) scale(${formatNumber(scaleX)} 1)">${markup}</g>`;
+}
+
+/**
+ * 竖排文本元素里的蒙文列：整句连写、旋转 90° 自上而下。
+ *
+ * 只排一列（列宽 = 字号），超出牌面高度由外层 `scale(1 k)` 压缩 —— 与横排的
+ * 「一词一列」不同，原因见 `renderMetroMnColumns` 上方的说明。
+ */
+function renderMetroVerticalMnRun(
+  value: string,
+  fontSize: number,
+  color: string,
+  centerX: number,
+): string {
+  const text = value.trim();
+  if (!text) return '';
+  // 旋转后基线落在列中心偏左（字形在基线上方向右展开），与竖排拉丁字母同一处理。
+  const baselineX = centerX - fontSize * 0.3;
+  return `<text transform="translate(${formatNumber(baselineX)} 0) rotate(90)" fill="${color}" font-family="${METRO_WAYFINDING_MN_FONT_FAMILY}" font-size="${formatNumber(fontSize)}" font-weight="400" data-metro-mn-column="0">${escapeXml(text)}</text>`;
 }
 
 function renderMetroVerticalMainSegments(
@@ -632,6 +721,7 @@ function renderMetroVerticalMainSegments(
   color: string,
   background: string,
   x: number,
+  fontFamily?: MetroWayfindingTextFontFamily,
 ): string {
   const segmentGap = fontSize * 0.12;
   let cursorY = 0;
@@ -660,7 +750,7 @@ function renderMetroVerticalMainSegments(
         segment.kind === 'boxed'
           ? `<rect x="${formatNumber(x - fontSize * 0.525)}" y="${formatNumber(cursorY + fontSize * 0.02)}" width="${formatNumber(fontSize * 1.05)}" height="${formatNumber(segmentHeight - fontSize * 0.04)}" rx="${formatNumber(fontSize * 0.11)}" fill="none" stroke="${color}" stroke-width="${formatNumber(Math.max(1, fontSize * 0.04))}"/>`
           : '';
-      const output = `${frame}${renderMetroVerticalTextRun(segment.value, fontSize, color, x, textY)}`;
+      const output = `${frame}${renderMetroVerticalTextRun(segment.value, fontSize, color, x, textY, 400, fontFamily)}`;
       cursorY += segmentHeight + trailingGap;
       return output;
     })
@@ -674,7 +764,9 @@ function renderMetroVerticalTextRun(
   x: number,
   startY: number,
   fontWeight: 400 | 700 = 400,
+  fontFamily?: MetroWayfindingTextFontFamily,
 ): string {
+  const nonLatinFontStack = resolveMetroTextFontStack(fontFamily);
   let cursorY = startY;
   return Array.from(value)
     .map((character) => {
@@ -684,7 +776,7 @@ function renderMetroVerticalTextRun(
         ? ''
         : shouldRotate
           ? `<text transform="translate(${formatNumber(x - fontSize * 0.3)} ${formatNumber(cursorY)}) rotate(90)" fill="${color}" font-family="Arial, 'HarmonyOS Sans SC', sans-serif" font-size="${formatNumber(fontSize)}" font-weight="${fontWeight}">${escapeXml(character)}</text>`
-          : `<text x="${formatNumber(x)}" y="${formatNumber(cursorY + fontSize * 0.82)}" fill="${color}" font-family="Arial, 'HarmonyOS Sans SC', sans-serif" font-size="${formatNumber(fontSize)}" font-weight="${fontWeight}" text-anchor="middle">${escapeXml(character)}</text>`;
+          : `<text x="${formatNumber(x)}" y="${formatNumber(cursorY + fontSize * 0.82)}" fill="${color}" font-family="${nonLatinFontStack}" font-size="${formatNumber(fontSize)}" font-weight="${fontWeight}" text-anchor="middle">${escapeXml(character)}</text>`;
       cursorY += advance;
       return output;
     })
@@ -701,14 +793,23 @@ function renderMetroTextRows(
   topAligned = false,
   elementHeight = METRO_WAYFINDING_HEIGHT,
 ): string {
-  const rows = topAligned ? element.rows.filter(hasMetroWayfindingTextRowContent) : element.rows;
+  const sourceRows = topAligned
+    ? element.rows.filter(hasMetroWayfindingTextRowContent)
+    : element.rows;
+  // 蒙文行钉在最上（蒙文 / 中文 / 英文）；旧工程没有蒙文行时顺序不变。
+  const rows = sortMetroWayfindingTextRowsForLayout(sourceRows);
   if (rows.length === 0) {
     return '';
   }
   const metrics = resolveMetroWayfindingTextMetrics(rows, element.scale);
   // 主文本与副文本分别计算各自可压缩比例，避免短副文本跟着主文本一起被压扁。
+  // 蒙文是竖排列：横向压缩会把整列字模压成细条，故不参与（由列高上限负责收敛）。
+  // 扁平宋体（香港）字面比 HarmonyOS 宽约 1.1~1.15 倍：横排再压 0.88，避免文字溢出
+  // 到相邻元素的实色背景上被遮住。
+  const serifScaleX = element.fontFamily === 'chill-jinshu-song' ? 0.78 : 1;
   const rowScales = rows.map((row) => {
-    const fontSize = row.kind === 'main' ? metrics.mainFontSize : metrics.secondaryFontSize;
+    if (row.kind === 'mn') return 1;
+    const fontSize = resolveMetroWayfindingTextRowFontSize(row, metrics);
     if (row.kind === 'secondary') {
       const naturalWidth = measureMetroWayfindingSecondaryText(row.value, fontSize, row.bold);
       return naturalWidth > width && naturalWidth > 0 ? width / naturalWidth : 1;
@@ -728,45 +829,105 @@ function renderMetroTextRows(
         flexible += estimateMetroWayfindingTextWidth(segment.value, fontSize);
       }
     });
-    return flexible > 0 ? Math.max(0, Math.min(1, (width - fixed) / flexible)) : 1;
+    return (flexible > 0 ? Math.max(0, Math.min(1, (width - fixed) / flexible)) : 1) * serifScaleX;
   });
   const blockHeight = rows.reduce(
     (height, row, index) =>
       height +
-      (row.kind === 'main' ? metrics.mainFontSize : metrics.secondaryFontSize) +
+      resolveMetroWayfindingTextRowHeight(row, metrics) +
       (index < rows.length - 1 ? metrics.spacing : 0),
     0,
   );
   let rowTop = topAligned ? 0 : Math.max(0, (elementHeight - blockHeight) / 2);
   return rows
     .map((row, index) => {
-      const fontSize = row.kind === 'main' ? metrics.mainFontSize : metrics.secondaryFontSize;
-      const baseline = rowTop + fontSize * 0.82;
-      const output =
-        row.kind === 'main'
-          ? renderMetroMainSegments(
-              row.segments,
-              fontSize,
-              color,
-              background,
-              textX,
-              textAnchor,
-              baseline,
-              rowScales[index] ?? 1,
-            )
-          : renderMetroText(
-              row.value,
-              fontSize,
-              width,
-              color,
-              textAnchor,
-              textX,
-              baseline,
-              rowScales[index] ?? 1,
-              400,
-            );
-      rowTop += fontSize + (index < rows.length - 1 ? metrics.spacing : 0);
+      const fontSize = resolveMetroWayfindingTextRowFontSize(row, metrics);
+      const rowHeight = resolveMetroWayfindingTextRowHeight(row, metrics);
+      let output: string;
+      if (row.kind === 'mn') {
+        // 蒙文：每词一列、列自左向右、整体旋转 90°，列高超限按 scaleY 上下压缩。
+        output = renderMetroMnColumns(
+          row.value,
+          fontSize,
+          metrics.mnColumnHeight,
+          color,
+          textX,
+          textAnchor,
+          rowTop,
+        );
+      } else if (row.kind === 'main') {
+        const baseline = rowTop + fontSize * 0.82;
+        output = renderMetroMainSegments(
+          row.segments,
+          fontSize,
+          color,
+          background,
+          textX,
+          textAnchor,
+          baseline,
+          rowScales[index] ?? 1,
+          element.fontFamily,
+        );
+      } else {
+        const baseline = rowTop + fontSize * 0.82;
+        output = renderMetroText(
+          row.value,
+          fontSize,
+          width,
+          color,
+          textAnchor,
+          textX,
+          baseline,
+          rowScales[index] ?? 1,
+          400,
+        );
+      }
+      rowTop += rowHeight + (index < rows.length - 1 ? metrics.spacing : 0);
       return output;
+    })
+    .join('');
+}
+
+/**
+ * 蒙文竖排列：**按词分列、列自左向右**，每列整体旋转 90° 自上而下书写。
+ *
+ * 几何口径（与已确认样张 `tmp/mn-sample.mjs` 一致）：
+ * - 列距 pitch =（列墨迹宽 0.75 + 列间距 0.9）× 字号；
+ * - 每列基线贴在列左缘，旋转后字身向右展开；
+ * - 列的自然长度（词的书写长度）超过 `columnHeight` 时，以**列顶为基准**做 `scaleY`
+ *   上下压缩，最多 3 轮收敛，不改字号、不断词。
+ */
+function renderMetroMnColumns(
+  value: string,
+  fontSize: number,
+  columnHeight: number,
+  color: string,
+  textX: number,
+  textAnchor: string,
+  top: number,
+): string {
+  const words = splitMetroWayfindingMnWords(value);
+  if (!words.length) {
+    return '';
+  }
+  const pitch = resolveMetroWayfindingMnColumnPitch(fontSize);
+  const totalWidth = measureMetroWayfindingMnRowWidth(value, fontSize);
+  const startX =
+    textAnchor === 'start'
+      ? textX
+      : textAnchor === 'end'
+        ? textX - totalWidth
+        : textX - totalWidth / 2;
+  return words
+    .map((word, index) => {
+      const columnX = startX + index * pitch;
+      const scaleY = resolveMetroWayfindingMnColumnScaleY(word, fontSize, columnHeight);
+      // 列比上限短时在列高内**居中**（同 CGo hohhot：列短时盒内居中，行距预算统一），
+      // 压到上限的列 offset 自然为 0。
+      const visibleLength = measureMetroWayfindingMnWordAdvance(word, fontSize) * scaleY;
+      const offsetY = Math.max(0, (columnHeight - visibleLength) / 2);
+      // 先 rotate(90) 把这一列转成竖排，再用 scaleY 以列顶为锚点压短列长。
+      return `<g transform="translate(${formatNumber(columnX)} ${formatNumber(top + offsetY)}) scale(1 ${formatNumber(scaleY)}) rotate(90)" data-metro-mn-column="${index}"><text x="0" y="0" fill="${color}" font-family="${METRO_WAYFINDING_MN_FONT_FAMILY}" font-size="${formatNumber(fontSize)}" font-weight="400">${escapeXml(word)}</text></g>`;
     })
     .join('');
 }
@@ -780,7 +941,9 @@ function renderMetroMainSegments(
   textAnchor: string,
   baseline: number,
   flexScale: number,
+  fontFamily?: MetroWayfindingTextFontFamily,
 ): string {
+  const fontStack = resolveMetroTextFontStack(fontFamily);
   const segmentGap = fontSize * 0.12;
   const widths = segments.map((segment) => {
     if (segment.kind === 'line') return fontSize * 1.12;
@@ -805,6 +968,11 @@ function renderMetroMainSegments(
       : textAnchor === 'end'
         ? textX - renderedWidth
         : textX - renderedWidth / 2;
+  // 扁平宋体（香港）墨迹会越过 advance 宽度：右对齐时整段左移一点，
+  // 避免最后一个字被相邻元素背景盖住（左/居中对齐已有自然留白）。
+  const serifRightInset =
+    fontFamily === 'chill-jinshu-song' && textAnchor === 'end' ? fontSize * 0.6 : 0;
+  const textStartX = startX - serifRightInset;
   let cursor = 0;
   const content = segments
     .map((segment, index) => {
@@ -824,16 +992,16 @@ function renderMetroMainSegments(
         const textWidth = estimateMetroWayfindingTextWidth(segment.value, fontSize);
         const textStartX = cursor + (segmentWidth - textWidth) / 2;
         const frame = `<rect x="${formatNumber(cursor + fontSize * 0.02)}" y="${formatNumber(baseline - fontSize * 0.84)}" width="${formatNumber(segmentWidth - fontSize * 0.04)}" height="${formatNumber(fontSize * 1.05)}" rx="${formatNumber(fontSize * 0.11)}" fill="none" stroke="${color}" stroke-width="${formatNumber(Math.max(1, fontSize * 0.04))}"/>`;
-        const text = `<text x="${formatNumber(textStartX)}" y="${formatNumber(baseline)}" fill="${color}" font-family="Arial, 'HarmonyOS Sans SC', sans-serif" font-size="${formatNumber(fontSize)}" font-weight="400">${escapeXml(segment.value)}</text>`;
+        const text = `<text x="${formatNumber(textStartX)}" y="${formatNumber(baseline)}" fill="${color}" font-family="${fontStack}" font-size="${formatNumber(fontSize)}" font-weight="400">${escapeXml(segment.value)}</text>`;
         cursor += segmentWidth + trailingGap;
         return `${frame}${text}`;
       }
-      const output = `<g transform="translate(${formatNumber(cursor)} ${formatNumber(baseline)}) scale(${formatNumber(flexScale)} 1)"><text x="0" y="0" fill="${color}" font-family="Arial, 'HarmonyOS Sans SC', sans-serif" font-size="${formatNumber(fontSize)}" font-weight="400">${escapeXml(segment.value)}</text></g>`;
+      const output = `<g transform="translate(${formatNumber(cursor)} ${formatNumber(baseline)}) scale(${formatNumber(flexScale)} 1)"><text x="0" y="0" fill="${color}" font-family="${fontStack}" font-size="${formatNumber(fontSize)}" font-weight="400">${escapeXml(segment.value)}</text></g>`;
       cursor += segmentWidth * flexScale + trailingGap;
       return output;
     })
     .join('');
-  return `<g transform="translate(${formatNumber(startX)} 0)">${content}</g>`;
+  return `<g transform="translate(${formatNumber(textStartX)} 0)">${content}</g>`;
 }
 
 function renderMetroText(
@@ -991,6 +1159,8 @@ function renderMetroIcon(
   frameFillColor = color,
   frameStroke = false,
   variant?: 'two-way' | 'up' | 'down',
+  /** 外框描边色（上一级元素前景色）；缺省与图形同色。 */
+  frameColor: string = color,
 ): string {
   const assetName = resolveMetroFacilityIconAssetName(iconId, direction, variant);
   if (assetName) {
@@ -1000,6 +1170,8 @@ function renderMetroIcon(
       variant,
     );
     if (frameShape === 'rectangle' && frameFillMode === 'none') {
+      // 「framed」素材把外框与图形画在同一张单色 SVG 里，无法单独改框色；
+      // 保持同色（本地样式的无填充框图标不属于本次改色范围）。
       return renderMetroFacilityAsset(
         assetName,
         'framed',
@@ -1011,7 +1183,7 @@ function renderMetroIcon(
     }
     const frame = renderMetroFacilityFrame(
       frameShape,
-      color,
+      frameColor,
       instanceId,
       frameFillMode,
       frameFillColor,
@@ -1032,7 +1204,7 @@ function renderMetroIcon(
 
   const frame = renderMetroFacilityFrame(
     frameShape,
-    color,
+    frameColor,
     instanceId,
     frameFillMode,
     frameFillColor,
@@ -1106,7 +1278,7 @@ const metroClassicArrowAngles: Record<string, number> = {
   'south-west': 315,
 };
 
-/** 旧版箭头只有八方向，直接复用横向线路图方向版式的箭头路径。 */
+/** 8 方向箭头只有八个方位，直接复用横向线路图方向版式的箭头路径。 */
 function renderMetroClassicArrow(
   iconId: string,
   color: string,
@@ -1116,11 +1288,13 @@ function renderMetroClassicArrow(
   frameFillColor: string,
   frameStroke: boolean,
   assets: MetroWayfindingSvgAssets,
+  /** 外框描边色（上一级元素前景色）。 */
+  frameColor: string = color,
 ): string {
   const frame = framed
     ? renderMetroFacilityFrame(
         'rectangle',
-        color,
+        frameColor,
         instanceId,
         frameFillMode,
         frameFillColor,
@@ -1133,6 +1307,13 @@ function renderMetroClassicArrow(
   return `${frame}<g transform="${scaleTransform}"><g transform="translate(42.5 64) rotate(${angle}) scale(1.55) translate(-20.92 -20.92)"><path d="${metroClassicArrowPath}" fill="${color}"/></g></g>`;
 }
 
+/**
+ * 15 方向箭头（`public/metro-arrows/*.svg`）。
+ *
+ * 资源里的**箭柄已统一缩短到原长 90%**（箭头头部几何不变），2026-12-01 一次性改在 SVG 里，
+ * 所有使用 15 方向箭头的样式（沈阳标准 / 哈尔滨 / 呼和浩特 / 大连 / 长春）随之生效；
+ * 8 方向箭头（`style: 'classic'`）走 `metroClassicArrowPath`，不受影响。
+ */
 function renderMetroArrowAsset(
   assetName: MetroArrowIconAssetName,
   color: string,
@@ -1142,11 +1323,13 @@ function renderMetroArrowAsset(
   frameFillColor: string,
   frameStroke: boolean,
   assets: MetroWayfindingSvgAssets,
+  /** 外框描边色（上一级元素前景色）。 */
+  frameColor: string = color,
 ): string {
   const frame = framed
     ? renderMetroFacilityFrame(
         'rectangle',
-        color,
+        frameColor,
         instanceId,
         frameFillMode,
         frameFillColor,

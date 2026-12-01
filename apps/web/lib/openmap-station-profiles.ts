@@ -1,5 +1,6 @@
 import type {
   MaterialTransitStationExit,
+  MaterialTransitStationFacility,
   MaterialTransitStationLineGroup,
   MaterialTransitStationOrientation,
   MaterialTransitStationProfile,
@@ -359,6 +360,28 @@ interface StationLineEntry {
   lineName?: string;
 }
 
+/**
+ * OpenMap `data_facilities.js` 设施记录 → 契约设施。
+ *
+ * 只做「类型 + 位置段原文」的轻量归一化：图标映射、站台层 / 站台端等语义
+ * 由导视牌模板库（`metro-wayfinding-examples.ts`）按城市样式消费，解析层不猜。
+ */
+function buildMaterialTransitStationFacilities(
+  records: readonly OpenMapFacilityRecord[] | undefined,
+): MaterialTransitStationFacility[] {
+  const result: MaterialTransitStationFacility[] = [];
+  for (const record of records ?? []) {
+    const type = record.type?.trim();
+    if (!type) continue;
+    const locations = record.location
+      .map((segment) => (typeof segment === 'string' ? segment : segment.text))
+      .map((text) => clipText(text, 200))
+      .filter(Boolean);
+    result.push({ type, ...(locations.length ? { locations } : {}) });
+  }
+  return result;
+}
+
 /** 站内资料构建输入：底图 + 解析好的出入口/设施 + 当前状态排除集合。 */
 export interface OpenMapStationProfileBuildInput {
   cityId: string;
@@ -474,6 +497,7 @@ export function buildOpenMapStationProfileResult(
 
     const stationLineEntries = stationLines.get(stationId) ?? [];
     const lineGroups = buildStationLineGroups(stationLineEntries, mappedExits);
+    const mappedFacilities = buildMaterialTransitStationFacilities(input.facilities?.[stationId]);
 
     const isGroundStation =
       input.cityId === 'shenyang' && SHENYANG_LINE3_GROUND_STATION_NAMES.has(stationName);
@@ -481,6 +505,7 @@ export function buildOpenMapStationProfileResult(
       nodeId: stationId,
       exits: [...flatByCode.values()],
       ...(lineGroups.length ? { lineGroups } : {}),
+      ...(mappedFacilities.length ? { facilities: mappedFacilities } : {}),
       ...(isGroundStation
         ? {
             structure: {

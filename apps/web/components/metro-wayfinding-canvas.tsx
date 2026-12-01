@@ -28,8 +28,11 @@ import {
   estimateMetroWayfindingLargeTextWidth,
   resolveMetroWayfindingLayoutSizing,
   resolveMetroWayfindingTextMetrics,
+  resolveMetroWayfindingTextRowFontSize,
+  resolveMetroWayfindingTextRowHeight,
   resolveMetroWayfindingVerticalLayoutSizing,
   serializeMetroWayfindingLayout,
+  sortMetroWayfindingTextRowsForLayout,
   splitMetroLargeTextRuns,
   type MetroWayfindingElement,
   type MetroWayfindingLargeTextElement,
@@ -71,7 +74,7 @@ function isCanvasInteractiveTarget(target: EventTarget | null): boolean {
 }
 
 interface CanvasLineBandGeometry {
-  kind: 'text-main' | 'text-secondary' | 'large-text' | 'large-suffix';
+  kind: 'text-main' | 'text-secondary' | 'text-mn' | 'large-text' | 'large-suffix';
   label: string;
   /** 相对元素命中框的左 / 上偏移与尺寸。 */
   left: number;
@@ -112,21 +115,26 @@ function buildTextBands(
 ): CanvasLineBandGeometry[] {
   const metrics = resolveMetroWayfindingTextMetrics(element.rows);
   let rowTop = (METRO_WAYFINDING_HEIGHT - METRO_WAYFINDING_TEXT_HEIGHT) / 2 + metrics.spacing;
-  return element.rows.map((row, index) => {
-    const fontSize = row.kind === 'main' ? metrics.mainFontSize : metrics.secondaryFontSize;
+  // 蒙文行钉在最上，命中带也按同一次序排，点哪一行就编辑哪一行。
+  return sortMetroWayfindingTextRowsForLayout(element.rows).map((row, index) => {
+    const fontSize = resolveMetroWayfindingTextRowFontSize(row, metrics);
+    const rowHeight = resolveMetroWayfindingTextRowHeight(row, metrics);
     const band: CanvasLineBandGeometry = {
-      kind: row.kind === 'main' ? 'text-main' : 'text-secondary',
-      label: `第 ${index + 1} 行 · ${row.kind === 'main' ? '主文本' : '副文本'}`,
+      kind:
+        row.kind === 'main' ? 'text-main' : row.kind === 'mn' ? 'text-mn' : 'text-secondary',
+      label: `第 ${index + 1} 行 · ${
+        row.kind === 'main' ? '主文本' : row.kind === 'mn' ? '蒙文' : '副文本'
+      }`,
       left: 0,
       top: rowTop * scale,
       // 空文字元素的元素盒宽为 0，命中带保留最小可点击宽度。
       width: Math.max(width, 24),
       // 命中带覆盖本行 + 行间距，避免行与行之间出现无法选中的缝隙。
-      height: (fontSize + metrics.spacing) * scale,
+      height: (rowHeight + metrics.spacing) * scale,
       fontSize: fontSize * scale,
       rowId: row.id,
     };
-    rowTop += fontSize + metrics.spacing;
+    rowTop += rowHeight + metrics.spacing;
     return band;
   });
 }
@@ -233,9 +241,13 @@ function buildElementBoxes(
           ? (sizing.textFixedWidths[index] ?? 0) +
             (sizing.textFlexibleWidths[index] ?? 0) * sizing.textScaleX
           : intrinsicWidth;
-      const elementScaleX =
-        sizing.layoutScale *
-        (element.type === 'largeText' || element.type === 'combination' ? sizing.textScaleX : 1);
+      const isFrameElement =
+        element.type === 'combination' ||
+        (element.type === 'largeText' && element.frameShape !== 'none');
+      // 组合框 / 带框大文字按「框本身」决定尺寸，不参与行级横向压缩。
+      const elementScaleX = isFrameElement
+        ? 1
+        : sizing.layoutScale * (element.type === 'largeText' ? sizing.textScaleX : 1);
       const displayWidth = elementWidth * elementScaleX;
       const boxX = cursor * scale;
       const boxWidth = displayWidth * scale;
@@ -432,7 +444,8 @@ export function MetroWayfindingCanvas({
       patch: {
         rows: element.rows.map((row): MetroWayfindingTextRow => {
           if (row.id !== rowId) return row;
-          if (row.kind === 'secondary') return { ...row, value };
+          // 副文本与蒙文行都是单值行，直接改 value。
+          if (row.kind === 'secondary' || row.kind === 'mn') return { ...row, value };
           // 主文本行只有单一文本段时才允许直接改字；含 chip 或多段时回退到检查器。
           const hasChip = row.segments.some((segment) => segment.kind !== 'text');
           const textSegments = row.segments.filter((segment) => segment.kind === 'text');

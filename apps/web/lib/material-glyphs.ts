@@ -44,6 +44,11 @@ import {
   isBasicLatinCharacter,
   renderMetroWayfindingSvg,
 } from './metro-wayfinding-svg';
+import {
+  projectTransitRouteMapCoordinate,
+  resolveTransitRouteMapView,
+  TRANSIT_ROUTE_MAP_MAXIMUM_CONTEXT_ROADS,
+} from './transit-route-map-view';
 import type { MaterialGlyphAssets } from './material-glyph-assets';
 
 interface NostalgicDigitGlyph {
@@ -325,33 +330,81 @@ function renderTransitStationName(
     : content;
 }
 
+/** 横版站序里长站名纵向压扁字高的下限；再挤就靠缩小字号，避免字糊成一条线。 */
+const transitHorizontalStationMinimumScaleY = 0.45;
+/** 第二行站名整体下移的留白：避开两行之间的线路与箭头。 */
+const transitHorizontalSecondRowTopPadding = 2;
+/**
+ * 两行版式里站名与中间线路之间的留白：中间线路夹在两行之间，
+ * 第二行站名从线下方 3 个单位开始，第一行站名也要在线上面 3 个单位结束
+ * （同时也避开第二行左侧箭头，箭头顶部在字形坐标 29）。
+ */
+const transitHorizontalRowLineGap = 3;
+/** 两行版式至少要能把字号提高这么多才值得拆行（否则单行更简洁）。 */
+const transitHorizontalTwoRowMinimumFontGain = 1.05;
+
+interface TransitHorizontalStationLayoutEntry {
+  stationIndex: number;
+  station: string;
+}
+
+interface TransitHorizontalStationLayout {
+  fontSize: number;
+  rowHeight: number;
+  rowGap: number;
+  columnWidth: number;
+  columnGap: number;
+  rows: TransitHorizontalStationLayoutEntry[][];
+}
+
+/** 站名列表：支持用 `/` 或换行分隔，站名内部空白全部去掉（竖排站名常见逐字换行）。 */
+function splitTransitHorizontalStationNames(value: string): string[] {
+  return value
+    .split(/\r?\n|\s*\/\s*/u)
+    .map((station) => station.replace(/[\s\u3000]+/gu, ''))
+    .filter(Boolean);
+}
+
+/**
+ * 单列站名的纵向排版：行高充足时把字距摊开撑满整行；行高不足时不换列，
+ * 整列按比例纵向压扁字高（与竖版站牌站序同一套机制）。
+ */
+function resolveTransitHorizontalStationColumnMetrics(
+  characterCount: number,
+  fontSize: number,
+  availableHeight: number,
+): { characterGap: number; naturalHeight: number; scaleY: number } {
+  const characterGap = Math.min(
+    fontSize * 0.12,
+    Math.max((availableHeight - characterCount * fontSize) / Math.max(characterCount - 1, 1), 0),
+  );
+  const naturalHeight = (characterCount - 1) * (fontSize + characterGap) + fontSize;
+  const scaleY = Math.min(1, availableHeight / Math.max(naturalHeight, Number.EPSILON));
+  return { characterGap, naturalHeight, scaleY };
+}
+
+function resolveTransitHorizontalRowMetrics(
+  rowHeight: number,
+  rowIndex: number,
+  rowCount: number,
+): { topPadding: number; availableHeight: number } {
+  const topPadding = rowIndex > 0 ? transitHorizontalSecondRowTopPadding : 0;
+  // 两行时第一行同样要给中间线路和左侧箭头留出空白：长站名压缩到这片空白以上。
+  const bottomPadding = rowCount > 1 && rowIndex === 0 ? transitHorizontalRowLineGap : 0;
+  return { topPadding, availableHeight: rowHeight - topPadding - bottomPadding };
+}
+
 function renderTransitHorizontalStationList(
   value: string,
   currentIndex: number,
   rawColor: string | undefined,
   config: MaterialGlyphConfig,
 ): string {
-  const stations = value
-    .split(/\r?\n|\s*\/\s*/u)
-    .map((station) => station.replace(/[\s\u3000]+/gu, ''))
-    .filter(Boolean);
+  const stations = splitTransitHorizontalStationNames(value);
   if (!stations.length) {
     return '';
   }
-  const preferredFontSize = config.fontSize ?? 4.5;
-  const singleRowLayout = resolveTransitHorizontalStationLayout(
-    stations,
-    config,
-    preferredFontSize,
-    1,
-  );
-  const twoRowLayout = resolveTransitHorizontalStationLayout(
-    stations,
-    config,
-    preferredFontSize,
-    2,
-  );
-  const layout = twoRowLayout.fontSize > singleRowLayout.fontSize ? twoRowLayout : singleRowLayout;
+  const layout = resolveTransitHorizontalStationLayout(stations, config);
   const accentColor = rawColor && /^#[0-9A-Fa-f]{6}$/.test(rawColor) ? rawColor : '#26CABA';
   const backgrounds = layout.rows
     .map(
@@ -362,31 +415,26 @@ function renderTransitHorizontalStationList(
   const columns = layout.rows
     .map((row, rowIndex) => {
       let cursorX = 0;
-      const rowTopPadding = layout.rows.length === 2 && rowIndex === 1 ? 2 : 0;
-      const startY =
-        rowIndex * (layout.rowHeight + layout.rowGap) + rowTopPadding + layout.fontSize * 0.82;
+      const rowTop = rowIndex * (layout.rowHeight + layout.rowGap);
+      const { topPadding, availableHeight } = resolveTransitHorizontalRowMetrics(
+        layout.rowHeight,
+        rowIndex,
+        layout.rows.length,
+      );
       return row
-        .flatMap((entry) =>
-          entry.chunks.flatMap((characters, chunkIndex) => {
-            const x = cursorX + layout.columnWidth / 2;
-            cursorX +=
-              layout.columnWidth +
-              (chunkIndex < entry.chunks.length - 1 ? layout.wrappedColumnGap : layout.columnGap);
-            const characterGap = Math.min(
-              layout.fontSize * 0.12,
-              Math.max(
-                (layout.rowHeight - rowTopPadding - characters.length * layout.fontSize) /
-                  Math.max(characters.length - 1, 1),
-                0,
-              ),
-            );
-            const color = entry.stationIndex === currentIndex ? '#E28336' : '#000000';
-            return characters.map(
-              (character, characterIndex) =>
-                `<text x="${formatNumber(x)}" y="${formatNumber(startY + characterIndex * (layout.fontSize + characterGap))}" fill="${color}" font-family="'HarmonyOS Sans SC', sans-serif" font-size="${formatNumber(layout.fontSize)}" font-weight="700" text-anchor="middle">${escapeXml(character)}</text>`,
-            );
-          }),
-        )
+        .map((entry) => {
+          const x = cursorX + layout.columnWidth / 2;
+          cursorX += layout.columnWidth + layout.columnGap;
+          const color = entry.stationIndex === currentIndex ? '#E28336' : '#000000';
+          return renderTransitHorizontalStationColumn({
+            station: entry.station,
+            centerX: x,
+            rowTop: rowTop + topPadding,
+            availableHeight,
+            fontSize: layout.fontSize,
+            color,
+          });
+        })
         .join('');
     })
     .join('');
@@ -397,7 +445,38 @@ function renderTransitHorizontalStationList(
   return `<g>${backgrounds}${columns}${secondRowArrow}</g>`;
 }
 
-/** 站序热区：与 `renderTransitHorizontalStationList` 使用同一套分栏/换行排版结果。 */
+function renderTransitHorizontalStationColumn(input: {
+  station: string;
+  centerX: number;
+  rowTop: number;
+  availableHeight: number;
+  fontSize: number;
+  color: string;
+}): string {
+  const characters = Array.from(input.station);
+  const { characterGap, scaleY } = resolveTransitHorizontalStationColumnMetrics(
+    characters.length,
+    input.fontSize,
+    input.availableHeight,
+  );
+  // 站名从行顶开始排：短站名自然结束，长站名整列纵向压扁，不再拆成多栏。
+  const firstBaseline = input.rowTop + input.fontSize * 0.82;
+  const attributes = `fill="${input.color}" font-family="'HarmonyOS Sans SC', sans-serif" font-size="${formatNumber(input.fontSize)}" font-weight="700" text-anchor="middle"`;
+  const content = characters
+    .map(
+      (character, index) =>
+        `<text x="${formatNumber(input.centerX)}" y="${formatNumber(firstBaseline + index * (input.fontSize + characterGap))}" ${attributes}>${escapeXml(character)}</text>`,
+    )
+    .join('');
+  if (scaleY >= 0.999) {
+    return content;
+  }
+  // 以行顶为锚点做纵向缩放：压缩后首字仍贴着行顶，不会在两行之间留下空隙。
+  const anchorY = input.rowTop;
+  return `<g transform="translate(0 ${formatNumber(anchorY)}) scale(1 ${formatNumber(scaleY)}) translate(0 -${formatNumber(anchorY)})">${content}</g>`;
+}
+
+/** 站序热区：与 `renderTransitHorizontalStationList` 使用同一套分栏/压扁排版结果。 */
 export interface TransitHorizontalStationRegion {
   stationIndex: number;
   x: number;
@@ -410,46 +489,24 @@ export function resolveTransitHorizontalStationRegions(
   value: string,
   config: MaterialGlyphConfig,
 ): TransitHorizontalStationRegion[] {
-  const stations = value
-    .split(/\r?\n|\s*\/\s*/u)
-    .map((station) => station.replace(/[\s\u3000]+/gu, ''))
-    .filter(Boolean);
+  const stations = splitTransitHorizontalStationNames(value);
   if (!stations.length) {
     return [];
   }
-  const preferredFontSize = config.fontSize ?? 4.5;
-  const singleRowLayout = resolveTransitHorizontalStationLayout(
-    stations,
-    config,
-    preferredFontSize,
-    1,
-  );
-  const twoRowLayout = resolveTransitHorizontalStationLayout(
-    stations,
-    config,
-    preferredFontSize,
-    2,
-  );
-  const layout = twoRowLayout.fontSize > singleRowLayout.fontSize ? twoRowLayout : singleRowLayout;
+  const layout = resolveTransitHorizontalStationLayout(stations, config);
   const regions: TransitHorizontalStationRegion[] = [];
   layout.rows.forEach((row, rowIndex) => {
     let cursorX = 0;
     const rowY = rowIndex * (layout.rowHeight + layout.rowGap);
     row.forEach((entry) => {
-      const startX = cursorX;
-      entry.chunks.forEach((_, chunkIndex) => {
-        cursorX +=
-          layout.columnWidth +
-          (chunkIndex < entry.chunks.length - 1 ? layout.wrappedColumnGap : layout.columnGap);
-      });
-      // 最后一段后面的 columnGap 属于站与站之间的空隙，不算进本热区。
       regions.push({
         stationIndex: entry.stationIndex,
-        x: startX,
+        x: cursorX,
         y: rowY,
-        width: Math.max(cursorX - layout.columnGap - startX, 1),
+        width: layout.columnWidth,
         height: layout.rowHeight,
       });
+      cursorX += layout.columnWidth + layout.columnGap;
     });
   });
   return regions;
@@ -458,139 +515,100 @@ export function resolveTransitHorizontalStationRegions(
 function resolveTransitHorizontalStationLayout(
   stations: string[],
   config: MaterialGlyphConfig,
+): TransitHorizontalStationLayout {
+  const preferredFontSize = config.fontSize ?? 4.5;
+  const singleRowLayout = resolveTransitHorizontalStationLayoutForRowCount(
+    stations,
+    config,
+    preferredFontSize,
+    1,
+  );
+  const twoRowLayout = resolveTransitHorizontalStationLayoutForRowCount(
+    stations,
+    config,
+    preferredFontSize,
+    2,
+  );
+  // 长站名改成纵向压扁后，两行版式不再需要为换列让字号；只有字号明显更大时才拆行。
+  return twoRowLayout.fontSize > singleRowLayout.fontSize * transitHorizontalTwoRowMinimumFontGain
+    ? twoRowLayout
+    : singleRowLayout;
+}
+
+function resolveTransitHorizontalStationLayoutForRowCount(
+  stations: string[],
+  config: MaterialGlyphConfig,
   preferredFontSize: number,
   rowCount: 1 | 2,
-): {
-  fontSize: number;
-  rowHeight: number;
-  rowGap: number;
-  columnWidth: number;
-  columnGap: number;
-  wrappedColumnGap: number;
-  rows: Array<Array<{ stationIndex: number; chunks: string[][] }>>;
-} {
+): TransitHorizontalStationLayout {
   const rowGap = rowCount === 2 ? 3 : 0;
   const rowHeight = (config.layoutHeight - rowGap) / rowCount;
   const stationsPerRow = Math.ceil(stations.length / rowCount);
-  const stationRows = Array.from({ length: rowCount }, (_, rowIndex) =>
-    stations.slice(rowIndex * stationsPerRow, (rowIndex + 1) * stationsPerRow),
+  const rows = Array.from({ length: rowCount }, (_, rowIndex) =>
+    stations
+      .slice(rowIndex * stationsPerRow, (rowIndex + 1) * stationsPerRow)
+      .map((station, index) => ({
+        stationIndex: rowIndex * stationsPerRow + index,
+        station,
+      })),
   );
-  let fallback: ReturnType<typeof createTransitHorizontalStationLayout> | undefined;
+  let fallback: TransitHorizontalStationLayout | undefined;
   for (let fontSize = preferredFontSize; fontSize >= 1.5; fontSize -= 0.1) {
     const candidate = createTransitHorizontalStationLayout(
-      stationRows,
+      rows,
       config.layoutWidth,
       rowHeight,
+      rowGap,
       fontSize,
-      rowCount === 2,
     );
     if (!candidate) {
       continue;
     }
     fallback = candidate;
     if (fontSize <= candidate.columnWidth * 0.82) {
-      return { ...candidate, rowHeight, rowGap };
+      return candidate;
     }
   }
   if (!fallback) {
     throw new Error('无法计算公交站序的排版。');
   }
-  return { ...fallback, rowHeight, rowGap };
+  return fallback;
 }
 
 function createTransitHorizontalStationLayout(
-  stationRows: string[][],
+  rows: TransitHorizontalStationLayoutEntry[][],
   layoutWidth: number,
   rowHeight: number,
+  rowGap: number,
   fontSize: number,
-  allowsWrap: boolean,
-):
-  | {
-      fontSize: number;
-      columnWidth: number;
-      columnGap: number;
-      wrappedColumnGap: number;
-      rows: Array<Array<{ stationIndex: number; chunks: string[][] }>>;
-    }
-  | undefined {
-  // 不同站名间需明显分隔；同站名断列另行使用紧凑间距。
+): TransitHorizontalStationLayout | undefined {
+  // 不同站名间需明显分隔；长站名不再换列，只压扁字高。
   const columnGap = fontSize * 0.5;
-  const characterGap = fontSize * 0.12;
-  const availableRowHeight = rowHeight - (allowsWrap ? 2 : 0);
-  const maximumCharactersPerColumn = Math.max(
-    1,
-    Math.floor((availableRowHeight + characterGap) / (fontSize + characterGap)),
-  );
-  let stationIndex = 0;
-  const rows = stationRows.map((stations) =>
-    stations.map((station) => {
-      const characters = Array.from(station);
-      const chunks = splitTransitStationCharacters(
-        characters,
-        maximumCharactersPerColumn,
-        allowsWrap,
-      );
-      if (!chunks) {
-        return undefined;
-      }
-      const entry = { stationIndex, chunks };
-      stationIndex += 1;
-      return entry;
-    }),
-  );
-  if (rows.some((row) => row.some((entry) => entry === undefined))) {
-    return undefined;
-  }
-  const resolvedRows = rows as Array<Array<{ stationIndex: number; chunks: string[][] }>>;
-  const maximumColumnCount = Math.max(
-    ...resolvedRows.map((row) => row.reduce((count, entry) => count + entry.chunks.length, 0)),
-    1,
-  );
-  const maximumInternalColumnGapCount = Math.max(
-    ...resolvedRows.map((row) =>
-      row.reduce((count, entry) => count + Math.max(entry.chunks.length - 1, 0), 0),
-    ),
-    0,
-  );
-  const stationColumnGapCount = Math.max(maximumColumnCount - maximumInternalColumnGapCount - 1, 0);
+  const maximumColumnCount = Math.max(...rows.map((row) => row.length), 1);
+  const stationColumnGapCount = Math.max(maximumColumnCount - 1, 0);
   const columnWidth = Math.max(
     1,
     (layoutWidth - stationColumnGapCount * columnGap) / maximumColumnCount,
   );
-  return {
-    fontSize,
-    columnWidth,
-    columnGap,
-    // 同一站名换列时仅保留约 1px 的视觉间隔；不同站名仍使用完整列距。
-    wrappedColumnGap: -Math.max(0, columnWidth - fontSize - 1),
-    rows: resolvedRows,
-  };
-}
-
-function splitTransitStationCharacters(
-  characters: string[],
-  maximumCharactersPerColumn: number,
-  allowsWrap: boolean,
-): string[][] | undefined {
-  if (characters.length <= maximumCharactersPerColumn) {
-    return [characters];
+  for (const [rowIndex, row] of rows.entries()) {
+    const { availableHeight } = resolveTransitHorizontalRowMetrics(
+      rowHeight,
+      rowIndex,
+      rows.length,
+    );
+    for (const entry of row) {
+      const metrics = resolveTransitHorizontalStationColumnMetrics(
+        Array.from(entry.station).length,
+        fontSize,
+        availableHeight,
+      );
+      // 压到下限仍然放不进行高时换更小的字号重排。
+      if (metrics.scaleY < transitHorizontalStationMinimumScaleY) {
+        return undefined;
+      }
+    }
   }
-  if (!allowsWrap) {
-    return undefined;
-  }
-  const columnCount = Math.ceil(characters.length / maximumCharactersPerColumn);
-  if (characters.length < columnCount * 3) {
-    return undefined;
-  }
-  const baseLength = Math.floor(characters.length / columnCount);
-  const longerColumnCount = characters.length % columnCount;
-  let offset = 0;
-  return Array.from({ length: columnCount }, (_, index) => {
-    const length = baseLength + (index < longerColumnCount ? 1 : 0);
-    const chunk = characters.slice(offset, offset + length);
-    offset += length;
-    return chunk;
-  });
+  return { fontSize, rowHeight, rowGap, columnWidth, columnGap, rows };
 }
 
 function renderTransitRouteMap(
@@ -612,23 +630,20 @@ function renderTransitRouteMap(
     ...payload.route,
     ...payload.stations.map(([x, z]) => [x, z] as [number, number]),
   ];
-  const minX = Math.min(...allCoordinates.map((coordinate) => coordinate[0]));
-  const maxX = Math.max(...allCoordinates.map((coordinate) => coordinate[0]));
-  const minZ = Math.min(...allCoordinates.map((coordinate) => coordinate[1]));
-  const maxZ = Math.max(...allCoordinates.map((coordinate) => coordinate[1]));
-  const spanX = Math.max(maxX - minX, 1);
-  const spanZ = Math.max(maxZ - minZ, 1);
-  const padding = 4;
-  const scale = Math.min(
-    (config.layoutWidth - padding * 2) / spanX,
-    (config.layoutHeight - padding * 2) / spanZ,
+  // 视野与数据层的取路范围共用 `transit-route-map-view`：线路等比铺满版位，
+  // 长边方向多出来的版位用来展示周边路网，不再留白。
+  const view = resolveTransitRouteMapView(
+    {
+      minX: Math.min(...allCoordinates.map((coordinate) => coordinate[0])),
+      maxX: Math.max(...allCoordinates.map((coordinate) => coordinate[0])),
+      minZ: Math.min(...allCoordinates.map((coordinate) => coordinate[1])),
+      maxZ: Math.max(...allCoordinates.map((coordinate) => coordinate[1])),
+    },
+    config.layoutWidth,
+    config.layoutHeight,
   );
-  const offsetX = (config.layoutWidth - spanX * scale) / 2;
-  const offsetY = (config.layoutHeight - spanZ * scale) / 2;
-  const project = ([x, z]: [number, number]): [number, number] => [
-    offsetX + (x - minX) * scale,
-    offsetY + (z - minZ) * scale,
-  ];
+  const project = (coordinate: [number, number]): [number, number] =>
+    projectTransitRouteMapCoordinate(coordinate, view);
   const roads = payload.roads
     .map(([startX, startZ, endX, endZ]) => {
       const start = project([startX, startZ]);
@@ -683,7 +698,8 @@ function parseTransitRouteMapPayload(value: string): TransitRouteMapPayload | un
   }
   const candidate = input as Partial<TransitRouteMapPayload>;
   const route = parseCoordinatePairs(candidate.route, 256);
-  const roads = parseRoadSegments(candidate.roads, 256);
+  // 数据层上限见 TRANSIT_ROUTE_MAP_MAXIMUM_CONTEXT_ROADS；这里留一点余量，便于手工导入更密的道路数据。
+  const roads = parseRoadSegments(candidate.roads, TRANSIT_ROUTE_MAP_MAXIMUM_CONTEXT_ROADS + 64);
   const stations = parseRouteStations(candidate.stations, 256);
   const transfers = parseRouteTransfers(candidate.transfers, 256);
   const currentStationIndex = candidate.currentStationIndex;

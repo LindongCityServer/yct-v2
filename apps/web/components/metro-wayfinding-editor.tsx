@@ -17,17 +17,22 @@ import {
   type ReactNode,
 } from 'react';
 import { appPath } from '../lib/app-paths';
-import { useI18n } from '../lib/client-i18n';
+import { useI18n, type CommonMessageKey } from '../lib/client-i18n';
 import type { MetroWayfindingOperatorBrand } from '../lib/metro-operator-brand';
 import { findTextContinuation, matchTextContinuation } from '../lib/text-continuation';
+import { publishToastRequested } from '../lib/client-toast-events';
 import {
   resolveMetroWayfindingExampleStyle,
   type MetroWayfindingExample,
 } from '../lib/metro-wayfinding-examples';
 import {
-  applyMetroWayfindingLocalStyle,
+  applyMetroWayfindingLocalStyleToExamples,
+  isMetroWayfindingExampleAvailableForLocalStyle,
+  isMetroWayfindingLocalStyleId,
+  METRO_WAYFINDING_LOCAL_STYLE_IDS,
   METRO_WAYFINDING_SHENYANG_CITY_ID,
   resolveMetroWayfindingCityStyleContext,
+  resolveMetroWayfindingDefaultStyleSelection,
   type MetroWayfindingCityStyleId,
 } from '../lib/metro-wayfinding-city-style';
 import {
@@ -112,6 +117,7 @@ import {
   resolveMetroWayfindingTextMetrics,
   reverseMetroWayfindingLayout,
   serializeMetroWayfindingLayout,
+  sortMetroWayfindingTextRowsForLayout,
   concatMetroLargeTextValue,
   splitMetroLargeTextRuns,
   type MetroWayfindingBrandElement,
@@ -139,6 +145,38 @@ import {
 } from '../lib/metro-wayfinding';
 
 type Translate = ReturnType<typeof useI18n>['t'];
+
+/**
+ * 模板库「样式」下拉的取值：
+ * `local` = 当前城市本地样式；`modern` / `classic` = 沈阳新版 / 旧版；
+ * 其余是已实现的具体城市本地样式 id。
+ */
+type MetroExampleStyleSelection = 'local' | 'modern' | 'classic' | MetroWayfindingCityStyleId;
+
+/** 本地样式 id → 下拉标签的 i18n key（新增城市样式时在这里补一行）。 */
+const METRO_LOCAL_STYLE_LABEL_KEYS: Readonly<Record<string, CommonMessageKey>> = {
+  'beijing-classic': 'metroWayfindingEditor.examples.styleBeijingClassic',
+  dalian: 'metroWayfindingEditor.examples.styleDalian',
+  changchun: 'metroWayfindingEditor.examples.styleChangchun',
+  harbin: 'metroWayfindingEditor.examples.styleHarbin',
+  hohhot: 'metroWayfindingEditor.examples.styleHohhot',
+  shanghai: 'metroWayfindingEditor.examples.styleShanghai',
+  hongkong: 'metroWayfindingEditor.examples.styleHongkong',
+  nanjing: 'metroWayfindingEditor.examples.styleNanjing',
+  fuzhou: 'metroWayfindingEditor.examples.styleFuzhou',
+};
+
+function resolveLocalStyleLabelKey(styleId: string): CommonMessageKey {
+  return (
+    METRO_LOCAL_STYLE_LABEL_KEYS[styleId] ?? 'metroWayfindingEditor.examples.styleBeijingClassic'
+  );
+}
+
+/** 下拉的原始值 → 合法取值；认不出来的一律回落到沈阳新版。 */
+function resolveMetroExampleStyleSelection(value: string): MetroExampleStyleSelection {
+  if (value === 'local' || value === 'modern' || value === 'classic') return value;
+  return isMetroWayfindingLocalStyleId(value) ? value : 'modern';
+}
 
 /** 导视牌是否已经排了内容——只要任一行有元素就算「有内容」。 */
 function hasMetroWayfindingContent(layout: MetroWayfindingLayout): boolean {
@@ -1626,6 +1664,8 @@ function MetroWayfindingExampleList({
 }>) {
   const { t } = useI18n();
   const dataSourceContext = useMetroWayfindingDataSourceContext(editorId);
+  /** 模板库折叠：收起后只保留标题行（数据来源 / 展开按钮仍可用），给画布让出高度。 */
+  const [collapsed, setCollapsed] = useState(false);
   // 数据来源操作（切换来源 / 数据来源设置）从工作台工具条迁移到模板库工具条：
   // 这里只负责显示与发命令，真正执行仍由工作台（宿主）监听命令完成。
   const dispatchDataSourceCommand = (
@@ -1647,10 +1687,19 @@ function MetroWayfindingExampleList({
         ? t('metroWayfindingEditor.examples.dataSourceToggleSample')
         : t('metroWayfindingEditor.examples.dataSourceToggleCustom');
   const [category, setCategory] = useState<'all' | 'entry' | 'transfer' | 'exit'>('all');
-  const [templateStyle, setTemplateStyle] = useState<'modern' | 'classic'>('modern');
+  /**
+   * 模板库「样式」下拉的取值：
+   * - `local` = 当前数据源城市的「本地样式」；
+   * - `modern` / `classic` = 沈阳标准的新版 / 旧版；
+   * - 其余值 = 已实现的具体城市本地样式 id（北京经典 / 大连 / 长春 / 哈尔滨 / 呼和浩特）。
+   *
+   * 排序固定为：本地样式 → 沈阳新版 → 沈阳旧版 → 其他（见 `METRO_WAYFINDING_LOCAL_STYLE_IDS`）。
+   */
+  const [templateStyle, setTemplateStyle] = useState<MetroExampleStyleSelection>('local');
   /**
    * 沈阳以外城市的「本地样式还原」：仅在 CGo OpenMap 官方城市（非沈阳）时出现，
-   * 默认北京经典。选中「沈阳标准（不还原）」后回到原有新版 / 旧版样式切换。
+   * 默认选中「本地样式」；选沈阳新版 / 旧版即回到沈阳标准（不还原）。
+   * 下拉里还可以直接挑别的城市的本地样式（跨城市预览）。
    */
   const cityStyleContext = useMemo(
     () =>
@@ -1662,17 +1711,80 @@ function MetroWayfindingExampleList({
       }),
     [dataSourceContext],
   );
-  const [selectedLocalStyle, setSelectedLocalStyle] = useState<MetroWayfindingCityStyleId>();
-  const effectiveLocalStyle: MetroWayfindingCityStyleId = cityStyleContext.supportsLocalStyleRestore
-    ? (selectedLocalStyle ?? cityStyleContext.defaultStyle)
-    : 'shenyang-standard';
-  const isLocalStyleRestoreActive = effectiveLocalStyle !== 'shenyang-standard';
-  // 本地样式还原开启时不叠加沈阳新版 / 旧版样式（那是沈阳本地口径，会与北京经典冲突）。
-  const effectiveTemplateStyle = isLocalStyleRestoreActive ? 'modern' : templateStyle;
+  const supportsLocalStyle = cityStyleContext.supportsLocalStyleRestore;
+  /**
+   * 数据源切换城市后**默认选中该城市的当地样式**（2026-12-01 需求）：
+   * - 沈阳以外 OpenMap 城市 →「本地样式」（解析为已登记的当地样式；未登记城市以北京经典兜底）；
+   * - 沈阳示例线网 / 服务器线网 / 导入工程 → 沈阳新版（不做额外还原）。
+   * 只在「城市 / 是否适用本地样式」变化时重置；同一城市内用户手动换样式不会被覆盖。
+   */
+  const cityStyleKey = `${cityStyleContext.city?.id ?? ''}|${
+    cityStyleContext.supportsLocalStyleRestore ? 'local' : 'standard'
+  }`;
+  useEffect(() => {
+    setTemplateStyle(resolveMetroWayfindingDefaultStyleSelection(cityStyleContext));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随城市切换重置，dataSourceContext 身份变化不重置用户选择
+  }, [cityStyleKey]);
+  /** 没有城市上下文时 `local` 没有意义（如沈阳示例线网 / 导入工程），回落到沈阳新版。 */
+  const activeStyleValue: MetroExampleStyleSelection =
+    supportsLocalStyle || templateStyle !== 'local' ? templateStyle : 'modern';
+  const isLocalStyleRestoreActive =
+    activeStyleValue === 'local' || isMetroWayfindingLocalStyleId(activeStyleValue);
+  /** 实际生效的本地样式 id；非本地样式时是沈阳标准。 */
+  const resolvedLocalStyle: MetroWayfindingCityStyleId =
+    activeStyleValue === 'local'
+      ? cityStyleContext.defaultStyle
+      : isMetroWayfindingLocalStyleId(activeStyleValue)
+        ? activeStyleValue
+        : 'shenyang-standard';
+  // 本地样式固定用现代版示例（本地样式只叠加在沈阳新版模板上）。
+  const effectiveTemplateStyle: 'modern' | 'classic' =
+    activeStyleValue === 'classic' ? 'classic' : 'modern';
+  /** 实际生效样式的展示名（本地样式说明 / 折损提示共用）。 */
+  const resolvedLocalStyleLabel =
+    resolvedLocalStyle === 'shenyang-standard'
+      ? t('metroWayfindingEditor.examples.localStyleShenyangStandard')
+      : t(resolveLocalStyleLabelKey(resolvedLocalStyle));
+  const styleOptions: ReadonlyArray<{ value: MetroExampleStyleSelection; label: string }> = [
+    ...(supportsLocalStyle
+      ? [
+          {
+            value: 'local' as const,
+            label: t('metroWayfindingEditor.examples.styleLocalWithCity', {
+              city: cityStyleContext.city?.name ?? '',
+            }),
+          },
+        ]
+      : []),
+    { value: 'modern', label: t('metroWayfindingEditor.examples.styleModern') },
+    { value: 'classic', label: t('metroWayfindingEditor.examples.styleClassic') },
+    // 已实现的其他城市样式；当前城市的本地样式已由第一项覆盖，不重复列。
+    ...METRO_WAYFINDING_LOCAL_STYLE_IDS.filter(
+      (styleId) => !(supportsLocalStyle && styleId === cityStyleContext.defaultStyle),
+    ).map((styleId) => ({
+      value: styleId as MetroExampleStyleSelection,
+      label: t(resolveLocalStyleLabelKey(styleId)),
+    })),
+  ];
+  /**
+   * 模板库示例：先按沈阳新版 / 旧版切换，再**整套**套本地样式（列表级变换会拆出
+   * 出站语义的无障碍电梯牌，追加到出站类），最后按分类 / 本地样式可用性过滤。
+   */
+  const styledAvailableExamples = useMemo(() => {
+    const styled = applyMetroWayfindingLocalStyleToExamples(
+      examples.map((example) =>
+        resolveMetroWayfindingExampleStyle(example, effectiveTemplateStyle),
+      ),
+      isLocalStyleRestoreActive ? resolvedLocalStyle : 'shenyang-standard',
+    );
+    return isLocalStyleRestoreActive
+      ? styled.filter(isMetroWayfindingExampleAvailableForLocalStyle)
+      : styled;
+  }, [effectiveTemplateStyle, examples, isLocalStyleRestoreActive, resolvedLocalStyle]);
   const availableExamples =
     effectiveTemplateStyle === 'classic'
-      ? examples.filter((example) => example.source.category !== 'transfer')
-      : examples;
+      ? styledAvailableExamples.filter((example) => example.source.category !== 'transfer')
+      : styledAvailableExamples;
   const categoryOptions = [
     { value: 'all' as const, label: t('metroWayfindingEditor.option.all') },
     { value: 'entry' as const, label: t('metroWayfindingEditor.option.entry') },
@@ -1690,16 +1802,35 @@ function MetroWayfindingExampleList({
     activeCategory === 'all'
       ? availableExamples
       : availableExamples.filter((example) => example.source.category === activeCategory);
-  const styledExamples = visibleExamples.map((example) =>
-    applyMetroWayfindingLocalStyle(
-      resolveMetroWayfindingExampleStyle(example, effectiveTemplateStyle),
-      effectiveLocalStyle,
-    ),
-  );
+  const styledExamples = visibleExamples;
+  /**
+   * 折叠后只收起「套用车站 / 套用线路 / 样式」选择区，模板列表保持可见（方便移动端滚动）；
+   * 收起时用一行摘要显示当前选择。
+   */
+  const selectionSummary = [
+    selectedStationName,
+    lineOptions?.find((line) => line.value === selectedLineId)?.label,
+    styleOptions.find((option) => option.value === activeStyleValue)?.label,
+  ]
+    .filter((part): part is string => Boolean(part?.trim()))
+    .join(' · ');
+  /**
+   * 本地样式是「近似还原」：选中 / 套用模板时明确提示效果会有折损。
+   * 同一 dedupeKey 在 toast 接收端合并，连续切换样式不会刷屏。
+   */
+  const publishLocalStyleLossHint = () => {
+    publishToastRequested({
+      dedupeKey: 'metro-wayfinding-local-style-loss',
+      message: t('metroWayfindingEditor.examples.localStyleLossHint', {
+        style: resolvedLocalStyleLabel,
+      }),
+      tone: 'warning',
+    });
+  };
 
   return (
     <section
-      className="material-template-examples"
+      className={`material-template-examples${collapsed ? ' is-collapsed' : ''}`}
       aria-label={t('metroWayfindingEditor.examples.aria')}
     >
       <div className="material-template-examples-toolbar">
@@ -1747,41 +1878,94 @@ function MetroWayfindingExampleList({
               </button>
             </div>
           ) : null}
+          <button
+            aria-expanded={!collapsed}
+            aria-label={t(
+              collapsed
+                ? 'metroWayfindingEditor.examples.expand'
+                : 'metroWayfindingEditor.examples.collapse',
+            )}
+            className="material-template-examples-collapse"
+            title={t(
+              collapsed
+                ? 'metroWayfindingEditor.examples.expand'
+                : 'metroWayfindingEditor.examples.collapse',
+            )}
+            type="button"
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              {collapsed ? 'expand_more' : 'expand_less'}
+            </span>
+          </button>
         </div>
-        {(stationOptions?.length && onStationChange) || (lineOptions?.length && onLineChange) ? (
-          <div className="material-template-example-context-fields">
-            {stationOptions?.length && onStationChange ? (
-              <Field label={t('metroWayfindingEditor.examples.station')}>
-                <Select
-                  value={selectedStationName ?? ''}
-                  disabled={disabled}
-                  onChange={(event) => onStationChange(event.currentTarget.value)}
-                >
-                  {stationOptions.map((stationName) => (
-                    <option key={stationName} value={stationName}>
-                      {stationName}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            ) : null}
-            {lineOptions?.length && onLineChange ? (
-              <Field label={t('metroWayfindingEditor.examples.line')}>
-                <Select
-                  value={selectedLineId ?? ''}
-                  disabled={disabled || lineOptions.length < 2}
-                  onChange={(event) => onLineChange(event.currentTarget.value)}
-                >
-                  {lineOptions.map((line) => (
-                    <option key={line.value} value={line.value}>
-                      {line.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            ) : null}
+        {collapsed ? (
+          <div className="material-template-example-context-summary" aria-live="polite">
+            {selectionSummary}
           </div>
-        ) : null}
+        ) : (
+          <>
+            <div className="material-template-example-context-fields">
+              {stationOptions?.length && onStationChange ? (
+                <Field label={t('metroWayfindingEditor.examples.station')}>
+                  <Select
+                    value={selectedStationName ?? ''}
+                    disabled={disabled}
+                    onChange={(event) => onStationChange(event.currentTarget.value)}
+                  >
+                    {stationOptions.map((stationName) => (
+                      <option key={stationName} value={stationName}>
+                        {stationName}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+              {lineOptions?.length && onLineChange ? (
+                <Field label={t('metroWayfindingEditor.examples.line')}>
+                  <Select
+                    value={selectedLineId ?? ''}
+                    disabled={disabled || lineOptions.length < 2}
+                    onChange={(event) => onLineChange(event.currentTarget.value)}
+                  >
+                    {lineOptions.map((line) => (
+                      <option key={line.value} value={line.value}>
+                        {line.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+              <Field label={t('metroWayfindingEditor.examples.style')}>
+                <Select
+                  value={activeStyleValue}
+                  disabled={disabled}
+                  onChange={(event) => {
+                    const next = resolveMetroExampleStyleSelection(event.currentTarget.value);
+                    if (next !== 'modern' && next !== 'classic') publishLocalStyleLossHint();
+                    setTemplateStyle(next);
+                  }}
+                >
+                  {styleOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            {isLocalStyleRestoreActive ? (
+              <p className="material-template-local-style-note">
+                {t('metroWayfindingEditor.examples.localStyleNote')}
+              </p>
+            ) : cityStyleContext.city?.id === METRO_WAYFINDING_SHENYANG_CITY_ID ? (
+              <p className="material-template-local-style-note">
+                {t('metroWayfindingEditor.examples.localStyleShenyangNote')}
+              </p>
+            ) : null}
+          </>
+        )}
+        {/* 分类筛选与模板列表始终可见：折叠只收起「车站 / 线路 / 样式」选择区，方便移动端滚动模板。 */}
         <div
           className="material-template-example-category-tabs"
           role="group"
@@ -1805,53 +1989,6 @@ function MetroWayfindingExampleList({
             </button>
           ))}
         </div>
-        <SegmentedControl
-          label={t('metroWayfindingEditor.examples.style')}
-          value={effectiveTemplateStyle}
-          options={[
-            { value: 'modern', label: t('metroWayfindingEditor.examples.styleModern') },
-            { value: 'classic', label: t('metroWayfindingEditor.examples.styleClassic') },
-          ]}
-          disabled={disabled || isLocalStyleRestoreActive}
-          onChange={(value) => setTemplateStyle(value === 'classic' ? 'classic' : 'modern')}
-        />
-        {cityStyleContext.supportsLocalStyleRestore ? (
-          <div
-            className="material-template-local-style"
-            role="group"
-            aria-label={t('metroWayfindingEditor.examples.localStyle')}
-          >
-            <SegmentedControl
-              label={t('metroWayfindingEditor.examples.localStyle')}
-              value={effectiveLocalStyle}
-              options={[
-                {
-                  value: 'beijing-classic',
-                  label: t('metroWayfindingEditor.examples.localStyleBeijingClassic'),
-                },
-                {
-                  value: 'shenyang-standard',
-                  label: t('metroWayfindingEditor.examples.localStyleShenyangStandard'),
-                },
-              ]}
-              disabled={disabled}
-              onChange={(value) =>
-                setSelectedLocalStyle(
-                  value === 'beijing-classic' ? 'beijing-classic' : 'shenyang-standard',
-                )
-              }
-            />
-            <p className="material-template-local-style-note">
-              {t('metroWayfindingEditor.examples.localStyleNote', {
-                city: cityStyleContext.city?.name ?? '',
-              })}
-            </p>
-          </div>
-        ) : cityStyleContext.city?.id === METRO_WAYFINDING_SHENYANG_CITY_ID ? (
-          <p className="material-template-local-style-note">
-            {t('metroWayfindingEditor.examples.localStyleShenyangNote')}
-          </p>
-        ) : null}
       </div>
       <div className="material-template-example-list">
         {styledExamples.map((example) => (
@@ -1860,7 +1997,11 @@ function MetroWayfindingExampleList({
             example={example}
             disabled={disabled}
             selectedStationName={selectedStationName}
-            onLoadExample={onLoadExample}
+            onLoadExample={(picked, stationName) => {
+              // 本地样式套用前提示：这是近似还原，效果会有折损（与当地正式物料存在差异）。
+              if (isLocalStyleRestoreActive) publishLocalStyleLossHint();
+              onLoadExample(picked, stationName);
+            }}
           />
         ))}
       </div>
@@ -2152,7 +2293,7 @@ export function MetroWayfindingExamplePreviewElement({
         className={`metro-wayfinding-example-preview-element is-text is-${element.align}${layoutMode === 'vertical' && element.writingMode === 'vertical' ? ' is-writing-vertical' : ''}`}
         style={style}
       >
-        {element.rows.map((row) =>
+        {sortMetroWayfindingTextRowsForLayout(element.rows).map((row) =>
           row.kind === 'main' ? (
             <strong key={row.id}>
               {row.segments.map((segment, index) =>
@@ -2173,6 +2314,10 @@ export function MetroWayfindingExamplePreviewElement({
                 ),
               )}
             </strong>
+          ) : row.kind === 'mn' ? (
+            <small className="is-mn" lang="mn-Mong" key={row.id}>
+              {row.value}
+            </small>
           ) : (
             <small key={row.id}>{row.value}</small>
           ),
@@ -2893,7 +3038,8 @@ function BrandElementFields({
     patch({
       brandKind,
       operatorId: operatorBrand.id,
-      operatorName: operatorBrand.name,
+      // 牌面上用简称（如「北京地铁」），工商全称留给后台数据维护。
+      operatorName: operatorBrand.shortName?.trim() || operatorBrand.name,
       svgViewBox: markup.viewBox,
       svgContent: markup.content,
     });
@@ -2973,7 +3119,7 @@ function ArrowElementFields({
     'south',
     'south-east',
   ] as const;
-  // 新版 5×3 方向网格；旧版只有八方向，复用同一套方向图标但按 4×2 排布。
+  // 15 方向用 5×3 网格；8 方向只有八个方位，复用同一套方向图标但按 4×2 排布。
   const modernArrowGridIds = [
     'turn-left-up',
     'north-west',
@@ -3246,7 +3392,7 @@ function TextElementFields({
         aria-label={t('metroWayfindingEditor.text.rowsAria')}
       >
         <ol className="metro-wayfinding-text-row-list">
-          {element.rows.map((row, index) => (
+          {sortMetroWayfindingTextRowsForLayout(element.rows).map((row, index) => (
             <li key={row.id} className="metro-wayfinding-text-row-item">
               <header>
                 <strong>
@@ -3255,7 +3401,9 @@ function TextElementFields({
                     kind:
                       row.kind === 'main'
                         ? t('metroWayfindingEditor.text.main')
-                        : t('metroWayfindingEditor.text.secondary'),
+                        : row.kind === 'mn'
+                          ? t('metroWayfindingEditor.text.mn')
+                          : t('metroWayfindingEditor.text.secondary'),
                   })}
                 </strong>
                 <div className="metro-wayfinding-element-actions">
@@ -3296,6 +3444,14 @@ function TextElementFields({
                   textSuggestions={textSuggestions}
                   onChange={(segments) => updateRow(row.id, { ...row, segments })}
                 />
+              ) : row.kind === 'mn' ? (
+                <MetroWayfindingSecondaryField
+                  label={t('metroWayfindingEditor.text.mnRowLabel', { index: index + 1 })}
+                  value={row.value}
+                  disabled={disabled}
+                  suggestions={textSuggestions}
+                  onChange={(value) => updateRow(row.id, { ...row, value })}
+                />
               ) : (
                 <MetroWayfindingSecondaryField
                   label={t('metroWayfindingEditor.text.secondaryRowLabel', { index: index + 1 })}
@@ -3335,6 +3491,18 @@ function TextElementFields({
               short_text
             </span>
             <span>{t('metroWayfindingEditor.text.secondary')}</span>
+          </button>
+          <button
+            type="button"
+            aria-label={t('metroWayfindingEditor.text.addMnRow')}
+            title={t('metroWayfindingEditor.text.addMnRow')}
+            onClick={() => addRow('mn')}
+            disabled={disabled || element.rows.length >= 32}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              vertical_align_top
+            </span>
+            <span>{t('metroWayfindingEditor.text.mn')}</span>
           </button>
         </div>
       </section>

@@ -21,6 +21,7 @@ import {
   type MetroWayfindingTemplateStyle,
 } from './metro-wayfinding';
 import { toUppercasePinyin } from './chinese-pinyin';
+import type { MetroWayfindingMnName } from './metro-wayfinding-hohhot-mn';
 
 export interface MetroWayfindingExampleSource {
   id: string;
@@ -46,12 +47,42 @@ export interface MetroWayfindingExample {
    */
   lineName?: string;
   lineSecondaryName?: string;
+  /**
+   * 双向牌左右两侧的站台编号（数据源提供时用；香港双向牌把开往侧车头标位置
+   * 换成圆形大文本写站台编号，没有数据时留空）。
+   */
+  platformNumbers?: { left?: string; right?: string };
   /** 双侧出口信息，供旧版样式生成「方框编号 + 描述」和电梯设施图标。 */
   exitSides?: MetroWayfindingExampleExitSide;
   /** 当前线路可用出口，供旧版「出口与上楼」生成描述组。 */
   currentExits?: MetroWayfindingExampleExit[];
   /** 某些旧版模板直接使用独立工程（例如站外线路标识的 1×6 竖向版）。 */
   classicProject?: MetroWayfindingProjectFile;
+  /**
+   * 蒙文行专名表（中文写法 → 传统蒙古文）：本站站名 + 本线路各终点站名。
+   *
+   * 本地样式（呼和浩特 `hohhot`）据此给每个文本元素补蒙文行；专名来自 OpenMap
+   * `data_stations.js` 的 `mn` 字段，没有 `mn` 的站 / 终点不进表 —— 查不到译法的
+   * 元素不插蒙文行。
+   */
+  mnNames?: readonly MetroWayfindingMnName[];
+  /**
+   * 机器人随机物料「抽到该牌 50% 反转」：站台设施类模板按实际设施拆出来，
+   * 同一块牌在真实车站可能朝左 / 朝右安装，抽取时 50% 水平镜像（见 QQ 机器人候选池）。
+   */
+  flipEligible?: boolean;
+}
+
+/**
+ * 站台设施（OpenMap `data_facilities.js` 归一化口径）。
+ *
+ * 只用于「按实际设施拆牌」：`type` 保留原始类型（`elevator` / `escalator_up` /
+ * `escalator_down` / `toilet` / `nursing_room` …），`locations` 是位置段原文
+ * （如「站台层 开往双马方向车头位置」），用于判定站台层 / 站台端。
+ */
+export interface MetroWayfindingExampleFacility {
+  type: string;
+  locations?: readonly string[];
 }
 
 export interface MetroWayfindingExampleLine {
@@ -59,7 +90,12 @@ export interface MetroWayfindingExampleLine {
   name: string;
   secondaryName?: string;
   color: MetroWayfindingColor;
-  terminalStations?: ReadonlyArray<{ name: string; secondaryName?: string }>;
+  terminalStations?: ReadonlyArray<{
+    id?: string;
+    name: string;
+    secondaryName?: string;
+    mn?: string;
+  }>;
 }
 
 export interface MetroWayfindingExampleExit {
@@ -86,7 +122,11 @@ export interface MetroWayfindingExampleLineExits {
 
 export interface MetroWayfindingExampleStation {
   name: string;
+  /** OpenMap 节点 id（如香港 MOK）：仅用于按站点拉取实时站台编号。 */
+  nodeId?: string;
   secondaryName?: string;
+  /** 传统蒙古文站名（胡都木文）：只有 OpenMap 呼和浩特等城市的数据才有。 */
+  mn?: string;
   lines: readonly MetroWayfindingExampleLine[];
   /** 自定义线网：没有按线路拆分的出口，直接给全站出口。 */
   exits?: readonly MetroWayfindingExampleExit[];
@@ -94,6 +134,17 @@ export interface MetroWayfindingExampleStation {
   lineExits?: readonly MetroWayfindingExampleLineExits[];
   /** 地上站/地面站；用于选择进站/出站示例模板。 */
   overGround?: boolean;
+  /**
+   * 站内设施（类型 + 位置段原文，来自 OpenMap `data_facilities.js`）：
+   * 「出口与卫生间 / 出口、电梯与卫生间」这类站台设施模板据此按实际设施拆牌；
+   * 没有设施数据的城市 / 数据源不填，模板库保留原来的固定版式。
+   */
+  facilities?: readonly MetroWayfindingExampleFacility[];
+  /**
+   * 终点站 id → 站台编号（如 `{ CEN: '2', TSW: '1' }`）：香港双向牌用它在
+   * 「开往 X」一侧写站台编号，数据来自港铁实时班次 API。
+   */
+  platformByTerminalId?: Readonly<Record<string, string>>;
 }
 
 interface MetroExampleBuilder {
@@ -849,6 +900,207 @@ function buildClassicStationExteriorProject(input: {
   };
 }
 
+/**
+ * 蒙文行专名表：本站站名 + 所有线路终点站名。
+ *
+ * 只收有 `mn` 的条目（OpenMap 呼和浩特等城市的数据才带）。中文写法同时收
+ * 「带站 / 不带站」两种，蒙文行匹配时不必猜调用方用了哪种写法。
+ */
+function buildMetroExampleMnNames(
+  station: MetroWayfindingExampleStation | undefined,
+): MetroWayfindingMnName[] {
+  if (!station) return [];
+  const entries: MetroWayfindingMnName[] = [];
+  const push = (chinese: string, mn: string | undefined) => {
+    const name = chinese.replace(/\s+/gu, '').trim();
+    const text = mn?.trim();
+    if (!name || !text) return;
+    const variants = Array.from(
+      new Set([name, name.replace(/站$/u, ''), `${name.replace(/站$/u, '')}站`]),
+    );
+    for (const variant of variants) {
+      if (variant && !entries.some((entry) => entry.chinese === variant)) {
+        entries.push({ chinese: variant, mn: text });
+      }
+    }
+  };
+  push(station.name, station.mn);
+  for (const line of station.lines) {
+    for (const terminal of line.terminalStations ?? []) {
+      push(terminal.name, terminal.mn);
+    }
+  }
+  return entries;
+}
+
+/** 站台层设施位置：`站台层 …` / `站厅-站台 …` 等含「站台」的位置段。 */
+function isPlatformLocationText(text: string): boolean {
+  return /站台/u.test(text);
+}
+
+/** 站台端位置：数据里写作「开往 X 方向车头位置 / 车尾位置」。 */
+function isPlatformEndLocationText(text: string): boolean {
+  return /车头|车尾/u.test(text);
+}
+
+interface PlatformVerticalFacilityIcon {
+  iconId: string;
+  direction?: 'left' | 'right';
+  variant?: 'two-way' | 'up' | 'down';
+  label: string;
+}
+
+/** 站台层垂直交通设施（楼梯 / 扶梯 / 电梯）→ 模板库设施图标。 */
+function resolvePlatformVerticalFacilityIcon(type: string): PlatformVerticalFacilityIcon | null {
+  const text = type.trim().toLowerCase();
+  if (!text) return null;
+  // 先判电梯：`accessible_elevator` 这类名字里也可能带 toilet 之类的词。
+  if (/elevator|lift|直梯|电梯/u.test(text) && !/escalator|扶梯/u.test(text)) {
+    return { iconId: 'elevator', label: '无障碍电梯' };
+  }
+  if (/escalator|扶梯/u.test(text)) {
+    return {
+      iconId: 'escalator',
+      direction: 'left',
+      label: /down|下行/u.test(text) ? '下行扶梯' : '扶梯',
+    };
+  }
+  if (/stairs?|楼梯|步梯/u.test(text)) {
+    const variant = /down|下行/u.test(text)
+      ? ('down' as const)
+      : /up|上行/u.test(text)
+        ? ('up' as const)
+        : undefined;
+    return {
+      iconId: 'stairs',
+      direction: 'left',
+      ...(variant ? { variant } : {}),
+      label: variant === 'down' ? '下楼楼梯' : variant === 'up' ? '上楼楼梯' : '楼梯',
+    };
+  }
+  return null;
+}
+
+interface PlatformEndFacilityIcon {
+  iconId: string;
+  label: string;
+}
+
+/** 站台端设施（卫生间 / 母婴室等）→ 模板库设施图标。 */
+function resolvePlatformEndFacilityIcon(type: string): PlatformEndFacilityIcon | null {
+  const text = type.trim().toLowerCase();
+  if (!text) return null;
+  if (/toilet|restroom|卫生间|洗手间/u.test(text)) {
+    return /accessible|无障碍/u.test(text)
+      ? { iconId: 'accessible-restroom', label: '无障碍卫生间' }
+      : { iconId: 'restroom', label: '卫生间' };
+  }
+  if (/nursing|母婴/u.test(text)) return { iconId: 'nursing-room', label: '母婴室' };
+  if (/waiting|候车/u.test(text)) return { iconId: 'waiting', label: '候车室' };
+  return null;
+}
+
+/**
+ * 站台端去重：**A 方向车头与 B 方向车尾是同一物理端**。
+ *
+ * 位置段里的「开往 X 方向」决定朝向：`车头` → X 端；`车尾` → X 的反方向端。
+ * 站点设施数据只有两个终点时，车尾的物理端就是另一座终点所在端；终点多于两个
+ * （换乘站不同线路）时按原样保留，不硬猜关联。
+ */
+function resolvePlatformEndKey(location: string, terminals: readonly string[]): string {
+  const compact = location.replace(/\s+/gu, '');
+  const matched = /开往([^方]+?)方向/u.exec(compact);
+  const terminal = matched?.[1] ?? '';
+  const isTail = /车尾/u.test(compact);
+  if (!terminal) return isTail ? 'tail:?' : 'head:?';
+  if (terminals.length === 2) {
+    const otherTerminal = terminals.find((candidate) => candidate !== terminal) ?? terminal;
+    return `end:${isTail ? otherTerminal : terminal}`;
+  }
+  return `${isTail ? 'tail' : 'head'}:${terminal}`;
+}
+
+interface PlatformFacilitySignSpec {
+  remark: string;
+  elements: MetroWayfindingElement[];
+  widthM: number;
+}
+
+/**
+ * 按**实际站台设施**拆「出口与设施」牌（2026-12-01 用户需求）。
+ *
+ * - 每个楼梯 / 扶梯 / 电梯各一块向左出口牌：出口图标 + 该设施图标（设施图标随出口箭头染色，
+ *   由本地样式的强调色规则统一处理）；
+ * - 站台两端（`车头 / 车尾位置`）有设施时，在同一块牌右侧给该设施加**向上**标识；
+ *   A 方向车头与 B 方向车尾视为同一端，同一设施在同一端只出一次；
+ * - 没有任何站台设施数据时返回空数组，调用方保留原来的固定「出口与卫生间」模板。
+ */
+function buildStationFacilitySignExamples(
+  station: MetroWayfindingExampleStation | undefined,
+  b: MetroExampleBuilder,
+): PlatformFacilitySignSpec[] {
+  const facilities = station?.facilities ?? [];
+  if (!facilities.length) return [];
+  const platformLocations = facilities.flatMap((facility) =>
+    (facility.locations ?? [])
+      .filter(isPlatformLocationText)
+      .map((location) => ({ type: facility.type, location })),
+  );
+  if (!platformLocations.length) return [];
+  const terminals = Array.from(
+    new Set(
+      platformLocations
+        .map(({ location }) => /开往([^方]+?)方向/u.exec(location.replace(/\s+/gu, ''))?.[1] ?? '')
+        .filter(Boolean),
+    ),
+  );
+  // 站台端设施：按「设施图标 + 物理端」去重，同端同一设施只出现在一次右侧标识里。
+  const endFacilities: PlatformEndFacilityIcon[] = [];
+  const seenEndKeys = new Set<string>();
+  for (const { type, location } of platformLocations) {
+    if (!isPlatformEndLocationText(location)) continue;
+    const icon = resolvePlatformEndFacilityIcon(type);
+    if (!icon) continue;
+    const key = `${icon.iconId}|${resolvePlatformEndKey(location, terminals)}`;
+    if (seenEndKeys.has(key)) continue;
+    seenEndKeys.add(key);
+    if (!endFacilities.some((candidate) => candidate.iconId === icon.iconId)) {
+      endFacilities.push(icon);
+    }
+  }
+  // 垂直交通：同一类型只出一块牌；有向下 / 上行变种时用更具体的牌面文字。
+  const verticalKinds = new Map<string, PlatformVerticalFacilityIcon>();
+  for (const { type } of platformLocations) {
+    const icon = resolvePlatformVerticalFacilityIcon(type);
+    if (!icon) continue;
+    const key = `${icon.iconId}|${icon.variant ?? ''}|${icon.label}`;
+    if (!verticalKinds.has(key)) verticalKinds.set(key, icon);
+  }
+  if (!verticalKinds.size) return [];
+  return Array.from(verticalKinds.values()).map((icon) => {
+    const elements: MetroWayfindingElement[] = [
+      b.arrow('west'),
+      b.facility('exit', 'left'),
+      b.facility(icon.iconId, icon.direction),
+    ];
+    if (icon.variant && elements[2]?.type === 'facility') {
+      elements[2] = { ...elements[2], variant: icon.variant };
+    }
+    if (endFacilities.length) {
+      elements.push(b.space(), b.divider(), b.space());
+      for (const endFacility of endFacilities) {
+        elements.push(b.facility(endFacility.iconId));
+      }
+      elements.push(b.arrow('north'));
+    }
+    return {
+      remark: `站台设施 · 出口与${icon.label}`,
+      elements,
+      widthM: endFacilities.length ? 6 : 4,
+    };
+  });
+}
+
 export function buildMetroWayfindingTemplateExamples(
   station: MetroWayfindingExampleStation | undefined,
   selectedLineId?: string,
@@ -857,6 +1109,11 @@ export function buildMetroWayfindingTemplateExamples(
   const lines = [...(station?.lines ?? [])].sort((left, right) =>
     left.name.localeCompare(right.name, 'zh-CN', { numeric: true, sensitivity: 'base' }),
   );
+  /**
+   * 蒙文行专名表：本站 + 所有线路终点站里**有 `mn` 的**。
+   * 没有 `mn` 的站不进表，本地样式便不会给相关文本插蒙文行。
+   */
+  const mnNames = buildMetroExampleMnNames(station);
   const primaryLine = lines[0];
   const secondaryLine = lines[1];
   const isTransferStation = lines.length > 1;
@@ -926,6 +1183,7 @@ export function buildMetroWayfindingTemplateExamples(
       lineSecondaryName: selectedLine?.secondaryName,
       exitSides: sideExitInfos,
       currentExits: sortedCurrentExits,
+      ...(mnNames.length ? { mnNames } : {}),
     });
     index += 1;
     return examples.at(-1)!;
@@ -1016,7 +1274,13 @@ export function buildMetroWayfindingTemplateExamples(
       if (terminusTerminal && rightSubwayMark.type === 'facility') {
         rightSubwayMark.frameShape = 'circle';
       }
-      add(
+      const leftTerminalId = onwardTerminals[0]?.id;
+      const rightTerminalId = terminusTerminal?.id ?? onwardTerminals[1]?.id;
+      const platformNumbers = {
+        left: leftTerminalId ? station?.platformByTerminalId?.[leftTerminalId] : undefined,
+        right: rightTerminalId ? station?.platformByTerminalId?.[rightTerminalId] : undefined,
+      };
+      const bidirectional = add(
         'entry',
         '双向线路标识',
         [
@@ -1032,6 +1296,10 @@ export function buildMetroWayfindingTemplateExamples(
         ],
         9,
       );
+      // 数据源给了终点站站台编号时带上（香港双向牌圆形大文本用）；没有就留空。
+      if (platformNumbers.left || platformNumbers.right) {
+        bidirectional.platformNumbers = platformNumbers;
+      }
     }
   }
   const stationExteriorExample = add(
@@ -1207,32 +1475,43 @@ export function buildMetroWayfindingTemplateExamples(
   }
 
   // 出站相关
-  add(
-    'exit',
-    '出口与卫生间',
-    [
-      b.arrow('west'),
-      b.facility('exit', 'left'),
-      b.divider(),
-      b.facility('nursing-room'),
-      b.facility('restroom'),
-      b.arrow('north'),
-    ],
-    4,
-  );
-  add(
-    'exit',
-    '出口、电梯与卫生间',
-    [
-      b.arrow('west'),
-      b.facility('exit', 'left'),
-      b.facility('elevator'),
-      b.divider(),
-      b.facility('restroom'),
-      b.arrow('north'),
-    ],
-    4,
-  );
+  // 站台设施牌：有 OpenMap 站内设施数据时按实际设施拆牌（每个楼梯 / 扶梯 / 电梯一块，
+  // 站台端设施在右侧加向上标识）；没有设施数据时保留原来的固定「出口与卫生间」两块模板。
+  const stationFacilitySigns = buildStationFacilitySignExamples(station, b);
+  if (stationFacilitySigns.length) {
+    for (const sign of stationFacilitySigns) {
+      const facilityExample = add('exit', sign.remark, sign.elements, sign.widthM);
+      // 同一块牌在真实车站可能朝左 / 朝右安装：机器人抽中时 50% 水平反转。
+      facilityExample.flipEligible = true;
+    }
+  } else {
+    add(
+      'exit',
+      '出口与卫生间',
+      [
+        b.arrow('west'),
+        b.facility('exit', 'left'),
+        b.divider(),
+        b.facility('nursing-room'),
+        b.facility('restroom'),
+        b.arrow('north'),
+      ],
+      4,
+    );
+    add(
+      'exit',
+      '出口、电梯与卫生间',
+      [
+        b.arrow('west'),
+        b.facility('exit', 'left'),
+        b.facility('elevator'),
+        b.divider(),
+        b.facility('restroom'),
+        b.arrow('north'),
+      ],
+      4,
+    );
+  }
   if (!station?.overGround) {
     add(
       'exit',

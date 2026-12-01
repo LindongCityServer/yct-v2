@@ -102,6 +102,13 @@ check(
     /availableExamples/.test(EDITOR),
 );
 check(
+  '本地样式提示折损：选中本地样式和套用模板前都弹提示（三语 key 同步）',
+  /publishLocalStyleLossHint/.test(EDITOR) &&
+    /if \(next !== 'modern' && next !== 'classic'\) publishLocalStyleLossHint\(\);/.test(EDITOR) &&
+    /if \(isLocalStyleRestoreActive\) publishLocalStyleLossHint\(\);/.test(EDITOR) &&
+    /metroWayfindingEditor\.examples\.localStyleLossHint/.test(EDITOR),
+);
+check(
   '属性面板把定位转给组合框子元素编辑器',
   /focusChildId=\{combinationChildId\}/.test(EDITOR) &&
     /const \[selectedChildId, setSelectedChildId\] = useState\(element\.children\[0\]\?\.id \?\? ''\)/.test(

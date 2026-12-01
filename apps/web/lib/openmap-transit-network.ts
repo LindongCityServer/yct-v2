@@ -44,6 +44,8 @@ export interface OpenMapStationRecord {
   y: number;
   cn?: string;
   en?: string;
+  /** 传统蒙古文站名（呼和浩特等城市才有；胡都木文，竖排）。 */
+  mn?: string;
 }
 
 export interface OpenMapLineRecord {
@@ -319,6 +321,7 @@ function buildOpenMapSnapshotProjection(input: {
       id: id.slice(0, 120),
       kind: 'station',
       names,
+      ...(station.mn ? { mn: station.mn } : {}),
       x: station.x,
       y: station.y,
       lineKeys: [],
@@ -667,6 +670,7 @@ function projectCityTopology(
       id: stationId.slice(0, 120),
       kind: 'station',
       names,
+      ...(station?.mn ? { mn: station.mn } : {}),
       x: station?.x ?? 0,
       y: station?.y ?? 0,
       lineKeys: [],
@@ -747,6 +751,7 @@ function parseProjectStations(nodes: Record<string, unknown>): OpenMapStationRec
       y,
       cn: typeof record.cn === 'string' ? record.cn : undefined,
       en: typeof record.en === 'string' ? record.en : undefined,
+      mn: typeof record.mn === 'string' && record.mn.trim() ? record.mn : undefined,
     });
   }
   return stations;

@@ -36,13 +36,14 @@ import {
 } from './rmp-transit-network';
 import { resolveLineMapTransfers } from './line-map-transfers';
 import { resolveMetroLineEnglishName } from './metro-wayfinding-import';
-import {
-  buildVisualRoadGraph,
-  resolveVisualRoute,
-  type VisualRoadGraph,
-} from './transit-line-visual-routing';
+import { buildVisualRoadGraph, resolveVisualRoute } from './transit-line-visual-routing';
 import type { TransitLineStopSummary, TransitLineSummary } from './legacy-transit';
 import { getTransitStopLocationMarkerIdsForDirection } from './transit-stop-location';
+import {
+  collectTransitRouteMapContextRoads,
+  TRANSIT_ROUTE_MAP_MAXIMUM_CONTEXT_ROADS,
+  type TransitRouteMapLayoutSize,
+} from './transit-route-map-view';
 
 export type MaterialTransitDirection = 'east' | 'west' | 'north' | 'south';
 export type MaterialTransitTerminalRole = 'origin' | 'terminal';
@@ -515,6 +516,7 @@ export async function resolveTransitStationMaterialInput(
     ? overview.lines.find((line) => line.id === primaryLine.lineId)
     : undefined;
   const usesRouteMapData = input.fields.some((field) => field.key === 'routeMapData');
+  const routeMapLayout = resolveTransitRouteMapLayout(input.fields);
   const routeMap =
     primaryLine && usesRouteMapData
       ? await createTransitRouteMapData({
@@ -522,6 +524,7 @@ export async function resolveTransitStationMaterialInput(
           travelDirection: primaryLine.travelDirection,
           currentStationIndex: primaryLine.currentStationIndex,
           networkGeometry: input.networkGeometry,
+          layout: routeMapLayout,
         })
       : { data: '', usedImportedGeometry: false };
   const networkLineMatch =
@@ -664,6 +667,7 @@ function resolveTransitNetworkStationMaterialInput(input: {
       route,
       orderedStations,
       currentStationIndex,
+      layout: resolveTransitRouteMapLayout(input.fields),
     });
   });
   if (input.terminalRole) {
@@ -677,11 +681,22 @@ function resolveTransitNetworkStationMaterialInput(input: {
   };
 }
 
+const defaultTransitRouteMapLayout: TransitRouteMapLayoutSize = { width: 72, height: 106 };
+
+/** 走向图版位：数据层按它和渲染层用同一套视野取周边道路。 */
+function resolveTransitRouteMapLayout(fields: MaterialTemplateField[]): TransitRouteMapLayoutSize {
+  const glyph = fields.find((field) => field.key === 'routeMapData')?.glyph;
+  return glyph
+    ? { width: glyph.layoutWidth, height: glyph.layoutHeight }
+    : defaultTransitRouteMapLayout;
+}
+
 function createProjectTransitRouteMapData(input: {
   snapshot: MaterialTransitNetworkSnapshot;
   route: MaterialTransitNetworkRoute;
   orderedStations: MaterialTransitNetworkSnapshot['nodes'];
   currentStationIndex: number;
+  layout: TransitRouteMapLayoutSize;
 }): string {
   const routeCoordinates: Array<[number, number]> = [];
   for (const step of input.route.steps) {
@@ -705,9 +720,15 @@ function createProjectTransitRouteMapData(input: {
         ]
       : [];
   });
+  const sampledRoute = sampleRouteCoordinates(routeCoordinates, 120).map(roundCoordinate);
   const payload: TransitRouteMapPayload = {
-    route: sampleRouteCoordinates(routeCoordinates, 120).map(roundCoordinate),
-    roads: createImportedNetworkContextSegments(input.snapshot, input.route.line, 160),
+    route: sampledRoute,
+    roads: createImportedNetworkContextSegments({
+      snapshot: input.snapshot,
+      selectedLine: input.route.line,
+      route: sampledRoute,
+      layout: input.layout,
+    }),
     stations: input.orderedStations.map((node, index) => [
       roundMapNumber(node.x),
       roundMapNumber(node.y),
@@ -716,7 +737,7 @@ function createProjectTransitRouteMapData(input: {
     transfers,
     currentStationIndex: input.currentStationIndex,
   };
-  return JSON.stringify(payload);
+  return serializeTransitRouteMapPayload(payload);
 }
 
 interface TransitRouteMapPayload {
@@ -732,6 +753,7 @@ async function createTransitRouteMapData(input: {
   travelDirection: MaterialTransitTravelDirection;
   currentStationIndex: number;
   networkGeometry?: MaterialTransitNetworkSnapshot;
+  layout: TransitRouteMapLayoutSize;
 }): Promise<{ data: string; usedImportedGeometry: boolean }> {
   if (!input.line) {
     return { data: '', usedImportedGeometry: false };
@@ -742,6 +764,7 @@ async function createTransitRouteMapData(input: {
       travelDirection: input.travelDirection,
       currentStationIndex: input.currentStationIndex,
       networkGeometry: input.networkGeometry,
+      layout: input.layout,
     });
     if (imported) {
       return { data: imported, usedImportedGeometry: true };
@@ -820,8 +843,22 @@ async function createTransitRouteMapData(input: {
   }
 
   const sampledRoute = sampleRouteCoordinates(route, 120).map(roundCoordinate);
-  const bounds = getRouteBounds(sampledRoute);
-  const roads = graph ? selectRouteContextRoads(graph, bounds, 160) : [];
+  const roads = graph
+    ? collectTransitRouteMapContextRoads({
+        segments: graph.roadSegments.map(
+          (segment) =>
+            [segment.start[0], segment.start[1], segment.end[0], segment.end[1]] as [
+              number,
+              number,
+              number,
+              number,
+            ],
+        ),
+        route: sampledRoute,
+        layout: input.layout,
+        maximumCount: TRANSIT_ROUTE_MAP_MAXIMUM_CONTEXT_ROADS,
+      })
+    : [];
   const payload: TransitRouteMapPayload = {
     route: sampledRoute,
     roads,
@@ -832,7 +869,7 @@ async function createTransitRouteMapData(input: {
     ),
     currentStationIndex: input.currentStationIndex,
   };
-  return { data: JSON.stringify(payload), usedImportedGeometry: false };
+  return { data: serializeTransitRouteMapPayload(payload), usedImportedGeometry: false };
 }
 
 function createImportedTransitRouteMapData(input: {
@@ -840,6 +877,7 @@ function createImportedTransitRouteMapData(input: {
   travelDirection: MaterialTransitTravelDirection;
   currentStationIndex: number;
   networkGeometry: MaterialTransitNetworkSnapshot;
+  layout: TransitRouteMapLayoutSize;
 }): string | undefined {
   const lineMatch = findMaterialTransitNetworkLine(input.networkGeometry, {
     name: input.line.name,
@@ -882,7 +920,13 @@ function createImportedTransitRouteMapData(input: {
   }
   if (route.length < 2) return undefined;
 
-  const roads = createImportedNetworkContextSegments(input.networkGeometry, lineMatch, 160);
+  const sampledRoute = sampleRouteCoordinates(route, 120).map(roundCoordinate);
+  const roads = createImportedNetworkContextSegments({
+    snapshot: input.networkGeometry,
+    selectedLine: lineMatch,
+    route: sampledRoute,
+    layout: input.layout,
+  });
   const transfers = locatedStops.flatMap((stop) => {
     if (!stop.node) return [];
     const colors = stop.node.lineColors.filter((color) => color !== lineMatch.color);
@@ -898,7 +942,7 @@ function createImportedTransitRouteMapData(input: {
       : [];
   });
   const payload: TransitRouteMapPayload = {
-    route: sampleRouteCoordinates(route, 120).map(roundCoordinate),
+    route: sampledRoute,
     roads,
     stations: locatedStops.flatMap((stop) =>
       stop.node ? [[roundMapNumber(stop.node.x), roundMapNumber(stop.node.y), stop.index]] : [],
@@ -906,32 +950,50 @@ function createImportedTransitRouteMapData(input: {
     transfers,
     currentStationIndex: input.currentStationIndex,
   };
-  return JSON.stringify(payload);
+  return serializeTransitRouteMapPayload(payload);
 }
 
-function createImportedNetworkContextSegments(
-  snapshot: MaterialTransitNetworkSnapshot,
-  selectedLine: MaterialTransitNetworkLineMatch,
-  maximumCount: number,
-): Array<[number, number, number, number]> {
+function createImportedNetworkContextSegments(input: {
+  snapshot: MaterialTransitNetworkSnapshot;
+  selectedLine: MaterialTransitNetworkLineMatch;
+  route: Array<[number, number]>;
+  layout: TransitRouteMapLayoutSize;
+}): Array<[number, number, number, number]> {
   const segments: Array<[number, number, number, number]> = [];
-  for (const edge of snapshot.edges) {
-    if (selectedLine.edgeIds.has(edge.id)) continue;
-    const points = getMaterialTransitNetworkEdgePoints(snapshot, edge);
+  for (const edge of input.snapshot.edges) {
+    if (input.selectedLine.edgeIds.has(edge.id)) continue;
+    const points = getMaterialTransitNetworkEdgePoints(input.snapshot, edge);
     for (let index = 1; index < points.length; index += 1) {
       const previous = points[index - 1];
       const current = points[index];
       if (!previous || !current) continue;
-      segments.push([
-        roundMapNumber(previous[0]),
-        roundMapNumber(previous[1]),
-        roundMapNumber(current[0]),
-        roundMapNumber(current[1]),
-      ]);
-      if (segments.length >= maximumCount) return segments;
+      segments.push([previous[0], previous[1], current[0], current[1]]);
     }
   }
-  return segments;
+  return collectTransitRouteMapContextRoads({
+    segments,
+    route: input.route,
+    layout: input.layout,
+    maximumCount: TRANSIT_ROUTE_MAP_MAXIMUM_CONTEXT_ROADS,
+  });
+}
+
+/**
+ * 控制 routeMapData 体积：模板字段上限 16000 字符，
+ * 超出时按「离线路由近到远」的顺序丢弃远处道路，避免整份数据校验失败。
+ */
+function serializeTransitRouteMapPayload(payload: TransitRouteMapPayload): string {
+  const maximumLength = 15_600;
+  let data = JSON.stringify(payload);
+  if (data.length <= maximumLength || payload.roads.length === 0) {
+    return data;
+  }
+  const roads = payload.roads.slice();
+  while (roads.length > 0 && data.length > maximumLength) {
+    roads.length = Math.max(0, roads.length - Math.max(1, Math.ceil(roads.length / 8)));
+    data = JSON.stringify({ ...payload, roads });
+  }
+  return data;
 }
 
 function appendTransitNetworkSourceRef(
@@ -1063,64 +1125,6 @@ function sampleRouteCoordinates(
     }
   }
   return sampled;
-}
-
-function getRouteBounds(coordinates: Array<[number, number]>): {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-} {
-  return coordinates.reduce(
-    (bounds, coordinate) => ({
-      minX: Math.min(bounds.minX, coordinate[0]),
-      maxX: Math.max(bounds.maxX, coordinate[0]),
-      minZ: Math.min(bounds.minZ, coordinate[1]),
-      maxZ: Math.max(bounds.maxZ, coordinate[1]),
-    }),
-    {
-      minX: Number.POSITIVE_INFINITY,
-      maxX: Number.NEGATIVE_INFINITY,
-      minZ: Number.POSITIVE_INFINITY,
-      maxZ: Number.NEGATIVE_INFINITY,
-    },
-  );
-}
-
-function selectRouteContextRoads(
-  graph: VisualRoadGraph,
-  bounds: ReturnType<typeof getRouteBounds>,
-  maximumCount: number,
-): Array<[number, number, number, number]> {
-  const spanX = Math.max(bounds.maxX - bounds.minX, 1);
-  const spanZ = Math.max(bounds.maxZ - bounds.minZ, 1);
-  const padding = Math.max(Math.max(spanX, spanZ) * 0.12, 32);
-  const centerX = (bounds.minX + bounds.maxX) / 2;
-  const centerZ = (bounds.minZ + bounds.maxZ) / 2;
-  return graph.roadSegments
-    .filter(
-      (segment) =>
-        Math.max(segment.start[0], segment.end[0]) >= bounds.minX - padding &&
-        Math.min(segment.start[0], segment.end[0]) <= bounds.maxX + padding &&
-        Math.max(segment.start[1], segment.end[1]) >= bounds.minZ - padding &&
-        Math.min(segment.start[1], segment.end[1]) <= bounds.maxZ + padding,
-    )
-    .sort((left, right) => {
-      const leftDistance =
-        Math.abs((left.start[0] + left.end[0]) / 2 - centerX) +
-        Math.abs((left.start[1] + left.end[1]) / 2 - centerZ);
-      const rightDistance =
-        Math.abs((right.start[0] + right.end[0]) / 2 - centerX) +
-        Math.abs((right.start[1] + right.end[1]) / 2 - centerZ);
-      return leftDistance - rightDistance;
-    })
-    .slice(0, maximumCount)
-    .map((segment) => [
-      roundMapNumber(segment.start[0]),
-      roundMapNumber(segment.start[1]),
-      roundMapNumber(segment.end[0]),
-      roundMapNumber(segment.end[1]),
-    ]);
 }
 
 function roundCoordinate(coordinate: [number, number]): [number, number] {
