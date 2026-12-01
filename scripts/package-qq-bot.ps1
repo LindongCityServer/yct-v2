@@ -39,6 +39,15 @@ if (Test-Path -LiteralPath $staging) {
 }
 & pnpm --filter yct-qq-bot deploy --prod --legacy --config.node-linker=hoisted $staging
 
+# `pnpm deploy --prod` 会把工作区 node_modules/.pnpm-workspace-state-v1.json 覆盖成
+# 「生产 + hoisted + filteredInstall」状态，之后工作区里所有 pnpm 命令都会判定依赖
+# 不同步并尝试重装（无 TTY 时直接报 ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY）。
+# 这个文件只是依赖校验缓存，删掉即可；下次 pnpm install 会重新生成正确状态。
+$workspaceStatePath = Join-Path $root 'node_modules\.pnpm-workspace-state-v1.json'
+if (Test-Path -LiteralPath $workspaceStatePath) {
+  Remove-Item -LiteralPath $workspaceStatePath -Force
+}
+
 # 机器人部署包里带一份运维提醒说明，方便服务器上直接查命令和字段。
 Copy-Item -LiteralPath (Join-Path $root 'docs\QQ_BOT_OPS_REMINDER.md') -Destination (Join-Path $staging 'QQ_BOT_OPS_REMINDER.md') -Force
 
