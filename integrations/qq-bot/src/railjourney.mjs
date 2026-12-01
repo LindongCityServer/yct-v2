@@ -358,8 +358,8 @@ async function loadStationBoard({ fetchImpl, config, station, dateKey }) {
 }
 
 /** RailGo 车次时刻，用于当前列车到站/终点判断。 */
-async function loadTrainTimetable({ fetchImpl, config, trainCode }) {
-  const cacheKey = `train:${trainCode}`;
+async function loadRailgoTimetable({ fetchImpl, config, trainCode }) {
+  const cacheKey = `railgo:train:${trainCode}`;
   const cached = readCache(trainCache, cacheKey);
   if (cached) {
     return cached;
@@ -389,6 +389,89 @@ async function loadTrainTimetable({ fetchImpl, config, trainCode }) {
     { trainCode, carType: textValue(payload?.data?.car), stops },
     TRAIN_TTL_MS,
   );
+}
+
+/** 12306 备用时刻：RailGo 查不到时用，覆盖普速/城际更全。 */
+async function load12306Timetable({ fetchImpl, config, trainCode, originDateKey }) {
+  const dateKey = textValue(originDateKey) || beijingDateKey(Date.now());
+  const cacheKey = `12306:train:${trainCode}:${dateKey}`;
+  const cached = readCache(trainCache, cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const body = new URLSearchParams({
+    trainCode,
+    startDay: dateKey.replace(/-/gu, ''),
+    startTime: '',
+    endDay: '',
+    endTime: '',
+  });
+  const payload = await fetchJson(
+    fetchImpl,
+    `${rail12306Base(config)}/wxxcx/wechat/main/travelServiceQrcodeTrainInfo`,
+    {
+      method: 'POST',
+      body: body.toString(),
+      timeoutMs: 10_000,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: 'https://mobile.12306.cn/wxxcx/',
+        Origin: 'https://mobile.12306.cn',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    },
+  );
+  if (!payload || payload.status === false) {
+    throw new Error(textValue(payload?.msg) || '12306 车次时刻返回失败');
+  }
+  const timetable = Array.isArray(payload?.data?.trainDetail?.stopTime)
+    ? payload.data.trainDetail.stopTime
+    : [];
+  const stops = timetable
+    .map((row) => ({
+      station: textValue(row?.stationName),
+      stationCode: textValue(row?.stationTelecode),
+      arrival: minuteText(row?.arriveTime),
+      departure: minuteText(row?.startTime),
+      day: Math.max(0, toNumber(row?.dayDifference)),
+      stopTime: Math.max(0, toNumber(row?.stopover_time)),
+    }))
+    .filter((stop) => stop.station);
+  if (stops.length === 0) {
+    throw new Error('12306 车次时刻为空');
+  }
+  const rawCarType = textValue(timetable[0]?.train_style);
+  return writeCache(
+    trainCache,
+    cacheKey,
+    {
+      trainCode,
+      carType: rawCarType.split('_')[0] || '',
+      stops,
+      source: '12306',
+    },
+    TRAIN_TTL_MS,
+  );
+}
+
+/** 当前列车时刻：RailGo 优先，失败时退回 12306。 */
+async function loadTrainTimetable({ fetchImpl, config, trainCode, originDateKey }) {
+  const cacheKey = `train:${trainCode}`;
+  const cached = readCache(trainCache, cacheKey);
+  if (cached) {
+    return cached;
+  }
+  let timetable;
+  try {
+    timetable = await loadRailgoTimetable({ fetchImpl, config, trainCode });
+  } catch (railgoError) {
+    try {
+      timetable = await load12306Timetable({ fetchImpl, config, trainCode, originDateKey });
+    } catch {
+      throw railgoError;
+    }
+  }
+  return writeCache(trainCache, cacheKey, timetable, TRAIN_TTL_MS);
 }
 
 /** 当前列车最新担当车组号；普速通常没有，失败静默为空。 */
@@ -481,6 +564,36 @@ async function findNextDeparture({
       return candidates[0];
     }
     dateKey = shiftDateKey(dateKey, 1);
+  }
+  return null;
+}
+
+/**
+ * 找一班「能取到时刻表」的车：先按规则选，选中的车次如果 RailGo / 12306 都查不到，
+ * 就排除它再选，最多尝试 3 次。这样不会上到一辆之后完全无法推进的车。
+ */
+async function findTrackableDeparture(options) {
+  const tried = new Set();
+  const baseExcluded = options.excludeTrainCodes ?? [];
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const found = await findNextDeparture({
+      ...options,
+      excludeTrainCodes: [...baseExcluded, ...tried],
+    });
+    if (!found) {
+      return null;
+    }
+    try {
+      await loadTrainTimetable({
+        fetchImpl: options.fetchImpl,
+        config: options.config,
+        trainCode: found.departure.trainCode,
+        originDateKey: found.departure.originDateKey,
+      });
+      return found;
+    } catch {
+      tried.add(found.departure.trainCode);
+    }
   }
   return null;
 }
@@ -717,7 +830,12 @@ async function advanceJourney({ fetchImpl, config, state, journey, nowMs }) {
     const leg = journey.current;
     let timetable;
     try {
-      timetable = await loadTrainTimetable({ fetchImpl, config, trainCode: leg.trainCode });
+      timetable = await loadTrainTimetable({
+        fetchImpl,
+        config,
+        trainCode: leg.trainCode,
+        originDateKey: leg.originDateKey,
+      });
     } catch {
       return { changed, note: '车次时刻暂时取不到，稍后再试。' };
     }
@@ -884,7 +1002,7 @@ async function applyAlightAction({
     return;
   }
   const targetCities = action === 'return' ? new Set([journey.baseCity, ...HUB_CITIES]) : null;
-  const found = await findNextDeparture({
+  const found = await findTrackableDeparture({
     fetchImpl,
     config,
     stations: [station],
@@ -1072,6 +1190,9 @@ function buildStatusReply(journey, nowMs) {
       }${current.unit ? ` · 车组 ${current.unit}` : ''}`,
     );
     lines.push(`基地城市：${journey.baseCity}`);
+    if (!journey.currentView) {
+      lines.push('车次时刻暂时取不到，正在自动重试；稍后再发「行程」即可。');
+    }
     lines.push(autoNodeText(journey, nowMs));
   } else if (journey.status === 'waiting' && journey.waiting) {
     lines.push(`状态：在 ${journey.waiting.station.name} 等待上车`);
@@ -1181,6 +1302,31 @@ function buildStatusCard(journey, nowMs) {
         })),
       historyTitle: '本段旅程',
       footer: `数据：12306 大屏 / RailGo · ${beijingTime(nowMs)}`,
+    };
+  }
+  if (journey.status === 'riding' && journey.current) {
+    const current = journey.current;
+    return {
+      type: 'action',
+      icon: 'train',
+      title: `当前车次 ${current.trainCode}`,
+      eyebrow: `铁路漫游 · 基地 ${journey.baseCity}`,
+      color: '#168F78',
+      meta: [
+        `${current.boardStation.name} 上车`,
+        current.endStation ? `终到 ${current.endStation}` : '',
+        journey.pending ? `待定 ${actionLabel(journey.pending.type)}` : '继续乘坐',
+      ].filter(Boolean),
+      description: [
+        '车次时刻暂时取不到，正在自动重试；稍后发送「行程」即可继续。',
+        '如果持续取不到，可让管理员发送「结束旅行」结束本段旅程。',
+      ],
+      rows: journey.legs.slice(-6).map((leg) => ({
+        label: leg.trainCode,
+        detail: `${leg.from.name} → ${leg.to.name}`,
+        value: beijingDateTime(leg.boardEpoch, nowMs),
+      })),
+      footer: `铁路漫游 · ${beijingTime(nowMs)}`,
     };
   }
   return {
@@ -1327,7 +1473,7 @@ async function handleStartJourney({
     return { reply: `车站快照里没有「${city}」的车站，无法上车。` };
   }
   const actor = actorFromContext(context);
-  const found = await findNextDeparture({
+  const found = await findTrackableDeparture({
     fetchImpl,
     config,
     stations,
@@ -1335,7 +1481,9 @@ async function handleStartJourney({
     randomWindowMs: 30 * 60 * 1000,
   });
   if (!found) {
-    return { reply: `基地城市 ${city} 今明两天暂时没有 10 分钟后发车的车次。` };
+    return {
+      reply: `基地城市 ${city} 今明两天暂时没有能取到时刻的车次（候车室可以稍后再试）。`,
+    };
   }
   const journey = newJourney(groupId, city, actor, nowMs);
   const unit = await loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode });
@@ -1394,7 +1542,7 @@ async function handleWaitingBoard({
   if (!station) {
     return { reply: '当前没有可上车的车站，发送「行程」查看状态。' };
   }
-  const found = await findNextDeparture({
+  const found = await findTrackableDeparture({
     fetchImpl,
     config,
     stations: [station],
@@ -1402,7 +1550,7 @@ async function handleWaitingBoard({
     randomWindowMs: 30 * 60 * 1000,
   });
   if (!found) {
-    return { reply: `${station.name} 今明两天暂时没有 10 分钟后发车的车次。` };
+    return { reply: `${station.name} 今明两天暂时没有能取到时刻的车次，稍后再试。` };
   }
   if (journey.trainCodes.includes(found.departure.trainCode.toUpperCase())) {
     settleJourney(state, journey, 'repeat', nowMs);

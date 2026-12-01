@@ -383,3 +383,90 @@ test('上车在最近可用班次后 30 分钟内随机（返航仍取最近）'
   const later = await run('journeyStart', { fetchImpl, random: () => 0.99 });
   assert.match(later.reply, /G210/);
 });
+
+test('RailGo 挂掉时回退 12306 时刻表继续推进', async () => {
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      return boardRows([
+        departure('G100', '09:50', '上海虹桥'),
+        departure('G200', '10:20', '济南西'),
+      ]);
+    }
+    if (url.includes('getTrainMain')) {
+      return response({ success: false, msg: 'RailGo 暂无该车次' });
+    }
+    if (url.includes('travelServiceQrcodeTrainInfo')) {
+      return response({
+        status: true,
+        data: {
+          trainDetail: {
+            stopTime: [
+              {
+                stationName: '北京南',
+                stationTelecode: 'VNP',
+                arriveTime: '1020',
+                startTime: '1020',
+                dayDifference: '0',
+                stopover_time: '0',
+              },
+              {
+                stationName: '天津南',
+                stationTelecode: 'TIP',
+                arriveTime: '1055',
+                startTime: '1057',
+                dayDifference: '0',
+                stopover_time: '2',
+              },
+              {
+                stationName: '济南西',
+                stationTelecode: 'JGK',
+                arriveTime: '1210',
+                startTime: '1210',
+                dayDifference: '0',
+                stopover_time: '0',
+              },
+            ],
+          },
+        },
+      });
+    }
+    throw new Error(`未预期：${url}`);
+  };
+  const start = await run('journeyStart', { fetchImpl });
+  assert.match(start.reply, /G200/);
+  const status = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T02:30:00Z'),
+  });
+  assert.equal(status.card?.type, 'train');
+  assert.match(status.reply, /天津南/);
+  assert.match(status.reply, /济南西/);
+});
+
+test('时刻源都失败时状态卡显示当前车次并提示重试，不再误报结算', async () => {
+  let failTimetable = false;
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      return boardRows([departure('G200', '10:20', '济南西')]);
+    }
+    if (url.includes('getTrainMain')) {
+      return failTimetable
+        ? response({ success: false, msg: 'RailGo 暂无该车次' })
+        : response(G200_TIMETABLE);
+    }
+    throw new Error(`未预期：${url}`);
+  };
+  await run('journeyStart', { fetchImpl });
+  clearJourneyCaches();
+  failTimetable = true;
+  const status = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T02:30:00Z'),
+  });
+  assert.equal(status.card?.type, 'action');
+  assert.match(status.card?.title ?? '', /当前车次 G200/);
+  assert.match(status.reply, /时刻暂时取不到|正在自动重试/);
+  assert.doesNotMatch(status.reply, /已结算/);
+});
