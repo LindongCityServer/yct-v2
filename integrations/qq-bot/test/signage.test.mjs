@@ -1523,6 +1523,84 @@ test('合并语法：/数据源 沈阳 苏州 混选按城市分别处理并保�
   });
 });
 
+/** 混选夹具：沈阳 / 北京 / 大连支持，苏州无本地样式（与线上城市目录口径一致）。 */
+function openMapMixedCityFixtures() {
+  return [
+    { id: 'shenyang', name: '沈阳', status: 'active', localStyleSupported: true },
+    { id: 'beijing', name: '北京', status: 'active', localStyleSupported: true },
+    { id: 'dalian', name: '大连', status: 'active', localStyleSupported: true },
+    { id: 'suzhou', name: '苏州', status: 'active', localStyleSupported: false },
+  ];
+}
+
+test('混选含暂无本地样式的城市：忽略该城市并继续保存，成功回复里提示', async () => {
+  const { fetchImpl } = createOpenMapFetch({ cities: openMapMixedCityFixtures() });
+  const store = new MaterialSourceStore({});
+  const result = await runSourceCommand({
+    args: '沈阳 北京 苏州',
+    role: 'owner',
+    store,
+    fetchImpl,
+  });
+  assert.match(result.reply, /已把本群物料数据源切到「CGo OpenMap 官方城市数据」/);
+  assert.match(result.reply, /已启用城市：沈阳（shenyang）、北京（beijing）/);
+  assert.match(result.reply, /已忽略暂无本地样式的城市：苏州（suzhou）/);
+  assert.match(result.reply, /沈阳和其它城市一起启用/);
+  assert.deepEqual(store.getSourceConfig('group-1'), {
+    source: 'openmap',
+    cities: ['shenyang', 'beijing'],
+  });
+});
+
+test('混选含沈阳：/盲盒 请求保留沈阳与其它城市（按站抽取、按城市收敛）', async () => {
+  const store = new MaterialSourceStore({});
+  store.setSource('group-1', 'openmap', { role: 'owner', name: '群主' }, ['shenyang', 'beijing']);
+  const { capture, result } = await renderMaterialWithSource({
+    text: '/盲盒',
+    store,
+    payload: successPayload({ dataSource: 'openmap', kind: 'random' }),
+  });
+  assert.deepEqual(JSON.parse(capture.body), {
+    kind: 'random',
+    dataSource: 'openmap',
+    cities: ['shenyang', 'beijing'],
+  });
+  assert.match(result.reply, /沈阳/);
+});
+
+test('混选里的「示例」等价于沈阳城市', async () => {
+  const { fetchImpl } = createOpenMapFetch({ cities: openMapMixedCityFixtures() });
+  const store = new MaterialSourceStore({});
+  const result = await runSourceCommand({
+    args: '示例 北京',
+    role: 'owner',
+    store,
+    fetchImpl,
+  });
+  assert.match(result.reply, /已启用城市：沈阳（shenyang）、北京（beijing）/);
+  assert.deepEqual(store.getSourceConfig('group-1'), {
+    source: 'openmap',
+    cities: ['shenyang', 'beijing'],
+  });
+});
+
+test('沈阳加暂无本地样式城市：归一到示例线网并提示忽略其它城市', async () => {
+  const { fetchImpl } = createOpenMapFetch({ cities: openMapMixedCityFixtures() });
+  const store = new MaterialSourceStore({});
+  const result = await runSourceCommand({
+    args: '沈阳 苏州',
+    role: 'owner',
+    store,
+    fetchImpl,
+  });
+  assert.match(result.reply, /已把本群物料数据源切到「沈阳示例线网」/);
+  assert.match(result.reply, /已忽略暂无本地样式的城市：苏州（suzhou）/);
+  assert.deepEqual(store.getSourceConfig('group-1'), {
+    source: 'sample',
+    cities: [],
+  });
+});
+
 test('合并语法：/数据源 全部 直接可用且过滤 offline 城市', async () => {
   const { fetchImpl } = createOpenMapFetch();
   const store = new MaterialSourceStore({});

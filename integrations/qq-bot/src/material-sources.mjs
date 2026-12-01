@@ -47,9 +47,10 @@ export const MATERIAL_SHENYANG_CITY_ID = 'shenyang';
 /**
  * OpenMap 城市列表里是否包含沈阳以外的城市。
  *
- * 多城混合（如 `['shenyang', 'beijing']`）按保守口径视为「沈阳以外数据源」整体限制，
- * 避免抽到北京等城市的线路图 / 站牌等尚未支持本地样式还原的模板。
- * 只做城市列表判断；数据源是否为 openmap 由调用方负责。
+ * 只用于提示文案与「仅非沈阳城市时把 /地铁 改成 custom」的提前收敛；
+ * 多城混选（如 `['shenyang', 'beijing']`）不整单限制：随机物料按站抽取、按城市分别收敛，
+ * 沈阳出全部地铁模板，非沈阳城市只出本地样式导视牌。只做城市列表判断；
+ * 数据源是否为 openmap 由调用方负责。
  */
 export function hasNonShenyangOpenMapCity(cities) {
   return (Array.isArray(cities) ? cities : []).some(

@@ -22,9 +22,9 @@ import {
  * 牌面比例、裁切、示例线网许可都由网页端统一处理。
  *
  * 数据源口径：`server` 全模板；`sample`（沈阳示例）与仅沈阳的 `openmap` 只开放地铁物料；
- * **`openmap` 城市列表含沈阳以外城市时随机物料只抽导视牌模板**（多城混合按保守口径
- * 整体限制，本地样式还原补齐前不变），`/盲盒` 与 `/地铁` 的请求 kind 在这里改成 custom，
- * 成功回复和 `/数据源` 查看 / 切换都会带明确提示。
+ * `openmap` 按城市分别收敛——沈阳城市出全部地铁模板，沈阳以外城市只出本地样式导视牌，
+ * 沈阳可与其它城市混选（随机物料按站抽取，`/盲盒` / `/地铁` 的 kind 不再整单降级，
+ * 只有「全是非沈阳城市」时 `/地铁` 才改成 custom 并提示只出导视牌）。
  */
 
 /** 网页端签名头；格式见 apps/web/lib/qq-bot-material.ts 的 createQqBotMaterialSignature。 */
@@ -76,7 +76,7 @@ export const OPENMAP_LICENSE_MISSING_TEXT =
  * 多城混合时只限制非沈阳城市，沈阳仍出全部地铁模板（服务端按城市分别收敛）。
  */
 export const OPENMAP_WAYFINDING_ONLY_TEXT =
-  '本群启用了沈阳以外的 CGo OpenMap 城市：这些城市只出导视牌并套当地本地样式（近似还原、效果会有折损，与当地正式物料存在差异）。线路图 / 站牌 / 路牌等的本地样式还原补齐前不变；沈阳仍可出全部地铁模板。随机物料只从已有本地样式（或已确认可直接复用其他城市样式）的城市抽取。';
+  '本群启用了沈阳以外的 CGo OpenMap 城市：这些城市只出导视牌并套当地本地样式（近似还原、效果会有折损，与当地正式物料存在差异）。线路图 / 站牌 / 路牌等的本地样式还原补齐前不变；把沈阳一起选入时，沈阳仍可出全部地铁模板，随机物料按站抽取、按城市分别收敛。随机物料只从已有本地样式（或已确认可直接复用其他城市样式）的城市抽取。';
 
 /**
  * 本群数据源是否含「沈阳以外的 OpenMap 城市」。
@@ -99,12 +99,15 @@ export const OPENMAP_EMPTY_CITIES_TEXT =
   '本群的 CGo OpenMap 数据源还没有选择城市，群主或管理员可发送「/数据源 北京」启用城市。';
 
 /**
- * 随机物料的 OpenMap 数据源**只从「已有本地样式 / 已确认可直接复用其他城市样式」的城市抽取**
- * （2026-12-01 用户要求）。城市目录接口用 `localStyleSupported` 下发支持情况；
- * 目录不可用或旧版接口缺字段时，下面这句兜底文案保证提示可读。
+ * 随机物料的 OpenMap 数据源**只从「已有本地样式 / 已确认可直接复用其他城市样式」的城市抽取**。
+ * 城市目录接口用 `localStyleSupported` 下发支持情况；目录不可用或旧版接口缺字段时，
+ * 下面这句兜底文案保证提示可读。
+ *
+ * 2026-12-02 用户反馈：沈阳与其它城市混选时按城市分别收敛，随机物料按站抽取，
+ * 沈阳出全部地铁模板、非沈阳城市出本地样式导视牌；不再要求「沈阳请使用示例线网」。
  */
 export const OPENMAP_CITY_UNSUPPORTED_TEXT =
-  'CGo OpenMap 随机物料只从已有本地样式（或已确认可直接复用其他城市样式）的城市抽取：北京、大连、长春、哈尔滨、呼和浩特、上海、香港、南京；沈阳请使用「示例线网」。群主或管理员可发送「/数据源」改选支持的城市，或切回服务器线网。';
+  'CGo OpenMap 随机物料只从已有本地样式（或已确认可直接复用其他城市样式）的城市抽取：北京、大连、长春、哈尔滨、呼和浩特、上海、香港、南京、沈阳（沈阳可与其它城市混选；只选沈阳时等价于「示例线网」）。群主或管理员可发送「/数据源」改选支持的城市，或切回服务器线网。';
 
 const MATERIAL_FOOTER = '雨城通 · 随机生成，非正式物料';
 /** 卡面主题色兜底：与站内项目强调色一致。 */
@@ -278,6 +281,7 @@ async function handleMaterialSource({
   let targetSource = requested.source;
   let targetCities = [];
   let targetCityItems = [];
+  let targetDroppedCityItems = [];
   if (requested.source === MATERIAL_SOURCE_OPENMAP) {
     // 先解析目标城市：这样「重复启用同一批城市」对普通成员也能提示「已经是」。
     const resolved = await resolveRequestedOpenMapCities({
@@ -291,6 +295,9 @@ async function handleMaterialSource({
     }
     targetCities = resolved.cities;
     targetCityItems = resolved.cityItems;
+    targetDroppedCityItems = Array.isArray(resolved.droppedCityItems)
+      ? resolved.droppedCityItems
+      : [];
     // 沈阳单城 ≡ 沈阳示例线网：统一按 sample 保存，避免同一座城市两套配置 / 两种牌面。
     if (targetCities.length === 1 && targetCities[0] === MATERIAL_SHENYANG_CITY_ID) {
       targetSource = MATERIAL_SOURCE_SAMPLE;
@@ -302,7 +309,10 @@ async function handleMaterialSource({
     ) {
       return {
         handled: true,
-        reply: `本群物料数据源已经是「CGo OpenMap 官方城市数据」了（${formatCityItems(targetCityItems)}）。`,
+        reply: [
+          `本群物料数据源已经是「CGo OpenMap 官方城市数据」了（${formatCityItems(targetCityItems)}）。`,
+          ...(targetDroppedCityItems.length ? [droppedCitiesNotice(targetDroppedCityItems)] : []),
+        ].join('\n'),
       };
     }
   }
@@ -311,7 +321,10 @@ async function handleMaterialSource({
   if (targetSource !== MATERIAL_SOURCE_OPENMAP && targetSource === current.source) {
     return {
       handled: true,
-      reply: `本群物料数据源已经是「${sourceLabel(current.source)}」了。`,
+      reply: [
+        `本群物料数据源已经是「${sourceLabel(current.source)}」了。`,
+        ...(targetDroppedCityItems.length ? [droppedCitiesNotice(targetDroppedCityItems)] : []),
+      ].join('\n'),
     };
   }
 
@@ -345,30 +358,44 @@ async function handleMaterialSource({
   logger?.info(`物料数据源已切换：${JSON.stringify(record)}`);
 
   if (result.source === MATERIAL_SOURCE_OPENMAP) {
+    const includesShenyang = targetCities.some(
+      (cityId) => String(cityId).trim().toLowerCase() === MATERIAL_SHENYANG_CITY_ID,
+    );
+    const hasNonShenyang = hasNonShenyangOpenMapCity(targetCities);
     const lines = [
       '已把本群物料数据源切到「CGo OpenMap 官方城市数据」：只开放地铁物料。',
       `已启用城市：${formatCityItems(targetCityItems)}`,
+      ...(targetDroppedCityItems.length ? [droppedCitiesNotice(targetDroppedCityItems)] : []),
       `许可与来源：${OPENMAP_LICENSE_TEXT}`,
     ];
     // 只在新城市列表含沈阳以外城市时追加；沈阳单城已被归一为示例线网，走不到这里。
-    if (hasNonShenyangOpenMapCity(targetCities)) {
+    if (hasNonShenyang) {
       lines.push(OPENMAP_WAYFINDING_ONLY_TEXT);
+    }
+    if (includesShenyang && hasNonShenyang) {
+      lines.push(
+        '已把沈阳和其它城市一起启用：随机物料按站抽取，会同时包含沈阳的全部地铁模板和其它城市的本地样式导视牌。',
+      );
     }
     lines.push(
       '群主或管理员可直接发送「/数据源 北京 大连」调整城市，或「/数据源 服务器」切回服务器线网。',
     );
     return { handled: true, reply: lines.join('\n') };
   }
+  if (result.source === MATERIAL_SOURCE_SAMPLE) {
+    return {
+      handled: true,
+      reply: [
+        '已把本群物料数据源切到「沈阳示例线网」：只开放地铁物料，路牌 / 楼牌 / 站牌暂不可用。',
+        '/盲盒 只在地铁模板里抽，示例线网物料必须标注：',
+        SAMPLE_LICENSE_TEXT,
+        ...(targetDroppedCityItems.length ? [droppedCitiesNotice(targetDroppedCityItems)] : []),
+      ].join('\n'),
+    };
+  }
   return {
     handled: true,
-    reply:
-      result.source === MATERIAL_SOURCE_SAMPLE
-        ? [
-            '已把本群物料数据源切到「沈阳示例线网」：只开放地铁物料，路牌 / 楼牌 / 站牌暂不可用。',
-            '/盲盒 只在地铁模板里抽，示例线网物料必须标注：',
-            SAMPLE_LICENSE_TEXT,
-          ].join('\n')
-        : '已把本群物料数据源切到「服务器线网」：路牌、楼牌、公交站牌和地铁物料都恢复可用。',
+    reply: '已把本群物料数据源切到「服务器线网」：路牌、楼牌、公交站牌和地铁物料都恢复可用。',
   };
 }
 
@@ -609,29 +636,32 @@ async function resolveRequestedOpenMapCities({ requested, config, fetchImpl, log
       picked.push(city);
     }
   }
-  if (missing.length || ambiguous.length || unsupportedPicked.length) {
-    const lines = [];
-    if (unsupportedPicked.length) {
-      lines.push(
-        `这些城市暂无本地样式，随机物料不会从它们抽取：${formatCityItems(unsupportedPicked)}。`,
-      );
-      lines.push(OPENMAP_CITY_UNSUPPORTED_TEXT);
-    }
-    if (missing.length) {
-      lines.push(`没有找到城市：${missing.join('、')}。`);
-    }
-    if (ambiguous.length) {
-      lines.push(
-        ambiguous
-          .map(
-            (item) =>
-              `「${item.token}」匹配到多个城市：${item.matches
-                .map((city) => `${city.name}（${city.id}）`)
-                .join('、')}`,
-          )
-          .join('\n'),
-      );
-    }
+  // 2026-12-02 用户反馈：混选里个别城市暂无本地样式时不再整单拒绝——随机物料按站抽取、
+  // 按城市分别收敛，支持城市的随机池不受影响，忽略这些城市并在成功回复里提示即可。
+  const lines = [];
+  if (unsupportedPicked.length) {
+    lines.push(
+      `这些城市暂无本地样式，随机物料不会从它们抽取：${formatCityItems(unsupportedPicked)}。`,
+    );
+    lines.push(OPENMAP_CITY_UNSUPPORTED_TEXT);
+  }
+  if (missing.length) {
+    lines.push(`没有找到城市：${missing.join('、')}。`);
+  }
+  if (ambiguous.length) {
+    lines.push(
+      ambiguous
+        .map(
+          (item) =>
+            `「${item.token}」匹配到多个城市：${item.matches
+              .map((city) => `${city.name}（${city.id}）`)
+              .join('、')}`,
+        )
+        .join('\n'),
+    );
+  }
+  // 只有「找不到城市 / 多义」这类输入错误才整单拒绝；暂无本地样式的城市直接跳过。
+  if (missing.length || ambiguous.length || !picked.length) {
     lines.push(`当前可用于随机物料的城市（${supported.length} 个）：${formatCityList(supported)}`);
     lines.push('用法：/数据源 北京 大连（可直接写城市名或 id，1-12 个；「开放地图」前缀可省）');
     return { ok: false, reply: lines.join('\n') };
@@ -642,7 +672,12 @@ async function resolveRequestedOpenMapCities({ requested, config, fetchImpl, log
       reply: `一次最多启用 ${MATERIAL_SOURCE_MAX_OPENMAP_CITIES} 个城市，你选了 ${picked.length} 个，请减少后再试。`,
     };
   }
-  return { ok: true, cities: picked.map((city) => city.id), cityItems: picked };
+  return {
+    ok: true,
+    cities: picked.map((city) => city.id),
+    cityItems: picked,
+    droppedCityItems: unsupportedPicked,
+  };
 }
 
 function normalizeOpenMapCityToken(value) {
@@ -660,6 +695,13 @@ function matchOpenMapCity(cities, token) {
   if (!normalized) {
     return [];
   }
+  // 混选列表里的「示例 / 示例线网 / 沈阳示例」等价于沈阳城市（单写「示例」仍切换示例线网）。
+  if (normalizeMaterialSourceArg(token) === MATERIAL_SOURCE_SAMPLE) {
+    const shenyang = cities.filter((city) => city.id === MATERIAL_SHENYANG_CITY_ID);
+    if (shenyang.length) {
+      return shenyang;
+    }
+  }
   const exact = cities.filter(
     (city) => city.id === normalized || normalizeOpenMapCityToken(city.name) === normalized,
   );
@@ -674,6 +716,11 @@ function matchOpenMapCity(cities, token) {
 
 function formatCityItems(cityItems) {
   return cityItems.map((city) => `${city.name}（${city.id}）`).join('、');
+}
+
+/** 混选里被跳过的「暂无本地样式」城市提示（2026-12-02 起不再整单拒绝）。 */
+function droppedCitiesNotice(cityItems) {
+  return `已忽略暂无本地样式的城市：${formatCityItems(cityItems)}，它们不会进入随机抽取。`;
 }
 
 /** 错误提示里最多列 8 个城市 + 「等 N 个」。 */
@@ -753,11 +800,11 @@ function materialSourceUsage(current) {
   const lines = [`本群物料数据源：${sourceLabel(current.source)}。`];
   if (current.source === MATERIAL_SOURCE_OPENMAP) {
     lines.push(
-      '用法：/数据源 查看；/数据源 北京 大连（可用中文名或城市 id，1-12 个，可直接写城市名）；/数据源 全部（最多 12 个）；/数据源 服务器、/数据源 示例 切换（仅群主或管理员）。',
+      '用法：/数据源 查看；/数据源 北京 大连（可用中文名或城市 id，1-12 个，可直接写城市名）；/数据源 沈阳 北京（沈阳可与其它城市混选，沈阳出全部地铁模板，其它城市出本地样式导视牌）；/数据源 全部（最多 12 个）；/数据源 服务器、/数据源 示例 切换（仅群主或管理员）。',
     );
   } else {
     lines.push(
-      '用法：/数据源 查看；/数据源 服务器、/数据源 示例 切换；/数据源 北京 大连 可切到 CGo OpenMap 官方城市数据（仅群主或管理员）。',
+      '用法：/数据源 查看；/数据源 服务器、/数据源 示例 切换；/数据源 北京 大连 可切到 CGo OpenMap 官方城市数据（沈阳可与其它城市混选，仅群主或管理员）。',
     );
   }
   return lines.join('\n');
@@ -771,9 +818,9 @@ function openMapSourceUsage(current) {
   }
   lines.push(
     '用法：/数据源 北京 大连（1-12 个城市，可直接写城市名或 id；「开放地图」前缀可省）',
-    '示例：/数据源 北京；/数据源 全部（启用官方源里已有本地样式、可抽随机物料的城市，最多 12 个）',
+    '示例：/数据源 北京；/数据源 沈阳 北京（沈阳与其它城市混选）；/数据源 全部（启用官方源里已有本地样式、可抽随机物料的城市，最多 12 个）',
     `许可与来源：${OPENMAP_LICENSE_TEXT}`,
-    '只开放地铁物料；沈阳以外的城市只出导视牌并套本地样式（近似还原，效果会有折损）。群主或管理员可用「/数据源 服务器」切回服务器线网。',
+    '只开放地铁物料；沈阳以外的城市只出导视牌并套本地样式（近似还原，效果会有折损），沈阳可与它们混选且仍出全部地铁模板。混选遇到暂无本地样式的城市会被忽略并在成功回复里提示。群主或管理员可用「/数据源 服务器」切回服务器线网。',
   );
   return lines.join('\n');
 }

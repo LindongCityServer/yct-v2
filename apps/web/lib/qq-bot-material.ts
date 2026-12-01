@@ -2768,7 +2768,7 @@ async function buildOpenMapMaterialCandidatePool(input: {
   if (!supportedCityIds.length) {
     throw new QqBotMaterialError(
       'openmap_city_unsupported',
-      `CGo OpenMap 随机物料只支持已有本地样式（或已确认可直接复用其他城市样式）的城市：${describeQqBotMaterialLocalStyleCities()}；沈阳请使用「示例线网」。你选择的城市（${unsupportedCityIds.join('、')}）暂无本地样式，请群主或管理员用「/数据源」改选支持的城市。`,
+      `CGo OpenMap 随机物料只支持已有本地样式（或已确认可直接复用其他城市样式）的城市：${describeQqBotMaterialLocalStyleCities()}；沈阳可与它们混选，仅选沈阳时等价于「示例线网」。你选择的城市（${unsupportedCityIds.join('、')}）暂无本地样式，请群主或管理员用「/数据源」改选支持的城市。`,
     );
   }
   if (unsupportedCityIds.length) {
