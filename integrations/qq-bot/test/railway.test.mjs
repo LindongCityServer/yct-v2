@@ -9,16 +9,25 @@ beforeEach(() => {
 
 const noopLogger = { warn() {}, info() {} };
 
-function response(body, { status = 200 } = {}) {
+function response(body, { status = 200, headers = {} } = {}) {
+  const isBinary = Buffer.isBuffer(body);
   return {
     ok: status >= 200 && status < 300,
     status,
-    headers: { get: () => null },
+    headers: {
+      get(name) {
+        return headers[String(name).toLowerCase()] ?? null;
+      },
+    },
     async json() {
       return body;
     },
     async text() {
-      return JSON.stringify(body);
+      return isBinary ? body.toString('utf8') : JSON.stringify(body);
+    },
+    async arrayBuffer() {
+      const buffer = isBinary ? body : Buffer.from(JSON.stringify(body));
+      return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
     },
   };
 }
@@ -240,7 +249,8 @@ test('铁路指令别名解析', () => {
     ['/字头 V', 'trainprefix', 'V'],
     ['/车次 G1', 'train', 'G1'],
     ['/列车 G1 明天', 'train', 'G1 明天'],
-    ['/交路 G1', 'jiaolu', 'G1'],
+    ['/交路 G1', 'train', 'G1'],
+    ['/车底 G1', 'train', 'G1'],
     ['/车组 CR400BF-A-5057', 'emu', 'CR400BF-A-5057'],
   ];
   for (const [text, command, args] of cases) {
@@ -248,6 +258,25 @@ test('铁路指令别名解析', () => {
     assert.equal(parsed.command, command, text);
     assert.equal(parsed.args, args, text);
   }
+
+  // 不打斜线也能触发：关键词 + 参数
+  const naturalCases = [
+    ['车次 G1', 'train', 'G1'],
+    ['查车次 G1 明天', 'train', 'G1 明天'],
+    ['车站 北京南', 'station', '北京南'],
+    ['电报码 VNP', 'telecode', 'VNP'],
+    ['同城 北京 2', 'citystations', '北京 2'],
+    ['字头 V', 'trainprefix', 'V'],
+    ['车组 CR400BF-A-5057', 'emu', 'CR400BF-A-5057'],
+  ];
+  for (const [text, command, args] of naturalCases) {
+    const parsed = parseIncomingCommand(text);
+    assert.equal(parsed?.command, command, text);
+    assert.equal(parsed?.args, args, text);
+  }
+  // 普通疑问句不能误吞
+  assert.equal(parseIncomingCommand('北京南站附近有什么'), null);
+  assert.equal(parseIncomingCommand('车站怎么走'), null);
 });
 
 test('handleCommand 把铁路指令委派给 railway 处理器', async () => {
@@ -280,9 +309,84 @@ test('车站档案：名称、电报码与路局', async () => {
   assert.match(result.reply, /北京南/);
   assert.match(result.reply, /VNP/);
   assert.match(result.reply, /北京局/);
-  assert.equal(result.card?.type, 'action');
-  assert.ok(Array.isArray(result.card?.rows));
-  assert.ok(result.card.rows.length <= 10);
+  assert.equal(result.card?.type, 'station');
+  assert.equal(result.card.telecode, 'VNP');
+  assert.match(result.card.pinyin ?? '', /beijingnan/);
+  assert.match(result.card.bureau ?? '', /北京局/);
+  assert.equal(result.card.footer.includes('本地快照'), true);
+});
+
+test('车站卡片：配图与简介来自求闻百科', async () => {
+  const page = {
+    query: {
+      pages: [
+        {
+          title: '北京南站',
+          missing: false,
+          extract:
+            '北京南站位于北京市丰台区与东城区交界处，南二环外，是北京铁路枢纽主要客运站之一，京沪高速铁路和京津城际铁路的始发站。',
+          pageimage: 'Southern facade of Beijing South Railway Station.jpg',
+          thumbnail: {
+            source: 'https://tu.zhongwen.wiki/images/qiuwenbaike/zh/thumb/demo.jpg/640px-demo.jpg',
+          },
+          fullurl: 'https://www.qiuwenbaike.cn/wiki/%E5%8C%97%E4%BA%AC%E5%8D%97%E7%AB%99',
+        },
+      ],
+    },
+  };
+  const imageInfo = {
+    query: {
+      pages: [
+        {
+          imageinfo: [
+            {
+              extmetadata: {
+                Artist: { value: 'N509FZ' },
+                LicenseShortName: { value: 'CC BY-SA 4.0' },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const jpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+  ]);
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url.includes('iiprop=')) return response(imageInfo);
+    if (url.includes('qiuwenbaike.cn/api.php')) return response(page);
+    if (url.includes('tu.zhongwen.wiki'))
+      return response(jpeg, { headers: { 'content-type': 'image/jpeg' } });
+    throw new Error(`未预期的请求：${url}`);
+  };
+  const result = await runRailway('/车站 北京南', {
+    fetchImpl,
+    config: { railway: { enabled: true, stationMedia: true } },
+  });
+  assert.equal(result.handled, true);
+  assert.equal(result.card?.type, 'station');
+  assert.ok(result.card.imageDataUri?.startsWith('data:image/jpeg;base64,'));
+  assert.match(result.card.intro ?? '', /北京南站位于/);
+  assert.match(result.card.mediaCredit ?? '', /N509FZ/);
+  assert.match(result.card.mediaCredit ?? '', /CC BY-SA 4\.0/);
+  assert.match(result.reply, /求闻百科/);
+});
+
+test('车站卡片：求闻百科不可用时静默降级', async () => {
+  const fetchImpl = async () => {
+    throw new Error('network down');
+  };
+  const result = await runRailway('/车站 北京南', {
+    fetchImpl,
+    config: { railway: { enabled: true, stationMedia: true } },
+  });
+  assert.equal(result.handled, true);
+  assert.equal(result.card?.type, 'station');
+  assert.equal(result.card.imageDataUri, '');
+  assert.equal(result.card.intro, '');
+  assert.match(result.reply, /北京南/);
 });
 
 test('车站档案：电报码反查与拼音匹配', async () => {
@@ -851,31 +955,204 @@ test('车次详情：上游全部失败时降级文案', async () => {
 
 // —— P1：交路与车组 ——
 
-test('交路：RailGo EMU 查询', async () => {
-  const { fetchImpl } = makeFetch([['emu.railgo', railgoEmuByTrain]]);
-  const result = await runRailway('/交路 G1', {
+test('车次卡合并交路：显示最新车底，并按车组匹配颜色', async () => {
+  // 12 条交路记录：文字只列前 3 条，卡片展示最近 10 次。
+  const emuRows = {
+    data: Array.from({ length: 12 }, (_, index) => ({
+      coupling: index === 0,
+      runDate: `2026-11-${String(30 - index).padStart(2, '0')}`,
+      trainCode: [index === 0 ? 'CR400BF-A-5057' : `CR400BF-A-${5080 + index}`],
+      trainNum: 'G1',
+    })),
+  };
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', railgoMain],
+    ['getTrainDelayAll', railgoDelay],
+    ['emu.railgo', emuRows],
+  ]);
+  const result = await runRailway('/车次 G1', {
     fetchImpl,
     config: { railway: { enabled: true, provider: 'railgo' } },
   });
   assert.equal(result.handled, true);
-  assert.match(result.reply, /CR400BF-A-5057/);
-  assert.equal(result.card?.type, 'action');
-  assert.match(result.card.footer, /RailGo/);
+  // 交路并入车次：文字与卡片 meta 都带最新车底
+  assert.match(result.reply, /车底 CR400BF-A-5057/);
+  assert.match(result.reply, /近期车底/);
+  assert.match(result.reply, /卡片含最近 10 次/);
+  assert.ok(result.card.meta.includes('车底 CR400BF-A-5057'));
+  // 卡片放完整经停表，不再分页到 10 条
+  assert.equal(result.card.rows.length, railgoMain.data.timetable.length);
+  // 到 / 开拆成两列：始发站只有发时、终到站只有到时
+  assert.equal(result.card.rows[0].arrive, undefined);
+  assert.equal(result.card.rows[0].depart, railgoMain.data.timetable[0].depart);
+  const lastRow = result.card.rows[result.card.rows.length - 1];
+  assert.equal(lastRow.depart, undefined);
+  assert.equal(lastRow.arrive, railgoMain.data.timetable.at(-1).arrive);
+  // 卡片底部展示最近 10 次车底
+  assert.equal(result.card.recentUnits.length, 10);
+  assert.equal(result.card.recentUnits[0].unit, 'CR400BF-A-5057');
+  assert.equal(result.card.recentUnits[0].coupling, true);
+  // 车底不是特殊涂装时，仍按车型 金凤凰 配色
+  assert.equal(result.card.color, '#ac710a');
 });
 
-test('交路：RailGo 失败时回退 rail.re', async () => {
+test('车次卡：倒数第二站到发相同时，终到时刻放进发时列', async () => {
+  const payload = {
+    success: true,
+    data: {
+      numberKind: 'G',
+      car: 'CR400BF',
+      runner: '测试客运段',
+      carOwner: '测试动车段',
+      timetable: [
+        {
+          trainCode: 'G9',
+          day: 0,
+          arrive: '06:00',
+          depart: '06:00',
+          stopTime: 0,
+          station: '甲站',
+          stationTelecode: 'AAA',
+          runTime: 0,
+        },
+        {
+          trainCode: 'G9',
+          day: 0,
+          arrive: '07:00',
+          depart: '07:00',
+          stopTime: 0,
+          station: '乙站',
+          stationTelecode: 'BBB',
+          runTime: 60,
+        },
+        {
+          trainCode: 'G9',
+          day: 0,
+          arrive: '08:00',
+          depart: '08:00',
+          stopTime: 0,
+          station: '丙站',
+          stationTelecode: 'CCC',
+          runTime: 120,
+        },
+      ],
+    },
+  };
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', payload],
+    ['getTrainDelayAll', { success: true, data: [] }],
+    ['emu.railgo', { data: [] }],
+  ]);
+  const result = await runRailway('/车次 G9', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  const rows = result.card.rows;
+  assert.equal(rows.length, 3);
+  // 乙站到开相同：只保留发时；丙站作为终到原本只有到时，应挪到发时列
+  assert.equal(rows[1].arrive, undefined);
+  assert.equal(rows[1].depart, '07:00');
+  assert.equal(rows[2].arrive, undefined);
+  assert.equal(rows[2].depart, '08:00');
+});
+
+test('车次卡：50 站也完整保留（上限 120 站）', async () => {
+  const timetable = Array.from({ length: 50 }, (_, index) => ({
+    trainCode: 'V1',
+    day: 0,
+    arrive: '06:00',
+    depart: '06:00',
+    stopTime: index === 0 || index === 49 ? 0 : 2,
+    station: `测试站${index + 1}`,
+    stationTelecode: 'TST',
+    runTime: index * 10,
+  }));
+  const payload = {
+    success: true,
+    data: { numberKind: 'V', car: '25G', runner: '测试客运段', carOwner: '测试车辆段', timetable },
+  };
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', payload],
+    ['getTrainDelayAll', { success: true, data: [] }],
+    ['emu.railgo', { data: [] }],
+  ]);
+  const result = await runRailway('/车次 V1', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.equal(result.card.rows.length, 50);
+  assert.equal(result.card.recentUnits.length, 0);
+});
+
+test('车次卡：最新车组是冬奥 5162 时用特殊涂装', async () => {
+  const chunyun = {
+    success: true,
+    data: {
+      numberKind: 'G',
+      car: 'CR400BF-C',
+      runner: '北京客运段',
+      carOwner: '北京动车段',
+      timetable: [
+        {
+          trainCode: 'G2456',
+          day: 0,
+          arrive: '15:15',
+          depart: '15:15',
+          stopTime: 0,
+          station: '西安北',
+          stationTelecode: 'EAY',
+          runTime: 0,
+        },
+        {
+          trainCode: 'G2456',
+          day: 0,
+          arrive: '22:00',
+          depart: '22:00',
+          stopTime: 0,
+          station: '北京北',
+          stationTelecode: 'VAP',
+          runTime: 405,
+        },
+      ],
+    },
+  };
+  const emu = {
+    data: [
+      { coupling: false, runDate: '2026-11-30', trainCode: ['CR400BF-C-5162'], trainNum: 'G2456' },
+    ],
+  };
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', chunyun],
+    ['getTrainDelayAll', { success: true, data: [] }],
+    ['emu.railgo', emu],
+  ]);
+  const result = await runRailway('/车次 G2456', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.handled, true);
+  assert.ok(result.card.meta.includes('车底 CR400BF-C-5162'));
+  // 5162 是冬奥「瑞雪迎春」，色带应为冰蓝而不是金凤凰
+  assert.equal(result.card.color, '#4fa8d8');
+  assert.equal(result.card.tile, '#f4f4f4');
+});
+
+test('车次卡：RailGo 交路失败时回退 rail.re 拿车底', async () => {
   const railre = [{ date: '2026-11-29 11:24', emu_no: 'CR400BFA5066', train_no: 'G1' }];
   const { fetchImpl } = makeFetch([
+    ['getTrainMain', railgoMain],
+    ['getTrainDelayAll', railgoDelay],
     ['emu.railgo', () => Promise.reject(new Error('boom'))],
     ['api.rail.re/train/G1', railre],
   ]);
-  const result = await runRailway('/交路 G1', {
+  const result = await runRailway('/车次 G1', {
     fetchImpl,
     config: { railway: { enabled: true, provider: 'auto' } },
   });
   assert.equal(result.handled, true);
-  assert.match(result.reply, /CR400BFA5066/);
-  assert.match(result.card.footer, /rail\.re/);
+  assert.match(result.reply, /车底 CR400BFA5066/);
 });
 
 test('车组：配属与近期担当', async () => {

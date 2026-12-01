@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240">
+  <defs>
+    <linearGradient id="station-ph-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e6f6f0"/>
+      <stop offset="1" stop-color="#bfe4d7"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="240" fill="url(#station-ph-bg)"/>
+  <!-- 站台地面：和站房底部同高 -->
+  <rect x="0" y="170" width="640" height="70" fill="#d3ebdf" opacity=".85"/>
+  <!-- 消失点：站房后方正中 (320,140) -->
+  <!-- 两侧高墙：只进到站房圆角后面一点，底边与站房底部对齐 -->
+  <path d="M0 60 L94 108 L122 114 V170 H0 Z" fill="#8cc0b0"/>
+  <path d="M640 60 L546 108 L518 114 V170 H640 Z" fill="#8cc0b0"/>
+  <path d="M0 60 L94 108" stroke="#6f9a8d" stroke-width="5" stroke-linecap="round"/>
+  <path d="M640 60 L546 108" stroke="#6f9a8d" stroke-width="5" stroke-linecap="round"/>
+  <path d="M0 170 H122" stroke="#7fb3a5" stroke-width="3"/>
+  <path d="M640 170 H518" stroke="#7fb3a5" stroke-width="3"/>
+  <!-- 轨道：整组抻到 960 宽（宽 60、间距 90），超出画框的部分由卡片裁掉 -->
+  <g fill="#6f9a8d">
+    <path d="M320 140 L-160 240 H-100 Z" opacity=".22"/>
+    <path d="M320 140 L740 240 H800 Z" opacity=".22"/>
+    <path d="M320 140 L-10 240 H50 Z" opacity=".34"/>
+    <path d="M320 140 L590 240 H650 Z" opacity=".34"/>
+    <path d="M320 140 L140 240 H200 Z" opacity=".5"/>
+    <path d="M320 140 L440 240 H500 Z" opacity=".5"/>
+    <path d="M320 140 L290 240 H350 Z" opacity=".68"/>
+  </g>
+  <!-- 站房：位于消失点前方 -->
+  <rect x="110" y="118" width="420" height="52" rx="8" fill="#f7fbf9"/>
+  <path d="M94 108 Q320 90 546 108 L546 118 Q320 100 94 118 Z" fill="#74b7a8"/>
+  <rect x="110" y="134" width="420" height="10" fill="#168f78" opacity=".85"/>
+</svg>

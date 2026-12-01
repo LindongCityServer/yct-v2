@@ -1,0 +1,334 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+
+import { parseIncomingCommand } from '../src/commands.mjs';
+import { clearJourneyCaches, handleJourneyCommand } from '../src/railjourney.mjs';
+
+const NOW = Date.parse('2026-12-01T02:00:00Z'); // 北京时间 2026-12-01 10:00
+const GROUP_ID = 'group-journey-test';
+const CONTEXT = {
+  kind: 'group',
+  groupId: GROUP_ID,
+  userId: 'u1',
+  userName: '测试员',
+  role: 'member',
+};
+
+let statePath = '';
+
+beforeEach(() => {
+  statePath = join(mkdtempSync(join(tmpdir(), 'journey-')), 'state.json');
+  clearJourneyCaches();
+});
+
+afterEach(() => {
+  try {
+    rmSync(join(statePath, '..'), { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+});
+
+function response(body) {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    async json() {
+      return body;
+    },
+  };
+}
+
+function boardRows(rows) {
+  return response({ data: rows });
+}
+
+function departure(trainCode, startTime, endStation, startStation = '北京南') {
+  return {
+    station_train_code: trainCode,
+    start_time: startTime,
+    arrive_time: '----',
+    start_station_name: startStation,
+    end_station_name: endStation,
+    train_style: 'CR400BF',
+    start_train_date: '20261201',
+  };
+}
+
+function timetable(car, rows) {
+  return {
+    success: true,
+    data: {
+      car,
+      timetable: rows.map(([station, stationTelecode, arrive, depart, stopTime = 0]) => ({
+        station,
+        stationTelecode,
+        arrive,
+        depart,
+        day: 0,
+        stopTime,
+      })),
+    },
+  };
+}
+
+const G200_TIMETABLE = timetable('CR400BF', [
+  ['北京南', 'VNP', '10:20', '10:20', 0],
+  ['天津南', 'TIP', '10:55', '10:57', 2],
+  ['济南西', 'JGK', '12:10', '12:10', 0],
+]);
+const G300_TIMETABLE = timetable('CR400BF', [
+  ['北京南', 'VNP', '11:30', '11:30', 0],
+  ['天津南', 'TIP', '12:00', '12:02', 2],
+  ['南京南', 'NKH', '16:00', '16:00', 0],
+]);
+const G50_TIMETABLE = timetable('CR400BF', [
+  ['济南西', 'JGK', '13:00', '13:00', 0],
+  ['北京南', 'VNP', '14:30', '14:30', 0],
+]);
+
+function makeFetch(overrides = {}) {
+  const calls = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    calls.push({ url, body: options.body ?? '' });
+    if (typeof overrides === 'function') {
+      const handled = overrides(url, options);
+      if (handled) {
+        return handled;
+      }
+    }
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      const code = /train_station_code=([^&]+)/u.exec(String(options.body ?? ''))?.[1] ?? '';
+      const stationName =
+        code === 'VNP' ? '北京南' : code === 'TIP' ? '天津南' : code === 'JGK' ? '济南西' : '';
+      if (stationName === '北京南') {
+        return boardRows([
+          departure('G100', '09:50', '上海虹桥'),
+          departure('G200', '10:20', '济南西'),
+          departure('G300', '12:00', '南京南'),
+        ]);
+      }
+      if (stationName === '天津南') {
+        return boardRows([departure('G300', '12:00', '南京南', '天津南')]);
+      }
+      if (stationName === '济南西') {
+        return boardRows([
+          departure('G50', '13:00', '北京南', '济南西'),
+          departure('G60', '13:20', '上海虹桥', '济南西'),
+        ]);
+      }
+      return boardRows([]);
+    }
+    if (url.includes('getTrainMain')) {
+      if (url.includes('G200')) return response(G200_TIMETABLE);
+      if (url.includes('G300')) return response(G300_TIMETABLE);
+      if (url.includes('G50')) return response(G50_TIMETABLE);
+      return response({ success: false, msg: 'not found' });
+    }
+    if (url.includes('api/query?keyword=')) {
+      return response({ data: [] });
+    }
+    throw new Error(`未预期的请求：${url}`);
+  };
+  return { fetchImpl, calls };
+}
+
+function config() {
+  return {
+    weather: { city: '北京' },
+    railway: { enabled: true },
+    journey: { statePath },
+  };
+}
+
+function run(command, { fetchImpl, now = NOW, baseCity = '北京', context = CONTEXT } = {}) {
+  return handleJourneyCommand({
+    text: command,
+    args: '',
+    command,
+    config: config(),
+    context,
+    fetchImpl,
+    now,
+    baseCity,
+    logger: { warn() {} },
+  });
+}
+
+function readState() {
+  return JSON.parse(readFileSync(statePath, 'utf8'));
+}
+
+test('上车：选出 10 分钟后最早的一班，并写入状态', async () => {
+  const { fetchImpl } = makeFetch();
+  const result = await run('journeyStart', { fetchImpl });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /G200/);
+  assert.match(result.reply, /北京南/);
+  assert.equal(result.card?.type, 'notice');
+  const state = readState();
+  const journey = state.groups[GROUP_ID];
+  assert.equal(journey.status, 'riding');
+  assert.equal(journey.current.trainCode, 'G200');
+  assert.equal(journey.legs.length, 0);
+});
+
+test('行程：显示下一站与终点，卡片是时间轴', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  const result = await run('journeyStatus', { fetchImpl });
+  assert.match(result.reply, /天津南/);
+  assert.match(result.reply, /济南西/);
+  assert.equal(result.card?.type, 'train');
+  assert.ok(result.card.rows.length >= 2);
+  assert.equal(result.card.historyTitle, '本段旅程');
+});
+
+test('换乘：在下一停靠站执行，记录两段行程', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  await run('journeyTransfer', { fetchImpl });
+  const result = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T03:10:00Z'),
+  });
+  assert.match(result.reply, /G300/);
+  const journey = readState().groups[GROUP_ID];
+  assert.equal(journey.legs.length, 1);
+  assert.equal(journey.legs[0].trainCode, 'G200');
+  assert.equal(journey.legs[0].to.name, '天津南');
+  assert.equal(journey.current.trainCode, 'G300');
+});
+
+test('返航：从济南西坐回北京南，在基地城市完赛并计分', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  // 12:15 已经在济南西终点自动下车，进入等待。
+  await run('journeyStatus', { fetchImpl, now: Date.parse('2026-12-01T04:15:00Z') });
+  let journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'waiting');
+  // 在等待中先查一下返航 → 不适用，改用「上车」返回基地。
+  const board = await run('journeyStart', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T04:15:00Z'),
+  });
+  assert.match(board.reply, /G50|G60/);
+  const result = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T06:30:00Z'),
+  });
+  assert.match(result.reply, /完赛/);
+  journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'finished');
+  assert.equal(journey.finishReason, 'base');
+  assert.ok(journey.score >= 100);
+  const board2 = await run('journeyBoard', { fetchImpl });
+  assert.match(board2.reply, /铁路漫游榜/);
+});
+
+test('下车：进入等待，24 小时后懒结算为超时', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  await run('journeyAlight', { fetchImpl });
+  await run('journeyStatus', { fetchImpl, now: Date.parse('2026-12-01T03:10:00Z') });
+  let journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'waiting');
+  const result = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-02T03:20:00Z'),
+  });
+  assert.match(result.reply, /超时|结束/);
+  journey = readState().groups[GROUP_ID];
+  assert.equal(journey.finishReason, 'timeout');
+  assert.equal(readState().leaderboard[0].reason, 'timeout');
+});
+
+test('重复车次：从等待站重新上车时坐到本段坐过的车次会结束', async () => {
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      const code = /train_station_code=([^&]+)/u.exec(String(options.body ?? ''))?.[1] ?? '';
+      if (code === 'VNP') {
+        return boardRows([departure('G200', '10:20', '济南西')]);
+      }
+      if (code === 'TIP') {
+        return boardRows([departure('G200', '12:30', '济南西', '天津南')]);
+      }
+      return boardRows([]);
+    }
+    if (url.includes('getTrainMain')) return response(G200_TIMETABLE);
+    if (url.includes('api/query?keyword=')) return response({ data: [] });
+    throw new Error(`未预期：${url}`);
+  };
+  await run('journeyStart', { fetchImpl });
+  await run('journeyAlight', { fetchImpl });
+  const result = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T03:10:00Z'),
+  });
+  assert.match(result.reply, /等待/);
+  const board = await run('journeyStart', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T03:10:00Z'),
+  });
+  assert.match(board.reply, /G200|重复/);
+  const journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'finished');
+  assert.equal(journey.finishReason, 'repeat');
+});
+
+test('结束旅行：普通成员无权，群主可以结束', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  const denied = await run('journeyEnd', { fetchImpl });
+  assert.match(denied.reply, /群主|管理员/);
+  const ended = await run('journeyEnd', {
+    fetchImpl,
+    context: { ...CONTEXT, role: 'owner' },
+  });
+  assert.match(ended.reply, /结束/);
+  const journey = readState().groups[GROUP_ID];
+  assert.equal(journey.finishReason, 'manual');
+});
+
+test('后下指令覆盖前一条：换乘后再返航，按返航执行', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  // 11:10 已在天津南之后，此时再下指令，动作会落到下一站济南西。
+  const later = Date.parse('2026-12-01T03:10:00Z');
+  await run('journeyStatus', { fetchImpl, now: later });
+  await run('journeyTransfer', { fetchImpl, now: later });
+  await run('journeyReturn', { fetchImpl, now: later });
+  const result = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T05:20:00Z'),
+  });
+  // 12:10 到济南西，返航找到 13:00 的 G50；13:20 应在返航车上。
+  assert.match(result.reply, /G50/);
+  const journey = readState().groups[GROUP_ID];
+  assert.equal(journey.current.trainCode, 'G50');
+});
+
+test('指令解析：斜杠与自然语言都能进入铁路旅行', () => {
+  const cases = [
+    ['/上车', 'journeyStart'],
+    ['/行程', 'journeyStatus'],
+    ['/下车', 'journeyAlight'],
+    ['/换乘', 'journeyTransfer'],
+    ['/返航', 'journeyReturn'],
+    ['/旅行榜', 'journeyBoard'],
+    ['/结束旅行', 'journeyEnd'],
+    ['上车', 'journeyStart'],
+    ['行程', 'journeyStatus'],
+    ['旅行榜', 'journeyBoard'],
+  ];
+  for (const [text, command] of cases) {
+    const parsed = parseIncomingCommand(text);
+    assert.equal(parsed?.command, command, text);
+  }
+});

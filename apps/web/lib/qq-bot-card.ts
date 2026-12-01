@@ -89,6 +89,8 @@ const materialIconPaths: Record<string, string> = {
     'M440-122q-121-15-200.5-105.5T160-440q0-66 26-126.5T260-672l57 57q-38 34-57.5 79T240-440q0 88 56 155.5T440-202v80Zm80 0v-80q87-16 143.5-83T720-440q0-100-70-170t-170-70h-3l44 44-56 56-140-140 140-140 56 56-44 44h3q134 0 227 93t93 227q0 121-79.5 211.5T520-122Z',
   translate:
     'm476-80 182-480h84L924-80h-84l-43-122H603L560-80h-84ZM160-200l-56-56 202-202q-35-35-63.5-80T190-640h84q20 39 40 68t48 58q33-33 68.5-92.5T484-720H40v-80h280v-80h80v80h280v80H564q-21 72-63 148t-83 116l96 98-30 82-122-125-202 201Zm468-72h144l-72-204-72 204Z',
+  login: 'M160-440v-80h320l-90-90 56-56 186 186-186 186-56-56 90-90H160Z M640-760h120v640H640Z',
+  logout: 'M360-440v-80h280l-90-90 56-56 186 186-186 186-56-56 90-90H360Z M200-760h120v640H200Z',
   train:
     'M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22q43.5 16.5 68.5 48t25 84.5v380q0 59-40.5 99.5T660-200l60 60v20h-80l-80-80H400l-80 80h-80v-20l60-60q-59 0-99.5-40.5T160-340Zm80-220h200v-120H240v120Zm280 0h200v-120H520v120ZM340-320q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Zm280 0q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Z',
   assignment:
@@ -192,6 +194,67 @@ export interface ResultCard {
 }
 
 /** 车次时刻卡：按车型主题色渲染，右侧显示时刻，早晚点用颜色标记。 */
+
+export interface StationCard {
+  type: 'station';
+  name: string;
+  eyebrow?: string;
+  /** 主题色；缺省用雨城通绿。 */
+  color?: string;
+  telecode?: string;
+  pinyin?: string;
+  shortPinyin?: string;
+  bureau?: string;
+  city?: string;
+  cityCode?: string;
+  tmis?: string;
+  sameCityName?: string;
+  sameCityCount?: number;
+  /** 车站外观图（机器人侧预取后以 data URI 注入，resvg 不访问外网）。 */
+  imageDataUri?: string;
+  /** 一两句车站简介。 */
+  intro?: string;
+  /** 图/文署名，例如「图 N509FZ · 文 求闻百科 · CC BY-SA 4.0」。 */
+  mediaCredit?: string;
+  /** 求闻百科页面地址（文字回复里做署名链接）。 */
+  mediaSourceUrl?: string;
+  footer?: string;
+}
+
+export interface NoticeCard {
+  type: 'notice';
+  icon?: string;
+  title: string;
+  eyebrow?: string;
+  color?: string;
+  /** 车站外观图（机器人侧预取后注入 data URI）。 */
+  imageDataUri?: string;
+  imageCredit?: string;
+  meta?: string[];
+  description?: string[];
+  footer?: string;
+}
+
+export interface JourneyLeg {
+  code: string;
+  carType?: string;
+  from: string;
+  to: string;
+  board?: string;
+  alight?: string;
+}
+
+export interface JourneyCard {
+  type: 'journey';
+  title: string;
+  eyebrow?: string;
+  color?: string;
+  meta?: string[];
+  stats?: Array<{ label: string; value: string; hint?: string }>;
+  legs?: JourneyLeg[];
+  footer?: string;
+}
+
 export interface TrainCard {
   type: 'train';
   title: string;
@@ -211,10 +274,19 @@ export interface TrainCard {
   rows?: Array<{
     label: string;
     detail?: string;
+    /** 兼容字段：到时/开时用「/」拼在一起。 */
     time?: string;
+    /** 到达时刻；始发站为空。 */
+    arrive?: string;
+    /** 出发时刻；终到站为空。 */
+    depart?: string;
     delay?: string;
     tone?: '' | 'early' | 'late' | 'ontime';
   }>;
+  /** 最近若干次担当车底（日期 + 车组号），车次卡底部展示。 */
+  recentUnits?: Array<{ date?: string; unit?: string; coupling?: boolean }>;
+  /** 底部历史记录区块的标题；缺省为「最近 N 次车底」。 */
+  historyTitle?: string;
   startRank?: number;
   footer?: string;
 }
@@ -348,7 +420,10 @@ export type QqBotCard =
   | PoiCard
   | SignageCard
   | DiceCard
-  | TrainCard;
+  | TrainCard
+  | StationCard
+  | NoticeCard
+  | JourneyCard;
 
 export function parseQqBotCardPayload(payload: string): QqBotCard | null {
   if (!payload || payload.length > 4096) {
@@ -437,12 +512,86 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         rows: normalizeActionRows(card.rows),
         footer: cleanText(card.footer, 80),
       };
+    case 'station': {
+      return {
+        type: 'station',
+        name: cleanText(card.name, 24) || '车站',
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        telecode: cleanText(card.telecode, 10),
+        pinyin: cleanText(card.pinyin, 32),
+        shortPinyin: cleanText(card.shortPinyin, 16),
+        bureau: cleanText(card.bureau, 32),
+        city: cleanText(card.city, 24),
+        cityCode: cleanText(card.cityCode, 10),
+        tmis: cleanText(card.tmis, 10),
+        sameCityName: cleanText(card.sameCityName, 24),
+        sameCityCount: clampInt(card.sameCityCount, 0, 999, 0),
+        imageDataUri: normalizeInlineImage(card.imageDataUri),
+        intro: cleanText(card.intro, 160),
+        mediaCredit: cleanText(card.mediaCredit, 60),
+        mediaSourceUrl: cleanText(card.mediaSourceUrl, 200),
+        footer: cleanText(card.footer, 80),
+      };
+    }
+    case 'notice': {
+      const noticeImage = normalizeInlineImage(card.imageDataUri);
+      return {
+        type: 'notice',
+        icon: cleanText(card.icon, 32) || 'train',
+        title: cleanText(card.title, 30) || '提示',
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        imageDataUri: noticeImage,
+        imageCredit: cleanText(card.imageCredit, 60),
+        meta: normalizeTextArray(card.meta, 4, 32),
+        description: normalizeTextArray(card.description, 6, 160),
+        footer: cleanText(card.footer, 80),
+      };
+    }
+    case 'journey': {
+      const stats =
+        normalizeRows(
+          card.stats,
+          (row) => ({
+            label: cleanText(row.label, 12) || '统计',
+            value: cleanText(row.value, 16) || '0',
+            hint: cleanText(row.hint, 16),
+          }),
+          6,
+        ) ?? [];
+      const legs =
+        normalizeRows(
+          card.legs,
+          (row) => ({
+            code: cleanText(row.code, 12),
+            carType: cleanText(row.carType, 20),
+            from: cleanText(row.from, 16),
+            to: cleanText(row.to, 16),
+            board: cleanText(row.board, 16),
+            alight: cleanText(row.alight, 16),
+          }),
+          40,
+        ) ?? [];
+      return {
+        type: 'journey',
+        title: cleanText(card.title, 30) || '旅程结算',
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        meta: normalizeTextArray(card.meta, 4, 32),
+        stats,
+        legs,
+        footer: cleanText(card.footer, 80),
+      };
+    }
     case 'train': {
       const rows = normalizeRows(
         card.rows,
         (row) => {
           const detail = cleanText(row.detail, 40);
           const time = cleanText(row.time, 12);
+          const arrive = cleanText(row.arrive, 12);
+          const depart = cleanText(row.depart, 12);
           const delay = cleanText(row.delay, 12);
           const rawTone = cleanText(row.tone, 8);
           const tone: '' | 'early' | 'late' | 'ontime' =
@@ -451,12 +600,24 @@ export function normalizeCard(input: unknown): QqBotCard | null {
             label: cleanText(row.label, 24) || '车站',
             ...(detail ? { detail } : {}),
             ...(time ? { time } : {}),
+            ...(arrive ? { arrive } : {}),
+            ...(depart ? { depart } : {}),
             ...(delay ? { delay } : {}),
             tone,
           };
         },
-        12,
+        120,
       );
+      const recentUnits =
+        normalizeRows(
+          card.recentUnits,
+          (row) => ({
+            date: cleanText(row.date, 10),
+            unit: cleanText(row.unit, 24),
+            ...(row.coupling === true ? { coupling: true } : {}),
+          }),
+          10,
+        ) ?? [];
       const iconName = cleanText(card.icon, 32);
       return {
         type: 'train',
@@ -470,6 +631,8 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         meta: normalizeTextArray(card.meta, 4, 32),
         schedule: cleanText(card.schedule, 60),
         rows: rows ?? [],
+        recentUnits,
+        historyTitle: cleanText(card.historyTitle, 24),
         startRank: clampInt(card.startRank, 1, 999, 1),
         footer: cleanText(card.footer, 80),
       };
@@ -668,6 +831,12 @@ export function buildQqBotCardSvg(card: QqBotCard): string {
       return buildDiceCard(card);
     case 'train':
       return buildTrainCard(card);
+    case 'notice':
+      return buildNoticeCard(card);
+    case 'journey':
+      return buildJourneyCard(card);
+    case 'station':
+      return buildStationCard(card);
     default:
       return buildGenericCard(card);
   }
@@ -718,6 +887,308 @@ function buildGenericCard(card: QqBotCard): string {
  * 车次时刻卡：标题区仍用通用框架，正文是「主题渐变条 + 概览 + 经停表」。
  * 右侧列显示时刻；早点/晚点用绿/红着色，正点与未知用正文色。
  */
+/**
+ * 车次时刻卡：标题区用通用框架，正文是「主题色带 + 概览 + 竖向线路时间轴」。
+ * 时间轴参考地图页的线路信息面板：一条竖线串起全部经停站，首末站实心节点，中间站空心节点。
+ * 经停多时自动压缩行高；右侧显示时刻，早点/晚点用颜色在时刻后标注。
+ */
+/**
+ * 车次时刻卡：标题区用通用框架，正文是「主题色带 + 概览 + 竖向线路时间轴 + 最近车底」。
+ * 时间轴参考地图页线路信息面板；站数多时自动分 2~3 栏并压缩行高，避免卡片过高、中间留白。
+ * 右侧显示到发时刻，早点/晚点用颜色标注。
+ */
+/**
+ * 车次时刻卡：时刻表式布局——左侧「到 / 开」两列对齐的时刻，中间竖向线路图，右侧站名。
+ * 参考地图页线路信息面板；站多时自动分 2~3 栏并压缩行高。卡片底部附最近 10 次车底。
+ */
+/**
+ * 车站档案卡：参考随机地点卡的结构——顶部做成车站牌（主题色底 + 电报码徽标 + 站名 + 拼音），
+ * 下方是「车站档案」两列属性网格，底部提示离线快照与同城车站入口。
+ */
+/**
+ * 车站档案卡：顶部是车站外观图（没有图时退回主题色车站牌），图上压站名/拼音/路局；
+ * 下方依次是一两句简介、「车站档案」两列属性网格、图文署名与同城车站入口。
+ */
+/**
+ * 车站档案卡：顶部是纯图片封面（车站外观图，缺图时用铁路主题的卡片模板占位图），
+ * 下方依次是一两句简介（按整行宽度排）、「车站档案」两列属性网格、图文署名与同城车站入口。
+ */
+/**
+ * 通用提示卡：标题图标（如登录/登出）+ 可选的车站封面图 + 标签 + 说明文字。
+ * 用于铁路漫游的「上车 / 下车」提示。
+ */
+function buildNoticeCard(card: NoticeCard): string {
+  const color = normalizeColor(card.color);
+  const image = card.imageDataUri;
+  const coverHeight = image ? 200 : 0;
+  const coverBottom = 150 + coverHeight;
+  const delta = image ? coverHeight + 36 : 0;
+  const meta = layoutMeta(card.meta ?? []);
+  const descriptionLines = wrapDescription(card.description ?? []);
+  const descriptionStart = (meta.height > 0 ? meta.endY + 24 : 166) + delta;
+  const contentEnd = descriptionStart + descriptionLines.length * 30;
+  const height = Math.max(360, contentEnd + 110);
+  const body = [
+    image
+      ? [
+          '<defs><clipPath id="notice-cover-clip"><rect x="40" y="150" width="640" height="200" rx="20"/></clipPath></defs>',
+          `<image x="40" y="150" width="640" height="200" href="${image}" preserveAspectRatio="xMidYMid slice" clip-path="url(#notice-cover-clip)"/>`,
+          card.imageCredit
+            ? `<text x="40" y="${coverBottom + 20}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+                shortText(card.imageCredit, 64),
+              )}</text>`
+            : '',
+        ].join('')
+      : '',
+    `<g transform="translate(0,${delta})">${meta.svg}</g>`,
+    ...descriptionLines.map(
+      (line, index) =>
+        `<text x="40" y="${descriptionStart + index * 30}" font-size="18" fill="${colors.textSecondary}">${escapeXml(
+          line,
+        )}</text>`,
+    ),
+  ].join('');
+  return buildFrame({
+    height,
+    color,
+    icon: card.icon || 'train',
+    title: card.title,
+    eyebrow: card.eyebrow || '',
+    footer: card.footer || '由雨城通生成',
+    body,
+  });
+}
+
+/**
+ * 旅程结算卡：上半部是统计分区（大数字 + 指标 + 说明），下半部列出全部车次的上下车站与时刻。
+ */
+function buildJourneyCard(card: JourneyCard): string {
+  const color = normalizeColor(card.color);
+  const meta = layoutMeta(card.meta ?? []);
+  const stats = (card.stats ?? []).slice(0, 6);
+  const legs = (card.legs ?? []).slice(0, 40);
+  const statsTop = meta.height > 0 ? meta.endY + 34 : 178;
+  const columns = stats.length >= 4 ? 2 : Math.max(1, stats.length);
+  const tileGap = 16;
+  const tileWidth = columns === 2 ? (640 - tileGap) / 2 : 640;
+  const tileHeight = 78;
+  const statRows = Math.max(1, Math.ceil(stats.length / columns));
+  const statsBottom = statsTop + statRows * (tileHeight + tileGap) - tileGap;
+  const legTop = statsBottom + 44;
+  const legRowHeight = 56;
+  const legsHeight = legs.length * legRowHeight;
+  const height = Math.max(420, legTop + legsHeight + 120);
+  const statTiles = stats
+    .map((item, index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      const x = 40 + column * (tileWidth + tileGap);
+      const y = statsTop + row * (tileHeight + tileGap);
+      return [
+        `<rect x="${x}" y="${y}" width="${tileWidth}" height="${tileHeight}" rx="16" fill="${colors.surfaceMuted}"/>`,
+        `<text x="${x + 18}" y="${y + 40}" font-size="30" font-weight="700" fill="${color}">${escapeXml(
+          shortText(item.value, 12),
+        )}</text>`,
+        `<text x="${x + 18}" y="${y + 62}" font-size="11" font-weight="600" fill="${colors.textMuted}">${escapeXml(
+          shortText(item.label, 14),
+        )}${item.hint ? ` · ${escapeXml(shortText(item.hint, 16))}` : ''}</text>`,
+      ].join('');
+    })
+    .join('');
+  const legHeader = `<text x="40" y="${legTop - 16}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">全部车次</text>`;
+  const legRows = legs
+    .map((leg, index) => {
+      const y = legTop + index * legRowHeight;
+      return [
+        `<circle cx="54" cy="${y + 18}" r="12" fill="${color}" opacity="0.14"/>`,
+        `<text x="54" y="${y + 22}" text-anchor="middle" font-size="11" font-weight="700" fill="${color}">${index + 1}</text>`,
+        `<text x="78" y="${y + 16}" font-size="15" font-weight="700" fill="${colors.text}">${escapeXml(
+          shortText(leg.code, 12),
+        )}${
+          leg.carType
+            ? `<tspan dx="6" font-size="10" font-weight="400" fill="${colors.textMuted}">${escapeXml(
+                shortText(leg.carType, 20),
+              )}</tspan>`
+            : ''
+        }</text>`,
+        `<text x="78" y="${y + 36}" font-size="11.5" fill="${colors.textMuted}">${escapeXml(
+          shortText(`${leg.from} → ${leg.to}`, 40),
+        )}</text>`,
+        `<text x="664" y="${y + 16}" text-anchor="end" font-size="12" font-weight="600" fill="${colors.textSecondary}">${escapeXml(
+          shortText(leg.board ?? '', 16),
+        )}</text>`,
+        `<text x="664" y="${y + 36}" text-anchor="end" font-size="12" fill="${colors.textMuted}">${escapeXml(
+          shortText(leg.alight ?? '', 16),
+        )}</text>`,
+        `<line x1="40" y1="${y + legRowHeight - 8}" x2="680" y2="${y + legRowHeight - 8}" stroke="${colors.borderSubtle}"/>`,
+      ].join('');
+    })
+    .join('');
+  return buildFrame({
+    height,
+    color,
+    icon: 'train',
+    title: card.title,
+    eyebrow: card.eyebrow || '旅程结算',
+    footer: card.footer || '由雨城通生成',
+    body: [meta.svg, statTiles, legs.length > 0 ? legHeader : '', legRows].join(''),
+  });
+}
+
+function buildStationCard(card: StationCard): string {
+  const color = normalizeColor(card.color);
+  const name = shortText(card.name || '车站', 14);
+  const coverImage = card.imageDataUri || getCardTemplateDataUri('station-placeholder.svg') || '';
+  const coverTop = 150;
+  const coverHeight = 240;
+  const coverBottom = coverTop + coverHeight;
+  const telecode = shortText(card.telecode ?? '', 8).toUpperCase();
+  const pinyin = card.pinyin
+    ? card.shortPinyin && card.shortPinyin !== card.pinyin
+      ? `${card.pinyin}（${card.shortPinyin}）`
+      : card.pinyin
+    : card.shortPinyin || '';
+  const subline = [pinyin, card.bureau, card.sameCityName || card.city].filter(Boolean).join(' · ');
+  const introLines = card.intro ? wrapStationIntro(card.intro, 45, 4) : [];
+  const introTop = coverBottom + 60;
+  const sectionLabelY =
+    introLines.length > 0 ? introTop + introLines.length * 24 + 22 : coverBottom + 58;
+  const gridItems = [
+    { label: '电报码', value: telecode },
+    { label: '拼音', value: pinyin },
+    { label: '铁路局', value: card.bureau },
+    { label: '城市', value: card.sameCityName || card.city },
+    { label: '城市码', value: card.cityCode },
+    { label: 'TMIS', value: card.tmis },
+    {
+      label: '同城车站',
+      value:
+        card.sameCityCount && card.sameCityCount > 1
+          ? `${card.sameCityCount} 站`
+          : card.sameCityCount === 1
+            ? '1 站'
+            : '',
+    },
+  ].filter((item) => item.value);
+  const gridTop = sectionLabelY + 28;
+  const rowHeight = 62;
+  const gridRows = Math.ceil(gridItems.length / 2);
+  const gridBottom = gridTop + Math.max(0, gridRows - 1) * rowHeight + 34;
+  const hasCredit = Boolean(card.mediaCredit);
+  const creditY = gridBottom + 18;
+  const noteTop = creditY + (hasCredit ? 24 : 0) + 10;
+  const noteText =
+    card.sameCityCount && card.sameCityCount > 1
+      ? `同城 ${card.sameCityCount} 站 · 发送「同城 ${card.sameCityName || card.city}」查看全部`
+      : '数据来自本地车站快照，不联网也能查询';
+  const height = noteTop + 52 + 120;
+  const body = [
+    '<defs><clipPath id="station-cover-clip"><rect x="40" y="' +
+      coverTop +
+      '" width="640" height="' +
+      coverHeight +
+      '" rx="20"/></clipPath></defs>',
+    coverImage
+      ? `<image x="40" y="${coverTop}" width="640" height="${coverHeight}" href="${coverImage}" preserveAspectRatio="xMidYMid slice" clip-path="url(#station-cover-clip)"/>`
+      : `<rect x="40" y="${coverTop}" width="640" height="${coverHeight}" rx="20" fill="${color}"/>`,
+    subline
+      ? `<text x="40" y="${coverBottom + 32}" font-size="12.5" fill="${colors.textMuted}">${escapeXml(
+          shortText(subline, 46),
+        )}</text>`
+      : '',
+    ...introLines.map((line, index) => {
+      const isLast = index === introLines.length - 1;
+      const glyphs = Array.from(line);
+      // 用「字距」把整行摊到 640px 内容宽：中文按 14px、数字/英文按约 7.4px 估宽，
+      // 这样数字不会被拉成「1 9 0 1」，同时避免右侧留白。
+      const naturalWidth = glyphs.reduce((sum, glyph) => sum + glyphAdvance(glyph), 0);
+      const rawSpacing = (640 - naturalWidth) / Math.max(1, glyphs.length - 1);
+      // 只拉伸「满行」：末行不拉；数字/英文较多的行自然宽度小、强行拉伸会把数字拉散，也不拉。
+      const shouldJustify = !isLast && glyphs.length > 1 && rawSpacing > 0.05 && rawSpacing <= 1.6;
+      const spacing = shouldJustify ? rawSpacing : 0;
+      const spacingAttr = spacing > 0.05 ? ` letter-spacing="${spacing.toFixed(2)}"` : '';
+      return `<text x="40" y="${introTop + index * 24}" font-size="14" fill="${colors.textSecondary}"${spacingAttr}>${escapeXml(line)}</text>`;
+    }),
+    `<text x="40" y="${sectionLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">车站档案</text>`,
+    ...gridItems.map((item, index) => {
+      const x = index % 2 === 0 ? 40 : 360;
+      const y = gridTop + Math.floor(index / 2) * rowHeight;
+      return [
+        `<text x="${x}" y="${y}" font-size="11" font-weight="600" letter-spacing="1" fill="${colors.textMuted}">${escapeXml(
+          item.label,
+        )}</text>`,
+        `<text x="${x}" y="${y + 25}" font-size="19" font-weight="700" fill="${colors.text}">${escapeXml(
+          shortText(item.value ?? '', 22),
+        )}</text>`,
+      ].join('');
+    }),
+    hasCredit
+      ? `<text x="40" y="${creditY}" font-size="11" fill="${colors.textMuted}">${escapeXml(
+          shortText(card.mediaCredit ?? '', 64),
+        )}</text>`
+      : '',
+    `<rect x="40" y="${noteTop}" width="640" height="52" rx="16" fill="${colors.surfaceMuted}"/>`,
+    `<text x="60" y="${noteTop + 32}" font-size="13" fill="${colors.textSecondary}">${escapeXml(
+      shortText(noteText, 40),
+    )}</text>`,
+  ].join('');
+
+  return buildFrame({
+    height,
+    color,
+    icon: 'train',
+    title: name,
+    eyebrow: card.eyebrow || '车站档案',
+    footer: card.footer || '数据：中国铁路 12306 · rail.re',
+    body,
+  });
+}
+
+/**
+ * 车站简介换行：按固定字数贪心切行（不为了均分而缩短每行），末行不拉伸，
+ * 其余行用 textLength 撑满内容宽度，避免右侧留白。
+ */
+/** 估算单个字符在 14px 字号下的前进宽度（中文全角 14，数字/英文约 7.4）。 */
+function glyphAdvance(glyph: string): number {
+  if (/[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/u.test(glyph)) {
+    return 14;
+  }
+  if (/[0-9A-Za-z]/u.test(glyph)) {
+    return 7.4;
+  }
+  if (/\s/u.test(glyph)) {
+    return 3.5;
+  }
+  return 7;
+}
+
+function wrapStationIntro(value: string, maxChars: number, maxLines: number): string[] {
+  const chars = Array.from(value.trim());
+  const lines: string[] = [];
+  let index = 0;
+  while (index < chars.length) {
+    let end = Math.min(chars.length, index + maxChars);
+    // 不要把数字或英文单词从中间劈开（例如 19|57 年）。
+    while (
+      end < chars.length &&
+      end > index + 1 &&
+      /[0-9A-Za-z]/u.test(chars[end - 1]) &&
+      /[0-9A-Za-z]/u.test(chars[end])
+    ) {
+      end -= 1;
+    }
+    lines.push(chars.slice(index, end).join(''));
+    index = end;
+  }
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    const lastLine = Array.from(lines[maxLines - 1]);
+    lastLine.pop();
+    lines[maxLines - 1] = `${lastLine.join('')}…`;
+  }
+  return lines;
+}
+
 function buildTrainCard(card: TrainCard): string {
   const color = normalizeColor(card.color);
   const tile = normalizeColor(card.tile ?? card.color);
@@ -731,13 +1202,67 @@ function buildTrainCard(card: TrainCard): string {
         shortText(card.schedule, 40),
       )}</text>`
     : '';
-  const rowsStart = scheduleStart + (card.schedule ? 34 : 8);
-  const rowHeight = 62;
-  const rankTextColor = contrastTextFor(band);
-  const rows = (card.rows ?? [])
-    .slice(0, 10)
-    .map((row, index) => {
-      const y = rowsStart + index * rowHeight + 18;
+  const rows = (card.rows ?? []).slice(0, 120);
+  const count = rows.length;
+  const recent = (card.recentUnits ?? []).slice(0, 10);
+
+  // 站多时分栏：≤24 站 1 栏，≤46 站 2 栏，更多 3 栏。
+  const columns = count <= 24 ? 1 : count <= 46 ? 2 : 3;
+  const perColumn = count > 0 ? Math.ceil(count / columns) : 0;
+  const rowHeight = columns === 1 ? (count <= 16 ? 30 : 27) : columns === 2 ? 24 : 22;
+  const nameFont = columns === 1 ? (count <= 16 ? 15 : 14) : columns === 2 ? 11.5 : 10.5;
+  const timeFont = columns === 1 ? (count <= 16 ? 14 : 13) : columns === 2 ? 11.5 : 10.5;
+  const delayFont = columns === 1 ? 9 : 8.5;
+  const columnGap = columns === 1 ? 0 : columns === 2 ? 20 : 16;
+  const columnWidth = columns === 1 ? 640 : (640 - columnGap * (columns - 1)) / columns;
+  const maxNameChars = columns === 1 ? 9 : columns === 2 ? 8 : 8;
+  const top = scheduleStart + (card.schedule ? 42 : 18) + 14;
+
+  // 正晚点状态放在站名后面（固定列，保证同一栏内对齐）。
+  const geometry =
+    columns === 1
+      ? { arrRight: 104, depRight: 180, delayX: 384, railX: 210, nameX: 234, detailRight: 680 }
+      : columns === 2
+        ? { arrRight: 44, depRight: 92, delayX: 247, railX: 124, nameX: 142, detailRight: 0 }
+        : { arrRight: 34, depRight: 70, delayX: 0, railX: 80, nameX: 96, detailRight: 0 };
+
+  const timeline: string[] = [];
+  if (columns === 1 && count > 0) {
+    timeline.push(
+      `<text x="${geometry.arrRight}" y="${top - 10}" text-anchor="end" font-size="9" fill="${colors.textMuted}">到</text>`,
+      `<text x="${geometry.depRight}" y="${top - 10}" text-anchor="end" font-size="9" fill="${colors.textMuted}">开</text>`,
+    );
+  }
+
+  for (let column = 0; column < columns; column += 1) {
+    const from = column * perColumn;
+    const columnRows = rows.slice(from, Math.min(from + perColumn, count));
+    if (columnRows.length === 0) {
+      continue;
+    }
+    const colX = 40 + column * (columnWidth + columnGap);
+    const { arrRight, depRight, delayX, railX, nameX, detailRight } = geometry;
+    const xOffset = (value: number) => colX + value;
+    if (columns > 1) {
+      timeline.push(
+        `<text x="${colX}" y="${top - 10}" font-size="9" fill="${colors.textMuted}">${from + 1}–${
+          from + columnRows.length
+        }</text>`,
+      );
+    }
+    if (columnRows.length > 1) {
+      timeline.push(
+        `<line x1="${xOffset(railX)}" y1="${top}" x2="${xOffset(railX)}" y2="${
+          top + (columnRows.length - 1) * rowHeight
+        }" stroke="${band}" stroke-width="${columns === 1 ? 3 : 2.4}" stroke-linecap="round"/>`,
+      );
+    }
+    columnRows.forEach((row, index) => {
+      const globalIndex = from + index;
+      const isFirst = globalIndex === 0;
+      const isLast = globalIndex === count - 1;
+      const y = top + index * rowHeight;
+      const baseline = y + nameFont * 0.35;
       const toneColor =
         row.tone === 'late'
           ? colors.accentRed
@@ -750,41 +1275,102 @@ function buildTrainCard(card: TrainCard): string {
           : row.tone === 'early'
             ? colors.primary
             : colors.textMuted;
-      return [
-        `<circle cx="58" cy="${y}" r="16" fill="${band}"/>`,
-        `<text x="58" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="700" fill="${rankTextColor}">${
-          (card.startRank ?? 1) + index
-        }</text>`,
-        `<text x="92" y="${y + 3}" font-size="20" font-weight="700" fill="${colors.text}">${escapeXml(
-          shortText(row.label, 14),
-        )}</text>`,
-        row.detail
-          ? `<text x="92" y="${y + 25}" font-size="13" fill="${colors.textMuted}">${escapeXml(
-              shortText(row.detail, 30),
+      // 到时 / 发时：优先用显式字段，兼容旧的「到时/发时」合并写法。
+      let arrive = row.arrive ?? '';
+      let depart = row.depart ?? '';
+      if (!arrive && !depart) {
+        const parts = (row.time ?? '').split('/');
+        if (parts.length === 2) {
+          arrive = parts[0];
+          depart = parts[1];
+        } else if (isFirst) {
+          depart = row.time ?? '';
+        } else if (isLast) {
+          arrive = row.time ?? '';
+        } else {
+          depart = row.time ?? '';
+        }
+      }
+      // 到、开相同时只显示一次（与后端去重一致，兼容旧数据）。
+      if (arrive && depart && arrive === depart) {
+        arrive = '';
+      }
+      const node =
+        isFirst || isLast
+          ? `<circle cx="${xOffset(railX)}" cy="${y}" r="${columns === 1 ? 5.5 : 4.2}" fill="${band}" stroke="#FFFFFF" stroke-width="1.5"/>`
+          : `<circle cx="${xOffset(railX)}" cy="${y}" r="${columns === 1 ? 4.5 : 3.4}" fill="#FFFFFF" stroke="${band}" stroke-width="${columns === 1 ? 2.5 : 2}"/>`;
+      const arriveText = arrive
+        ? `<text x="${xOffset(arrRight)}" y="${baseline}" text-anchor="end" font-size="${timeFont}" font-weight="700" fill="${toneColor}">${escapeXml(
+            shortText(arrive, 6),
+          )}</text>`
+        : '';
+      const departText = depart
+        ? `<text x="${xOffset(depRight)}" y="${baseline}" text-anchor="end" font-size="${timeFont}" font-weight="700" fill="${toneColor}">${escapeXml(
+            shortText(depart, 6),
+          )}</text>`
+        : '';
+      const delayText =
+        columns === 3 ? '' : (row.delay ?? '').replace(/\s+/gu, columns === 2 ? ' ' : ' ');
+      const delay =
+        columns !== 3 && delayText
+          ? `<text x="${xOffset(delayX)}" y="${baseline}" font-size="${delayFont}" font-weight="600" fill="${delayColor}">${escapeXml(
+              columns === 1 ? delayText : delayText.replace(/分$/u, ''),
             )}</text>`
-          : '',
-        row.time
-          ? `<text x="664" y="${y + 3}" text-anchor="end" font-size="22" font-weight="700" fill="${toneColor}">${escapeXml(
-              shortText(row.time, 12),
+          : '';
+      const name = `<text x="${xOffset(nameX)}" y="${baseline}" font-size="${nameFont}" font-weight="700" fill="${colors.text}">${escapeXml(
+        shortText(row.label, maxNameChars),
+      )}</text>`;
+      const detail =
+        columns === 1 && row.detail
+          ? `<text x="${detailRight}" y="${baseline}" text-anchor="end" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+              shortText(row.detail, 26),
             )}</text>`
-          : '',
-        row.delay
-          ? `<text x="664" y="${y + 25}" text-anchor="end" font-size="12" font-weight="600" fill="${delayColor}">${escapeXml(
-              shortText(row.delay, 12),
-            )}</text>`
-          : '',
-        `<line x1="92" y1="${y + 44}" x2="664" y2="${y + 44}" stroke="${colors.borderSubtle}"/>`,
-      ].join('');
-    })
-    .join('');
-  const visibleRows = Math.min((card.rows ?? []).length, 10);
-  const contentEnd = rowsStart + visibleRows * rowHeight;
-  const height = Math.max(420, contentEnd + 130);
+          : '';
+      const separator =
+        columns === 1 && !isLast
+          ? `<line x1="40" y1="${y + rowHeight / 2 + 6}" x2="680" y2="${y + rowHeight / 2 + 6}" stroke="${colors.borderSubtle}"/>`
+          : '';
+      timeline.push(node + arriveText + departText + delay + name + detail + separator);
+    });
+  }
+
+  const timelineBottom =
+    count > 0 ? top + (perColumn - 1) * rowHeight + (columns === 1 ? 18 : 12) : top + 20;
+  let recentSvg = '';
+  let recentHeight = 0;
+  if (recent.length > 0) {
+    const blockTop = timelineBottom + 22;
+    const recentColumns = recent.length > 5 ? 2 : 1;
+    const cellWidth = recentColumns === 2 ? 320 : 640;
+    const cellHeight = 20;
+    recentSvg = [
+      `<line x1="40" y1="${blockTop - 12}" x2="680" y2="${blockTop - 12}" stroke="${colors.borderSubtle}"/>`,
+      `<text x="40" y="${blockTop + 6}" font-size="12" font-weight="700" fill="${colors.textSecondary}">${escapeXml(
+        card.historyTitle || `最近 ${recent.length} 次车底`,
+      )}</text>`,
+      ...recent.map((item, index) => {
+        const col = recentColumns === 2 ? index % 2 : 0;
+        const rowIndex = recentColumns === 2 ? Math.floor(index / 2) : index;
+        const x = 40 + col * (cellWidth + 8);
+        const y = blockTop + 30 + rowIndex * cellHeight;
+        return [
+          `<text x="${x}" y="${y}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(item.date ?? '')}</text>`,
+          `<text x="${x + 48}" y="${y}" font-size="11" font-weight="600" fill="${colors.text}">${escapeXml(
+            shortText(item.unit ?? '', 20),
+          )}${item.coupling ? '<tspan font-size="9" fill="' + colors.textMuted + '">（重联）</tspan>' : ''}</text>`,
+        ].join('');
+      }),
+    ].join('');
+    recentHeight = 30 + Math.ceil(recent.length / recentColumns) * cellHeight + 12;
+  }
+
+  const height = Math.max(420, timelineBottom + recentHeight + 120);
   const body = [
     `<rect x="40" y="142" width="640" height="4" rx="2" fill="${band}"/>`,
     meta.svg,
     schedule,
-    rows,
+    timeline.join(''),
+    recentSvg,
   ].join('');
   return buildFrame({
     height,
@@ -2577,6 +3163,14 @@ function fortuneTone(score: number): { label: string; color: string } {
 
 function displayDate(value: string): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.replaceAll('-', '.') : '今天';
+}
+
+function normalizeInlineImage(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!/^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(text)) {
+    return '';
+  }
+  return text.length <= 1_500_000 ? text : '';
 }
 
 function normalizeColor(value: unknown): string {

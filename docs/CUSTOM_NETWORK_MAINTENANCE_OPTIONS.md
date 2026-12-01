@@ -820,7 +820,8 @@ P1 第一刀已落地：
 
 - 上传：`sniffTransitNetworkProjectFormat()` 嗅探 RMP / OpenMap 工程 JSON；新增 `parseOpenMapProjectSource()`，快照 `format: 'openmap'`，复用现有持久化与物料渲染链路。
 - 官方源：新增服务端城市目录与城市数据加载（官方站 + jsDelivr 回落、1 小时缓存、安全 JS 字面量解析），工作台可按城市加载只读快照；城市 `data_lines.js` 的 `company` 生成运营单位资料。
-- 机器人：`dataSource: 'openmap'`，`/数据源 开放地图 [城市…|全部]`，支持 1..12 个城市随机抽取，卡片带 AGPL-3.0 / ODbL 与来源标注。
+- 机器人：`dataSource: 'openmap'`，`/数据源 苏州 南京`（`开放地图` 前缀可省，1..12 城；`全部` 取官方源可用城市），
+  卡片带 AGPL-3.0 / ODbL 与来源标注；沈阳以外城市只出本地样式导视牌，沈阳（含混选）仍出全部地铁模板。
 - 未做：OM 包 ZIP、折点/水域/图例、出入口/设施数据、导出回 OpenMap。
 - 详见 [CGo OpenMap 城市数据源](OPENMAP_DATA_SOURCE.md)。
 

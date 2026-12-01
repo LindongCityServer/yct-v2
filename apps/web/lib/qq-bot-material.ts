@@ -12,9 +12,10 @@
  * - openmap 数据源从 CGo OpenMap 官方城市项目按城市加载（cities 1..12 个），
  *   过滤中国铁路 / 有轨电车等非地铁线路，候选 objectKey 带城市前缀避免跨城市同名站合并；
  *   同样只允许 metro_line / custom，卡片必须标注 AGPL-3.0 / ODbL 许可；
- *   其中**沈阳以外城市**（多城混合按保守口径整体限制）随机物料只抽导视牌模板：
- *   本地样式还原尚未覆盖沈阳以外的线路图 / 站牌 / 路牌等，`/地铁` 会映射为 custom
- *   保证仍能出导视牌；sample（沈阳示例）与 server 行为不变；
+ *   站内资料（出入口 / 无障碍电梯）随 `supplement.stations` 进入导视牌候选；
+ *   其中**沈阳以外城市**只开放「已有本地样式还原能力」的模板（当前＝导视牌），
+ *   并按该城市的本地样式渲染（当前唯一规格是北京经典近似）；沈阳（含混选）保持全部地铁模板
+ *   与沈阳标准样式，并保留旧版 / 过渡样式历史区段；sample（沈阳示例）与 server 行为不变；
  * - 画布按模板 defaultCanvas 与目标长边算 pxPerMeter，路牌再裁掉上半部空白。
  *
  * 鉴权与限流辅助也放在这里，供 `POST /api/qq-bot/materials/render` 使用：
@@ -40,6 +41,7 @@ import {
   OPENMAP_LICENSE_NAME,
   OPENMAP_LICENSE_URL,
   loadOpenMapCityBundle,
+  type OpenMapCityBundle,
 } from './openmap-city-source';
 import { MATERIAL_CANVAS_MIN_PX_PER_METER } from './material-canvas-policy';
 import {
@@ -93,13 +95,25 @@ import {
   resolveMetroWayfindingExampleStyle,
   type MetroWayfindingExample,
   type MetroWayfindingExampleExit,
+  type MetroWayfindingExampleFacility,
   type MetroWayfindingExampleLine,
   type MetroWayfindingExampleLineExits,
   type MetroWayfindingExampleStation,
 } from './metro-wayfinding-examples';
+import { fetchMtrPlatformNumbers } from './mtr-platform-numbers';
+import {
+  applyMetroWayfindingLocalStyleToExamples,
+  describeMetroWayfindingRobotMaterialCities,
+  isMetroWayfindingExampleAvailableForLocalStyle,
+  resolveMetroWayfindingCityLocalStyleId,
+  supportsMetroWayfindingCityRobotMaterial,
+  type MetroWayfindingCityStyleId,
+} from './metro-wayfinding-city-style';
 import {
   METRO_WAYFINDING_TEMPLATE_ID,
+  reverseMetroWayfindingLayout,
   serializeMetroWayfindingLayout,
+  summarizeMetroWayfindingLayout,
   type MetroWayfindingTemplateStyle,
 } from './metro-wayfinding';
 import { readTransitStationDetails } from './transit-station-details';
@@ -242,6 +256,8 @@ export type QqBotMaterialErrorCode =
   | 'source_unavailable'
   | 'sample_unavailable'
   | 'openmap_unavailable'
+  /** OpenMap 城市没有已实现（或已确认可复用）的本地样式，随机物料不再抽该城市。 */
+  | 'openmap_city_unsupported'
   | 'source_scope_limited'
   | 'render_timeout'
   | 'render_failed';
@@ -252,6 +268,7 @@ const qqBotMaterialErrorStatus: Record<QqBotMaterialErrorCode, number> = {
   source_unavailable: 503,
   sample_unavailable: 503,
   openmap_unavailable: 503,
+  openmap_city_unsupported: 400,
   source_scope_limited: 400,
   render_timeout: 504,
   render_failed: 500,
@@ -544,33 +561,94 @@ export function resolveQqBotMaterialTemplateIds(
 }
 
 // ---------------------------------------------------------------------------
-// OpenMap 沈阳以外数据源：随机物料只抽导视牌
+// OpenMap 沈阳以外数据源：只开放已有本地样式能力的模板
 // ---------------------------------------------------------------------------
 
 /**
  * 沈阳的 OpenMap 官方城市 id。
  *
- * 只有 `shenyang` 与「沈阳示例（sample）」等价：本地样式还原能力目前只覆盖沈阳，
- * 沈阳以外城市的随机物料只保留导视牌模板（导视牌本身走通用版式，可跨城市使用）。
+ * 只有 `shenyang` 与「沈阳示例（sample）」等价：沈阳标准样式就是当地样式，
+ * 全部地铁模板可用；沈阳以外城市只开放本地样式模板（当前＝导视牌）。
  * 机器人侧同名常量见 `integrations/qq-bot/src/material-sources.mjs` 的
  * `MATERIAL_SHENYANG_CITY_ID`，两边口径必须一致。
  */
 export const QQ_BOT_MATERIAL_SHENYANG_CITY_ID = 'shenyang';
 
 export interface QqBotMaterialOpenMapScope {
-  /** true：该请求只允许抽导视牌模板（数据源含沈阳以外的 OpenMap 城市）。 */
+  /** true：城市列表里没有沈阳，只有「本地样式」模板可用（当前＝导视牌）。 */
   restrictedToWayfinding: boolean;
+  /** 列表里是否含沈阳：含沈阳时全部地铁模板可用（按城市分别生效）。 */
+  includesShenyang: boolean;
 }
 
 /**
- * 判定「沈阳以外的 OpenMap 数据源」。
+ * 已有「本地样式还原」能力的模板：沈阳以外的城市只开放这些模板。
+ *
+ * 口径（2026-11-30 合并数据源后）：非沈阳城市只出「能按当地样式渲染」的物料，
+ * 当前唯一实现是导视牌的「本地样式」（北京经典近似，见 metro-wayfinding-city-style.ts；
+ * 大连 / 长春 / 哈尔滨用沈阳默认底色的变体）。以后线路图 / 站牌等模板补齐本地样式
+ * （或确认沈阳标准可直接当本地样式）时，把模板 id 加进这个集合即可，
+ * 请求校验与候选池会自动放开，不需要再改判定逻辑。
+ */
+export const qqBotMaterialLocalStyleTemplateIds: ReadonlySet<QqBotMaterialTemplateId> = new Set([
+  METRO_WAYFINDING_TEMPLATE_ID,
+]);
+
+/**
+ * 该城市是否有这个模板的本地样式口径。
+ *
+ * 沈阳：沈阳标准就是当地样式，全部模板可用；其它城市：只有本地样式能力集合里的模板可用。
+ */
+export function citySupportsLocalStyleTemplate(
+  cityId: string,
+  templateId: QqBotMaterialTemplateId,
+): boolean {
+  if (
+    String(cityId ?? '')
+      .trim()
+      .toLowerCase() === QQ_BOT_MATERIAL_SHENYANG_CITY_ID
+  ) {
+    return true;
+  }
+  return qqBotMaterialLocalStyleTemplateIds.has(templateId);
+}
+
+/**
+ * 非沈阳城市的本地样式 id（渲染时套用）。
+ *
+ * 口径（2026-12-01 用户要求）：机器人随机物料的 OpenMap 数据源**只从已有本地样式、
+ * 或已确认可直接复用其他城市样式的城市抽取**。城市 → 样式登记表在
+ * `metro-wayfinding-city-style.ts` 的 `METRO_WAYFINDING_CITY_LOCAL_STYLES`；
+ * 未登记城市返回 `null`（由候选池过滤成 `openmap_city_unsupported`，不再拿北京经典冒充当地样式）。
+ * 沈阳返回 `null`，表示沿用沈阳标准（沈阳走示例线网口径，不受这条限制）。
+ */
+export function resolveOpenMapCityLocalStyle(cityId: string): MetroWayfindingCityStyleId | null {
+  return resolveMetroWayfindingCityLocalStyleId(cityId);
+}
+
+/** 机器人提示文案里列出的「可抽物料城市」：已登记且允许机器人抽取的本地样式城市中文名。 */
+export function describeQqBotMaterialLocalStyleCities(): string {
+  return describeMetroWayfindingRobotMaterialCities();
+}
+
+/**
+ * 城市 id 是否满足机器人随机物料的 OpenMap 抽取条件：
+ * - 沈阳：示例线网口径（数据源切换时已统一存成 sample），这里视为满足；
+ * - 其它城市：必须已登记本地样式，**且**该样式已确认可用于机器人成品牌面
+ *   （公开依据不足、视觉仍是北京经典兜底的城市如福州暂不抽）。
+ */
+export function isQqBotMaterialOpenMapCitySupported(cityId: string): boolean {
+  return supportsMetroWayfindingCityRobotMaterial(cityId);
+}
+
+/**
+ * 判定「只有本地样式模板可用」的 OpenMap 数据源。
  *
  * 口径：
  * - 只对 `dataSource === 'openmap'` 生效；不传 dataSource 时按 openmap 口径判断，
  *   方便离线单测。sample / server 永不触发。
- * - 城市列表里只要有一个 id 不是 `shenyang`，就按保守口径**整体限制**：
- *   混合城市（如 `['shenyang', 'beijing']`）也只抽导视牌，避免抽到北京等城市的
- *   线路图 / 站牌等尚未支持本地样式还原的模板。
+ * - 城市列表里**没有沈阳**时才为 true（多城混选含沈阳 → false，沈阳仍出全部模板，
+ *   非沈阳城市在候选池里按 `citySupportsLocalStyleTemplate` 单独收敛）。
  * - `cities` 为空不触发：openmap 空城市在请求校验阶段已经报 invalid_request。
  */
 export function resolveQqBotMaterialOpenMapScope(
@@ -580,17 +658,22 @@ export function resolveQqBotMaterialOpenMapScope(
   } = {},
 ): QqBotMaterialOpenMapScope {
   if (input.dataSource !== undefined && input.dataSource !== 'openmap') {
-    return { restrictedToWayfinding: false };
+    return { restrictedToWayfinding: false, includesShenyang: false };
   }
   const cities = Array.isArray(input.cities) ? input.cities : [];
+  const includesShenyang = cities.some(
+    (cityId) => String(cityId).trim().toLowerCase() === QQ_BOT_MATERIAL_SHENYANG_CITY_ID,
+  );
   return {
-    restrictedToWayfinding: cities.some(
-      (cityId) => String(cityId).trim().toLowerCase() !== QQ_BOT_MATERIAL_SHENYANG_CITY_ID,
-    ),
+    restrictedToWayfinding: cities.length > 0 && !includesShenyang,
+    includesShenyang,
   };
 }
 
-/** sample / openmap 数据源开放的模板族：地铁线路图与地铁导视牌。 */
+/**
+ * 地铁族模板：sample / openmap 一律只开放这些族。
+ * openmap 不含沈阳时，会再按 `qqBotMaterialLocalStyleTemplateIds` 收敛到本地样式模板。
+ */
 const qqBotMaterialTransitScopeKinds: ReadonlySet<QqBotMaterialResolvedKind> = new Set([
   'metro_line',
   'custom',
@@ -603,21 +686,23 @@ const qqBotMaterialOpenMapScopeLimitedMessage =
   'CGo OpenMap 官方城市数据只支持地铁线路图与地铁导视牌，其它物料请切回服务器数据源。';
 
 /**
- * 沈阳以外 OpenMap 的明确提示：只支持导视牌模板，其它模板的本地样式还原尚未覆盖。
+ * 沈阳以外 OpenMap 的明确提示：只支持本地样式模板（当前＝导视牌），其它模板尚未覆盖。
  * 机器人侧对应用户提示文案 `OPENMAP_WAYFINDING_ONLY_TEXT`。
  */
 const qqBotMaterialOpenMapWayfindingOnlyMessage =
-  'CGo OpenMap 官方城市数据：沈阳以外城市暂只支持导视牌模板（本地样式还原尚未覆盖线路图 / 站牌 / 路牌等），其它物料请切回服务器数据源或选择沈阳。';
+  'CGo OpenMap 官方城市数据：沈阳以外城市只出导视牌并套本地样式（线路图 / 站牌 / 路牌等的本地样式还原尚未覆盖），其它物料请切回服务器数据源或选择沈阳。';
 
 /**
  * 推导一次请求最终生效的 kind 与模板集合（纯函数，normalize 与离线校验共用）。
  *
- * 沈阳以外 OpenMap 的取舍：
- * - `/地铁`（metro_line）映射为 custom（导视牌族），这样 /地铁 仍能出导视牌；
- * - `/盲盒`（random）与导视牌（custom）保持原 kind，但模板集合收敛到导视牌；
- * - 路牌 / 楼牌 / 站牌等其它 kind，以及显式指定非导视牌模板的请求，直接
- *   `source_scope_limited`；
- * - 多城混合列表按保守口径整体限制（与 resolveQqBotMaterialOpenMapScope 一致）。
+ * OpenMap 的取舍（2026-11-30 合并「开放地图」到 `/数据源` 后）：
+ * - 城市列表含沈阳：全部地铁模板可用；不含沈阳：只开放本地样式模板（当前＝导视牌）；
+ * - 多城混选不再整单限制：沈阳城市出全部模板，非沈阳城市在候选池里逐个收敛；
+ * - `/盲盒`（random）保持 random，由候选池按城市决定每个城市能出哪些模板；
+ * - `/地铁`（metro_line）在「只有非沈阳城市」时映射为 custom（导视牌族），
+ *   保证 `/地铁` 仍能出本地样式导视牌；
+ * - 路牌 / 楼牌 / 站牌等其它 kind，以及显式指定不可用模板的请求，直接
+ *   `source_scope_limited`（沿用机器人提示文案口径）。
  *
  * sample / server 不触发上述限制，仅保留原有的「只开放地铁族」过滤，行为不变。
  */
@@ -628,29 +713,6 @@ export function resolveQqBotMaterialRequestTemplateScope(input: {
   /** 请求显式指定的模板（调用方已校验它是已知模板 id）。 */
   templateId?: QqBotMaterialTemplateId;
 }): { kind: QqBotMaterialKind; templateIds: QqBotMaterialTemplateId[] } {
-  const openMapScope = resolveQqBotMaterialOpenMapScope({
-    dataSource: input.dataSource,
-    cities: input.cities,
-  });
-  if (openMapScope.restrictedToWayfinding) {
-    if (input.kind !== 'random' && input.kind !== 'custom' && input.kind !== 'metro_line') {
-      throw new QqBotMaterialError(
-        'source_scope_limited',
-        qqBotMaterialOpenMapWayfindingOnlyMessage,
-      );
-    }
-    if (input.templateId && input.templateId !== METRO_WAYFINDING_TEMPLATE_ID) {
-      throw new QqBotMaterialError(
-        'source_scope_limited',
-        qqBotMaterialOpenMapWayfindingOnlyMessage,
-      );
-    }
-    return {
-      kind: input.kind === 'metro_line' ? 'custom' : input.kind,
-      templateIds: [METRO_WAYFINDING_TEMPLATE_ID],
-    };
-  }
-
   if (input.templateId && !isQqBotMaterialTemplateInKind(input.templateId, input.kind)) {
     throw new QqBotMaterialError(
       'invalid_request',
@@ -661,23 +723,52 @@ export function resolveQqBotMaterialRequestTemplateScope(input: {
     ? [input.templateId]
     : resolveQqBotMaterialTemplateIds(input.kind);
 
-  if (input.dataSource === 'sample' || input.dataSource === 'openmap') {
-    const scopeLimitedMessage =
-      input.dataSource === 'sample'
-        ? qqBotMaterialSampleScopeLimitedMessage
-        : qqBotMaterialOpenMapScopeLimitedMessage;
-    if (input.kind !== 'random' && input.kind !== 'metro_line' && input.kind !== 'custom') {
-      throw new QqBotMaterialError('source_scope_limited', scopeLimitedMessage);
-    }
-    const filtered = templateIds.filter((templateId) =>
-      qqBotMaterialTransitScopeKinds.has(resolveQqBotMaterialKind(templateId)),
-    );
-    if (!filtered.length) {
-      throw new QqBotMaterialError('source_scope_limited', scopeLimitedMessage);
-    }
-    return { kind: input.kind, templateIds: filtered };
+  if (input.dataSource !== 'sample' && input.dataSource !== 'openmap') {
+    return { kind: input.kind, templateIds };
   }
-  return { kind: input.kind, templateIds };
+  const scopeLimitedMessage =
+    input.dataSource === 'sample'
+      ? qqBotMaterialSampleScopeLimitedMessage
+      : qqBotMaterialOpenMapScopeLimitedMessage;
+  // openmap 的提示口径：不含沈阳时连「地铁线路图」也不支持，统一用本地样式文案。
+  const openMapScope =
+    input.dataSource === 'openmap'
+      ? resolveQqBotMaterialOpenMapScope({
+          dataSource: input.dataSource,
+          cities: input.cities,
+        })
+      : null;
+  const openMapScopeLimitedMessage = openMapScope?.includesShenyang
+    ? qqBotMaterialOpenMapScopeLimitedMessage
+    : qqBotMaterialOpenMapWayfindingOnlyMessage;
+  if (input.kind !== 'random' && input.kind !== 'metro_line' && input.kind !== 'custom') {
+    throw new QqBotMaterialError(
+      'source_scope_limited',
+      input.dataSource === 'openmap' ? openMapScopeLimitedMessage : scopeLimitedMessage,
+    );
+  }
+  const transitTemplates = templateIds.filter((templateId) =>
+    qqBotMaterialTransitScopeKinds.has(resolveQqBotMaterialKind(templateId)),
+  );
+  if (!transitTemplates.length) {
+    throw new QqBotMaterialError('source_scope_limited', scopeLimitedMessage);
+  }
+  if (input.dataSource === 'sample') {
+    return { kind: input.kind, templateIds: transitTemplates };
+  }
+
+  // openmap：含沈阳 → 全部地铁模板；不含沈阳 → 只留本地样式模板。
+  const includesShenyang = openMapScope?.includesShenyang === true;
+  const allowedTemplates = transitTemplates.filter(
+    (templateId) => includesShenyang || qqBotMaterialLocalStyleTemplateIds.has(templateId),
+  );
+  if (!allowedTemplates.length) {
+    throw new QqBotMaterialError('source_scope_limited', qqBotMaterialOpenMapWayfindingOnlyMessage);
+  }
+  if (openMapScope?.restrictedToWayfinding && input.kind === 'metro_line') {
+    return { kind: 'custom', templateIds: allowedTemplates };
+  }
+  return { kind: input.kind, templateIds: allowedTemplates };
 }
 
 /** 模板的二维码短名（固定映射）。 */
@@ -1104,11 +1195,15 @@ interface TransitMaterialLine {
 /** 构造导视牌示例时 lines 需要可增量 push；对外的示例类型是 readonly。 */
 interface MutableWayfindingStation {
   name: string;
+  /** OpenMap 节点 id：香港按站拉取实时站台编号用。 */
+  nodeId?: string;
   secondaryName?: string;
   lines: MetroWayfindingExampleLine[];
   exits?: MetroWayfindingExampleExit[];
   lineExits?: MetroWayfindingExampleLineExits[];
   overGround?: boolean;
+  /** 站内设施（OpenMap data_facilities.js）：站台设施类模板按实际设施拆牌。 */
+  facilities?: MetroWayfindingExampleFacility[];
 }
 
 /** 地铁站对象上的线路上下文：server 用 stationSourceId，sample / openmap 用 nodeId。 */
@@ -1937,6 +2032,39 @@ function pickMetroWayfindingExamples(
   return examples.filter((example) => example.source.category !== 'transfer');
 }
 
+/**
+ * 把一张站台设施牌水平反转（供机器人 50% 分支与校验脚本共用）。
+ *
+ * `flip=false` 时原样返回；只对 `flipEligible` 模板生效，避免把普通牌面误反转。
+ */
+export function applyQqBotMaterialWayfindingFlip(
+  example: MetroWayfindingExample,
+  flip: boolean,
+): MetroWayfindingExample {
+  if (!flip || !example.flipEligible) return example;
+  const layout = reverseMetroWayfindingLayout(example.project.layout);
+  return {
+    ...example,
+    project: { ...example.project, layout },
+    summary: summarizeMetroWayfindingLayout(layout, example.project.canvas),
+  };
+}
+
+/**
+ * 站台设施牌 50% 反转（2026-12-01 用户需求）。
+ *
+ * 站台设施类模板（`flipEligible`）在真实车站可能朝左 / 朝右安装，机器人抽中这张牌时
+ * 用同一条随机流掷一次 50%：命中则把整块牌水平反转（箭头换向、设施朝向镜像、文字对齐换边，
+ * 复用编辑器的 `reverseMetroWayfindingLayout`）。同 seed 结果可复现。
+ */
+function applyWayfindingExampleFlip(
+  example: MetroWayfindingExample,
+  rng: QqBotMaterialRandom,
+): MetroWayfindingExample {
+  if (!example.flipEligible) return example;
+  return applyQqBotMaterialWayfindingFlip(example, rng.nextInt(2) === 1);
+}
+
 function createServerWayfindingCandidates(
   templateId: QqBotMaterialTemplateId,
   template: MaterialTemplateVersion,
@@ -1974,7 +2102,10 @@ function createServerWayfindingCandidates(
             station,
             lineName: line.name,
             lineColor: line.color,
-            example: resolveMetroWayfindingExampleStyle(example, style),
+            example: applyWayfindingExampleFlip(
+              resolveMetroWayfindingExampleStyle(example, style),
+              rng,
+            ),
             template,
           });
         },
@@ -1990,14 +2121,18 @@ function buildWayfindingPreparedMaterial(input: {
   lineColor?: string;
   example: MetroWayfindingExample;
   template: MaterialTemplateVersion;
+  /** 非沈阳城市：本地样式 id；沈阳 / 示例线网不传。 */
+  localStyle?: MetroWayfindingCityStyleId | null;
 }): PreparedMaterial {
-  const { station, lineName, example, template } = input;
+  const { station, lineName, example, template, localStyle } = input;
   return {
     values: { layout: serializeMetroWayfindingLayout(example.project.layout) },
     canvasBase: example.project.canvas,
     summary: {
       headline: station.name,
-      subline: `${example.source.remark} · ${lineName} · ${template.title}`,
+      subline: [localStyle ? '本地样式' : '', example.source.remark, lineName, template.title]
+        .filter(Boolean)
+        .join(' · '),
       meta: [
         `版式 ${formatCanvasRatio(example.project.canvas)}`,
         example.source.category === 'transfer'
@@ -2107,6 +2242,8 @@ export function resolveShenyangSampleLegacyStyleLineKeys(
 interface TransitMaterialStationProfile {
   overGround?: boolean;
   lineExits?: MetroWayfindingExampleLineExits[];
+  /** 站内设施（OpenMap data_facilities.js）：站台设施类模板按实际设施拆牌。 */
+  facilities?: MetroWayfindingExampleFacility[];
 }
 
 /**
@@ -2148,7 +2285,15 @@ function buildTransitMaterialDataSet(input: {
   const stationByName = new Map<string, MutableWayfindingStation>();
   for (const line of lines) {
     const terminalStations = [line.stations[0], line.stations.at(-1)].flatMap((station) =>
-      station ? [{ name: station.name }] : [],
+      station
+        ? [
+            {
+              id: station.id,
+              name: station.name,
+              secondaryName: nodeById.get(station.id)?.names[1],
+            },
+          ]
+        : [],
     );
     for (const station of line.stations) {
       const name = station.name.trim();
@@ -2157,6 +2302,7 @@ function buildTransitMaterialDataSet(input: {
       }
       const current = stationByName.get(name) ?? {
         name,
+        nodeId: station.id,
         secondaryName: nodeById.get(station.id)?.names[1],
         lines: [],
       };
@@ -2174,6 +2320,7 @@ function buildTransitMaterialDataSet(input: {
       if (profile) {
         current.overGround = profile.overGround;
         current.lineExits = profile.lineExits;
+        if (profile.facilities?.length) current.facilities = profile.facilities;
       }
     }
   }
@@ -2209,6 +2356,14 @@ function toSampleStationMaterialProfile(
   return {
     overGround: Boolean(profile.structure?.overGround || profile.structure?.position === 'ground'),
     lineExits,
+    ...(profile.facilities?.length
+      ? {
+          facilities: profile.facilities.map((facility) => ({
+            type: facility.type,
+            ...(facility.locations?.length ? { locations: facility.locations } : {}),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -2271,17 +2426,36 @@ function buildSampleMaterialDataSet(sample: MaterialTransitNetworkSample): Trans
   return data;
 }
 
-/** CGo OpenMap 城市：只保留地铁线路；没有出口资料、不提供旧版样式。 */
+/**
+ * CGo OpenMap 城市：只保留地铁线路，并接入城市自己的站内资料。
+ *
+ * - `supplement.stations`（出入口 / 无障碍电梯 / 地面站）随城市 bundle 下发，
+ *   与示例线网同一套转换口径，只要城市有 `data_exits.js` / `data_facilities.js` 就生效；
+ * - 旧版 / 过渡样式是沈阳自己的历史区段语义：只有 `shenyang` 才计算历史区段，
+ *   其它城市传空 Map（城市官方数据没有「历史样式」信息，不臆造）。
+ */
 function buildOpenMapMaterialDataSet(
-  snapshot: MaterialTransitNetworkSnapshot,
+  bundle: Pick<OpenMapCityBundle, 'snapshot' | 'supplement'>,
+  cityId: string,
 ): TransitMaterialDataSet {
-  return buildTransitMaterialDataSet({
-    snapshot,
+  const supplementProfiles = new Map(
+    (bundle.supplement?.stations ?? []).map((profile) => [profile.nodeId, profile] as const),
+  );
+  const data = buildTransitMaterialDataSet({
+    snapshot: bundle.snapshot,
     includeLine: (line) =>
       !qqBotMaterialOpenMapNonMetroLinePattern.test(line.label) &&
       !qqBotMaterialOpenMapNonMetroLinePattern.test(line.secondaryLabel ?? ''),
-    legacyStyleLineKeysByStation: new Map(),
+    stationProfile(station) {
+      const profile = supplementProfiles.get(station.id);
+      return profile ? toSampleStationMaterialProfile(profile) : undefined;
+    },
   });
+  data.legacyStyleLineKeysByStation =
+    String(cityId).trim().toLowerCase() === QQ_BOT_MATERIAL_SHENYANG_CITY_ID
+      ? resolveShenyangSampleLegacyStyleLineKeys(data.lines)
+      : new Map();
+  return data;
 }
 
 /** 线网地铁站对象：同名站合并，每条线路保留节点 id 与终点判断。 */
@@ -2324,6 +2498,13 @@ interface TransitNetworkCandidateOptions {
   objectKeyPrefix?: string;
   /** 该城市数据源的来源描述（openmap 用）。 */
   source?: QqBotMaterialSourceDescriptor;
+  /**
+   * 该城市的本地样式 id（非沈阳城市才传）：导视牌按本地样式渲染，不再出沈阳新版 / 旧版两套。
+   * `null` / 省略 = 沈阳标准（含沈阳与 sample）。
+   */
+  localStyle?: MetroWayfindingCityStyleId | null;
+  /** OpenMap 城市 id（香港用它按站拉取实时站台编号）。 */
+  cityId?: string;
 }
 
 function transitNetworkObjectKey(
@@ -2401,10 +2582,61 @@ function buildTransitWayfindingCandidates(
   options: TransitNetworkCandidateOptions = {},
 ): MaterialCandidate[] {
   const { layoutKey } = resolveQqBotMaterialSamplingKeys(templateId);
+  const localStyle = options.localStyle ?? null;
   const candidates: MaterialCandidate[] = [];
   for (const station of data.wayfindingStations) {
+    if (localStyle) {
+      // 非沈阳城市：只出一份「本地样式」候选，按当地样式渲染（不再分沈阳新版 / 旧版）。
+      const localStyleId: MetroWayfindingCityStyleId = localStyle;
+      candidates.push({
+        templateId,
+        template,
+        // 与地铁模板共用同一个地铁站对象键，50% 分支见 orderQqBotMaterialCandidates。
+        objectKey: transitNetworkObjectKey(options, station.name),
+        layoutKey,
+        styleKey: 'wayfinding-local',
+        ...(options.source ? { source: options.source } : {}),
+        async prepare(rng: QqBotMaterialRandom): Promise<PreparedMaterial> {
+          const line = pickSeeded(rng, station.lines);
+          // 香港：双向牌圆形站台编号来自港铁实时班次 API（OpenMap 静态数据没有该字段）。
+          let stationForExamples = station;
+          if (options.cityId === 'hongkong' && station.nodeId) {
+            const lineCode = line.id.split(':').at(-1) ?? '';
+            const stationCode = station.nodeId.split(':').at(-1) ?? '';
+            if (lineCode && stationCode) {
+              const platformByTerminalId = await fetchMtrPlatformNumbers({
+                lineCode,
+                stationCode,
+              });
+              if (Object.keys(platformByTerminalId).length) {
+                stationForExamples = { ...station, platformByTerminalId };
+              }
+            }
+          }
+          const examples = applyMetroWayfindingLocalStyleToExamples(
+            buildMetroWayfindingTemplateExamples(stationForExamples, line.id).filter(
+              isMetroWayfindingExampleAvailableForLocalStyle,
+            ),
+            localStyleId,
+          );
+          if (!examples.length) {
+            throw new MaterialCandidateRejectedError('导视牌模板库没有可用的本地样式示例。');
+          }
+          const example = pickSeeded(rng, examples);
+          return buildWayfindingPreparedMaterial({
+            station,
+            lineName: line.name,
+            lineColor: line.color,
+            example: applyWayfindingExampleFlip(example, rng),
+            template,
+            localStyle: localStyleId,
+          });
+        },
+      });
+      continue;
+    }
     for (const { styleKey, style } of qqBotMaterialWayfindingStyles) {
-      // 旧版导视牌同样只在历史区段车站出现；openmap 没有历史样式资料，不会产生旧版候选。
+      // 旧版导视牌只在历史区段车站出现；非沈阳 OpenMap 城市没有历史样式资料，不会产生旧版候选。
       const allowedLineKeys =
         style === 'classic' ? data.legacyStyleLineKeysByStation.get(station.name) : undefined;
       if (style === 'classic' && !allowedLineKeys) {
@@ -2432,7 +2664,10 @@ function buildTransitWayfindingCandidates(
             station,
             lineName: line.name,
             lineColor: line.color,
-            example: resolveMetroWayfindingExampleStyle(example, style),
+            example: applyWayfindingExampleFlip(
+              resolveMetroWayfindingExampleStyle(example, style),
+              rng,
+            ),
             template,
           });
         },
@@ -2476,6 +2711,8 @@ interface OpenMapMaterialCityData {
   cityId: string;
   cityName: string;
   data: TransitMaterialDataSet;
+  /** 非沈阳城市的本地样式 id；沈阳为 null（沿用沈阳标准）。 */
+  localStyle: MetroWayfindingCityStyleId | null;
   source: QqBotMaterialSourceDescriptor;
 }
 
@@ -2500,7 +2737,8 @@ async function loadOpenMapMaterialCity(cityId: string): Promise<OpenMapMaterialC
     return {
       cityId,
       cityName: bundle.city.name,
-      data: buildOpenMapMaterialDataSet(bundle.snapshot),
+      data: buildOpenMapMaterialDataSet(bundle, cityId),
+      localStyle: resolveOpenMapCityLocalStyle(cityId),
       source: {
         kind: 'openmap',
         name: `CGo OpenMap · ${bundle.city.name}`,
@@ -2519,8 +2757,32 @@ async function buildOpenMapMaterialCandidatePool(input: {
   templateIds: readonly QqBotMaterialTemplateId[];
   cities: readonly string[];
 }): Promise<QqBotMaterialCandidatePool> {
+  // 2026-12-01 用户要求：OpenMap 随机物料只从「已有本地样式（或已确认可直接复用其他城市样式）」的
+  // 城市抽取。未登记城市直接不加载数据（省一次网络请求），并在全部不支持时给出可操作提示。
+  const supportedCityIds: string[] = [];
+  const unsupportedCityIds: string[] = [];
+  for (const cityId of input.cities) {
+    if (isQqBotMaterialOpenMapCitySupported(cityId)) supportedCityIds.push(cityId);
+    else unsupportedCityIds.push(cityId);
+  }
+  if (!supportedCityIds.length) {
+    throw new QqBotMaterialError(
+      'openmap_city_unsupported',
+      `CGo OpenMap 随机物料只支持已有本地样式（或已确认可直接复用其他城市样式）的城市：${describeQqBotMaterialLocalStyleCities()}；沈阳请使用「示例线网」。你选择的城市（${unsupportedCityIds.join('、')}）暂无本地样式，请群主或管理员用「/数据源」改选支持的城市。`,
+    );
+  }
+  if (unsupportedCityIds.length) {
+    console.warn(
+      '[qq-bot-material]',
+      JSON.stringify({
+        event: 'material.openmap_city_unsupported',
+        cities: unsupportedCityIds,
+        supported: supportedCityIds,
+      }),
+    );
+  }
   const settled = await Promise.allSettled(
-    input.cities.map((cityId) => loadOpenMapMaterialCity(cityId)),
+    supportedCityIds.map((cityId) => loadOpenMapMaterialCity(cityId)),
   );
   const loaded: OpenMapMaterialCityData[] = [];
   const loadErrors: string[] = [];
@@ -2529,7 +2791,7 @@ async function buildOpenMapMaterialCandidatePool(input: {
       loaded.push(result.value);
       return;
     }
-    loadErrors.push(`${input.cities[index] ?? '未知城市'}：${describeError(result.reason)}`);
+    loadErrors.push(`${supportedCityIds[index] ?? '未知城市'}：${describeError(result.reason)}`);
   });
   if (!loaded.length) {
     throw new QqBotMaterialError(
@@ -2555,9 +2817,15 @@ async function buildOpenMapMaterialCandidatePool(input: {
     let templateCandidateCount = 0;
     let lastReason: string | undefined;
     for (const city of loaded) {
+      // 按城市分别处理：沈阳出全部模板；非沈阳城市只出本地样式模板（当前＝导视牌）。
+      if (!citySupportsLocalStyleTemplate(city.cityId, templateId)) {
+        continue;
+      }
       const result = createTransitNetworkCandidates(templateId, template, city.data, {
         objectKeyPrefix: `${city.cityId}:`,
         source: city.source,
+        localStyle: city.localStyle,
+        cityId: city.cityId,
       });
       templateCandidateCount += result.candidates.length;
       candidates.push(...result.candidates);
@@ -2773,7 +3041,8 @@ function normalizeQqBotMaterialRequest(
   const cities =
     dataSource === 'openmap' ? normalizeQqBotMaterialOpenMapCities(request.cities) : undefined;
 
-  // 沈阳以外 OpenMap 只抽导视牌（含多城混合，保守口径整体限制）；
+  // OpenMap 城市按「是否含沈阳」收敛模板集合：不含沈阳时只留本地样式模板（当前＝导视牌）；
+  // 混选含沈阳时全部地铁模板保留，候选池再按城市逐个收敛（沈阳全模板、其它城市本地样式）。
   // sample（沈阳示例）/ server 不触发，行为保持不变。机器人侧只是提前提示与少绕路，
   // 这里的模板集合收敛才是所有调用方（含未来雨城通随机物料入口）的权威约束。
   const scope = resolveQqBotMaterialRequestTemplateScope({

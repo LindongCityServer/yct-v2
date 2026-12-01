@@ -1,5 +1,5 @@
 /**
- * 铁路查询：车站档案、电报码、同城车站、车次字头、车次时刻、交路、车组。
+ * 铁路查询：车站档案、电报码、同城车站、车次字头、车次时刻（含交路车底）、车组。
  *
  * 数据来源：
  * - 本地快照：data/railway-stations.json（12306 站名表 + rail.re 补丁）、data/railway-prefixes.json；
@@ -18,12 +18,11 @@ export const railwayCommands = [
   'citystations',
   'trainprefix',
   'train',
-  'jiaolu',
   'emu',
 ];
 
 export const railwayHelpLine =
-  '铁路：/车站 /电报码 /同城 /车次号 /车次 /交路 /车组（车站档案与交路，数据来自 12306 / RailGo / rail.re）';
+  '铁路：车站 北京南、车次 G1、车组 CR400BF-A-5057、电报码 VNP、同城 北京、字头 V（加不加 / 都可以；车次卡含完整经停与车底）';
 
 const MAX_REPLY_LENGTH = 700;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -58,7 +57,6 @@ const STATION_USAGE = '发送 /车站 北京南、/车站 VNP 或 /车站 bjn';
 const TELECODE_USAGE = '发送 /电报码 VNP 或 /电报码 北京南';
 const CITYSTATIONS_USAGE = '发送 /同城 北京 查看同城车站，可加页码（如 /同城 北京 2）';
 const TRAIN_USAGE = '用法：/车次 G1，可加日期（明天、后天、2026-12-05、+2）或页码（#2）';
-const JIAOLU_USAGE = '用法：/交路 G1（加 #2 查看下一页）';
 const EMU_USAGE = '用法：/车组 CR400BF-A-5057（加 #2 查看下一页）';
 const PREFIX_USAGE = '用法：/字头 V 查看字头规则，/字头 G1 解读车次号';
 const PREFIX_UNKNOWN_REPLY =
@@ -68,8 +66,7 @@ const TRAIN_NOT_FOUND_REPLY =
 const TRAIN_FAILURE_REPLY =
   '车次数据暂时取不到（RailGo / 12306 都没有响应），稍后再试；车站信息仍可用 /车站 查询。';
 const TRAIN_DATE_RANGE_REPLY = '12306 预售期约 15 天，只能查今天到 14 天后的车次';
-const JIAOLU_FAILURE_REPLY = '交路数据暂时取不到（RailGo / rail.re 都没有响应），稍后再试。';
-const EMU_FAILURE_REPLY = JIAOLU_FAILURE_REPLY;
+const EMU_FAILURE_REPLY = '车组数据暂时取不到（RailGo / rail.re 都没有响应），稍后再试。';
 
 const commandAliases = {
   车站: 'station',
@@ -78,7 +75,8 @@ const commandAliases = {
   车次号: 'trainprefix',
   字头: 'trainprefix',
   车次: 'train',
-  交路: 'jiaolu',
+  交路: 'train',
+  车底: 'train',
   车组: 'emu',
 };
 
@@ -144,6 +142,9 @@ const requestCache = new Map();
 const inflightRequests = new Map();
 const breakerStates = new Map();
 const rateBuckets = new Map();
+// 车站封面图 / 简介缓存（独立于 JSON 请求缓存，因为要存 data URI）。
+const stationMediaCache = new Map();
+const stationMediaInflight = new Map();
 
 /** 铁路指令统一入口：始终返回 { handled: true, reply, card? }，不抛异常。 */
 export async function handleRailwayCommand({
@@ -176,10 +177,10 @@ export async function handleRailwayCommand({
     let result;
     switch (commandId) {
       case 'station':
-        result = handleStation(ctx);
+        result = await handleStation(ctx);
         break;
       case 'telecode':
-        result = handleTelecode(ctx);
+        result = await handleTelecode(ctx);
         break;
       case 'citystations':
         result = handleCityStations(ctx);
@@ -189,9 +190,6 @@ export async function handleRailwayCommand({
         break;
       case 'train':
         result = await handleTrain(ctx);
-        break;
-      case 'jiaolu':
-        result = await handleJiaolu(ctx);
         break;
       case 'emu':
         result = await handleEmu(ctx);
@@ -207,11 +205,55 @@ export async function handleRailwayCommand({
 }
 
 /** 测试辅助：清空网络缓存、熔断、限流与本地快照缓存。 */
+/**
+ * 给铁路漫游等外部模块用的车次涂装：车型优先、有车组号时再套特殊涂装。
+ * 返回卡片需要的 tile/band/glyph/icon 和晕染色。
+ */
+export function resolveTrainLiveryForCard({ carType = '', trainCode = '', unit = '' } = {}) {
+  const base = resolveTrainLivery({ carType, trainCode });
+  const livery = unit ? resolveUnitLivery(unit, base) : base;
+  return {
+    tile: livery.tile,
+    band: livery.band,
+    glyph: livery.glyph,
+    icon: livery.icon,
+    color: railCardTint(livery),
+  };
+}
+
+/** 给铁路漫游等外部模块用的车站封面图（求闻百科，失败返回 null）。 */
+export async function loadStationCoverForName({
+  config,
+  fetchImpl = fetch,
+  logger,
+  stationName,
+} = {}) {
+  const name = textValue(stationName);
+  if (!name) {
+    return null;
+  }
+  const rail = resolveRailConfig(config);
+  if (!rail.stationMedia) {
+    return null;
+  }
+  try {
+    const media = await loadStationMedia({ rail, fetchImpl, logger, clock: Date.now }, { name });
+    if (!media?.imageDataUri) {
+      return null;
+    }
+    return { imageDataUri: media.imageDataUri, credit: media.credit || '' };
+  } catch {
+    return null;
+  }
+}
+
 export function clearRailwayCache() {
   requestCache.clear();
   inflightRequests.clear();
   breakerStates.clear();
   rateBuckets.clear();
+  stationMediaCache.clear();
+  stationMediaInflight.clear();
   stationStore.index = null;
   stationStore.retryAt = 0;
   stationStore.warned = false;
@@ -240,6 +282,7 @@ function resolveRailConfig(config) {
       delayMs: clampNumber(cache.delayMs, 1_000, 86_400_000, 120_000),
       emuMs: clampNumber(cache.emuMs, 1_000, 86_400_000, 900_000),
       unitMs: clampNumber(cache.unitMs, 1_000, 86_400_000, 86_400_000),
+      stationMediaMs: clampNumber(cache.stationMediaMs, 3_600_000, 2_592_000_000, 604_800_000),
     },
     maxStops: clampNumber(rail.maxStops, 1, 15, 12),
     ratePerMin: clampNumber(rail.ratePerGroupPerMin, 0, 100, 8),
@@ -247,6 +290,8 @@ function resolveRailConfig(config) {
     railgoEmuBase: resolveBaseUrl(rail.railgoEmuBase, 'https://emu.railgo.zenglingkun.cn'),
     railreBase: resolveBaseUrl(rail.railreBase, 'https://api.rail.re'),
     rail12306Base: resolveBaseUrl(rail.rail12306MobileBase, 'https://mobile.12306.cn'),
+    stationMedia: rail.stationMedia === true,
+    qiuwenBase: resolveBaseUrl(rail.qiuwenBase, 'https://www.qiuwenbaike.cn'),
   };
 }
 
@@ -982,48 +1027,225 @@ function buildStationDetailLines(index, station) {
   return lines;
 }
 
-function buildStationCard(ctx, index, station, { eyebrow }) {
-  const cityCount = station.city ? (index.byCity.get(station.city)?.length ?? 0) : 0;
-  const description = [];
-  const pinyinLine = buildPinyinCardLine(station);
-  if (pinyinLine) {
-    description.push(pinyinLine);
-  }
-  const detailParts = [];
-  if (station.cityCode) {
-    detailParts.push(`城市码 ${station.cityCode}`);
-  }
-  if (station.tmis) {
-    detailParts.push(`TMIS ${station.tmis}`);
-  }
-  if (detailParts.length > 0) {
-    description.push(detailParts.join(' · '));
-  }
-  const rows = [];
-  if (station.city && cityCount > 1) {
-    rows.push({
-      label: '同城车站',
-      detail: `${station.city} ${cityCount} 站`,
-      value: `/同城 ${station.city}`,
-    });
-  }
-  return railwayCard({
-    icon: 'location_on',
-    title: station.name,
-    eyebrow: `${eyebrow} · ${contextDateLabel(ctx.context, ctx.clock())}`,
-    color: '#168F78',
-    meta: [station.code ? `电报码 ${station.code}` : '', station.bureau, station.city].filter(
-      Boolean,
-    ),
-    description,
-    rows,
-    footer: '数据：中国铁路 12306 · rail.re',
+const QIUWEN_MEDIA_UPSTREAM = 'qiuwen-media';
+
+async function requestQiuwenPage(ctx, title) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+      action: 'query',
+      titles: title,
+      prop: 'extracts|pageimages|info',
+      exintro: '1',
+      explaintext: '1',
+      piprop: 'thumbnail|name',
+      pithumbsize: '640',
+      inprop: 'url',
+      redirects: '1',
+      format: 'json',
+      formatversion: '2',
+    }),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
   });
+  if (payload?.error) {
+    throw new Error(textValue(payload.error.info) || '求闻百科返回错误');
+  }
+  return payload;
 }
 
-function buildStationReply(ctx, index, station, { eyebrow, header }) {
+async function requestQiuwenImageInfo(ctx, fileName) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+      action: 'query',
+      titles: `File:${fileName}`,
+      prop: 'imageinfo',
+      iiprop: 'extmetadata',
+      format: 'json',
+      formatversion: '2',
+    }),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  const info = payload?.query?.pages?.[0]?.imageinfo?.[0];
+  const meta = info?.extmetadata ?? {};
+  const strip = (value) =>
+    textValue(value)
+      .replace(/<[^>]*>/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim();
+  return {
+    artist: clipText(strip(meta.Artist?.value ?? meta.Credit?.value), 40),
+    license: clipText(strip(meta.LicenseShortName?.value ?? meta.UsageTerms?.value), 24),
+  };
+}
+
+function buildStationIntro(extract) {
+  const plain = textValue(extract)
+    .replace(/\[\d+\]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!plain) {
+    return '';
+  }
+  const limit = 160;
+  if (plain.length <= limit) {
+    return plain;
+  }
+  const slice = plain.slice(0, limit);
+  const sentenceEnd = Math.max(
+    slice.lastIndexOf('。'),
+    slice.lastIndexOf('；'),
+    slice.lastIndexOf('！'),
+    slice.lastIndexOf('？'),
+  );
+  if (sentenceEnd >= 60) {
+    return slice.slice(0, sentenceEnd + 1);
+  }
+  return `${slice.replace(/[，、,；;：:]$/u, '')}…`;
+}
+
+async function fetchStationMedia(ctx, station) {
+  const name = textValue(station?.name);
+  if (!name) {
+    return null;
+  }
+  const titles = name.endsWith('站') ? [name] : [`${name}站`, name];
+  for (const title of titles) {
+    let payload;
+    try {
+      payload = await requestQiuwenPage(ctx, title);
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      ctx.logger?.warn?.(`车站配图/简介获取失败（${title}）：`, error?.message ?? error);
+      continue;
+    }
+    const page = payload?.query?.pages?.[0];
+    if (!page || page.missing) {
+      continue;
+    }
+    recordBreakerSuccess(QIUWEN_MEDIA_UPSTREAM);
+    const intro = buildStationIntro(page.extract);
+    const pageImage = textValue(page.pageimage);
+    const thumbUrl = textValue(page.thumbnail?.source);
+    const sourceUrl =
+      textValue(page.fullurl) || `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(title)}`;
+    let imageDataUri = '';
+    let artist = '';
+    let license = '';
+    if (pageImage) {
+      try {
+        const meta = await requestQiuwenImageInfo(ctx, pageImage);
+        artist = meta.artist;
+        license = meta.license;
+      } catch (error) {
+        ctx.logger?.warn?.('车站封面图片授权信息获取失败：', error?.message ?? error);
+      }
+    }
+    if (thumbUrl) {
+      try {
+        const image = await fetchUpstreamBytes({
+          url: thumbUrl,
+          timeoutMs: ctx.rail.timeoutMs,
+          fetchImpl: ctx.fetchImpl,
+        });
+        imageDataUri = image.dataUri;
+      } catch (error) {
+        ctx.logger?.warn?.('车站封面图片下载失败：', error?.message ?? error);
+      }
+    }
+    if (!intro && !imageDataUri) {
+      return null;
+    }
+    const creditParts = [];
+    if (imageDataUri) {
+      creditParts.push(`图 ${artist || '求闻百科'}（${license || 'CC BY-SA 4.0'}）`);
+    }
+    if (intro) {
+      creditParts.push('文 求闻百科（CC BY-SA 4.0）');
+    }
+    return { intro, imageDataUri, credit: creditParts.join(' · '), sourceUrl };
+  }
+  return null;
+}
+
+/** 车站封面图 + 简介：求闻百科 API（文字 CC BY-SA 4.0），失败时静默降级为纯色车站牌。 */
+async function loadStationMedia(ctx, station) {
+  if (!ctx.rail.stationMedia) {
+    return null;
+  }
+  const name = textValue(station?.name);
+  if (!name) {
+    return null;
+  }
+  const now = ctx.clock();
+  const cached = stationMediaCache.get(name);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  if (isBreakerOpen(QIUWEN_MEDIA_UPSTREAM, now)) {
+    return null;
+  }
+  const inflight = stationMediaInflight.get(name);
+  if (inflight) {
+    return inflight;
+  }
+  const task = (async () => {
+    try {
+      const value = await fetchStationMedia(ctx, station);
+      if (value) {
+        stationMediaCache.set(name, { expiresAt: now + ctx.rail.cacheTtl.stationMediaMs, value });
+        if (stationMediaCache.size > 500) {
+          const oldest = stationMediaCache.keys().next().value;
+          stationMediaCache.delete(oldest);
+        }
+      }
+      return value;
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      ctx.logger?.warn?.('车站配图/简介加载失败：', error?.message ?? error);
+      return null;
+    } finally {
+      stationMediaInflight.delete(name);
+    }
+  })();
+  stationMediaInflight.set(name, task);
+  return task;
+}
+
+function buildStationCard(ctx, index, station, { eyebrow, media }) {
+  const cityCount = station.city ? (index.byCity.get(station.city)?.length ?? 0) : 0;
+  return {
+    type: 'station',
+    name: station.name,
+    eyebrow: `${eyebrow} · ${contextDateLabel(ctx.context, ctx.clock())}`,
+    color: '#168F78',
+    telecode: station.code,
+    pinyin: station.pinyin,
+    shortPinyin: station.short,
+    bureau: station.bureau,
+    city: station.city,
+    cityCode: station.cityCode,
+    tmis: station.tmis,
+    sameCityName: cityCount > 1 ? station.city : '',
+    sameCityCount: cityCount > 1 ? cityCount : 0,
+    intro: media?.intro ?? '',
+    imageDataUri: media?.imageDataUri ?? '',
+    mediaCredit: media?.credit ?? '',
+    mediaSourceUrl: media?.sourceUrl ?? '',
+    footer: '数据：中国铁路 12306 · rail.re（本地快照）',
+  };
+}
+
+async function buildStationReply(ctx, index, station, { eyebrow, header }) {
   const lines = [header, ...buildStationDetailLines(index, station)];
-  return { reply: lines.join('\n'), card: buildStationCard(ctx, index, station, { eyebrow }) };
+  const media = await loadStationMedia(ctx, station);
+  if (media?.sourceUrl) {
+    lines.push(`图/文：求闻百科 · ${media.credit} · ${media.sourceUrl}`);
+  }
+  return {
+    reply: lines.join('\n'),
+    card: buildStationCard(ctx, index, station, { eyebrow, media }),
+  };
 }
 
 function formatStationCandidates(list) {
@@ -1034,7 +1256,7 @@ function formatStationCandidates(list) {
   ].join('\n');
 }
 
-function formatStationResolution(ctx, index, resolution, query, { eyebrow }) {
+async function formatStationResolution(ctx, index, resolution, query, { eyebrow }) {
   if (resolution.list.length === 1) {
     const station = resolution.list[0];
     return buildStationReply(ctx, index, station, {
@@ -1122,7 +1344,7 @@ function normalizePrefixBook(payload) {
 // 本地命令：/车站 /电报码 /同城 /车次号
 // ---------------------------------------------------------------------------
 
-function handleStation(ctx) {
+async function handleStation(ctx) {
   const index = loadStationIndex(ctx.logger);
   if (!index) {
     return { reply: STATION_MISSING_REPLY };
@@ -1135,7 +1357,7 @@ function handleStation(ctx) {
   return formatStationResolution(ctx, index, resolution, query, { eyebrow: '车站档案' });
 }
 
-function handleTelecode(ctx) {
+async function handleTelecode(ctx) {
   const index = loadStationIndex(ctx.logger);
   if (!index) {
     return { reply: STATION_MISSING_REPLY };
@@ -1375,6 +1597,39 @@ async function fetchUpstreamJson({ url, init, timeoutMs, fetchImpl }) {
   } catch {
     throw new Error('上游返回了无法解析的数据');
   }
+}
+
+async function fetchUpstreamBytes({ url, timeoutMs, fetchImpl, maxBytes = 900_000 }) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      headers: { Accept: 'image/*', 'User-Agent': UPSTREAM_USER_AGENT },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    throw new Error(`图片请求失败：${error?.message ?? '网络错误'}`);
+  }
+  if (!response) {
+    throw new Error('图片上游没有返回响应');
+  }
+  if (response.ok === false) {
+    throw new Error(`图片上游返回 HTTP ${response.status ?? '错误'}`);
+  }
+  const contentType = String(response.headers?.get?.('content-type') ?? 'image/jpeg');
+  if (!/^image\//u.test(contentType)) {
+    throw new Error('图片上游返回的不是图片');
+  }
+  if (typeof response.arrayBuffer !== 'function') {
+    throw new Error('图片上游响应不支持二进制读取');
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.byteLength === 0 || buffer.byteLength > maxBytes) {
+    throw new Error('图片过大或为空');
+  }
+  return {
+    dataUri: `data:${contentType.split(';')[0].trim()};base64,${buffer.toString('base64')}`,
+    bytes: buffer.byteLength,
+  };
 }
 
 function buildUpstreamUrl(base, path, params) {
@@ -2021,6 +2276,14 @@ async function handleTrain(ctx) {
     model.delays = delays ?? [];
     model.delaysKnown = delays !== null;
   }
+  // 交路并入车次：拿到最新担当车组号，用来匹配特殊涂装（冬奥 5162、亚运 0524 等）。
+  const jiaolu = await fetchJiaoluRows(ctx, parsed.trainCode);
+  if (jiaolu.rows.length > 0) {
+    model.jiaolu = jiaolu;
+    model.latestUnit = jiaolu.rows[0].units[0] || '';
+    model.latestUnitDate = jiaolu.rows[0].date || '';
+    model.recentUnits = jiaolu.rows.slice(0, 10);
+  }
   return buildTrainReply(ctx, model, parsed.page);
 }
 
@@ -2055,6 +2318,9 @@ function buildTrainReply(ctx, model, page) {
   const header = [
     `${displayCode} ${firstStation} → ${lastStation}（${model.date}）`,
     pairedCodes.length > 1 ? `直通运行，途中车次号在 ${pairedCodes.join(' / ')} 之间变更` : '',
+    model.latestUnit
+      ? `车底 ${model.latestUnit}${model.latestUnitDate ? `（${model.latestUnitDate}）` : ''}`
+      : '',
     [
       model.trainType,
       model.carType,
@@ -2065,6 +2331,13 @@ function buildTrainReply(ctx, model, page) {
       .join(' · '),
     scheduleLine,
   ].filter(Boolean);
+  if (page === 1 && Array.isArray(model.recentUnits) && model.recentUnits.length > 1) {
+    const recent = model.recentUnits
+      .slice(0, 3)
+      .map((row) => `${row.date} ${row.units.join('/') || '—'}`)
+      .join('、');
+    header.push(`近期车底：${recent}（卡片含最近 ${model.recentUnits.length} 次）`);
+  }
 
   const lines = [...header, ''];
   for (const stop of pageStops) {
@@ -2094,7 +2367,9 @@ function buildTrainReply(ctx, model, page) {
   }
 
   const sourceLabel = model.source === 'railgo' ? 'RailGo' : '中国铁路 12306';
-  const livery = resolveTrainLivery({ carType: model.carType, trainCode: model.trainCode });
+  // 涂装颜色优先按最新担当车组号匹配（可识别冬奥/亚运等特殊涂装），没有交路再按车型。
+  const baseLivery = resolveTrainLivery({ carType: model.carType, trainCode: model.trainCode });
+  const livery = model.latestUnit ? resolveUnitLivery(model.latestUnit, baseLivery) : baseLivery;
   const cardSchedule = [
     depart ? `${depart} 开` : '',
     arrive ? `${arrive} 到` : '',
@@ -2102,28 +2377,49 @@ function buildTrainReply(ctx, model, page) {
   ]
     .filter(Boolean)
     .join(' · ');
+  const cardRows = stops
+    .slice(0, 120)
+    .map((stop) =>
+      buildTrainCardRow(stop, { firstStop, lastStop, delays: model.delays, depart, arrive }),
+    );
+  // 倒数第二站到/开时刻相同（只显示一个时刻）时，终到时刻也放进发时列，让相邻两行的时间列对齐。
+  if (cardRows.length >= 2) {
+    const penultimate = cardRows[cardRows.length - 2];
+    const terminus = cardRows[cardRows.length - 1];
+    if (!penultimate.arrive && penultimate.depart && terminus.arrive && !terminus.depart) {
+      terminus.depart = terminus.arrive;
+      delete terminus.arrive;
+      terminus.time = terminus.depart;
+    }
+  }
   const card = {
     type: 'train',
     title: `${displayCode} ${firstStation} → ${lastStation}`,
-    eyebrow: `车次时刻 · ${model.date}${pairedCodes.length > 1 ? ' · 直通' : ''}`,
+    eyebrow: `车次时刻 · ${model.date}${pairedCodes.length > 1 ? ' · 直通' : ''} · 共 ${stops.length} 站`,
     color: railCardTint(livery),
     tile: livery.tile,
     band: livery.band,
     glyph: livery.glyph,
     icon: livery.icon,
     meta: [
+      model.latestUnit ? `车底 ${model.latestUnit}` : '',
       model.carType,
       model.runner ? `担当 ${model.runner}` : '',
       model.carOwner ? `配属 ${model.carOwner}` : '',
     ].filter(Boolean),
     schedule: cardSchedule,
-    rows: pageStops
-      .slice(0, 10)
-      .map((stop) =>
-        buildTrainCardRow(stop, { firstStop, lastStop, delays: model.delays, depart, arrive }),
-      ),
-    startRank: startIndex + 1,
-    footer: `数据：${sourceLabel} · ${beijingClock(ctx.clock())}`,
+    // 卡片直接放完整经停表（站多时渲染器自动分 2~3 栏并压缩行高），文字回复仍按 #N 分页。
+    rows: cardRows,
+    // 最近 10 次担当车底，放卡片底部；文字回复只列前 3 条。
+    recentUnits: (model.recentUnits ?? []).map((row) => ({
+      date: row.date,
+      unit: row.units.join('/'),
+      coupling: row.coupling,
+    })),
+    footer:
+      stops.length > 120
+        ? `卡片仅显示前 120 站（共 ${stops.length} 站）· 数据：${sourceLabel} · ${beijingClock(ctx.clock())}`
+        : `数据：${sourceLabel} · ${beijingClock(ctx.clock())}`,
   };
   return { reply: lines.join('\n').trimEnd(), card };
 }
@@ -2158,10 +2454,17 @@ function buildTrainCardRow(stop, { firstStop, lastStop, delays, depart, arrive }
     delayText = '正点';
     tone = 'ontime';
   }
+  const arriveTime = isFirst ? '' : textValue(stop.arrive);
+  const departTime = isLast ? '' : textValue(stop.depart);
+  // 到点和开点相同（技术停车/数据缺失）时只显示一次，避免一列里重复两个相同时间。
+  const sameTime = Boolean(arriveTime && departTime && arriveTime === departTime);
   return {
     label: stop.station,
     detail: detailParts.join(' · '),
     time: formatStopCardTime(stop, { isFirst, isLast, depart, arrive }),
+    // 到时 / 发时拆成两列，卡片里左右对齐显示（始发无到时、终到无发时）。
+    ...(sameTime || !arriveTime ? {} : { arrive: arriveTime }),
+    ...(departTime ? { depart: departTime } : {}),
     delay: delayText,
     tone,
   };
@@ -2184,31 +2487,8 @@ function formatStopCardTime(stop, { isFirst, isLast, depart, arrive }) {
 }
 
 // ---------------------------------------------------------------------------
-// /交路 与 /车组
+// 交路数据（车次卡）与 /车组
 // ---------------------------------------------------------------------------
-
-function parseTrainCodeArgs(rawArgs) {
-  const tokens = normalizeArgs(rawArgs).split(/\s+/u).filter(Boolean);
-  let page = 1;
-  let code = '';
-  for (const token of tokens) {
-    const hash = /^#(\d{1,3})$/u.exec(token);
-    if (hash) {
-      page = Math.max(1, Number(hash[1]));
-      continue;
-    }
-    if (!code && /^[A-Za-z]{1,2}\d{1,4}$/u.test(token)) {
-      code = token.toUpperCase();
-      continue;
-    }
-    if (code && /^\d{1,3}$/u.test(token)) {
-      page = Math.max(1, Number(token));
-      continue;
-    }
-    return { usage: true };
-  }
-  return code ? { code, page } : { usage: true };
-}
 
 function normalizeJiaoluRailGoRows(records, trainCode) {
   const rows = [];
@@ -2301,59 +2581,6 @@ async function fetchJiaoluRows(ctx, trainCode) {
     }
   }
   return { source: '', rows: [], sawEmpty };
-}
-
-async function handleJiaolu(ctx) {
-  const parsed = parseTrainCodeArgs(ctx.rawArgs);
-  if (parsed.usage) {
-    return { reply: JIAOLU_USAGE };
-  }
-  const limit = takeRateLimit(ctx);
-  if (!limit.allowed) {
-    return { reply: limit.reply };
-  }
-  const result = await fetchJiaoluRows(ctx, parsed.code);
-  if (result.rows.length === 0) {
-    if (result.sawEmpty) {
-      return {
-        reply: `RailGo 和 rail.re 都没有收录 ${parsed.code} 的车组数据（可能不是动车组，或数据尚未采集）。`,
-      };
-    }
-    return { reply: JIAOLU_FAILURE_REPLY };
-  }
-  return buildJiaoluReply(ctx, parsed.code, result, parsed.page);
-}
-
-function buildJiaoluReply(ctx, trainCode, result, page) {
-  const rows = result.rows;
-  const totalPages = Math.max(1, Math.ceil(rows.length / NETWORK_PAGE_SIZE));
-  if (page > totalPages) {
-    return { reply: `没有第 ${page} 页了（${trainCode} 共 ${rows.length} 条）` };
-  }
-  const startIndex = (page - 1) * NETWORK_PAGE_SIZE;
-  const pageRows = rows.slice(startIndex, startIndex + NETWORK_PAGE_SIZE);
-  const sourceLabel = result.source === 'RailGo' ? 'RailGo' : 'rail.re';
-  const lines = [`${trainCode} 近期担当车组（${result.source}）`];
-  for (const row of pageRows) {
-    lines.push(`${row.date}  ${row.units.join('/') || '—'}${row.coupling ? ' 重联' : ''}`);
-  }
-  if (page < totalPages) {
-    lines.push(`共 ${rows.length} 条，发送 /交路 ${trainCode} #${page + 1} 查看下一页`);
-  }
-  const card = railwayCard({
-    icon: 'assignment',
-    title: `${trainCode} 近期担当车组`,
-    eyebrow: `交路 · ${contextDateLabel(ctx.context, ctx.clock())}`,
-    color: railCardTint(resolveTrainLivery({ trainCode })),
-    meta: [`数据 ${sourceLabel}`, `共 ${rows.length} 条`, `第 ${page}/${totalPages} 页`],
-    rows: pageRows.map((row) => ({
-      label: row.date,
-      detail: row.coupling ? '重联' : '',
-      value: row.units.join('/') || '—',
-    })),
-    footer: `数据：${sourceLabel} · ${beijingClock(ctx.clock())}`,
-  });
-  return { reply: lines.join('\n'), card };
 }
 
 function parseEmuArgs(rawArgs) {

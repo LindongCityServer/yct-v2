@@ -13,6 +13,7 @@ import { getBotVersion } from './version.mjs';
 import { QqLinkClient } from './ldpass-link.mjs';
 import { handleSignageCommand, signageCommands, fetchOpenMapCityDirectory } from './signage.mjs';
 import { handleRailwayCommand, railwayCommands, railwayHelpLine } from './railway.mjs';
+import { handleJourneyCommand, journeyCommands, journeyHelpLine } from './railjourney.mjs';
 import {
   MATERIAL_SAMPLE_CITY_NAME,
   MATERIAL_SOURCE_OPENMAP,
@@ -157,12 +158,23 @@ const commandAliases = new Map([
   ['列车', 'train'],
   ['查车次', 'train'],
   ['train', 'train'],
-  ['交路', 'jiaolu'],
-  ['车底', 'jiaolu'],
-  ['jiaolu', 'jiaolu'],
+  ['交路', 'train'],
+  ['车底', 'train'],
+  ['jiaolu', 'train'],
   ['车组', 'emu'],
   ['动车组', 'emu'],
   ['emu', 'emu'],
+  ['上车', 'journeyStart'],
+  ['行程', 'journeyStatus'],
+  ['我的行程', 'journeyStatus'],
+  ['旅程', 'journeyStatus'],
+  ['下车', 'journeyAlight'],
+  ['换乘', 'journeyTransfer'],
+  ['返航', 'journeyReturn'],
+  ['旅行榜', 'journeyBoard'],
+  ['旅行排行榜', 'journeyBoard'],
+  ['结束旅行', 'journeyEnd'],
+  ['结束旅程', 'journeyEnd'],
 ]);
 
 /**
@@ -170,7 +182,7 @@ const commandAliases = new Map([
  * （answer.mjs 由问一问方向维护，物料相关文案集中放在本文件，避免两边同时改。）
  */
 export const materialHelpLine =
-  '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网（服务器 / 沈阳示例 / CGo OpenMap 官方城市）';
+  '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网（服务器 / 沈阳示例 / 官方城市：直接写城市名，如 /数据源 苏州）';
 
 export function commandHelpText() {
   const lines = helpText.split('\n');
@@ -178,7 +190,7 @@ export function commandHelpText() {
   while (lines.length > 0 && lines.at(-1) === '') {
     lines.pop();
   }
-  lines.push('', materialHelpLine, railwayHelpLine, '', note);
+  lines.push('', materialHelpLine, railwayHelpLine, journeyHelpLine, '', note);
   return lines.join('\n');
 }
 
@@ -205,6 +217,7 @@ export async function handleCommand({
   materialSourceStore,
   signage = handleSignageCommand,
   railway = handleRailwayCommand,
+  journey = handleJourneyCommand,
 }) {
   const parsed = parseIncomingCommand(text);
   if (!parsed) {
@@ -233,7 +246,7 @@ export async function handleCommand({
         materialSourceStore,
       });
     }
-    // 铁路指令统一交给 railway.mjs：/车站、/电报码、/同城、/车次号、/车次、/交路、/车组。
+    // 铁路指令统一交给 railway.mjs：/车站、/电报码、/同城、/车次号、/车次、/车组。
     if (railwayCommands.includes(command)) {
       return railway({
         text,
@@ -243,6 +256,34 @@ export async function handleCommand({
         context,
         fetchImpl,
         logger,
+      });
+    }
+    // 铁路旅行：全群共享旅程，基地城市复用天气默认城市解析。
+    if (journeyCommands.includes(command)) {
+      let baseCity = '';
+      if (command === 'journeyStart') {
+        try {
+          const resolved = await resolveDefaultWeatherCity({
+            context,
+            config,
+            fetchImpl,
+            logger,
+            materialSourceStore,
+          });
+          baseCity = String(resolved?.city || config?.weather?.city || '').trim();
+        } catch {
+          baseCity = String(config?.weather?.city ?? '').trim();
+        }
+      }
+      return journey({
+        text,
+        args,
+        command,
+        config,
+        context,
+        fetchImpl,
+        logger,
+        baseCity,
       });
     }
     switch (command) {
@@ -1571,7 +1612,81 @@ function parseNaturalCommand(raw) {
     return material;
   }
 
+  const railway = parseRailwayNatural(input);
+  if (railway) {
+    return railway;
+  }
+
+  const journey = parseJourneyNatural(input);
+  if (journey) {
+    return journey;
+  }
+
   return parseWeatherNatural(input);
+}
+
+/**
+ * 铁路自然触发词：只接管「车次 G1」「查车次 G1 明天」「车站 北京南」「电报码 VNP」
+ * 「同城 北京」「字头 V」「车组 CR400BF-A-5057」这类“关键词 + 参数”句式；
+ * 带问法（怎么 / 什么 / 吗等）或参数不像车次、站名时返回 null，继续交给问一问。
+ */
+/**
+ * 铁路旅行自然触发词：只做完全匹配（群聊必须先 @ 机器人，误触风险低）。
+ * 说明：单独「上车/下车」在正常聊天里也常见，但只有 @ 机器人时才会进入这里。
+ */
+function parseJourneyNatural(input) {
+  const mapping = {
+    上车: 'journeyStart',
+    行程: 'journeyStatus',
+    我的行程: 'journeyStatus',
+    旅程: 'journeyStatus',
+    下车: 'journeyAlight',
+    换乘: 'journeyTransfer',
+    返航: 'journeyReturn',
+    旅行榜: 'journeyBoard',
+    旅行排行榜: 'journeyBoard',
+    结束旅行: 'journeyEnd',
+    结束旅程: 'journeyEnd',
+  };
+  const command = mapping[input];
+  return command ? { command, args: '', label: input } : null;
+}
+
+function parseRailwayNatural(input) {
+  let match =
+    /^(?:查车次|查询车次|车次|查列车|列车)\s+([A-Za-z]{1,2}\d{1,4}(?:\s+(?:今天|明天|后天|今日|明日|[+-]\d{1,2}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}|#\d{1,3})){0,2})$/u.exec(
+      input,
+    );
+  if (match && !isQuestion(match[1])) {
+    return { command: 'train', args: match[1], label: '车次' };
+  }
+  match = /^(?:车站|查车站|查站|站名)\s+([\u4e00-\u9fa5A-Za-z]{1,12})$/u.exec(input);
+  if (match && !isQuestion(match[1])) {
+    return { command: 'station', args: match[1], label: '车站' };
+  }
+  match = /^(?:电报码|站码)\s+([\u4e00-\u9fa5A-Za-z]{1,12})$/u.exec(input);
+  if (match && !isQuestion(match[1])) {
+    return { command: 'telecode', args: match[1], label: '电报码' };
+  }
+  match = /^(?:同城车站|同城)\s+([\u4e00-\u9fa5A-Za-z]{1,12})(?:\s+(\d{1,2}|#\d{1,3}))?$/u.exec(
+    input,
+  );
+  if (match && !isQuestion(match[1])) {
+    return {
+      command: 'citystations',
+      args: [match[1], match[2]].filter(Boolean).join(' '),
+      label: '同城车站',
+    };
+  }
+  match = /^(?:车次号|字头)\s*([A-Za-z]{1,2}\d{0,4})?$/u.exec(input);
+  if (match) {
+    return { command: 'trainprefix', args: (match[1] ?? '').toUpperCase(), label: '车次号' };
+  }
+  match = /^(?:车组|动车组|查车组)\s+([A-Za-z0-9-]{4,20})$/u.exec(input);
+  if (match && !isQuestion(match[1])) {
+    return { command: 'emu', args: match[1].toUpperCase(), label: '车组' };
+  }
+  return null;
 }
 
 /**

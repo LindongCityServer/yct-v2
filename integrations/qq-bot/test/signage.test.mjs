@@ -12,6 +12,7 @@ import { renderCardPng } from '../src/card-render.mjs';
 import {
   MATERIAL_SIGNATURE_HEADER,
   OPENMAP_CITIES_DIRECTORY_UNAVAILABLE_TEXT,
+  OPENMAP_CITY_UNSUPPORTED_TEXT,
   OPENMAP_LICENSE_MISSING_TEXT,
   OPENMAP_LICENSE_TEXT,
   OPENMAP_SCOPE_LIMIT_TEXT,
@@ -745,7 +746,8 @@ test('重复切换同一数据源只提示已经是', async () => {
 });
 
 test('非法数据源参数返回用法', async () => {
-  const result = await runSourceCommand({ args: '火星', role: 'owner' });
+  const { fetchImpl } = createOpenMapFetch();
+  const result = await runSourceCommand({ args: '火星', role: 'owner', fetchImpl });
   assert.match(result.reply, /用法：\/数据源/);
 });
 
@@ -879,7 +881,8 @@ test('openmap 查看：已启用城市显示中文名 + id、许可与来源', a
   assert.match(result.reply, /已启用城市：苏州（suzhou）、南京（nanjing）/);
   assert.match(result.reply, /AGPL-3\.0 \/ ODbL/);
   assert.match(result.reply, /centralgo\.site/);
-  assert.match(result.reply, /只开放地铁物料/);
+  // 苏州 / 南京都是沈阳以外城市：查看时提示只出本地样式导视牌。
+  assert.match(result.reply, /只出导视牌/);
   assert.equal(calls.length, 1);
   assert.ok(calls[0].url.endsWith('/api/materials/openmap-cities'));
 });
@@ -895,8 +898,8 @@ test('openmap 无城市参数：只回用法与示例，不写配置', async () 
   const store = new MaterialSourceStore({});
   const { fetchImpl, calls } = createOpenMapFetch();
   const result = await runSourceCommand({ args: '开放地图', role: 'owner', store, fetchImpl });
-  assert.match(result.reply, /\/数据源 开放地图 苏州/);
-  assert.match(result.reply, /开放地图 全部/);
+  assert.match(result.reply, /\/数据源 北京 大连/);
+  assert.match(result.reply, /\/数据源 全部/);
   assert.match(result.reply, /AGPL-3\.0 \/ ODbL/);
   assert.equal(store.getSource('group-1'), 'server');
   assert.equal(calls.length, 0);
@@ -962,7 +965,7 @@ test('openmap 非法城市：提示找不到并列候选，不破坏旧配置', 
   });
   assert.match(result.reply, /没有找到城市：火星/);
   assert.match(result.reply, /苏州（suzhou）/);
-  assert.match(result.reply, /\/数据源 开放地图 苏州 南京/);
+  assert.match(result.reply, /\/数据源 北京 大连/);
   assert.deepEqual(store.getSourceConfig('group-1').cities, ['suzhou']);
 });
 
@@ -1080,8 +1083,8 @@ test('openmap 渲染请求体带 cities，回复与卡片带许可标注', async
   verifyMaterialSignature(capture.headers[MATERIAL_SIGNATURE_HEADER], capture.body);
   assert.match(result.reply, /数据源：CGo OpenMap · 苏州/);
   assert.match(result.reply, new RegExp(escapeRegExp(OPENMAP_LICENSE_TEXT)));
-  // 苏州 / 南京属沈阳以外城市：随机物料只抽导视牌，回复要带限制提示。
-  assert.match(result.reply, /只抽导视牌/);
+  // 苏州 / 南京属沈阳以外城市：只出本地样式导视牌，回复要带限制提示。
+  assert.match(result.reply, /只出导视牌/);
   assert.ok(result.card);
   assert.ok(
     result.card.meta.some((line) => line.includes('AGPL-3.0 / ODbL')),
@@ -1172,7 +1175,89 @@ test('openmap 已配置但城市为空时提示先选择城市', async () => {
     materialSourceStore: store,
   });
   assert.match(result.reply, /还没有选择城市/);
-  assert.match(result.reply, /\/数据源 开放地图 苏州/);
+  assert.match(result.reply, /\/数据源 北京/);
+});
+
+// ---------------------------------------------------------------------------
+// 2026-12-01 需求 2：随机物料的 OpenMap 数据源只从「已有本地样式」的城市抽取
+// ---------------------------------------------------------------------------
+
+/** 带本地样式支持标记的城市目录夹具。 */
+function openMapLocalStyleCityFixtures() {
+  return [
+    { id: 'suzhou', name: '苏州', status: 'active', localStyleSupported: false },
+    { id: 'dalian', name: '大连', status: 'active', localStyleSupported: true },
+    { id: 'beijing', name: '北京', status: 'active', localStyleSupported: true },
+  ];
+}
+
+test('需求2：没有本地样式的城市不能切换为物料数据源', async () => {
+  const store = new MaterialSourceStore({});
+  const { fetchImpl } = createOpenMapFetch({ cities: openMapLocalStyleCityFixtures() });
+  const result = await runSourceCommand({ args: '苏州', role: 'owner', store, fetchImpl });
+  assert.match(result.reply, /苏州/);
+  assert.match(result.reply, /暂无本地样式/);
+  assert.match(result.reply, /大连/);
+  assert.match(result.reply, /北京/);
+  assert.match(result.reply, /\/数据源 北京 大连/);
+  assert.equal(store.getSource('group-1'), 'server', '不支持的请求不能写配置');
+});
+
+test('需求2：/数据源 全部只启用有本地样式的城市', async () => {
+  const store = new MaterialSourceStore({});
+  const { fetchImpl } = createOpenMapFetch({ cities: openMapLocalStyleCityFixtures() });
+  const result = await runSourceCommand({ args: '全部', role: 'owner', store, fetchImpl });
+  assert.match(result.reply, /已把本群物料数据源切到/);
+  assert.deepEqual(store.getSourceConfig('group-1'), {
+    source: 'openmap',
+    cities: ['dalian', 'beijing'],
+  });
+});
+
+test('需求2：已启用城市没有本地样式时，查看与随机物料都给出可读提示', async () => {
+  const store = openMapStore(['suzhou']);
+  const { fetchImpl } = createOpenMapFetch({ cities: openMapLocalStyleCityFixtures() });
+  const viewed = await runSourceCommand({ role: 'member', store, fetchImpl });
+  assert.match(viewed.reply, /苏州（suzhou）/);
+  assert.match(viewed.reply, /暂无本地样式/);
+  assert.match(viewed.reply, /当前可抽取城市：大连（dalian）、北京（beijing）/);
+
+  const { fetchImpl: renderFetch } = createFetch({
+    status: 400,
+    payload: {
+      ok: false,
+      error: 'openmap_city_unsupported',
+      message: '只支持已有本地样式的城市。',
+    },
+  });
+  const rendered = await handleCommand({
+    text: '/盲盒',
+    config: createConfig(),
+    context: groupContext(),
+    fetchImpl: renderFetch,
+    logger: silentLogger,
+    moduleStore: new GroupModuleStore({}),
+    materialSourceStore: store,
+  });
+  assert.equal(rendered.card, undefined);
+  assert.match(rendered.reply, /只支持已有本地样式的城市/);
+});
+
+test('需求2：openmap_city_unsupported 无消息时回退到固定文案', async () => {
+  const { fetchImpl } = createFetch({
+    status: 400,
+    payload: { ok: false, error: 'openmap_city_unsupported' },
+  });
+  const result = await handleCommand({
+    text: '/盲盒',
+    config: createConfig(),
+    context: groupContext(),
+    fetchImpl,
+    logger: silentLogger,
+    moduleStore: new GroupModuleStore({}),
+    materialSourceStore: openMapStore(['suzhou']),
+  });
+  assert.match(result.reply, new RegExp(escapeRegExp(OPENMAP_CITY_UNSUPPORTED_TEXT)));
 });
 
 test('openmap 数据源持久化：cities 写入文件并重新加载', () => {
@@ -1278,7 +1363,7 @@ async function renderMaterialWithSource({ text, store, payload = successPayload(
   return { capture, result };
 }
 
-test('openmap 沈阳以外单城：/盲盒 请求 kind=custom、cities 保留并提示只抽导视牌', async () => {
+test('openmap 沈阳以外单城：/盲盒 保持 random（服务端按城市收敛到本地样式导视牌）并提示', async () => {
   const store = openMapStore(['beijing']);
   assert.equal(isOpenMapWayfindingOnlySource(store.getSourceConfig('group-1')), true);
 
@@ -1288,19 +1373,20 @@ test('openmap 沈阳以外单城：/盲盒 请求 kind=custom、cities 保留并
     payload: openMapWayfindingPayload(),
   });
   assert.deepEqual(JSON.parse(capture.body), {
-    kind: 'custom',
+    kind: 'random',
     dataSource: 'openmap',
     cities: ['beijing'],
   });
   verifyMaterialSignature(capture.headers[MATERIAL_SIGNATURE_HEADER], capture.body);
   assert.match(result.reply, new RegExp(escapeRegExp(OPENMAP_WAYFINDING_ONLY_TEXT)));
-  assert.match(result.reply, /只抽导视牌/);
+  assert.match(result.reply, /只出导视牌/);
+  assert.match(result.reply, /效果会有折损/);
   assert.match(result.reply, /随机导视牌/);
   assert.ok(result.card);
   assert.equal(result.card.icon, 'edit_note');
 });
 
-test('openmap 多城含沈阳以外：/地铁 按保守口径也请求 custom 并提示只抽导视牌', async () => {
+test('openmap 多城含沈阳以外：/地铁 不再整单降级（沈阳出线路图，非沈阳出本地样式导视牌）', async () => {
   const store = openMapStore(['shenyang', 'beijing']);
   const sourceConfig = store.getSourceConfig('group-1');
   assert.deepEqual(sourceConfig.cities, ['shenyang', 'beijing']);
@@ -1312,11 +1398,11 @@ test('openmap 多城含沈阳以外：/地铁 按保守口径也请求 custom �
     payload: openMapWayfindingPayload(),
   });
   assert.deepEqual(JSON.parse(capture.body), {
-    kind: 'custom',
+    kind: 'metro_line',
     dataSource: 'openmap',
     cities: ['shenyang', 'beijing'],
   });
-  assert.match(result.reply, /只抽导视牌/);
+  assert.match(result.reply, /只出导视牌/);
 });
 
 test('openmap 仅沈阳：行为不变（/盲盒 random、/地铁 metro_line，无只抽导视牌提示）', async () => {
@@ -1369,7 +1455,7 @@ test('server（服务器线网）不受影响：/盲盒 kind=random 且无限制
   assert.doesNotMatch(result.reply, /只抽导视牌|只支持导视牌模板/);
 });
 
-test('openmap 切换到沈阳以外城市：成功回复追加只抽导视牌提示；仅沈阳不追加', async () => {
+test('openmap 切换到沈阳以外城市：成功回复追加本地样式提示；沈阳单城归一到示例线网', async () => {
   const { fetchImpl } = createOpenMapFetch({ cities: wayfindingOnlyCityFixtures });
 
   const store = new MaterialSourceStore({});
@@ -1381,7 +1467,8 @@ test('openmap 切换到沈阳以外城市：成功回复追加只抽导视牌提
   });
   assert.match(switched.reply, /已把本群物料数据源切到「CGo OpenMap 官方城市数据」/);
   assert.match(switched.reply, new RegExp(escapeRegExp(OPENMAP_WAYFINDING_ONLY_TEXT)));
-  assert.match(switched.reply, /只抽导视牌/);
+  assert.match(switched.reply, /只出导视牌/);
+  assert.match(switched.reply, /效果会有折损/);
   assert.deepEqual(store.getSourceConfig('group-1'), {
     source: 'openmap',
     cities: ['beijing'],
@@ -1394,15 +1481,68 @@ test('openmap 切换到沈阳以外城市：成功回复追加只抽导视牌提
     store: shenyangStore,
     fetchImpl,
   });
-  assert.match(shenyang.reply, /已启用城市：沈阳（shenyang）/);
-  assert.doesNotMatch(shenyang.reply, /只抽导视牌/);
+  // 沈阳单城 ≡ 沈阳示例线网：统一按 sample 保存，避免同一城市两套配置。
+  assert.match(shenyang.reply, /已把本群物料数据源切到「沈阳示例线网」/);
+  assert.doesNotMatch(shenyang.reply, /只出导视牌/);
   assert.deepEqual(shenyangStore.getSourceConfig('group-1'), {
-    source: 'openmap',
-    cities: ['shenyang'],
+    source: 'sample',
+    cities: [],
   });
 });
 
-test('openmap 查看：沈阳以外城市注明只抽导视牌，仅沈阳保持原说明', async () => {
+test('合并语法：/数据源 苏州 直接切换官方城市，不再需要「开放地图」前缀', async () => {
+  const { fetchImpl } = createOpenMapFetch({ cities: wayfindingOnlyCityFixtures });
+  const store = new MaterialSourceStore({});
+  const result = await runSourceCommand({
+    args: '苏州',
+    role: 'owner',
+    store,
+    fetchImpl,
+  });
+  assert.match(result.reply, /已把本群物料数据源切到「CGo OpenMap 官方城市数据」/);
+  assert.match(result.reply, /已启用城市：苏州（suzhou）/);
+  assert.deepEqual(store.getSourceConfig('group-1'), {
+    source: 'openmap',
+    cities: ['suzhou'],
+  });
+});
+
+test('合并语法：/数据源 沈阳 苏州 混选按城市分别处理并保存 2 城', async () => {
+  const { fetchImpl } = createOpenMapFetch({ cities: wayfindingOnlyCityFixtures });
+  const store = new MaterialSourceStore({});
+  const result = await runSourceCommand({
+    args: '沈阳 苏州',
+    role: 'owner',
+    store,
+    fetchImpl,
+  });
+  assert.match(result.reply, /已启用城市：沈阳（shenyang）、苏州（suzhou）/);
+  assert.deepEqual(store.getSourceConfig('group-1'), {
+    source: 'openmap',
+    cities: ['shenyang', 'suzhou'],
+  });
+});
+
+test('合并语法：/数据源 全部 直接可用且过滤 offline 城市', async () => {
+  const { fetchImpl } = createOpenMapFetch();
+  const store = new MaterialSourceStore({});
+  const result = await runSourceCommand({
+    args: '全部',
+    role: 'owner',
+    store,
+    fetchImpl,
+  });
+  assert.match(result.reply, /已把本群物料数据源切到「CGo OpenMap 官方城市数据」/);
+  assert.deepEqual(store.getSourceConfig('group-1').cities, ['suzhou', 'nanjing', 'shenyang']);
+});
+
+test('合并语法：裸词 数据源 苏州 也能解析成物料数据源指令', () => {
+  const parsed = parseIncomingCommand('数据源 苏州');
+  assert.equal(parsed?.command, 'materialsource');
+  assert.equal(parsed?.args, '苏州');
+});
+
+test('openmap 查看：沈阳以外城市注明只出本地样式导视牌，仅沈阳保持原说明', async () => {
   const { fetchImpl } = createOpenMapFetch({ cities: wayfindingOnlyCityFixtures });
 
   const beijing = await runSourceCommand({
@@ -1411,7 +1551,8 @@ test('openmap 查看：沈阳以外城市注明只抽导视牌，仅沈阳保持
     fetchImpl,
   });
   assert.match(beijing.reply, /已启用城市：北京（beijing）/);
-  assert.match(beijing.reply, /只抽导视牌/);
+  assert.match(beijing.reply, /只出导视牌/);
+  assert.match(beijing.reply, /效果会有折损/);
 
   const shenyang = await runSourceCommand({
     role: 'member',
@@ -1420,10 +1561,10 @@ test('openmap 查看：沈阳以外城市注明只抽导视牌，仅沈阳保持
   });
   assert.match(shenyang.reply, /已启用城市：沈阳（shenyang）/);
   assert.match(shenyang.reply, /只开放地铁物料/);
-  assert.doesNotMatch(shenyang.reply, /只抽导视牌/);
+  assert.doesNotMatch(shenyang.reply, /只出导视牌/);
 });
 
-test('/物料 菜单：沈阳以外 openmap 的来源行注明只抽导视牌', async () => {
+test('/物料 菜单：沈阳以外 openmap 的来源行注明只出本地样式导视牌', async () => {
   const result = await handleCommand({
     text: '/物料',
     config: createConfig(),
@@ -1432,7 +1573,8 @@ test('/物料 菜单：沈阳以外 openmap 的来源行注明只抽导视牌', 
     materialSourceStore: openMapStore(['beijing']),
   });
   assert.match(result.reply, /本群数据源：CGo OpenMap 官方城市数据/);
-  assert.match(result.reply, /沈阳以外城市只抽导视牌/);
+  assert.match(result.reply, /沈阳以外城市只出本地样式导视牌/);
+  assert.match(result.reply, /效果会有折损/);
 });
 
 // ---------------------------------------------------------------------------

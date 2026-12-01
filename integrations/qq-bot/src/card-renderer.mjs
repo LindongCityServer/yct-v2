@@ -159,6 +159,8 @@ var materialIconPaths = {
   public: "M324-111.5Q251-143 197-197t-85.5-127Q80-397 80-480t31.5-156Q143-709 197-763t127-85.5Q397-880 480-880t156 31.5Q709-817 763-763t85.5 127Q880-563 880-480t-31.5 156Q817-251 763-197t-127 85.5Q563-80 480-80t-156-31.5ZM440-162v-78q-33 0-56.5-23.5T360-320v-40L168-552q-3 18-5.5 36t-2.5 36q0 121 79.5 212T440-162Zm276-102q41-45 62.5-100.5T800-480q0-98-54.5-179T600-776v16q0 33-23.5 56.5T520-680h-80v80q0 17-11.5 28.5T400-560h-80v80h240q17 0 28.5 11.5T600-440v120h40q26 0 47 15.5t29 40.5Z",
   restart_alt: "M440-122q-121-15-200.5-105.5T160-440q0-66 26-126.5T260-672l57 57q-38 34-57.5 79T240-440q0 88 56 155.5T440-202v80Zm80 0v-80q87-16 143.5-83T720-440q0-100-70-170t-170-70h-3l44 44-56 56-140-140 140-140 56 56-44 44h3q134 0 227 93t93 227q0 121-79.5 211.5T520-122Z",
   translate: "m476-80 182-480h84L924-80h-84l-43-122H603L560-80h-84ZM160-200l-56-56 202-202q-35-35-63.5-80T190-640h84q20 39 40 68t48 58q33-33 68.5-92.5T484-720H40v-80h280v-80h80v80h280v80H564q-21 72-63 148t-83 116l96 98-30 82-122-125-202 201Zm468-72h144l-72-204-72 204Z",
+  login: "M160-440v-80h320l-90-90 56-56 186 186-186 186-56-56 90-90H160Z M640-760h120v640H640Z",
+  logout: "M360-440v-80h280l-90-90 56-56 186 186-186 186-56-56 90-90H360Z M200-760h120v640H200Z",
   train: "M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22q43.5 16.5 68.5 48t25 84.5v380q0 59-40.5 99.5T660-200l60 60v20h-80l-80-80H400l-80 80h-80v-20l60-60q-59 0-99.5-40.5T160-340Zm80-220h200v-120H240v120Zm280 0h200v-120H520v120ZM340-320q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Zm280 0q26 0 43-17t17-43q0-26-17-43t-43-17q-26 0-43 17t-17 43q0 26 17 43t43 17Z",
   assignment: "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h168q13-36 43.5-58t68.5-22q38 0 68.5 22t43.5 58h168q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560Zm80-80h280v-80H280v80Zm0-160h400v-80H280v80Zm0-160h400v-80H280v80Zm221.5-198.5Q510-807 510-820t-8.5-21.5Q493-850 480-850t-21.5 8.5Q450-833 450-820t8.5 21.5Q467-790 480-790t21.5-8.5ZM200-200v-560 560Z",
   sunny: "M440-760v-160h80v160h-80Zm266 110-55-55 112-115 56 57-113 113Zm54 210v-80h160v80H760ZM440-40v-160h80v160h-80ZM254-652 140-763l57-56 113 113-56 54Zm508 512L651-255l54-54 114 110-57 59ZM40-440v-80h160v80H40Zm157 300-56-57 112-112 29 27 29 28-114 114Zm113-170q-70-70-70-170t70-170q70-70 170-70t170 70q70 70 70 170t-70 170q-70 70-170 70t-170-70Zm283-57q47-47 47-113t-47-113q-47-47-113-47t-113 47q-47 47-47 113t47 113q47 47 113 47t113-47ZM480-480Z",
@@ -258,12 +260,84 @@ function normalizeCard(input) {
         rows: normalizeActionRows(card.rows),
         footer: cleanText(card.footer, 80)
       };
+    case "station": {
+      return {
+        type: "station",
+        name: cleanText(card.name, 24) || "\u8F66\u7AD9",
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        telecode: cleanText(card.telecode, 10),
+        pinyin: cleanText(card.pinyin, 32),
+        shortPinyin: cleanText(card.shortPinyin, 16),
+        bureau: cleanText(card.bureau, 32),
+        city: cleanText(card.city, 24),
+        cityCode: cleanText(card.cityCode, 10),
+        tmis: cleanText(card.tmis, 10),
+        sameCityName: cleanText(card.sameCityName, 24),
+        sameCityCount: clampInt(card.sameCityCount, 0, 999, 0),
+        imageDataUri: normalizeInlineImage(card.imageDataUri),
+        intro: cleanText(card.intro, 160),
+        mediaCredit: cleanText(card.mediaCredit, 60),
+        mediaSourceUrl: cleanText(card.mediaSourceUrl, 200),
+        footer: cleanText(card.footer, 80)
+      };
+    }
+    case "notice": {
+      const noticeImage = normalizeInlineImage(card.imageDataUri);
+      return {
+        type: "notice",
+        icon: cleanText(card.icon, 32) || "train",
+        title: cleanText(card.title, 30) || "\u63D0\u793A",
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        imageDataUri: noticeImage,
+        imageCredit: cleanText(card.imageCredit, 60),
+        meta: normalizeTextArray(card.meta, 4, 32),
+        description: normalizeTextArray(card.description, 6, 160),
+        footer: cleanText(card.footer, 80)
+      };
+    }
+    case "journey": {
+      const stats = normalizeRows(
+        card.stats,
+        (row) => ({
+          label: cleanText(row.label, 12) || "\u7EDF\u8BA1",
+          value: cleanText(row.value, 16) || "0",
+          hint: cleanText(row.hint, 16)
+        }),
+        6
+      ) ?? [];
+      const legs = normalizeRows(
+        card.legs,
+        (row) => ({
+          code: cleanText(row.code, 12),
+          carType: cleanText(row.carType, 20),
+          from: cleanText(row.from, 16),
+          to: cleanText(row.to, 16),
+          board: cleanText(row.board, 16),
+          alight: cleanText(row.alight, 16)
+        }),
+        40
+      ) ?? [];
+      return {
+        type: "journey",
+        title: cleanText(card.title, 30) || "\u65C5\u7A0B\u7ED3\u7B97",
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        meta: normalizeTextArray(card.meta, 4, 32),
+        stats,
+        legs,
+        footer: cleanText(card.footer, 80)
+      };
+    }
     case "train": {
       const rows = normalizeRows(
         card.rows,
         (row) => {
           const detail = cleanText(row.detail, 40);
           const time = cleanText(row.time, 12);
+          const arrive = cleanText(row.arrive, 12);
+          const depart = cleanText(row.depart, 12);
           const delay = cleanText(row.delay, 12);
           const rawTone = cleanText(row.tone, 8);
           const tone = rawTone === "early" || rawTone === "late" || rawTone === "ontime" ? rawTone : "";
@@ -271,12 +345,23 @@ function normalizeCard(input) {
             label: cleanText(row.label, 24) || "\u8F66\u7AD9",
             ...detail ? { detail } : {},
             ...time ? { time } : {},
+            ...arrive ? { arrive } : {},
+            ...depart ? { depart } : {},
             ...delay ? { delay } : {},
             tone
           };
         },
-        12
+        120
       );
+      const recentUnits = normalizeRows(
+        card.recentUnits,
+        (row) => ({
+          date: cleanText(row.date, 10),
+          unit: cleanText(row.unit, 24),
+          ...row.coupling === true ? { coupling: true } : {}
+        }),
+        10
+      ) ?? [];
       const iconName = cleanText(card.icon, 32);
       return {
         type: "train",
@@ -290,6 +375,8 @@ function normalizeCard(input) {
         meta: normalizeTextArray(card.meta, 4, 32),
         schedule: cleanText(card.schedule, 60),
         rows: rows ?? [],
+        recentUnits,
+        historyTitle: cleanText(card.historyTitle, 24),
         startRank: clampInt(card.startRank, 1, 999, 1),
         footer: cleanText(card.footer, 80)
       };
@@ -475,6 +562,12 @@ function buildQqBotCardSvg(card) {
       return buildDiceCard(card);
     case "train":
       return buildTrainCard(card);
+    case "notice":
+      return buildNoticeCard(card);
+    case "journey":
+      return buildJourneyCard(card);
+    case "station":
+      return buildStationCard(card);
     default:
       return buildGenericCard(card);
   }
@@ -512,6 +605,219 @@ function buildGenericCard(card) {
     body: [meta.svg, description, rows].join("")
   });
 }
+function buildNoticeCard(card) {
+  const color = normalizeColor(card.color);
+  const image = card.imageDataUri;
+  const coverHeight = image ? 200 : 0;
+  const coverBottom = 150 + coverHeight;
+  const delta = image ? coverHeight + 36 : 0;
+  const meta = layoutMeta(card.meta ?? []);
+  const descriptionLines = wrapDescription(card.description ?? []);
+  const descriptionStart = (meta.height > 0 ? meta.endY + 24 : 166) + delta;
+  const contentEnd = descriptionStart + descriptionLines.length * 30;
+  const height = Math.max(360, contentEnd + 110);
+  const body = [
+    image ? [
+      '<defs><clipPath id="notice-cover-clip"><rect x="40" y="150" width="640" height="200" rx="20"/></clipPath></defs>',
+      `<image x="40" y="150" width="640" height="200" href="${image}" preserveAspectRatio="xMidYMid slice" clip-path="url(#notice-cover-clip)"/>`,
+      card.imageCredit ? `<text x="40" y="${coverBottom + 20}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+        shortText(card.imageCredit, 64)
+      )}</text>` : ""
+    ].join("") : "",
+    `<g transform="translate(0,${delta})">${meta.svg}</g>`,
+    ...descriptionLines.map(
+      (line, index) => `<text x="40" y="${descriptionStart + index * 30}" font-size="18" fill="${colors.textSecondary}">${escapeXml(
+        line
+      )}</text>`
+    )
+  ].join("");
+  return buildFrame({
+    height,
+    color,
+    icon: card.icon || "train",
+    title: card.title,
+    eyebrow: card.eyebrow || "",
+    footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
+    body
+  });
+}
+function buildJourneyCard(card) {
+  const color = normalizeColor(card.color);
+  const meta = layoutMeta(card.meta ?? []);
+  const stats = (card.stats ?? []).slice(0, 6);
+  const legs = (card.legs ?? []).slice(0, 40);
+  const statsTop = meta.height > 0 ? meta.endY + 34 : 178;
+  const columns = stats.length >= 4 ? 2 : Math.max(1, stats.length);
+  const tileGap = 16;
+  const tileWidth = columns === 2 ? (640 - tileGap) / 2 : 640;
+  const tileHeight = 78;
+  const statRows = Math.max(1, Math.ceil(stats.length / columns));
+  const statsBottom = statsTop + statRows * (tileHeight + tileGap) - tileGap;
+  const legTop = statsBottom + 44;
+  const legRowHeight = 56;
+  const legsHeight = legs.length * legRowHeight;
+  const height = Math.max(420, legTop + legsHeight + 120);
+  const statTiles = stats.map((item, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const x = 40 + column * (tileWidth + tileGap);
+    const y = statsTop + row * (tileHeight + tileGap);
+    return [
+      `<rect x="${x}" y="${y}" width="${tileWidth}" height="${tileHeight}" rx="16" fill="${colors.surfaceMuted}"/>`,
+      `<text x="${x + 18}" y="${y + 40}" font-size="30" font-weight="700" fill="${color}">${escapeXml(
+        shortText(item.value, 12)
+      )}</text>`,
+      `<text x="${x + 18}" y="${y + 62}" font-size="11" font-weight="600" fill="${colors.textMuted}">${escapeXml(
+        shortText(item.label, 14)
+      )}${item.hint ? ` \xB7 ${escapeXml(shortText(item.hint, 16))}` : ""}</text>`
+    ].join("");
+  }).join("");
+  const legHeader = `<text x="40" y="${legTop - 16}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u5168\u90E8\u8F66\u6B21</text>`;
+  const legRows = legs.map((leg, index) => {
+    const y = legTop + index * legRowHeight;
+    return [
+      `<circle cx="54" cy="${y + 18}" r="12" fill="${color}" opacity="0.14"/>`,
+      `<text x="54" y="${y + 22}" text-anchor="middle" font-size="11" font-weight="700" fill="${color}">${index + 1}</text>`,
+      `<text x="78" y="${y + 16}" font-size="15" font-weight="700" fill="${colors.text}">${escapeXml(
+        shortText(leg.code, 12)
+      )}${leg.carType ? `<tspan dx="6" font-size="10" font-weight="400" fill="${colors.textMuted}">${escapeXml(
+        shortText(leg.carType, 20)
+      )}</tspan>` : ""}</text>`,
+      `<text x="78" y="${y + 36}" font-size="11.5" fill="${colors.textMuted}">${escapeXml(
+        shortText(`${leg.from} \u2192 ${leg.to}`, 40)
+      )}</text>`,
+      `<text x="664" y="${y + 16}" text-anchor="end" font-size="12" font-weight="600" fill="${colors.textSecondary}">${escapeXml(
+        shortText(leg.board ?? "", 16)
+      )}</text>`,
+      `<text x="664" y="${y + 36}" text-anchor="end" font-size="12" fill="${colors.textMuted}">${escapeXml(
+        shortText(leg.alight ?? "", 16)
+      )}</text>`,
+      `<line x1="40" y1="${y + legRowHeight - 8}" x2="680" y2="${y + legRowHeight - 8}" stroke="${colors.borderSubtle}"/>`
+    ].join("");
+  }).join("");
+  return buildFrame({
+    height,
+    color,
+    icon: "train",
+    title: card.title,
+    eyebrow: card.eyebrow || "\u65C5\u7A0B\u7ED3\u7B97",
+    footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
+    body: [meta.svg, statTiles, legs.length > 0 ? legHeader : "", legRows].join("")
+  });
+}
+function buildStationCard(card) {
+  const color = normalizeColor(card.color);
+  const name = shortText(card.name || "\u8F66\u7AD9", 14);
+  const coverImage = card.imageDataUri || getCardTemplateDataUri("station-placeholder.svg") || "";
+  const coverTop = 150;
+  const coverHeight = 240;
+  const coverBottom = coverTop + coverHeight;
+  const telecode = shortText(card.telecode ?? "", 8).toUpperCase();
+  const pinyin = card.pinyin ? card.shortPinyin && card.shortPinyin !== card.pinyin ? `${card.pinyin}\uFF08${card.shortPinyin}\uFF09` : card.pinyin : card.shortPinyin || "";
+  const subline = [pinyin, card.bureau, card.sameCityName || card.city].filter(Boolean).join(" \xB7 ");
+  const introLines = card.intro ? wrapStationIntro(card.intro, 45, 4) : [];
+  const introTop = coverBottom + 60;
+  const sectionLabelY = introLines.length > 0 ? introTop + introLines.length * 24 + 22 : coverBottom + 58;
+  const gridItems = [
+    { label: "\u7535\u62A5\u7801", value: telecode },
+    { label: "\u62FC\u97F3", value: pinyin },
+    { label: "\u94C1\u8DEF\u5C40", value: card.bureau },
+    { label: "\u57CE\u5E02", value: card.sameCityName || card.city },
+    { label: "\u57CE\u5E02\u7801", value: card.cityCode },
+    { label: "TMIS", value: card.tmis },
+    {
+      label: "\u540C\u57CE\u8F66\u7AD9",
+      value: card.sameCityCount && card.sameCityCount > 1 ? `${card.sameCityCount} \u7AD9` : card.sameCityCount === 1 ? "1 \u7AD9" : ""
+    }
+  ].filter((item) => item.value);
+  const gridTop = sectionLabelY + 28;
+  const rowHeight = 62;
+  const gridRows = Math.ceil(gridItems.length / 2);
+  const gridBottom = gridTop + Math.max(0, gridRows - 1) * rowHeight + 34;
+  const hasCredit = Boolean(card.mediaCredit);
+  const creditY = gridBottom + 18;
+  const noteTop = creditY + (hasCredit ? 24 : 0) + 10;
+  const noteText = card.sameCityCount && card.sameCityCount > 1 ? `\u540C\u57CE ${card.sameCityCount} \u7AD9 \xB7 \u53D1\u9001\u300C\u540C\u57CE ${card.sameCityName || card.city}\u300D\u67E5\u770B\u5168\u90E8` : "\u6570\u636E\u6765\u81EA\u672C\u5730\u8F66\u7AD9\u5FEB\u7167\uFF0C\u4E0D\u8054\u7F51\u4E5F\u80FD\u67E5\u8BE2";
+  const height = noteTop + 52 + 120;
+  const body = [
+    '<defs><clipPath id="station-cover-clip"><rect x="40" y="' + coverTop + '" width="640" height="' + coverHeight + '" rx="20"/></clipPath></defs>',
+    coverImage ? `<image x="40" y="${coverTop}" width="640" height="${coverHeight}" href="${coverImage}" preserveAspectRatio="xMidYMid slice" clip-path="url(#station-cover-clip)"/>` : `<rect x="40" y="${coverTop}" width="640" height="${coverHeight}" rx="20" fill="${color}"/>`,
+    subline ? `<text x="40" y="${coverBottom + 32}" font-size="12.5" fill="${colors.textMuted}">${escapeXml(
+      shortText(subline, 46)
+    )}</text>` : "",
+    ...introLines.map((line, index) => {
+      const isLast = index === introLines.length - 1;
+      const glyphs = Array.from(line);
+      const naturalWidth = glyphs.reduce((sum, glyph) => sum + glyphAdvance(glyph), 0);
+      const rawSpacing = (640 - naturalWidth) / Math.max(1, glyphs.length - 1);
+      const shouldJustify = !isLast && glyphs.length > 1 && rawSpacing > 0.05 && rawSpacing <= 1.6;
+      const spacing = shouldJustify ? rawSpacing : 0;
+      const spacingAttr = spacing > 0.05 ? ` letter-spacing="${spacing.toFixed(2)}"` : "";
+      return `<text x="40" y="${introTop + index * 24}" font-size="14" fill="${colors.textSecondary}"${spacingAttr}>${escapeXml(line)}</text>`;
+    }),
+    `<text x="40" y="${sectionLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u8F66\u7AD9\u6863\u6848</text>`,
+    ...gridItems.map((item, index) => {
+      const x = index % 2 === 0 ? 40 : 360;
+      const y = gridTop + Math.floor(index / 2) * rowHeight;
+      return [
+        `<text x="${x}" y="${y}" font-size="11" font-weight="600" letter-spacing="1" fill="${colors.textMuted}">${escapeXml(
+          item.label
+        )}</text>`,
+        `<text x="${x}" y="${y + 25}" font-size="19" font-weight="700" fill="${colors.text}">${escapeXml(
+          shortText(item.value ?? "", 22)
+        )}</text>`
+      ].join("");
+    }),
+    hasCredit ? `<text x="40" y="${creditY}" font-size="11" fill="${colors.textMuted}">${escapeXml(
+      shortText(card.mediaCredit ?? "", 64)
+    )}</text>` : "",
+    `<rect x="40" y="${noteTop}" width="640" height="52" rx="16" fill="${colors.surfaceMuted}"/>`,
+    `<text x="60" y="${noteTop + 32}" font-size="13" fill="${colors.textSecondary}">${escapeXml(
+      shortText(noteText, 40)
+    )}</text>`
+  ].join("");
+  return buildFrame({
+    height,
+    color,
+    icon: "train",
+    title: name,
+    eyebrow: card.eyebrow || "\u8F66\u7AD9\u6863\u6848",
+    footer: card.footer || "\u6570\u636E\uFF1A\u4E2D\u56FD\u94C1\u8DEF 12306 \xB7 rail.re",
+    body
+  });
+}
+function glyphAdvance(glyph) {
+  if (/[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/u.test(glyph)) {
+    return 14;
+  }
+  if (/[0-9A-Za-z]/u.test(glyph)) {
+    return 7.4;
+  }
+  if (/\s/u.test(glyph)) {
+    return 3.5;
+  }
+  return 7;
+}
+function wrapStationIntro(value, maxChars, maxLines) {
+  const chars = Array.from(value.trim());
+  const lines = [];
+  let index = 0;
+  while (index < chars.length) {
+    let end = Math.min(chars.length, index + maxChars);
+    while (end < chars.length && end > index + 1 && /[0-9A-Za-z]/u.test(chars[end - 1]) && /[0-9A-Za-z]/u.test(chars[end])) {
+      end -= 1;
+    }
+    lines.push(chars.slice(index, end).join(""));
+    index = end;
+  }
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    const lastLine = Array.from(lines[maxLines - 1]);
+    lastLine.pop();
+    lines[maxLines - 1] = `${lastLine.join("")}\u2026`;
+  }
+  return lines;
+}
 function buildTrainCard(card) {
   const color = normalizeColor(card.color);
   const tile = normalizeColor(card.tile ?? card.color);
@@ -523,39 +829,128 @@ function buildTrainCard(card) {
   const schedule = card.schedule ? `<text x="40" y="${scheduleStart}" font-size="17" font-weight="600" fill="${colors.textSecondary}">${escapeXml(
     shortText(card.schedule, 40)
   )}</text>` : "";
-  const rowsStart = scheduleStart + (card.schedule ? 34 : 8);
-  const rowHeight = 62;
-  const rankTextColor = contrastTextFor(band);
-  const rows = (card.rows ?? []).slice(0, 10).map((row, index) => {
-    const y = rowsStart + index * rowHeight + 18;
-    const toneColor = row.tone === "late" ? colors.accentRed : row.tone === "early" ? colors.primary : colors.text;
-    const delayColor = row.tone === "late" ? colors.accentRed : row.tone === "early" ? colors.primary : colors.textMuted;
-    return [
-      `<circle cx="58" cy="${y}" r="16" fill="${band}"/>`,
-      `<text x="58" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="700" fill="${rankTextColor}">${(card.startRank ?? 1) + index}</text>`,
-      `<text x="92" y="${y + 3}" font-size="20" font-weight="700" fill="${colors.text}">${escapeXml(
-        shortText(row.label, 14)
+  const rows = (card.rows ?? []).slice(0, 120);
+  const count = rows.length;
+  const recent = (card.recentUnits ?? []).slice(0, 10);
+  const columns = count <= 24 ? 1 : count <= 46 ? 2 : 3;
+  const perColumn = count > 0 ? Math.ceil(count / columns) : 0;
+  const rowHeight = columns === 1 ? count <= 16 ? 30 : 27 : columns === 2 ? 24 : 22;
+  const nameFont = columns === 1 ? count <= 16 ? 15 : 14 : columns === 2 ? 11.5 : 10.5;
+  const timeFont = columns === 1 ? count <= 16 ? 14 : 13 : columns === 2 ? 11.5 : 10.5;
+  const delayFont = columns === 1 ? 9 : 8.5;
+  const columnGap = columns === 1 ? 0 : columns === 2 ? 20 : 16;
+  const columnWidth = columns === 1 ? 640 : (640 - columnGap * (columns - 1)) / columns;
+  const maxNameChars = columns === 1 ? 9 : columns === 2 ? 8 : 8;
+  const top = scheduleStart + (card.schedule ? 42 : 18) + 14;
+  const geometry = columns === 1 ? { arrRight: 104, depRight: 180, delayX: 384, railX: 210, nameX: 234, detailRight: 680 } : columns === 2 ? { arrRight: 44, depRight: 92, delayX: 247, railX: 124, nameX: 142, detailRight: 0 } : { arrRight: 34, depRight: 70, delayX: 0, railX: 80, nameX: 96, detailRight: 0 };
+  const timeline = [];
+  if (columns === 1 && count > 0) {
+    timeline.push(
+      `<text x="${geometry.arrRight}" y="${top - 10}" text-anchor="end" font-size="9" fill="${colors.textMuted}">\u5230</text>`,
+      `<text x="${geometry.depRight}" y="${top - 10}" text-anchor="end" font-size="9" fill="${colors.textMuted}">\u5F00</text>`
+    );
+  }
+  for (let column = 0; column < columns; column += 1) {
+    const from = column * perColumn;
+    const columnRows = rows.slice(from, Math.min(from + perColumn, count));
+    if (columnRows.length === 0) {
+      continue;
+    }
+    const colX = 40 + column * (columnWidth + columnGap);
+    const { arrRight, depRight, delayX, railX, nameX, detailRight } = geometry;
+    const xOffset = (value) => colX + value;
+    if (columns > 1) {
+      timeline.push(
+        `<text x="${colX}" y="${top - 10}" font-size="9" fill="${colors.textMuted}">${from + 1}\u2013${from + columnRows.length}</text>`
+      );
+    }
+    if (columnRows.length > 1) {
+      timeline.push(
+        `<line x1="${xOffset(railX)}" y1="${top}" x2="${xOffset(railX)}" y2="${top + (columnRows.length - 1) * rowHeight}" stroke="${band}" stroke-width="${columns === 1 ? 3 : 2.4}" stroke-linecap="round"/>`
+      );
+    }
+    columnRows.forEach((row, index) => {
+      const globalIndex = from + index;
+      const isFirst = globalIndex === 0;
+      const isLast = globalIndex === count - 1;
+      const y = top + index * rowHeight;
+      const baseline = y + nameFont * 0.35;
+      const toneColor = row.tone === "late" ? colors.accentRed : row.tone === "early" ? colors.primary : colors.text;
+      const delayColor = row.tone === "late" ? colors.accentRed : row.tone === "early" ? colors.primary : colors.textMuted;
+      let arrive = row.arrive ?? "";
+      let depart = row.depart ?? "";
+      if (!arrive && !depart) {
+        const parts = (row.time ?? "").split("/");
+        if (parts.length === 2) {
+          arrive = parts[0];
+          depart = parts[1];
+        } else if (isFirst) {
+          depart = row.time ?? "";
+        } else if (isLast) {
+          arrive = row.time ?? "";
+        } else {
+          depart = row.time ?? "";
+        }
+      }
+      if (arrive && depart && arrive === depart) {
+        arrive = "";
+      }
+      const node = isFirst || isLast ? `<circle cx="${xOffset(railX)}" cy="${y}" r="${columns === 1 ? 5.5 : 4.2}" fill="${band}" stroke="#FFFFFF" stroke-width="1.5"/>` : `<circle cx="${xOffset(railX)}" cy="${y}" r="${columns === 1 ? 4.5 : 3.4}" fill="#FFFFFF" stroke="${band}" stroke-width="${columns === 1 ? 2.5 : 2}"/>`;
+      const arriveText = arrive ? `<text x="${xOffset(arrRight)}" y="${baseline}" text-anchor="end" font-size="${timeFont}" font-weight="700" fill="${toneColor}">${escapeXml(
+        shortText(arrive, 6)
+      )}</text>` : "";
+      const departText = depart ? `<text x="${xOffset(depRight)}" y="${baseline}" text-anchor="end" font-size="${timeFont}" font-weight="700" fill="${toneColor}">${escapeXml(
+        shortText(depart, 6)
+      )}</text>` : "";
+      const delayText = columns === 3 ? "" : (row.delay ?? "").replace(/\s+/gu, columns === 2 ? " " : " ");
+      const delay = columns !== 3 && delayText ? `<text x="${xOffset(delayX)}" y="${baseline}" font-size="${delayFont}" font-weight="600" fill="${delayColor}">${escapeXml(
+        columns === 1 ? delayText : delayText.replace(/分$/u, "")
+      )}</text>` : "";
+      const name = `<text x="${xOffset(nameX)}" y="${baseline}" font-size="${nameFont}" font-weight="700" fill="${colors.text}">${escapeXml(
+        shortText(row.label, maxNameChars)
+      )}</text>`;
+      const detail = columns === 1 && row.detail ? `<text x="${detailRight}" y="${baseline}" text-anchor="end" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+        shortText(row.detail, 26)
+      )}</text>` : "";
+      const separator = columns === 1 && !isLast ? `<line x1="40" y1="${y + rowHeight / 2 + 6}" x2="680" y2="${y + rowHeight / 2 + 6}" stroke="${colors.borderSubtle}"/>` : "";
+      timeline.push(node + arriveText + departText + delay + name + detail + separator);
+    });
+  }
+  const timelineBottom = count > 0 ? top + (perColumn - 1) * rowHeight + (columns === 1 ? 18 : 12) : top + 20;
+  let recentSvg = "";
+  let recentHeight = 0;
+  if (recent.length > 0) {
+    const blockTop = timelineBottom + 22;
+    const recentColumns = recent.length > 5 ? 2 : 1;
+    const cellWidth = recentColumns === 2 ? 320 : 640;
+    const cellHeight = 20;
+    recentSvg = [
+      `<line x1="40" y1="${blockTop - 12}" x2="680" y2="${blockTop - 12}" stroke="${colors.borderSubtle}"/>`,
+      `<text x="40" y="${blockTop + 6}" font-size="12" font-weight="700" fill="${colors.textSecondary}">${escapeXml(
+        card.historyTitle || `\u6700\u8FD1 ${recent.length} \u6B21\u8F66\u5E95`
       )}</text>`,
-      row.detail ? `<text x="92" y="${y + 25}" font-size="13" fill="${colors.textMuted}">${escapeXml(
-        shortText(row.detail, 30)
-      )}</text>` : "",
-      row.time ? `<text x="664" y="${y + 3}" text-anchor="end" font-size="22" font-weight="700" fill="${toneColor}">${escapeXml(
-        shortText(row.time, 12)
-      )}</text>` : "",
-      row.delay ? `<text x="664" y="${y + 25}" text-anchor="end" font-size="12" font-weight="600" fill="${delayColor}">${escapeXml(
-        shortText(row.delay, 12)
-      )}</text>` : "",
-      `<line x1="92" y1="${y + 44}" x2="664" y2="${y + 44}" stroke="${colors.borderSubtle}"/>`
+      ...recent.map((item, index) => {
+        const col = recentColumns === 2 ? index % 2 : 0;
+        const rowIndex = recentColumns === 2 ? Math.floor(index / 2) : index;
+        const x = 40 + col * (cellWidth + 8);
+        const y = blockTop + 30 + rowIndex * cellHeight;
+        return [
+          `<text x="${x}" y="${y}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(item.date ?? "")}</text>`,
+          `<text x="${x + 48}" y="${y}" font-size="11" font-weight="600" fill="${colors.text}">${escapeXml(
+            shortText(item.unit ?? "", 20)
+          )}${item.coupling ? '<tspan font-size="9" fill="' + colors.textMuted + '">\uFF08\u91CD\u8054\uFF09</tspan>' : ""}</text>`
+        ].join("");
+      })
     ].join("");
-  }).join("");
-  const visibleRows = Math.min((card.rows ?? []).length, 10);
-  const contentEnd = rowsStart + visibleRows * rowHeight;
-  const height = Math.max(420, contentEnd + 130);
+    recentHeight = 30 + Math.ceil(recent.length / recentColumns) * cellHeight + 12;
+  }
+  const height = Math.max(420, timelineBottom + recentHeight + 120);
   const body = [
     `<rect x="40" y="142" width="640" height="4" rx="2" fill="${band}"/>`,
     meta.svg,
     schedule,
-    rows
+    timeline.join(""),
+    recentSvg
   ].join("");
   return buildFrame({
     height,
@@ -1348,11 +1743,6 @@ function renderLiveryIconTile(input) {
     `<g transform="translate(${iconX.toFixed(1)},${iconY.toFixed(1)}) scale(${scale.toFixed(4)})"><path d="${path}" fill="${input.glyph}"/></g>`
   ].join("");
 }
-function contrastTextFor(value) {
-  const [red, green, blue] = parseHexColor(value);
-  const luminance = (0.299 * red + 0.587 * green + 0.114 * blue) / 255;
-  return luminance > 0.62 ? "#111817" : "#FFFFFF";
-}
 function renderMaterialIcon(name, tileX, tileY, tileSize) {
   if (name === "morse") {
     return renderMorseIcon(tileX, tileY, tileSize);
@@ -1981,6 +2371,13 @@ function fortuneTone(score) {
 }
 function displayDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.replaceAll("-", ".") : "\u4ECA\u5929";
+}
+function normalizeInlineImage(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!/^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(text)) {
+    return "";
+  }
+  return text.length <= 15e5 ? text : "";
 }
 function normalizeColor(value) {
   const text = String(value ?? "");

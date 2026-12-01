@@ -38,6 +38,10 @@ const defaults = {
   QQ_BOT_RAIL_CACHE_EMU_MS: '900000',
   QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN: '8',
   QQ_BOT_RAIL_MAX_STOPS: '12',
+  QQ_BOT_RAIL_STATION_MEDIA: '1',
+  QQ_BOT_RAIL_CACHE_STATION_MEDIA_MS: '604800000',
+  QQ_BOT_RAIL_QIUWEN_BASE: 'https://www.qiuwenbaike.cn',
+  QQ_BOT_RAIL_JOURNEY_STATE_PATH: 'state/railway-journeys.json',
   QQ_BOT_RAIL_RAILGO_BASE: 'https://rg-api.zenglingkun.cn',
   QQ_BOT_RAIL_RAILGO_EMU_BASE: 'https://emu.railgo.zenglingkun.cn',
   QQ_BOT_RAIL_RE_BASE: 'https://api.rail.re',
@@ -400,6 +404,16 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
           min: 10_000,
           max: 7_200_000,
         }),
+        stationMediaMs: toInteger(
+          read,
+          'QQ_BOT_RAIL_CACHE_STATION_MEDIA_MS',
+          604_800_000,
+          problems,
+          {
+            min: 3_600_000,
+            max: 2_592_000_000,
+          },
+        ),
       },
       ratePerGroupPerMin: toInteger(read, 'QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN', 8, problems, {
         min: 1,
@@ -409,10 +423,18 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
         min: 4,
         max: 40,
       }),
+      stationMedia: toBoolean(read, 'QQ_BOT_RAIL_STATION_MEDIA', true),
+      qiuwenBase: normalizeUrl(read, 'QQ_BOT_RAIL_QIUWEN_BASE', problems),
       railgoBase: normalizeUrl(read, 'QQ_BOT_RAIL_RAILGO_BASE', problems),
       railgoEmuBase: normalizeUrl(read, 'QQ_BOT_RAIL_RAILGO_EMU_BASE', problems),
       railreBase: normalizeUrl(read, 'QQ_BOT_RAIL_RE_BASE', problems),
       rail12306MobileBase: normalizeUrl(read, 'QQ_BOT_RAIL_12306_MOBILE_BASE', problems),
+    },
+    journey: {
+      statePath: resolve(
+        botRoot,
+        read('QQ_BOT_RAIL_JOURNEY_STATE_PATH') || 'state/railway-journeys.json',
+      ),
     },
     reply: {
       ack: toBoolean(read, 'QQ_BOT_ACK', true),
@@ -593,7 +615,9 @@ export function describeConfig(config) {
       config.railway.enabled
         ? `开（${config.railway.provider === 'auto' ? 'RailGo 优先，12306 / rail.re 兜底' : `仅 ${config.railway.provider}`}）`
         : '关'
-    }，限流 ${config.railway.ratePerGroupPerMin} 次/群/分钟，车站快照：${join(botRoot, 'data', 'railway-stations.json')}`,
+    }，限流 ${config.railway.ratePerGroupPerMin} 次/群/分钟，${
+      config.railway.stationMedia ? '车站卡配图/简介：求闻百科（CC BY-SA 4.0，可关），' : ''
+    }车站快照：${join(botRoot, 'data', 'railway-stations.json')}`,
     `签到/统计状态：${config.statePath}`,
     `群功能开关：${config.modules.path}`,
     `模块编辑权限：${config.modules.editors.join('、') || '（无）'}${

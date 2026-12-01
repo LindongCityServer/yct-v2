@@ -1,0 +1,1591 @@
+/**
+ * 群聊「铁路漫游」：全群共享一条旅程。
+ *
+ * 规则摘要：
+ * - 基地城市 = 群默认天气城市；任何人可从基地城市候选站找最近一班车（≥10 分钟）；
+ * - 所有人可抢操作，到站前最后一条指令生效，动作统一在下一停靠站执行；
+ * - 下车在站内等待（≥10 分钟可再上车），在站等待超过 24 小时旅程结束；
+ * - 换乘 = 同站 ≥5 分钟后最近一班；返航 = 同站往基地城市或铁路枢纽方向的最近一班；
+ * - 在基地城市下车、坐到重复车次、管理员结束、等待超时都会结算；
+ * - 机器人不能主动发消息，所有推进都在收到指令时按当前时间懒结算。
+ *
+ * 数据来源：12306 车站大屏（最近发车）、RailGo 车次时刻 / EMU 车组、本地车站快照。
+ */
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { loadStationCoverForName, resolveTrainLiveryForCard } from './railway.mjs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const journeyCommands = [
+  'journeyStart',
+  'journeyStatus',
+  'journeyAlight',
+  'journeyTransfer',
+  'journeyReturn',
+  'journeyBoard',
+  'journeyEnd',
+];
+
+export const journeyHelpLine =
+  '铁路漫游：上车 → 行程 → 下车 / 换乘 / 返航 → 旅行榜（群里 @我 发送，/模块 开 铁路漫游 后可用）';
+
+const BOT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const STATION_SNAPSHOT_PATH = join(BOT_ROOT, 'data', 'railway-stations.json');
+const DEFAULT_STATE_PATH = join(BOT_ROOT, 'state', 'railway-journeys.json');
+const UPSTREAM_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+const LEAD_BOARD_MS = 10 * 60 * 1000;
+const LEAD_TRANSFER_MS = 5 * 60 * 1000;
+const WAIT_LIMIT_MS = 24 * 60 * 60 * 1000;
+const BOARD_TTL_MS = 6 * 60 * 60 * 1000;
+const TRAIN_TTL_MS = 5 * 60 * 1000;
+const EMU_TTL_MS = 15 * 60 * 1000;
+const MAX_CANDIDATE_STATIONS = 6;
+const MAX_REPLAY_LEGS = 10;
+const MAX_REPLY_CHARS = 700;
+const HUB_CITIES = new Set([
+  '北京',
+  '天津',
+  '秦皇岛',
+  '沈阳',
+  '哈尔滨',
+  '济南',
+  '郑州',
+  '徐州',
+  '上海',
+  '武汉',
+  '南昌',
+  '广州',
+  '西安',
+  '杭州',
+  '南京',
+  '大同',
+  '兰州',
+]);
+
+let stationIndexCache = null;
+const boardCache = new Map();
+const trainCache = new Map();
+const emuCache = new Map();
+
+// ---------------------------------------------------------------------------
+// 时间 / 文本 / 状态
+// ---------------------------------------------------------------------------
+
+function textValue(value) {
+  return typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
+}
+
+function clipText(value, maxLength) {
+  const text = textValue(value).replace(/\s+/gu, ' ').trim();
+  return text.length <= maxLength ? text : `${text.slice(0, Math.max(1, maxLength - 1))}…`;
+}
+
+function toNumber(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : 0;
+}
+
+function beijingParts(ms) {
+  const date = new Date(ms + BEIJING_OFFSET_MS);
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+    hour: date.getUTCHours(),
+    minute: date.getUTCMinutes(),
+  };
+}
+
+function beijingDateKey(ms) {
+  const { year, month, day } = beijingParts(ms);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function beijingTime(ms) {
+  const { hour, minute } = beijingParts(ms);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+function beijingDateTime(ms, nowMs = Date.now()) {
+  const key = beijingDateKey(ms);
+  const clock = beijingTime(ms);
+  return key === beijingDateKey(nowMs) ? clock : `${key.slice(5)} ${clock}`;
+}
+
+function shiftDateKey(dateKey, days) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return beijingDateKey(Date.UTC(year, month - 1, day) + days * 86_400_000 + 12 * 3_600_000);
+}
+
+function epochFromDateTime(dateKey, timeText) {
+  const match = /^(\d{1,2}):(\d{2})$/u.exec(textValue(timeText));
+  if (!match) {
+    return null;
+  }
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return Date.UTC(year, month - 1, day, Number(match[1]), Number(match[2])) - BEIJING_OFFSET_MS;
+}
+
+function minuteText(value) {
+  const raw = textValue(value);
+  const match = /(\d{1,2}):?(\d{2})/u.exec(raw);
+  if (!match) {
+    return '';
+  }
+  return `${match[1].padStart(2, '0')}:${match[2]}`;
+}
+
+function resolveNow(now) {
+  if (typeof now === 'function') {
+    return Number(now());
+  }
+  if (Number.isFinite(now)) {
+    return Number(now);
+  }
+  return Date.now();
+}
+
+function durationText(ms) {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  return hours > 0 ? `${hours} 小时 ${minutes % 60} 分` : `${minutes} 分`;
+}
+
+function actionLabel(type) {
+  return { alight: '下车', transfer: '换乘', return: '返航' }[type] || type;
+}
+
+function finishReasonText(reason) {
+  return (
+    {
+      base: '回到基地城市，完赛',
+      repeat: '坐到了重复车次，旅程结束',
+      timeout: '在站等待超过 24 小时，旅程结束',
+      manual: '管理员结束了旅程',
+    }[reason] || '旅程结束'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 车站快照
+// ---------------------------------------------------------------------------
+
+function loadStationIndex() {
+  if (stationIndexCache) {
+    return stationIndexCache;
+  }
+  try {
+    const payload = JSON.parse(readFileSync(STATION_SNAPSHOT_PATH, 'utf8'));
+    const rows = Array.isArray(payload?.stations) ? payload.stations : [];
+    const byName = new Map();
+    const byCode = new Map();
+    const byCity = new Map();
+    for (const row of rows) {
+      const [name, code, pinyin, short, cityCode, city, tmis, province, bureau] = row;
+      const station = {
+        name: textValue(name),
+        code: textValue(code),
+        pinyin: textValue(pinyin),
+        short: textValue(short),
+        cityCode: textValue(cityCode),
+        city: textValue(city),
+        tmis: textValue(tmis),
+        province: textValue(province),
+        bureau: textValue(bureau),
+      };
+      if (!station.name || !station.code) {
+        continue;
+      }
+      byName.set(station.name, station);
+      byCode.set(station.code, station);
+      const list = byCity.get(station.city) ?? [];
+      list.push(station);
+      byCity.set(station.city, list);
+    }
+    stationIndexCache = { byName, byCode, byCity };
+    return stationIndexCache;
+  } catch {
+    return null;
+  }
+}
+
+function findStationByName(name) {
+  const index = loadStationIndex();
+  if (!index) {
+    return null;
+  }
+  const text = textValue(name);
+  return text
+    ? (index.byName.get(text) ?? index.byName.get(text.replace(/站$/u, '')) ?? null)
+    : null;
+}
+
+function cityOfStationName(name) {
+  return findStationByName(name)?.city ?? '';
+}
+
+function candidateStationsForCity(city) {
+  const index = loadStationIndex();
+  if (!index) {
+    return [];
+  }
+  const stations = index.byCity.get(city) ?? [];
+  const preferred = stations.filter((station) => station.name.startsWith(city));
+  const rest = stations.filter((station) => !station.name.startsWith(city));
+  return [...preferred, ...rest].slice(0, MAX_CANDIDATE_STATIONS);
+}
+
+// ---------------------------------------------------------------------------
+// 上游请求与缓存
+// ---------------------------------------------------------------------------
+
+async function fetchJson(
+  fetchImpl,
+  url,
+  { method = 'GET', body, timeoutMs = 10_000, headers } = {},
+) {
+  const response = await fetchImpl(url, {
+    method,
+    body,
+    headers: {
+      'User-Agent': UPSTREAM_USER_AGENT,
+      Accept: 'application/json',
+      ...(headers ?? {}),
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response || response.ok === false) {
+    throw new Error(`上游返回 HTTP ${response?.status ?? '错误'}`);
+  }
+  return response.json();
+}
+
+function readCache(cache, key) {
+  const entry = cache.get(key);
+  if (!entry) {
+    return null;
+  }
+  if (entry.expiresAt <= Date.now()) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function writeCache(cache, key, value, ttlMs) {
+  if (cache.size > 200) {
+    cache.clear();
+  }
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  return value;
+}
+
+function railgoBase(config) {
+  return textValue(config?.railway?.railgoBase) || 'https://rg-api.zenglingkun.cn';
+}
+
+function railgoEmuBase(config) {
+  return textValue(config?.railway?.railgoEmuBase) || 'https://emu.railgo.zenglingkun.cn';
+}
+
+function rail12306Base(config) {
+  return textValue(config?.railway?.rail12306MobileBase) || 'https://mobile.12306.cn';
+}
+
+function parseOriginDateKey(value) {
+  const text = textValue(value);
+  const match = /^(\d{4})(\d{2})(\d{2})$/u.exec(text);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
+}
+
+/** 车站当日大屏：返回该站所有有开点的列车，按发车时刻升序；缓存 6 小时。 */
+async function loadStationBoard({ fetchImpl, config, station, dateKey }) {
+  const cacheKey = `${station.code}|${dateKey}`;
+  const cached = readCache(boardCache, cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const url = `${rail12306Base(config)}/wxxcx/wechat/bigScreen/queryTrainByStation`;
+  const body = `train_start_date=${dateKey.replace(/-/gu, '')}&train_station_code=${encodeURIComponent(
+    station.code,
+  )}`;
+  const payload = await fetchJson(fetchImpl, url, {
+    method: 'POST',
+    body,
+    timeoutMs: 12_000,
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Referer: 'https://mobile.12306.cn/wxxcx/',
+      Origin: 'https://mobile.12306.cn',
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
+  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const departures = [];
+  for (const row of rows) {
+    const trainCode = textValue(row?.station_train_code);
+    const startTime = minuteText(row?.start_time);
+    if (!trainCode || !startTime) {
+      continue;
+    }
+    departures.push({
+      trainCode,
+      startTime,
+      startStation: textValue(row?.start_station_name),
+      endStation: textValue(row?.end_station_name),
+      carType: textValue(row?.train_style) || textValue(row?.jiaolu_train_style),
+      originDateKey: parseOriginDateKey(row?.start_train_date ?? row?.start_date) || dateKey,
+    });
+  }
+  departures.sort((left, right) => left.startTime.localeCompare(right.startTime, 'en'));
+  return writeCache(boardCache, cacheKey, departures, BOARD_TTL_MS);
+}
+
+/** RailGo 车次时刻，用于当前列车到站/终点判断。 */
+async function loadTrainTimetable({ fetchImpl, config, trainCode }) {
+  const cacheKey = `train:${trainCode}`;
+  const cached = readCache(trainCache, cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const url = `${railgoBase(config)}/api/v2/getTrainMain?trainNum=${encodeURIComponent(trainCode)}`;
+  const payload = await fetchJson(fetchImpl, url, { timeoutMs: 10_000 });
+  if (payload?.success === false) {
+    throw new Error(textValue(payload?.msg) || '车次数据返回失败');
+  }
+  const timetable = Array.isArray(payload?.data?.timetable) ? payload.data.timetable : [];
+  const stops = timetable
+    .map((row) => ({
+      station: textValue(row?.station),
+      stationCode: textValue(row?.stationTelecode),
+      arrival: minuteText(row?.arrive),
+      departure: minuteText(row?.depart),
+      day: Math.max(0, toNumber(row?.day)),
+      stopTime: Math.max(0, toNumber(row?.stopTime)),
+    }))
+    .filter((stop) => stop.station);
+  if (stops.length === 0) {
+    throw new Error('车次时刻为空');
+  }
+  return writeCache(
+    trainCache,
+    cacheKey,
+    { trainCode, carType: textValue(payload?.data?.car), stops },
+    TRAIN_TTL_MS,
+  );
+}
+
+/** 当前列车最新担当车组号；普速通常没有，失败静默为空。 */
+async function loadTrainUnit({ fetchImpl, config, trainCode }) {
+  const cacheKey = `emu:${trainCode}`;
+  const cached = readCache(emuCache, cacheKey);
+  if (cached !== null) {
+    return cached;
+  }
+  try {
+    const url = `${railgoEmuBase(config)}/api/query?keyword=${encodeURIComponent(trainCode)}`;
+    const payload = await fetchJson(fetchImpl, url, { timeoutMs: 8_000 });
+    const rows = Array.isArray(payload?.data) ? payload.data : [];
+    const matched = rows
+      .filter((row) => {
+        const codes = Array.isArray(row?.trainNum) ? row.trainNum : [row?.trainNum];
+        return codes
+          .flatMap((item) => textValue(item).split('/'))
+          .map((item) => item.trim().toUpperCase())
+          .includes(trainCode.toUpperCase());
+      })
+      .sort((left, right) =>
+        textValue(right?.runDate).localeCompare(textValue(left?.runDate), 'en'),
+      );
+    const units =
+      matched.length > 0
+        ? (Array.isArray(matched[0]?.trainCode) ? matched[0].trainCode : [matched[0]?.trainCode])
+            .map((item) => textValue(item).toUpperCase())
+            .filter(Boolean)
+        : [];
+    return writeCache(emuCache, cacheKey, units.join('/'), EMU_TTL_MS);
+  } catch {
+    return writeCache(emuCache, cacheKey, '', EMU_TTL_MS);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 找车
+// ---------------------------------------------------------------------------
+
+async function findNextDeparture({
+  fetchImpl,
+  config,
+  stations,
+  afterMs,
+  targetCities,
+  excludeTrainCodes = [],
+}) {
+  const exclude = new Set(excludeTrainCodes.map((code) => code.toUpperCase()));
+  let dateKey = beijingDateKey(afterMs);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let best = null;
+    for (const station of stations) {
+      let departures;
+      try {
+        departures = await loadStationBoard({ fetchImpl, config, station, dateKey });
+      } catch {
+        continue;
+      }
+      for (const departure of departures) {
+        const epoch = epochFromDateTime(dateKey, departure.startTime);
+        if (epoch === null || epoch < afterMs) {
+          continue;
+        }
+        if (exclude.has(departure.trainCode.toUpperCase())) {
+          continue;
+        }
+        if (targetCities && targetCities.size > 0) {
+          const endCity = cityOfStationName(departure.endStation);
+          if (!endCity || !targetCities.has(endCity)) {
+            continue;
+          }
+        }
+        if (!best || epoch < best.departureEpoch) {
+          best = { station, departure, departureEpoch: epoch, dateKey };
+        }
+      }
+    }
+    if (best) {
+      return best;
+    }
+    dateKey = shiftDateKey(dateKey, 1);
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 状态存储
+// ---------------------------------------------------------------------------
+
+function resolveStatePath(config) {
+  return textValue(config?.journey?.statePath) || DEFAULT_STATE_PATH;
+}
+
+function loadState(config) {
+  try {
+    const payload = JSON.parse(readFileSync(resolveStatePath(config), 'utf8'));
+    if (payload && typeof payload === 'object') {
+      return {
+        version: 1,
+        groups: payload.groups && typeof payload.groups === 'object' ? payload.groups : {},
+        leaderboard: Array.isArray(payload.leaderboard) ? payload.leaderboard : [],
+      };
+    }
+  } catch {
+    // 文件不存在或损坏时从空状态开始。
+  }
+  return { version: 1, groups: {}, leaderboard: [] };
+}
+
+function saveState(config, state) {
+  try {
+    const path = resolveStatePath(config);
+    mkdirSync(dirname(path), { recursive: true });
+    const tempPath = `${path}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(state, null, 2), 'utf8');
+    renameSync(tempPath, path);
+  } catch {
+    // 写盘失败时保留内存状态。
+  }
+}
+
+function groupMask(groupId) {
+  const text = textValue(groupId);
+  return text.length <= 6 ? text : `群 ${text.slice(-4)}`;
+}
+
+// ---------------------------------------------------------------------------
+// 旅程模型
+// ---------------------------------------------------------------------------
+
+function newJourney(groupId, baseCity, actor, nowMs) {
+  return {
+    groupId,
+    baseCity,
+    status: 'riding',
+    createdAt: nowMs,
+    createdBy: actor,
+    statusSince: nowMs,
+    current: null,
+    currentView: null,
+    pending: null,
+    waiting: null,
+    legs: [],
+    trainCodes: [],
+    visitedStations: [],
+    visitedCities: [],
+    hubs: [],
+    transfers: 0,
+    participants: {},
+    lastActor: actor,
+    autoNote: '',
+    finishReason: '',
+    finishedAt: 0,
+    score: 0,
+  };
+}
+
+function noteActor(journey, actor) {
+  if (!actor?.userId) {
+    return;
+  }
+  const entry = journey.participants[actor.userId] ?? { name: actor.name || '群成员', ops: 0 };
+  entry.name = actor.name || entry.name;
+  entry.ops += 1;
+  journey.participants[actor.userId] = entry;
+  journey.lastActor = { userId: actor.userId, name: entry.name };
+}
+
+function actorFromContext(context) {
+  return {
+    userId: textValue(context?.userId),
+    name: textValue(context?.userName) || '群成员',
+  };
+}
+
+function stationOfStop(stop) {
+  const found = findStationByName(stop.station);
+  return {
+    name: stop.station,
+    code: stop.stationCode || found?.code || '',
+    city: found?.city || '',
+  };
+}
+
+function recordVisit(journey, station) {
+  if (!station?.name) {
+    return;
+  }
+  if (!journey.visitedStations.includes(station.name)) {
+    journey.visitedStations.push(station.name);
+  }
+  if (station.city && !journey.visitedCities.includes(station.city)) {
+    journey.visitedCities.push(station.city);
+  }
+  if (station.city && HUB_CITIES.has(station.city) && !journey.hubs.includes(station.city)) {
+    journey.hubs.push(station.city);
+  }
+}
+
+function beginLeg(
+  journey,
+  { trainCode, originDateKey, carType, unit, station, boardEpoch, endStation },
+) {
+  journey.current = {
+    trainCode,
+    originDateKey,
+    carType: carType || '',
+    unit: unit || '',
+    boardStation: station,
+    boardEpoch,
+    endStation: endStation || '',
+  };
+  journey.currentView = null;
+  journey.status = 'riding';
+  journey.statusSince = boardEpoch;
+  journey.pending = null;
+  journey.waiting = null;
+  if (!journey.trainCodes.includes(trainCode.toUpperCase())) {
+    journey.trainCodes.push(trainCode.toUpperCase());
+  }
+  recordVisit(journey, station);
+}
+
+function recordLeg(journey, { from, to, alightEpoch, passedStops }) {
+  if (!journey.current) {
+    return;
+  }
+  journey.legs.push({
+    trainCode: journey.current.trainCode,
+    carType: journey.current.carType,
+    unit: journey.current.unit,
+    from,
+    to,
+    boardEpoch: journey.current.boardEpoch,
+    alightEpoch,
+    passedStops,
+  });
+  recordVisit(journey, to);
+}
+
+function baseScore(journey) {
+  return (
+    journey.visitedStations.length * 10 +
+    journey.visitedCities.length * 20 +
+    journey.hubs.length * 25 +
+    journey.legs.length * 15 +
+    journey.legs.reduce((sum, leg) => sum + (leg.passedStops || 0), 0) * 2 +
+    journey.transfers * 5
+  );
+}
+
+function settleJourney(state, journey, reason, nowMs) {
+  journey.status = 'finished';
+  journey.finishedAt = nowMs;
+  journey.finishReason = reason;
+  journey.finishedAt = nowMs;
+  journey.score =
+    reason === 'base'
+      ? baseScore(journey) + 100
+      : Math.max(0, baseScore(journey) - (reason === 'timeout' ? 20 : 0));
+  state.leaderboard.push({
+    groupId: journey.groupId,
+    groupMask: groupMask(journey.groupId),
+    score: journey.score,
+    reason,
+    baseCity: journey.baseCity,
+    at: nowMs,
+    rides: journey.legs.length,
+    stations: journey.visitedStations.length,
+    cities: journey.visitedCities.length,
+    hubs: journey.hubs.length,
+    passStopCount: journey.legs.reduce((sum, leg) => sum + (leg.passedStops || 0), 0),
+    durationMs: Math.max(0, nowMs - journey.createdAt),
+    participants: Object.values(journey.participants).reduce((sum, item) => sum + item.ops, 0),
+  });
+  state.leaderboard.sort((left, right) => right.score - left.score || left.at - right.at);
+  state.leaderboard = state.leaderboard.slice(0, 100);
+}
+
+function stopEpochs(leg, stops) {
+  return stops
+    .map((stop) => {
+      const time = stop.arrival || stop.departure;
+      const base = epochFromDateTime(leg.originDateKey, time);
+      return {
+        ...stop,
+        epoch: base === null ? Number.NaN : base + stop.day * 86_400_000,
+      };
+    })
+    .filter((stop) => Number.isFinite(stop.epoch));
+}
+
+/** 懒结算：把旅程推进到 nowMs，返回 { changed, note }。 */
+async function advanceJourney({ fetchImpl, config, state, journey, nowMs }) {
+  let changed = false;
+  for (let guard = 0; guard < MAX_REPLAY_LEGS; guard += 1) {
+    if (journey.status === 'finished') {
+      return { changed, note: '', justSettled: journey.finishReason };
+    }
+    if (journey.status === 'waiting') {
+      const waiting = journey.waiting;
+      if (!waiting) {
+        return { changed, note: '' };
+      }
+      if (nowMs - waiting.since >= WAIT_LIMIT_MS) {
+        settleJourney(state, journey, 'timeout', nowMs);
+        state.groups[journey.groupId] = journey;
+        return { changed: true, note: '在站等待超过 24 小时，旅程结束。', justSettled: 'timeout' };
+      }
+      return { changed, note: '' };
+    }
+    if (journey.status !== 'riding' || !journey.current) {
+      return { changed, note: '' };
+    }
+    const leg = journey.current;
+    let timetable;
+    try {
+      timetable = await loadTrainTimetable({ fetchImpl, config, trainCode: leg.trainCode });
+    } catch {
+      return { changed, note: '车次时刻暂时取不到，稍后再试。' };
+    }
+    const stops = stopEpochs(leg, timetable.stops);
+    if (stops.length === 0) {
+      return { changed, note: '车次时刻暂时取不到，稍后再试。' };
+    }
+    if (!leg.carType) {
+      leg.carType = timetable.carType || '';
+    }
+    if (!leg.unit) {
+      leg.unit = await loadTrainUnit({ fetchImpl, config, trainCode: leg.trainCode });
+    }
+    const boardIndex = Math.max(
+      0,
+      stops.findIndex((stop) => stop.epoch >= leg.boardEpoch - 60_000),
+    );
+    const endIndex = stops.length - 1;
+    // 上车站本身不能作为「下一停靠站」执行下车/换乘/返航；从上车站之后开始找。
+    const passed = stops
+      .slice(boardIndex + 1)
+      .map((stop, offset) => ({ stop, index: boardIndex + 1 + offset }))
+      .filter((item) => item.stop.epoch <= nowMs);
+    // 边角情况：上车站就是终点站（数据异常或短途），按终到处理。
+    if (boardIndex >= endIndex) {
+      const stop = stops[endIndex];
+      if (stop.epoch > nowMs) {
+        journey.currentView = {
+          trainCode: leg.trainCode,
+          carType: leg.carType,
+          unit: leg.unit,
+          boardIndex,
+          endIndex,
+          nextIndex: endIndex,
+          stops,
+        };
+        return { changed, note: '' };
+      }
+      const from = leg.boardStation;
+      const to = stationOfStop(stop);
+      recordLeg(journey, { from, to, alightEpoch: stop.epoch, passedStops: 0 });
+      journey.pending = null;
+      if (to.city === journey.baseCity) {
+        settleJourney(state, journey, 'base', nowMs);
+        state.groups[journey.groupId] = journey;
+        return { changed: true, note: '在基地城市下车，旅程完赛。', justSettled: 'base' };
+      }
+      journey.status = 'waiting';
+      journey.waiting = { station: to, since: stop.epoch, by: journey.lastActor };
+      journey.current = null;
+      journey.currentView = null;
+      journey.autoNote = `已在终点站 ${to.name} 自动下车`;
+      state.groups[journey.groupId] = journey;
+      return { changed: true, note: '' };
+    }
+    journey.currentView = {
+      trainCode: leg.trainCode,
+      carType: leg.carType,
+      unit: leg.unit,
+      boardIndex,
+      endIndex,
+      nextIndex:
+        passed.length > 0
+          ? Math.min(endIndex, passed[passed.length - 1].index + 1)
+          : Math.min(endIndex, boardIndex + 1),
+      stops,
+    };
+    if (passed.length === 0) {
+      return { changed, note: '' };
+    }
+    let acted = false;
+    for (const { stop, index } of passed) {
+      const isTerminus = index === endIndex;
+      const pending = journey.pending;
+      const pendingApplies =
+        pending && stop.epoch >= pending.at - 1_000 && stop.epoch <= nowMs + 1_000;
+      if (pendingApplies) {
+        const from = leg.boardStation;
+        const to = stationOfStop(stop);
+        recordLeg(journey, {
+          from,
+          to,
+          alightEpoch: stop.epoch,
+          passedStops: Math.max(0, index - boardIndex),
+        });
+        journey.pending = null;
+        if (to.city === journey.baseCity) {
+          settleJourney(state, journey, 'base', nowMs);
+          state.groups[journey.groupId] = journey;
+          return { changed: true, note: '在基地城市下车，旅程完赛。', justSettled: 'base' };
+        }
+        await applyAlightAction({
+          fetchImpl,
+          config,
+          state,
+          journey,
+          station: to,
+          stop,
+          nowMs,
+          action: pending.type,
+          actor: pending.by,
+        });
+        if (journey.status === 'finished') {
+          state.groups[journey.groupId] = journey;
+          return {
+            changed: true,
+            note: finishReasonText(journey.finishReason),
+            justSettled: journey.finishReason,
+          };
+        }
+        changed = true;
+        acted = true;
+        break;
+      }
+      if (isTerminus) {
+        const from = leg.boardStation;
+        const to = stationOfStop(stop);
+        recordLeg(journey, {
+          from,
+          to,
+          alightEpoch: stop.epoch,
+          passedStops: Math.max(0, index - boardIndex),
+        });
+        journey.pending = null;
+        if (to.city === journey.baseCity) {
+          settleJourney(state, journey, 'base', nowMs);
+          state.groups[journey.groupId] = journey;
+          return { changed: true, note: '在基地城市下车，旅程完赛。', justSettled: 'base' };
+        }
+        journey.status = 'waiting';
+        journey.waiting = { station: to, since: stop.epoch, by: journey.lastActor };
+        journey.current = null;
+        journey.currentView = null;
+        journey.autoNote = `已在终点站 ${to.name} 自动下车`;
+        changed = true;
+        acted = true;
+        break;
+      }
+    }
+    if (!acted) {
+      return { changed, note: '' };
+    }
+  }
+  return { changed, note: '推进层数过多，发送「行程」查看当前状态。' };
+}
+
+async function applyAlightAction({
+  fetchImpl,
+  config,
+  state,
+  journey,
+  station,
+  stop,
+  nowMs,
+  action,
+  actor,
+}) {
+  if (action === 'alight') {
+    journey.status = 'waiting';
+    journey.waiting = { station, since: stop.epoch, by: actor };
+    journey.current = null;
+    journey.currentView = null;
+    journey.autoNote = `在 ${station.name} 下车等待`;
+    return;
+  }
+  const targetCities = action === 'return' ? new Set([journey.baseCity, ...HUB_CITIES]) : null;
+  const found = await findNextDeparture({
+    fetchImpl,
+    config,
+    stations: [station],
+    afterMs: stop.epoch + LEAD_TRANSFER_MS,
+    targetCities,
+    excludeTrainCodes: journey.current ? [journey.current.trainCode] : [],
+  });
+  const currentCode = journey.current ? journey.current.trainCode : '';
+  if (!found) {
+    journey.status = 'waiting';
+    journey.waiting = { station, since: stop.epoch, by: actor };
+    journey.current = null;
+    journey.currentView = null;
+    journey.autoNote =
+      action === 'return'
+        ? `${station.name} 暂时没有往基地/枢纽方向的车，已下车等待`
+        : `${station.name} 暂时没有可换乘的车，已下车等待`;
+    return;
+  }
+  if (journey.trainCodes.includes(found.departure.trainCode.toUpperCase())) {
+    journey.current = null;
+    settleJourney(state, journey, 'repeat', nowMs);
+    return;
+  }
+  if (action === 'transfer') {
+    journey.transfers += 1;
+  }
+  const unit = await loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode });
+  beginLeg(journey, {
+    trainCode: found.departure.trainCode,
+    originDateKey: found.departure.originDateKey,
+    carType: found.departure.carType,
+    unit,
+    station,
+    boardEpoch: found.departureEpoch,
+    endStation: found.departure.endStation,
+  });
+  journey.autoNote = `${
+    action === 'return' ? '已下单返航' : '已换乘'
+  }：${found.departure.trainCode} ${beijingDateTime(found.departureEpoch, nowMs)} 开`;
+  void currentCode;
+}
+
+// ---------------------------------------------------------------------------
+// 文案与卡片
+// ---------------------------------------------------------------------------
+
+/** 限时加载车站封面图：慢或失败都返回 null，不阻塞指令。 */
+async function loadCoverFast({ fetchImpl, config, logger, stationName }) {
+  try {
+    const result = await Promise.race([
+      loadStationCoverForName({ config, fetchImpl, logger, stationName }),
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 2500);
+        timer.unref?.();
+      }),
+    ]);
+    return result && result.imageDataUri ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildNoticeCard({ icon, title, eyebrow, meta, description, cover, footer }) {
+  return {
+    type: 'notice',
+    icon,
+    title,
+    eyebrow,
+    color: '#168F78',
+    imageDataUri: cover?.imageDataUri ?? '',
+    imageCredit: cover?.credit ?? '',
+    meta: meta.filter(Boolean),
+    description,
+    footer,
+  };
+}
+
+/** 上车提示卡：车站封面 + 登录图标。 */
+async function buildBoardNotice({
+  fetchImpl,
+  config,
+  logger,
+  baseCity,
+  station,
+  trainCode,
+  carType,
+  unit,
+  endStation,
+  boardEpoch,
+  nowMs,
+}) {
+  const cover = await loadCoverFast({
+    fetchImpl,
+    config,
+    logger,
+    stationName: station.name,
+  });
+  return buildNoticeCard({
+    icon: 'login',
+    title: `已上车 ${trainCode}`,
+    eyebrow: `铁路漫游 · 基地 ${baseCity}`,
+    meta: [
+      `${station.name} ${beijingDateTime(boardEpoch, nowMs)} 开`,
+      carType,
+      unit ? `车组 ${unit}` : '',
+      endStation ? `终到 ${endStation}` : '',
+    ],
+    description: ['发送「行程」查看下一站，或决定下车 / 换乘 / 返航。'],
+    cover,
+    footer: `数据：12306 大屏 · ${beijingTime(nowMs)}`,
+  });
+}
+
+/** 下车提示卡：车站封面 + 登出图标。 */
+async function buildAlightNotice({
+  fetchImpl,
+  config,
+  logger,
+  baseCity,
+  station,
+  title,
+  description,
+  nowMs,
+}) {
+  const cover = await loadCoverFast({
+    fetchImpl,
+    config,
+    logger,
+    stationName: station.name,
+  });
+  return buildNoticeCard({
+    icon: 'logout',
+    title,
+    eyebrow: `铁路漫游 · 基地 ${baseCity}`,
+    meta: [station.name],
+    description,
+    cover,
+    footer: `铁路漫游 · ${beijingTime(nowMs)}`,
+  });
+}
+
+function autoNodeText(journey, nowMs) {
+  if (journey.status === 'waiting' && journey.waiting) {
+    return `等待中：${beijingDateTime(journey.waiting.since + WAIT_LIMIT_MS, nowMs)} 前无人上车将结算（超时）`;
+  }
+  if (journey.status === 'riding' && journey.current) {
+    const view = journey.currentView;
+    const nextStop = view && view.stops[view.nextIndex] ? view.stops[view.nextIndex] : null;
+    const terminus = view && view.stops[view.endIndex] ? view.stops[view.endIndex] : null;
+    const pendingText = journey.pending
+      ? `待定「${actionLabel(journey.pending.type)}」，将在下一停靠站执行`
+      : '无待定指令，到站继续乘坐';
+    const parts = [];
+    if (nextStop) {
+      parts.push(`下一站 ${nextStop.station} ${beijingDateTime(nextStop.epoch, nowMs)} 到`);
+    }
+    if (terminus) {
+      parts.push(
+        `终点 ${terminus.station} ${beijingDateTime(terminus.epoch, nowMs)} 到，终到自动下车`,
+      );
+    }
+    parts.push(pendingText);
+    return parts.join('；');
+  }
+  return '';
+}
+
+function formatLegLine(leg, index, nowMs) {
+  return `${index + 1}. ${leg.trainCode} ${leg.from.name} → ${leg.to.name}（${beijingDateTime(
+    leg.boardEpoch,
+    nowMs,
+  )} → ${beijingDateTime(leg.alightEpoch, nowMs)}）`;
+}
+
+function buildStatusReply(journey, nowMs) {
+  const lines = [];
+  if (journey.status === 'riding' && journey.current) {
+    const current = journey.current;
+    lines.push(
+      `当前车次：${current.trainCode} · ${current.boardStation.name} 上车${
+        current.carType ? ` · ${current.carType}` : ''
+      }${current.unit ? ` · 车组 ${current.unit}` : ''}`,
+    );
+    lines.push(`基地城市：${journey.baseCity}`);
+    lines.push(autoNodeText(journey, nowMs));
+  } else if (journey.status === 'waiting' && journey.waiting) {
+    lines.push(`状态：在 ${journey.waiting.station.name} 等待上车`);
+    lines.push(`基地城市：${journey.baseCity}`);
+    lines.push(autoNodeText(journey, nowMs));
+  } else {
+    lines.push(
+      `状态：已结算（${finishReasonText(journey.finishReason)}），综合分 ${journey.score ?? 0}`,
+    );
+  }
+  if (journey.legs.length > 0) {
+    lines.push('历史乘车：');
+    for (const [index, leg] of journey.legs.slice(-5).entries()) {
+      lines.push(formatLegLine(leg, index, nowMs));
+    }
+  }
+  return lines.join('\n');
+}
+
+function buildStatusCard(journey, nowMs) {
+  if (journey.status === 'riding' && journey.current && journey.currentView) {
+    const view = journey.currentView;
+    const rows = [];
+    for (let index = view.boardIndex; index <= view.endIndex; index += 1) {
+      const stop = view.stops[index];
+      const isBoard = index === view.boardIndex;
+      const isNext = index === view.nextIndex;
+      const isEnd = index === view.endIndex;
+      const detailParts = [];
+      if (isBoard) {
+        detailParts.push('上车站');
+      }
+      if (isNext) {
+        detailParts.push('下一站');
+      }
+      if (isEnd) {
+        detailParts.push('终点站');
+      }
+      if (stop.stopTime > 0 && !isBoard) {
+        detailParts.push(`停 ${stop.stopTime} 分`);
+      }
+      const time =
+        index === view.boardIndex
+          ? stop.departure || stop.arrival
+          : isEnd
+            ? stop.arrival || stop.departure
+            : [stop.arrival, stop.departure].filter(Boolean).join('/');
+      rows.push({
+        label: stop.station,
+        detail: detailParts.join(' · '),
+        time,
+      });
+      if (rows.length >= 40) {
+        break;
+      }
+    }
+    const livery = resolveTrainLiveryForCard({
+      carType: journey.current.carType,
+      trainCode: journey.current.trainCode,
+      unit: journey.current.unit,
+    });
+    const viewStops = view.stops;
+    const nextStop = viewStops[view.nextIndex] ?? null;
+    const endStop = viewStops[view.endIndex] ?? null;
+    const title = nextStop
+      ? nextStop === endStop || view.nextIndex >= view.endIndex
+        ? `终点站 ${endStop.station}`
+        : `下一站 ${nextStop.station}`
+      : `${journey.current.trainCode} 行程`;
+    return {
+      type: 'train',
+      title,
+      eyebrow: `当前车次 ${journey.current.trainCode} · 铁路漫游 · 基地 ${journey.baseCity}`,
+      color: livery.color,
+      tile: livery.tile,
+      band: livery.band,
+      glyph: livery.glyph,
+      icon: livery.icon,
+      meta: [
+        journey.current.carType,
+        journey.current.unit ? `车组 ${journey.current.unit}` : '',
+        journey.pending ? `待定 ${actionLabel(journey.pending.type)}` : '继续乘坐',
+      ].filter(Boolean),
+      schedule: [
+        view.stops[view.nextIndex]
+          ? `下一站 ${view.stops[view.nextIndex].station} ${beijingDateTime(
+              view.stops[view.nextIndex].epoch,
+              nowMs,
+            )} 到`
+          : '',
+        view.stops[view.endIndex]
+          ? `终点 ${view.stops[view.endIndex].station} ${beijingDateTime(
+              view.stops[view.endIndex].epoch,
+              nowMs,
+            )} 到`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      rows,
+      recentUnits: journey.legs
+        .slice(-10)
+        .reverse()
+        .map((leg) => ({
+          date: beijingDateKey(leg.boardEpoch).slice(5),
+          unit: `${leg.trainCode} ${leg.from.name}→${leg.to.name}`,
+        })),
+      historyTitle: '本段旅程',
+      footer: `数据：12306 大屏 / RailGo · ${beijingTime(nowMs)}`,
+    };
+  }
+  return {
+    type: 'action',
+    icon: 'train',
+    title: journey.status === 'waiting' ? '站内等待' : '旅程已结算',
+    eyebrow: `铁路漫游 · 基地 ${journey.baseCity}`,
+    color: '#168F78',
+    meta: [
+      journey.status === 'waiting'
+        ? journey.waiting?.station?.name
+        : finishReasonText(journey.finishReason),
+      `综合分 ${journey.score ?? 0}`,
+    ].filter(Boolean),
+    description: [autoNodeText(journey, nowMs)].filter(Boolean),
+    rows: journey.legs.slice(-6).map((leg) => ({
+      label: leg.trainCode,
+      detail: `${leg.from.name} → ${leg.to.name}`,
+      value: beijingDateTime(leg.boardEpoch, nowMs),
+    })),
+    footer: `铁路漫游 · ${beijingTime(nowMs)}`,
+  };
+}
+
+function clipReply(text) {
+  const value = String(text ?? '');
+  return value.length <= MAX_REPLY_CHARS ? value : `${value.slice(0, MAX_REPLY_CHARS - 1)}…`;
+}
+
+function buildSettlementText(journey) {
+  return `综合分 ${journey.score ?? 0}，乘车 ${journey.legs.length} 段，到访 ${journey.visitedStations.length} 站、${journey.visitedCities.length} 城，经过 ${journey.legs.reduce(
+    (sum, leg) => sum + (leg.passedStops || 0),
+    0,
+  )} 站。`;
+}
+
+function buildSettlementCard(journey, nowMs) {
+  const passedStops = journey.legs.reduce((sum, leg) => sum + (leg.passedStops || 0), 0);
+  const durationMs = Math.max(0, (journey.finishedAt || nowMs) - journey.createdAt);
+  return {
+    type: 'journey',
+    title: '旅程结算',
+    eyebrow: `铁路漫游 · 基地 ${journey.baseCity}`,
+    color: '#168F78',
+    meta: [finishReasonText(journey.finishReason), `用时 ${durationText(durationMs)}`],
+    stats: [
+      { label: '综合分', value: String(journey.score ?? 0) },
+      { label: '乘车', value: `${journey.legs.length} 段` },
+      { label: '到访车站', value: `${journey.visitedStations.length} 站` },
+      { label: '到访城市', value: `${journey.visitedCities.length} 城` },
+      { label: '经过停靠站', value: `${passedStops} 站` },
+      { label: '到达枢纽', value: `${journey.hubs.length} 个` },
+    ],
+    legs: journey.legs.slice(0, 40).map((leg) => ({
+      code: leg.trainCode,
+      carType: leg.carType,
+      from: leg.from.name,
+      to: leg.to.name,
+      board: `${beijingDateTime(leg.boardEpoch, nowMs)} 开`,
+      alight: `${beijingDateTime(leg.alightEpoch, nowMs)} 到`,
+    })),
+    footer: `铁路漫游 · ${beijingTime(nowMs)}`,
+  };
+}
+
+function buildLeaderboardCard(state, groupId) {
+  const rows = state.leaderboard.slice(0, 10).map((entry, index) => ({
+    label: `${index + 1}. ${entry.groupMask}`,
+    detail: `${entry.rides} 段 · ${entry.stations} 站 · ${entry.cities} 城`,
+    value: `${entry.score} 分`,
+  }));
+  const own = state.leaderboard.find((entry) => entry.groupId === groupId);
+  return {
+    type: 'action',
+    icon: 'train',
+    title: '铁路漫游榜',
+    eyebrow: '铁路漫游 · 综合分',
+    color: '#168F78',
+    meta: [
+      `已收录 ${state.leaderboard.length} 段旅程`,
+      own ? `本群最好 ${own.score} 分` : '本群暂无成绩',
+    ],
+    description: rows.length === 0 ? ['还没有完成的旅程，发送「上车」开始第一段。'] : [],
+    rows,
+    footer: `铁路漫游 · ${beijingTime(Date.now())}`,
+  };
+}
+
+function buildLeaderboardReply(state, groupId) {
+  if (state.leaderboard.length === 0) {
+    return '还没有完成的旅程，发送「上车」开始第一段。';
+  }
+  const lines = ['铁路漫游榜（综合分）：'];
+  for (const [index, entry] of state.leaderboard.slice(0, 10).entries()) {
+    lines.push(
+      `${index + 1}. ${entry.groupMask} ${entry.score} 分 · ${entry.rides} 段 · ${entry.stations} 站 · ${
+        entry.reason === 'base'
+          ? '完赛'
+          : entry.reason === 'repeat'
+            ? '重复车次'
+            : entry.reason === 'timeout'
+              ? '超时'
+              : '手动'
+      }`,
+    );
+  }
+  const ownBest = state.leaderboard.find((entry) => entry.groupId === groupId);
+  if (ownBest) {
+    lines.push(`本群最好成绩：${ownBest.score} 分（${beijingDateKey(ownBest.at).slice(5)}）`);
+  }
+  return clipReply(lines.join('\n'));
+}
+
+// ---------------------------------------------------------------------------
+// 指令处理
+// ---------------------------------------------------------------------------
+
+async function settleCurrent({ fetchImpl, config, state, groupId, nowMs }) {
+  const journey = state.groups[groupId];
+  if (!journey || journey.status === 'finished' || journey.status === 'idle') {
+    return { journey: journey ?? null, note: '', justSettled: '' };
+  }
+  const result = await advanceJourney({ fetchImpl, config, state, journey, nowMs });
+  state.groups[groupId] = journey;
+  return { journey, note: result.note, justSettled: result.justSettled || '' };
+}
+
+async function handleStartJourney({
+  fetchImpl,
+  config,
+  context,
+  state,
+  groupId,
+  baseCity,
+  nowMs,
+  logger,
+}) {
+  const city = textValue(baseCity) || textValue(config?.weather?.city);
+  if (!city) {
+    return { reply: '还没有配置本群的默认天气城市，先设置天气默认城市后再上车。' };
+  }
+  const stations = candidateStationsForCity(city);
+  if (stations.length === 0) {
+    return { reply: `车站快照里没有「${city}」的车站，无法上车。` };
+  }
+  const actor = actorFromContext(context);
+  const found = await findNextDeparture({
+    fetchImpl,
+    config,
+    stations,
+    afterMs: nowMs + LEAD_BOARD_MS,
+  });
+  if (!found) {
+    return { reply: `基地城市 ${city} 今明两天暂时没有 10 分钟后发车的车次。` };
+  }
+  const journey = newJourney(groupId, city, actor, nowMs);
+  const unit = await loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode });
+  beginLeg(journey, {
+    trainCode: found.departure.trainCode,
+    originDateKey: found.departure.originDateKey,
+    carType: found.departure.carType,
+    unit,
+    station: { name: found.station.name, code: found.station.code, city: found.station.city },
+    boardEpoch: found.departureEpoch,
+    endStation: found.departure.endStation,
+  });
+  noteActor(journey, actor);
+  state.groups[groupId] = journey;
+  return {
+    reply: clipReply(
+      [
+        `已上车：${found.departure.trainCode} ${found.station.name} ${beijingDateTime(
+          found.departureEpoch,
+          nowMs,
+        )} 开 → ${found.departure.endStation || '未知终点'}`,
+        found.departure.carType ? `车型：${found.departure.carType}` : '',
+        unit ? `车组：${unit}` : '',
+        '发送「行程」查看下一站，或「下车 / 换乘 / 返航」决定到站后怎么办。',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    ),
+    card: await buildBoardNotice({
+      fetchImpl,
+      config,
+      logger,
+      baseCity: city,
+      station: { name: found.station.name, code: found.station.code, city: found.station.city },
+      trainCode: found.departure.trainCode,
+      carType: found.departure.carType,
+      unit,
+      endStation: found.departure.endStation,
+      boardEpoch: found.departureEpoch,
+      nowMs,
+    }),
+  };
+}
+
+async function handleWaitingBoard({
+  fetchImpl,
+  config,
+  context,
+  state,
+  groupId,
+  journey,
+  nowMs,
+  logger,
+}) {
+  const station = journey.waiting?.station;
+  if (!station) {
+    return { reply: '当前没有可上车的车站，发送「行程」查看状态。' };
+  }
+  const found = await findNextDeparture({
+    fetchImpl,
+    config,
+    stations: [station],
+    afterMs: nowMs + LEAD_BOARD_MS,
+  });
+  if (!found) {
+    return { reply: `${station.name} 今明两天暂时没有 10 分钟后发车的车次。` };
+  }
+  if (journey.trainCodes.includes(found.departure.trainCode.toUpperCase())) {
+    settleJourney(state, journey, 'repeat', nowMs);
+    state.groups[groupId] = journey;
+    return {
+      reply: `又坐到了 ${found.departure.trainCode}（本段旅程已坐过），旅程结束。${buildSettlementText(journey)}`,
+      card: buildSettlementCard(journey, nowMs),
+    };
+  }
+  const actor = actorFromContext(context);
+  const unit = await loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode });
+  beginLeg(journey, {
+    trainCode: found.departure.trainCode,
+    originDateKey: found.departure.originDateKey,
+    carType: found.departure.carType,
+    unit,
+    station,
+    boardEpoch: found.departureEpoch,
+    endStation: found.departure.endStation,
+  });
+  noteActor(journey, actor);
+  return {
+    reply: `已上车：${found.departure.trainCode} ${station.name} ${beijingDateTime(
+      found.departureEpoch,
+      nowMs,
+    )} 开。`,
+    card: await buildBoardNotice({
+      fetchImpl,
+      config,
+      logger,
+      baseCity: journey.baseCity,
+      station,
+      trainCode: found.departure.trainCode,
+      carType: found.departure.carType,
+      unit,
+      endStation: found.departure.endStation,
+      boardEpoch: found.departureEpoch,
+      nowMs,
+    }),
+  };
+}
+
+export async function handleJourneyCommand({
+  text,
+  args,
+  command,
+  config,
+  context,
+  fetchImpl = fetch,
+  logger,
+  now = Date.now,
+  baseCity = '',
+} = {}) {
+  void text;
+  void args;
+  try {
+    if (context?.kind !== 'group' || !context.groupId) {
+      return { handled: true, reply: '铁路漫游只能在群里玩，先在群里 @我 使用。' };
+    }
+    const groupId = String(context.groupId);
+    const nowMs = resolveNow(now);
+    const state = loadState(config);
+    const settled = await settleCurrent({ fetchImpl, config, state, groupId, nowMs });
+    const journey = settled.journey;
+    if (settled.justSettled) {
+      saveState(config, state);
+      return {
+        handled: true,
+        reply: `${finishReasonText(journey.finishReason)} ${buildSettlementText(journey)}`,
+        card: buildSettlementCard(journey, nowMs),
+      };
+    }
+    if (command === 'journeyStatus') {
+      if (!journey) {
+        saveState(config, state);
+        return { handled: true, reply: '本群还没有进行中的旅程，发送「上车」从基地城市出发。' };
+      }
+      saveState(config, state);
+      const card =
+        journey.status === 'waiting' && journey.waiting
+          ? await buildAlightNotice({
+              fetchImpl,
+              config,
+              logger,
+              baseCity: journey.baseCity,
+              station: journey.waiting.station,
+              title: `已在 ${journey.waiting.station.name} 下车`,
+              description: [autoNodeText(journey, nowMs)].filter(Boolean),
+              nowMs,
+            })
+          : buildStatusCard(journey, nowMs);
+      return {
+        handled: true,
+        reply: clipReply(buildStatusReply(journey, nowMs)),
+        card,
+      };
+    }
+    if (command === 'journeyBoard') {
+      return {
+        handled: true,
+        reply: buildLeaderboardReply(state, groupId),
+        card: buildLeaderboardCard(state, groupId),
+      };
+    }
+    if (command === 'journeyStart') {
+      if (journey && journey.status === 'waiting') {
+        const result = await handleWaitingBoard({
+          fetchImpl,
+          config,
+          context,
+          state,
+          groupId,
+          journey,
+          nowMs,
+          logger,
+        });
+        saveState(config, state);
+        return { handled: true, ...result };
+      }
+      if (journey && journey.status !== 'finished') {
+        saveState(config, state);
+        return {
+          handled: true,
+          reply: `本群已经有一段进行中的旅程：${buildStatusReply(journey, nowMs)}`,
+          card: buildStatusCard(journey, nowMs),
+        };
+      }
+      const result = await handleStartJourney({
+        fetchImpl,
+        config,
+        context,
+        state,
+        groupId,
+        baseCity,
+        nowMs,
+        logger,
+      });
+      saveState(config, state);
+      return { handled: true, ...result };
+    }
+    if (command === 'journeyEnd') {
+      if (!journey || journey.status === 'finished') {
+        return { handled: true, reply: '当前没有进行中的旅程。' };
+      }
+      const role = textValue(context?.role);
+      if (role !== 'owner' && role !== 'admin') {
+        return { handled: true, reply: '只有群主或管理员可以结束旅程。' };
+      }
+      settleJourney(state, journey, 'manual', nowMs);
+      state.groups[groupId] = journey;
+      saveState(config, state);
+      return {
+        handled: true,
+        reply: `旅程已结束（管理员操作）。${buildSettlementText(journey)}`,
+        card: buildSettlementCard(journey, nowMs),
+      };
+    }
+    if (!journey || journey.status === 'finished') {
+      return { handled: true, reply: '当前没有进行中的旅程，发送「上车」开始。' };
+    }
+    if (journey.status === 'waiting') {
+      return {
+        handled: true,
+        reply: '已经下车了，发送「上车」从当前站继续；「旅行榜」查看排行榜。',
+      };
+    }
+    const type = { journeyAlight: 'alight', journeyTransfer: 'transfer', journeyReturn: 'return' }[
+      command
+    ];
+    if (!type) {
+      return { handled: true, reply: '未知动作，发送「行程」查看可用操作。' };
+    }
+    const actor = actorFromContext(context);
+    journey.pending = { type, by: actor, at: nowMs };
+    noteActor(journey, actor);
+    state.groups[groupId] = journey;
+    saveState(config, state);
+    let card = buildStatusCard(journey, nowMs);
+    if (type === 'alight' && journey.currentView) {
+      const view = journey.currentView;
+      const nextStop = view.stops[view.nextIndex] ?? view.stops[view.endIndex];
+      if (nextStop) {
+        const station = stationOfStop(nextStop);
+        card = await buildAlightNotice({
+          fetchImpl,
+          config,
+          logger,
+          baseCity: journey.baseCity,
+          station,
+          title: `将在下一站 ${station.name} 下车`,
+          description: [`预计 ${beijingDateTime(nextStop.epoch, nowMs)} 到达；到站前可以改主意。`],
+          nowMs,
+        });
+      }
+    }
+    return {
+      handled: true,
+      reply: `已记录「${actionLabel(type)}」，将在下一停靠站执行；到站前可以再改。`,
+      card,
+    };
+  } catch (error) {
+    logger?.warn?.('铁路漫游指令执行失败：', error?.message ?? error);
+    return { handled: true, reply: '铁路漫游暂时出错了，稍后再试。' };
+  }
+}
+
+export function clearJourneyCaches() {
+  stationIndexCache = null;
+  boardCache.clear();
+  trainCache.clear();
+  emuCache.clear();
+}
