@@ -565,6 +565,13 @@ body .material-symbols-outlined {
   background: var(--yct-color-surface-muted);
 }
 
+/* 顶栏问一问图标长按语音：避免触摸长按弹出系统菜单或选中图标。 */
+.assistant-entry-long-press {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
 .account-button.is-authenticated {
   color: var(--yct-color-primary);
 }

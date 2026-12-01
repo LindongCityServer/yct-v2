@@ -51,6 +51,15 @@ import {
   subscribeAssistantPageContextChanged,
   type AssistantPageHighlight,
 } from '../lib/client-assistant-page-context';
+import {
+  AssistantVoiceError,
+  AssistantVoiceRecorder,
+  assistantVoiceMaximumDurationMs,
+  assistantVoiceMinimumDurationMs,
+  transcribeAssistantVoice,
+  type AssistantVoiceStatus,
+} from '../lib/client-assistant-voice';
+import { ShiftVoiceShortcut, type ShiftVoiceShortcutSource } from '../lib/assistant/voice-hotkeys';
 import { useI18n, type CommonMessageKey } from '../lib/client-i18n';
 import { getMarkerCategoryLabel } from '../lib/map-marker-categories';
 import { resolveMapMarkerIconUrl } from '../lib/map-marker-icon-url';
@@ -69,7 +78,10 @@ import {
   detectEmbeddedContext,
   subscribeEmbeddedContextChanged,
 } from '../lib/client-embedded-context';
-import { subscribeGlobalSearchRequested } from '../lib/client-global-search-events';
+import {
+  subscribeAssistantVoiceRequested,
+  subscribeGlobalSearchRequested,
+} from '../lib/client-global-search-events';
 import {
   buildSearchResults,
   formatPoiSummary,
@@ -96,6 +108,14 @@ interface ChatHistoryMessage {
   role: 'user' | 'assistant';
   content: string;
   references?: AssistantReference[];
+}
+
+/** 本次问一问实际使用的模型来源：访客自己的 Key，或站点默认 Key。 */
+interface AssistantRuntime {
+  providerId: AssistantProviderId;
+  model: string;
+  apiKey?: string;
+  source: 'visitor' | 'site';
 }
 
 const searchCategories: Array<{
@@ -168,6 +188,10 @@ export function GlobalSearchPanel({
   const [embedded, setEmbedded] = useState(false);
   const [assistantConfig, setAssistantConfig] = useState<AssistantConfig | null>(null);
   const [assistantConfigReady, setAssistantConfigReady] = useState(false);
+  const [siteAssistantDefault, setSiteAssistantDefault] = useState<{
+    providerId: AssistantProviderId;
+    model: string;
+  } | null>(null);
   const [assistantSetupOpen, setAssistantSetupOpen] = useState(false);
   const [assistantProviderId, setAssistantProviderId] = useState<AssistantProviderId>('deepseek');
   const [assistantModel, setAssistantModel] = useState('deepseek-v4-flash');
@@ -183,6 +207,10 @@ export function GlobalSearchPanel({
   const [followUpStatus, setFollowUpStatus] = useState<LoadStatus>('idle');
   const [followUpError, setFollowUpError] = useState('');
   const [followUpRefreshToken, setFollowUpRefreshToken] = useState(0);
+  const [voiceStatus, setVoiceStatus] = useState<AssistantVoiceStatus>('idle');
+  const [voiceError, setVoiceError] = useState('');
+  const [voiceNotice, setVoiceNotice] = useState('');
+  const [voiceElapsedMs, setVoiceElapsedMs] = useState(0);
   const assistantAbortRef = useRef<AbortController | null>(null);
   const followUpAbortRef = useRef<AbortController | null>(null);
   const [easterEggOpen, setEasterEggOpen] = useState(false);
@@ -211,10 +239,56 @@ export function GlobalSearchPanel({
   const dataLoadingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const voiceStatusRef = useRef<AssistantVoiceStatus>('idle');
+  const voiceRecorderRef = useRef<AssistantVoiceRecorder | null>(null);
+  const voiceAbortRef = useRef<AbortController | null>(null);
+  const voiceAutoStopTimerRef = useRef<number | null>(null);
+  const voiceElapsedTimerRef = useRef<number | null>(null);
+  const voiceNoticeTimerRef = useRef<number | null>(null);
+  const voicePendingStopRef = useRef(false);
+  const voiceStartedAtRef = useRef(0);
+  const voiceTranscriptPendingRef = useRef(false);
   const pendingInitialQuestionRef = useRef(isPage ? initialQuery.trim() : '');
+  /** 模型配置还没读出来（尤其站点默认模型）时先记下问题，等读取完成再回答。 */
+  const pendingAssistantQuestionRef = useRef<{
+    query: string;
+    history?: ChatHistoryMessage[];
+  } | null>(null);
   const trimmedQuery = query.trim();
   // 浮层用 open 控制；独立页面始终处于“已打开”状态。
   const active = isPage || open;
+  // 本次请求实际使用的模型：访客配置优先，其次站点默认；都没有时为 null。
+  const assistantRuntime = useMemo(() => {
+    if (assistantConfig?.apiKey) {
+      return {
+        providerId: assistantConfig.providerId,
+        model: assistantConfig.model,
+        apiKey: assistantConfig.apiKey,
+        source: 'visitor' as const,
+      };
+    }
+    if (siteAssistantDefault) {
+      return {
+        providerId: siteAssistantDefault.providerId,
+        model: siteAssistantDefault.model,
+        apiKey: undefined,
+        source: 'site' as const,
+      };
+    }
+    return null;
+  }, [assistantConfig, siteAssistantDefault]);
+  const activeRef = useRef(active);
+  const closeRef = useRef<() => void>(() => undefined);
+  const voiceShortcutRef = useRef<ShiftVoiceShortcut | null>(null);
+  const voiceActionsRef = useRef<{
+    start: (source: ShiftVoiceShortcutSource | 'button') => void;
+    stop: () => void;
+    cancel: () => void;
+  }>({
+    start: () => undefined,
+    stop: () => undefined,
+    cancel: () => undefined,
+  });
   useEffect(() => {
     if (active) setSuggestionOffset(nextSuggestionSeed);
   }, [active]);
@@ -259,6 +333,19 @@ export function GlobalSearchPanel({
     void runAssistant(question);
   }, [assistantConfigReady, isPage]);
 
+  // 访客在配置读取完成前就发了问题：等站点默认模型/自己的 Key 就绪后补发。
+  useEffect(() => {
+    if (!assistantConfigReady) {
+      return;
+    }
+    const pending = pendingAssistantQuestionRef.current;
+    if (!pending) {
+      return;
+    }
+    pendingAssistantQuestionRef.current = null;
+    void runAssistant(pending.query, undefined, pending.history);
+  }, [assistantConfigReady]);
+
   useEffect(() => {
     return subscribeGlobalSearchRequested((payload) => {
       if (!enabledRef.current) {
@@ -293,6 +380,27 @@ export function GlobalSearchPanel({
           setAssistantKeyInput('');
         }
       });
+    });
+  }, []);
+
+  // 顶栏问一问图标长按：打开面板并开始录音；松开 Shift/手指后由同一事件驱动结束并转写。
+  useEffect(() => {
+    return subscribeAssistantVoiceRequested(({ action }) => {
+      if (!enabledRef.current || isBlockedSearchPath(window.location.pathname)) {
+        return;
+      }
+      if (action === 'start') {
+        setOpen(true);
+        setAskPinned(false);
+        setAskRequested(true);
+        voiceActionsRef.current.start('button');
+        return;
+      }
+      if (action === 'stop') {
+        voiceActionsRef.current.stop();
+        return;
+      }
+      voiceActionsRef.current.cancel();
     });
   }, []);
 
@@ -336,21 +444,24 @@ export function GlobalSearchPanel({
 
   useEffect(() => {
     let cancelled = false;
-    void readAssistantConfig().then((config) => {
-      if (cancelled) {
-        return;
-      }
+    void Promise.all([readAssistantConfig(), readSiteAssistantDefault()]).then(
+      ([config, siteDefault]) => {
+        if (cancelled) {
+          return;
+        }
 
-      setAssistantConfigReady(true);
-      if (!config) {
-        return;
-      }
+        setSiteAssistantDefault(siteDefault);
+        setAssistantConfigReady(true);
+        if (!config) {
+          return;
+        }
 
-      setAssistantConfig(config);
-      setAssistantProviderId(config.providerId);
-      setAssistantModel(config.model);
-      setAssistantKeyInput(config.apiKey);
-    });
+        setAssistantConfig(config);
+        setAssistantProviderId(config.providerId);
+        setAssistantModel(config.model);
+        setAssistantKeyInput(config.apiKey);
+      },
+    );
 
     return () => {
       cancelled = true;
@@ -361,6 +472,14 @@ export function GlobalSearchPanel({
     return () => {
       assistantAbortRef.current?.abort();
       followUpAbortRef.current?.abort();
+      voiceAbortRef.current?.abort();
+      voiceRecorderRef.current?.cancel();
+      voiceRecorderRef.current = null;
+      clearVoiceTimers();
+      if (voiceNoticeTimerRef.current !== null) {
+        window.clearTimeout(voiceNoticeTimerRef.current);
+        voiceNoticeTimerRef.current = null;
+      }
       if (brandClickTimerRef.current !== null) {
         window.clearTimeout(brandClickTimerRef.current);
       }
@@ -382,67 +501,77 @@ export function GlobalSearchPanel({
     return () => window.clearTimeout(timer);
   }, [open, pathname]);
 
+  // 面板关闭时丢弃未完成的录音/识别；快捷键状态机在失焦时也会被重置。
   useEffect(() => {
-    const doubleTapWindowMs = 400;
-    let lastShiftTapAt = 0;
-    let shiftTapPending = false;
+    activeRef.current = active;
+    if (!active) {
+      cancelVoiceInput();
+      voiceShortcutRef.current?.reset();
+    }
+  }, [active]);
 
-    // 焦点在输入控件里时不响应双击 Shift，避免和输入法切换、大小写输入互相干扰。
-    const isEditableFocus = () => {
-      const element = document.activeElement;
-      return (
-        element instanceof HTMLElement &&
-        (element.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName))
-      );
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      // 单按 Shift 先记为候选；期间按下其它键说明是组合键，取消候选。
-      if (event.key === 'Shift' && !event.repeat) {
-        shiftTapPending = !isEditableFocus();
-        return;
-      }
-      shiftTapPending = false;
-
-      if (event.key === 'Escape' && active) {
-        event.preventDefault();
-        close();
-      }
-    };
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Shift' || !shiftTapPending || isEditableFocus()) {
-        return;
-      }
-      shiftTapPending = false;
-      const now = Date.now();
-      if (now - lastShiftTapAt <= doubleTapWindowMs) {
-        lastShiftTapAt = 0;
-        if (!enabledRef.current || isBlockedSearchPath(pathname)) {
+  useEffect(() => {
+    // 两条手势都在这里注册：
+    // - 问一问已打开、输入框未聚焦时按住 Shift 1 秒（面板内触发）；
+    // - 任意页面双击 Shift 并按住第二下 1 秒（全局触发）。
+    // 普通双击 Shift 仍然打开问一问，和原来的行为一致。
+    const shortcut = new ShiftVoiceShortcut({
+      holdDurationMs: 1_000,
+      doubleTapWindowMs: 400,
+      getContext: () => {
+        const element = document.activeElement;
+        const editableFocus =
+          element instanceof HTMLElement &&
+          (element.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName));
+        return {
+          panelActive: activeRef.current,
+          editableFocus,
+          disabled: !enabledRef.current || isBlockedSearchPath(window.location.pathname),
+        };
+      },
+      isVoiceBusy: () =>
+        voiceStatusRef.current === 'requesting' ||
+        voiceStatusRef.current === 'listening' ||
+        voiceStatusRef.current === 'transcribing',
+      onStart: (source) => voiceActionsRef.current.start(source),
+      onStop: () => voiceActionsRef.current.stop(),
+      onCancel: () => voiceActionsRef.current.cancel(),
+      onOpenPanel: () => {
+        if (!enabledRef.current || isBlockedSearchPath(window.location.pathname)) {
           return;
         }
         setOpen(true);
-        return;
-      }
-      lastShiftTapAt = now;
-    };
+        window.requestAnimationFrame(() => inputRef.current?.focus());
+      },
+    });
+    voiceShortcutRef.current = shortcut;
 
-    const resetShiftTap = () => {
-      shiftTapPending = false;
-      lastShiftTapAt = 0;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      shortcut.handleKeyDown(event);
+      if (event.key === 'Escape' && activeRef.current) {
+        event.preventDefault();
+        voiceActionsRef.current.cancel();
+        closeRef.current();
+      }
     };
+    const handleKeyUp = (event: KeyboardEvent) => shortcut.handleKeyUp(event);
+    const handleBlur = () => shortcut.reset();
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', resetShiftTap);
+    window.addEventListener('blur', handleBlur);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', resetShiftTap);
+      window.removeEventListener('blur', handleBlur);
+      shortcut.dispose();
+      if (voiceShortcutRef.current === shortcut) {
+        voiceShortcutRef.current = null;
+      }
     };
     // close 是稳定的语义操作，不参与依赖即可。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, pathname]);
+  }, []);
 
   // 待机时眼睛跟随光标；光标停止移动 2.6 秒后回位。
   useEffect(() => {
@@ -719,6 +848,11 @@ export function GlobalSearchPanel({
     setShowAll(false);
     if (!trimmedQuery || assistantSetupOpen) {
       // 清空输入（例如发送后）不打断当前对话；配置卡片打开时也不因改字而关闭。
+      return;
+    }
+    if (voiceTranscriptPendingRef.current) {
+      // 语音转写刚写入输入框：保持问一问模式，不要当成一次手动改词而重置对话。
+      voiceTranscriptPendingRef.current = false;
       return;
     }
 
@@ -1081,7 +1215,7 @@ export function GlobalSearchPanel({
     if (!active || trimmedQuery || activeAskQuery) {
       return undefined;
     }
-    if (!entryPreference.aiSuggestions || !assistantConfig || !pageContext.pathname) {
+    if (!entryPreference.aiSuggestions || !assistantRuntime || !pageContext.pathname) {
       setAiSuggestions([]);
       setAiSuggestionsError('');
       return undefined;
@@ -1114,11 +1248,11 @@ export function GlobalSearchPanel({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-yct-provider-key': assistantConfig.apiKey,
+            ...(assistantRuntime.apiKey ? { 'x-yct-provider-key': assistantRuntime.apiKey } : {}),
           },
           body: JSON.stringify({
-            providerId: assistantConfig.providerId,
-            model: assistantConfig.model,
+            providerId: assistantRuntime.providerId,
+            model: assistantRuntime.model,
             locale,
             variation: aiSuggestionRefreshToken,
             page: { ...pageContext, highlights: pageHighlights },
@@ -1180,7 +1314,7 @@ export function GlobalSearchPanel({
     activeAskQuery,
     aiSuggestionRefreshToken,
     aiSuggestionRequested,
-    assistantConfig,
+    assistantRuntime,
     entryPreference.aiSuggestions,
     locale,
     pageContext,
@@ -1202,6 +1336,18 @@ export function GlobalSearchPanel({
   // 用户在搜索模式下改词时先看实时结果，避免旧回答和新的搜索结果同屏打架。
   const showConversation = hasConversation && (mode === 'ask' || !trimmedQuery);
   const showClearButton = Boolean(trimmedQuery) || hasConversation;
+  const voiceListening = voiceStatus === 'listening' || voiceStatus === 'requesting';
+  const voiceStripVisible = voiceStatus !== 'idle' || Boolean(voiceNotice);
+  const voiceStatusText =
+    voiceStatus === 'requesting'
+      ? t('globalSearch.voice.requesting')
+      : voiceStatus === 'listening'
+        ? t('globalSearch.voice.listening')
+        : voiceStatus === 'transcribing'
+          ? t('globalSearch.voice.transcribing')
+          : voiceStatus === 'error'
+            ? voiceError || t('globalSearch.voice.failed')
+            : voiceNotice;
 
   useEffect(() => {
     if (activeCategory !== 'all' && results.counts[activeCategory] === 0) {
@@ -1210,6 +1356,7 @@ export function GlobalSearchPanel({
   }, [activeCategory, results.counts]);
 
   function close() {
+    cancelVoiceInput();
     setOpen(false);
     setQuery('');
     setActiveCategory('all');
@@ -1312,6 +1459,267 @@ export function GlobalSearchPanel({
     setAssistantKeyInput('');
   }
 
+  /** 语音状态同时写 ref 和 state：快捷键回调需要同步读到最新状态。 */
+  function setVoiceStatusSafe(next: AssistantVoiceStatus) {
+    voiceStatusRef.current = next;
+    setVoiceStatus(next);
+  }
+
+  function clearVoiceTimers() {
+    if (voiceAutoStopTimerRef.current !== null) {
+      window.clearTimeout(voiceAutoStopTimerRef.current);
+      voiceAutoStopTimerRef.current = null;
+    }
+    if (voiceElapsedTimerRef.current !== null) {
+      window.clearInterval(voiceElapsedTimerRef.current);
+      voiceElapsedTimerRef.current = null;
+    }
+  }
+
+  function startVoiceTimers() {
+    clearVoiceTimers();
+    voiceAutoStopTimerRef.current = window.setTimeout(() => {
+      voiceAutoStopTimerRef.current = null;
+      finishVoiceInput();
+    }, assistantVoiceMaximumDurationMs);
+    voiceElapsedTimerRef.current = window.setInterval(() => {
+      setVoiceElapsedMs(
+        Math.min(
+          assistantVoiceMaximumDurationMs,
+          Math.max(0, Date.now() - voiceStartedAtRef.current),
+        ),
+      );
+    }, 200);
+  }
+
+  function showVoiceNotice(message: string) {
+    setVoiceNotice(message);
+    if (voiceNoticeTimerRef.current !== null) {
+      window.clearTimeout(voiceNoticeTimerRef.current);
+    }
+    voiceNoticeTimerRef.current = window.setTimeout(() => {
+      voiceNoticeTimerRef.current = null;
+      setVoiceNotice('');
+    }, 6_000);
+  }
+
+  function clearVoiceNotice() {
+    if (voiceNoticeTimerRef.current !== null) {
+      window.clearTimeout(voiceNoticeTimerRef.current);
+      voiceNoticeTimerRef.current = null;
+    }
+    setVoiceNotice('');
+  }
+
+  function localizeVoiceError(error: unknown): string {
+    if (error instanceof AssistantVoiceError) {
+      switch (error.code) {
+        case 'unsupported':
+          return t('globalSearch.voice.unsupported');
+        case 'insecure_context':
+          return t('globalSearch.voice.insecure');
+        case 'permission_denied':
+          return t('globalSearch.voice.denied');
+        case 'device_unavailable':
+          return t('globalSearch.voice.deviceUnavailable');
+        case 'voice_key_missing':
+          return t('globalSearch.voice.keyMissing');
+        case 'invalid_key':
+          return t('globalSearch.voice.invalidKey');
+        case 'rate_limited':
+          return t('globalSearch.voice.busy');
+        case 'audio_too_large':
+          return t('globalSearch.voice.tooLong');
+        case 'invalid_audio':
+        case 'empty_transcript':
+          return error.message || t('globalSearch.voice.failed');
+        default:
+          return t('globalSearch.voice.failed');
+      }
+    }
+    const message = error instanceof Error ? error.message.trim() : '';
+    return message && message.length <= 160 ? message : t('globalSearch.voice.failed');
+  }
+
+  /**
+   * 开始录音。source 只用于决定是否把浮层打开：
+   * - panel：问一问界面内按住 Shift；
+   * - global：任意页面双击 Shift 并按住；
+   * - button：点击麦克风按钮或触屏设备。
+   */
+  async function beginVoiceInput(source: ShiftVoiceShortcutSource | 'button') {
+    const status = voiceStatusRef.current;
+    if (status === 'requesting' || status === 'listening' || status === 'transcribing') {
+      return;
+    }
+
+    clearVoiceNotice();
+    setVoiceError('');
+    if (source === 'global') {
+      setOpen(true);
+    }
+    setAskPinned(false);
+    setAskRequested(true);
+
+    voicePendingStopRef.current = false;
+    const recorder = new AssistantVoiceRecorder();
+    voiceRecorderRef.current = recorder;
+    setVoiceStatusSafe('requesting');
+
+    try {
+      await recorder.start();
+    } catch (error) {
+      if (voiceRecorderRef.current === recorder) {
+        voiceRecorderRef.current = null;
+      }
+      setVoiceStatusSafe('error');
+      setVoiceError(localizeVoiceError(error));
+      return;
+    }
+
+    if (voiceRecorderRef.current !== recorder) {
+      recorder.cancel();
+      return;
+    }
+
+    // 首次使用时浏览器会弹麦克风授权。如果授权期间已经松开 Shift，本次不录。
+    if (voicePendingStopRef.current) {
+      voicePendingStopRef.current = false;
+      voiceRecorderRef.current = null;
+      recorder.cancel();
+      setVoiceStatusSafe('idle');
+      showVoiceNotice(t('globalSearch.voice.permissionHint'));
+      return;
+    }
+
+    setVoiceStatusSafe('listening');
+    voiceStartedAtRef.current = Date.now();
+    setVoiceElapsedMs(0);
+    startVoiceTimers();
+  }
+
+  /** 结束录音并转写；双击/长按手势松开 Shift 和再点一次麦克风都走这里。 */
+  function finishVoiceInput() {
+    const status = voiceStatusRef.current;
+    if (status === 'requesting') {
+      voicePendingStopRef.current = true;
+      return;
+    }
+    if (status !== 'listening') {
+      return;
+    }
+
+    const recorder = voiceRecorderRef.current;
+    voiceRecorderRef.current = null;
+    clearVoiceTimers();
+    // 录音已经结束，手势的“按住 Shift”语义到此为止；避免松开 Shift 或按其他键时再触发结束/取消。
+    voiceShortcutRef.current?.reset({ cancelVoice: false });
+
+    if (!recorder) {
+      setVoiceStatusSafe('idle');
+      return;
+    }
+
+    if (recorder.elapsedMs < assistantVoiceMinimumDurationMs) {
+      recorder.cancel();
+      setVoiceStatusSafe('idle');
+      showVoiceNotice(t('globalSearch.voice.tooShort'));
+      return;
+    }
+
+    const audio = recorder.stop();
+    if (!audio) {
+      setVoiceStatusSafe('idle');
+      showVoiceNotice(t('globalSearch.voice.empty'));
+      return;
+    }
+
+    setVoiceElapsedMs(0);
+    setVoiceStatusSafe('transcribing');
+
+    const controller = new AbortController();
+    voiceAbortRef.current = controller;
+    // 只有服务商是 DeepSeek 时复用访客自己的 Key；其他服务商交给站点默认语音 Key。
+    const apiKey = assistantConfig?.providerId === 'deepseek' ? assistantConfig.apiKey : undefined;
+
+    void (async () => {
+      try {
+        const result = await transcribeAssistantVoice(audio, {
+          apiKey,
+          signal: controller.signal,
+        });
+        if (voiceAbortRef.current !== controller) {
+          return;
+        }
+        voiceAbortRef.current = null;
+        setVoiceStatusSafe('idle');
+        if (!result.text) {
+          showVoiceNotice(t('globalSearch.voice.empty'));
+          return;
+        }
+        insertVoiceTranscript(result.text);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (voiceAbortRef.current === controller) {
+          voiceAbortRef.current = null;
+        }
+        setVoiceStatusSafe('error');
+        setVoiceError(localizeVoiceError(error));
+      }
+    })();
+  }
+
+  /** 丢弃当前录音/识别，恢复空闲；面板关闭、按其他键、失焦时调用。 */
+  function cancelVoiceInput() {
+    voicePendingStopRef.current = false;
+    const recorder = voiceRecorderRef.current;
+    voiceRecorderRef.current = null;
+    recorder?.cancel();
+    clearVoiceTimers();
+    voiceAbortRef.current?.abort();
+    voiceAbortRef.current = null;
+    setVoiceError('');
+    if (voiceStatusRef.current !== 'idle') {
+      setVoiceStatusSafe('idle');
+    }
+  }
+
+  function insertVoiceTranscript(text: string) {
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 1_000);
+    if (!clean) {
+      showVoiceNotice(t('globalSearch.voice.empty'));
+      return;
+    }
+
+    // 标记这次改词来自语音：不要触发“手动改词就重置对话”的逻辑。
+    voiceTranscriptPendingRef.current = true;
+    setAskPinned(false);
+    setAskRequested(true);
+    setQuery((current) => (current.trim() ? `${current.trim()} ${clean}` : clean));
+    window.requestAnimationFrame(() => {
+      const element = inputRef.current;
+      if (!element) {
+        return;
+      }
+      element.focus();
+      const end = element.value.length;
+      element.setSelectionRange(end, end);
+    });
+  }
+
+  function toggleVoiceInput() {
+    if (voiceStatusRef.current === 'listening' || voiceStatusRef.current === 'requesting') {
+      finishVoiceInput();
+      return;
+    }
+    if (voiceStatusRef.current === 'transcribing') {
+      return;
+    }
+    void beginVoiceInput('button');
+  }
+
   function resolveAssistantError(error: unknown): string {
     const message = error instanceof Error ? error.message.trim() : '';
     if (!message) {
@@ -1328,7 +1736,7 @@ export function GlobalSearchPanel({
   async function requestFollowUps(
     query: string,
     answer: string,
-    config: AssistantConfig,
+    runtime: AssistantRuntime,
     options: { variation?: number; previous?: string[] } = {},
   ) {
     if (!entryPreference.aiSuggestions || !answer.trim()) {
@@ -1346,11 +1754,11 @@ export function GlobalSearchPanel({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-yct-provider-key': config.apiKey,
+          ...(runtime.apiKey ? { 'x-yct-provider-key': runtime.apiKey } : {}),
         },
         body: JSON.stringify({
-          providerId: config.providerId,
-          model: config.model,
+          providerId: runtime.providerId,
+          model: runtime.model,
           locale,
           mode: 'followup',
           query,
@@ -1394,8 +1802,8 @@ export function GlobalSearchPanel({
 
   /** 针对上一条回答换一批追问，沿用同一轮问答上下文。 */
   function refreshFollowUps() {
-    const config = assistantConfig;
-    if (!config || followUpStatus === 'loading') {
+    const runtime = assistantRuntime;
+    if (!runtime || followUpStatus === 'loading') {
       return;
     }
 
@@ -1412,7 +1820,7 @@ export function GlobalSearchPanel({
     const nextToken = followUpRefreshToken + 1;
     setFollowUpRefreshToken(nextToken);
     setFollowUps([]);
-    void requestFollowUps(questionMessage.content, answerMessage.content, config, {
+    void requestFollowUps(questionMessage.content, answerMessage.content, runtime, {
       variation: nextToken,
       previous: followUps,
     });
@@ -1450,19 +1858,50 @@ export function GlobalSearchPanel({
     }
   }
 
+  /**
+   * 没有可用模型时：配置还没读出来就先排队，等站点默认模型/访客 Key 就绪后再回答；
+   * 确实两边都没有 Key 才打开配置卡片。
+   */
+  function deferOrOpenAssistantSetup(question: string): void {
+    if (!assistantConfigReady) {
+      pendingAssistantQuestionRef.current = { query: question };
+      setActiveAskQuery(question);
+      setSubmittedAskQuery(question);
+      return;
+    }
+    setAssistantSetupOpen(true);
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   async function runAssistant(
     query: string,
     configOverride?: AssistantConfig,
     historyOverride?: ChatHistoryMessage[],
   ) {
     const config = configOverride ?? assistantConfig;
+    const runtime: AssistantRuntime | null = config
+      ? {
+          providerId: config.providerId,
+          model: config.model,
+          apiKey: config.apiKey,
+          source: 'visitor',
+        }
+      : assistantRuntime;
     const cleanQuery = query.trim();
     if (!cleanQuery) {
       return;
     }
 
+    if (!assistantConfigReady && !configOverride) {
+      // 站点默认模型是异步读取的；先等它就绪，避免把“马上就能答”误判成没配 Key。
+      pendingAssistantQuestionRef.current = { query: cleanQuery, history: historyOverride };
+      setActiveAskQuery(cleanQuery);
+      setSubmittedAskQuery(cleanQuery);
+      return;
+    }
+
     setActiveAskQuery(cleanQuery);
-    if (!config) {
+    if (!runtime) {
       setSubmittedAskQuery(cleanQuery);
       setShowAll(true);
       setAssistantSetupOpen(true);
@@ -1500,11 +1939,11 @@ export function GlobalSearchPanel({
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
-          'x-yct-provider-key': config.apiKey,
+          ...(runtime.apiKey ? { 'x-yct-provider-key': runtime.apiKey } : {}),
         },
         body: JSON.stringify({
-          providerId: config.providerId,
-          model: config.model,
+          providerId: runtime.providerId,
+          model: runtime.model,
           locale,
           messages: nextHistory.slice(-8).map(({ role, content }) => ({ role, content })),
           page: { ...pageContext, highlights: pageHighlights },
@@ -1514,8 +1953,13 @@ export function GlobalSearchPanel({
 
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as {
-          error?: { message?: string };
+          error?: { code?: string; message?: string };
         } | null;
+        if (payload?.error?.code === 'missing_key') {
+          // 站点默认 Key 可能在部署时被移除：清掉本地认知并引导配置。
+          setSiteAssistantDefault(null);
+          setAssistantSetupOpen(true);
+        }
         throw new Error(payload?.error?.message ?? t('globalSearch.assistant.error'));
       }
 
@@ -1660,9 +2104,8 @@ export function GlobalSearchPanel({
       setSubmittedAskQuery(trimmedQuery);
       setShowAll(true);
       setActiveAskQuery(trimmedQuery);
-      if (!assistantConfig) {
-        setAssistantSetupOpen(true);
-        scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      if (!assistantRuntime) {
+        deferOrOpenAssistantSetup(trimmedQuery);
         return;
       }
 
@@ -1673,11 +2116,8 @@ export function GlobalSearchPanel({
 
     if (mode === 'ask') {
       setActiveAskQuery(trimmedQuery);
-      if (!assistantConfig) {
-        setSubmittedAskQuery(trimmedQuery);
-        setShowAll(true);
-        setAssistantSetupOpen(true);
-        scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      if (!assistantRuntime) {
+        deferOrOpenAssistantSetup(trimmedQuery);
         return;
       }
 
@@ -1709,11 +2149,10 @@ export function GlobalSearchPanel({
 
     setShowAll(true);
     setActiveAskQuery(clean);
-    if (!assistantConfig) {
+    if (!assistantRuntime) {
       setQuery('');
       setSubmittedAskQuery(clean);
-      setAssistantSetupOpen(true);
-      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      deferOrOpenAssistantSetup(clean);
       return;
     }
 
@@ -1723,7 +2162,7 @@ export function GlobalSearchPanel({
 
   function refreshSuggestions() {
     setSuggestionOffset(nextSuggestionSeed);
-    if (!entryPreference.aiSuggestions || !assistantConfig) {
+    if (!entryPreference.aiSuggestions || !assistantRuntime) {
       return;
     }
 
@@ -1752,9 +2191,8 @@ export function GlobalSearchPanel({
     setActiveAskQuery(trimmedQuery);
     setSubmittedAskQuery(trimmedQuery);
     setShowAll(true);
-    if (!assistantConfig) {
-      setAssistantSetupOpen(true);
-      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!assistantRuntime) {
+      deferOrOpenAssistantSetup(trimmedQuery);
       return;
     }
 
@@ -1818,6 +2256,16 @@ export function GlobalSearchPanel({
       close();
     }
   }
+
+  // 快捷键回调在挂载时注册，这里每次渲染同步最新的录音操作，避免闭包拿到旧状态。
+  closeRef.current = close;
+  voiceActionsRef.current = {
+    start: (source) => {
+      void beginVoiceInput(source);
+    },
+    stop: () => finishVoiceInput(),
+    cancel: () => cancelVoiceInput(),
+  };
 
   if (!entryPreference.enabled) {
     return isPage ? (
@@ -1931,7 +2379,7 @@ export function GlobalSearchPanel({
                   <p className="global-search-section-label">
                     {t('globalSearch.suggestion.title')}
                   </p>
-                  {entryPreference.aiSuggestions && assistantConfig ? (
+                  {entryPreference.aiSuggestions && assistantRuntime ? (
                     <button
                       className="global-search-suggestions-refresh"
                       type="button"
@@ -2059,7 +2507,7 @@ export function GlobalSearchPanel({
                             </button>
                             {assistantStatus === 'done' &&
                             index === assistantHistory.length - 1 &&
-                            assistantConfig ? (
+                            assistantRuntime ? (
                               <button
                                 className="global-search-answer-action"
                                 type="button"
@@ -2125,7 +2573,7 @@ export function GlobalSearchPanel({
                         <p className="global-search-conversation-error">
                           {assistantError || t('globalSearch.assistant.error')}
                         </p>
-                        {submittedAskQuery && assistantConfig ? (
+                        {submittedAskQuery && assistantRuntime ? (
                           <div className="global-search-answer-actions">
                             <button
                               className="global-search-answer-action"
@@ -2174,13 +2622,14 @@ export function GlobalSearchPanel({
                       </div>
                     ) : null}
                     {assistantStatus === 'done' &&
-                    (followUps.length > 0 || (entryPreference.aiSuggestions && assistantConfig)) ? (
+                    (followUps.length > 0 ||
+                      (entryPreference.aiSuggestions && assistantRuntime)) ? (
                       <div className="global-search-follow-ups">
                         <div className="global-search-suggestions-heading">
                           <p className="global-search-section-label">
                             {t('globalSearch.assistant.followUps')}
                           </p>
-                          {entryPreference.aiSuggestions && assistantConfig ? (
+                          {entryPreference.aiSuggestions && assistantRuntime ? (
                             <button
                               className="global-search-suggestions-refresh"
                               type="button"
@@ -2235,6 +2684,9 @@ export function GlobalSearchPanel({
                       <section className="global-search-assistant-setup">
                         <h3>{t('globalSearch.assistant.setupTitle')}</h3>
                         <p>{t('globalSearch.assistant.setupDescription')}</p>
+                        {siteAssistantDefault && !assistantConfig ? (
+                          <p>{t('globalSearch.assistant.siteDefaultNote')}</p>
+                        ) : null}
                         <label>
                           <span>{t('globalSearch.assistant.provider')}</span>
                           <select
@@ -2749,16 +3201,20 @@ export function GlobalSearchPanel({
                 ? t('globalSearch.assistant.streaming')
                 : showFallback
                   ? assistantSetupOpen
-                    ? t('globalSearch.assistant.needsKey')
+                    ? assistantRuntime
+                      ? t('globalSearch.assistant.setupTitle')
+                      : t('globalSearch.assistant.needsKey')
                     : assistantStatus === 'error'
                       ? t('globalSearch.assistant.error')
                       : t('globalSearch.assistant.answerTitle')
                   : mode === 'ask'
                     ? embedded
                       ? t('globalSearch.mode.search')
-                      : assistantConfig
+                      : assistantRuntime
                         ? t('globalSearch.status.askReady')
-                        : t('globalSearch.assistant.needsKey')
+                        : assistantConfigReady
+                          ? t('globalSearch.assistant.needsKey')
+                          : t('globalSearch.status.loadingData')
                     : isLoading
                       ? t('globalSearch.status.searching')
                       : t('globalSearch.liveResults')}
@@ -2799,6 +3255,28 @@ export function GlobalSearchPanel({
               </div>
             ) : null}
           </div>
+          {voiceStripVisible ? (
+            <div
+              className={`global-search-voice-status is-${voiceStatus}`}
+              role="status"
+              aria-live="polite"
+            >
+              {voiceStatus === 'listening' ? (
+                <span className="global-search-voice-bars" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              ) : null}
+              <span className="global-search-voice-text">{voiceStatusText}</span>
+              {voiceStatus === 'listening' ? (
+                <span className="global-search-voice-time">
+                  {formatVoiceDuration(voiceElapsedMs)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="global-search-input-row">
             <textarea
               ref={inputRef}
@@ -2835,6 +3313,33 @@ export function GlobalSearchPanel({
                 </span>
               </button>
             ) : null}
+            <button
+              className={
+                voiceListening
+                  ? 'global-search-voice is-active'
+                  : voiceStatus === 'transcribing'
+                    ? 'global-search-voice is-busy'
+                    : 'global-search-voice'
+              }
+              type="button"
+              onClick={toggleVoiceInput}
+              disabled={voiceStatus === 'transcribing'}
+              aria-label={
+                voiceListening
+                  ? t('globalSearch.voice.actionStop')
+                  : t('globalSearch.voice.actionStart')
+              }
+              aria-pressed={voiceListening}
+              title={`${t('globalSearch.voice.actionStart')} · ${t('globalSearch.voice.hint')}`}
+            >
+              <span className="material-symbols-outlined" aria-hidden="true">
+                {voiceStatus === 'transcribing'
+                  ? 'graphic_eq'
+                  : voiceListening
+                    ? 'mic'
+                    : 'mic_none'}
+              </span>
+            </button>
             <button
               className={mode === 'ask' ? 'global-search-send is-ask' : 'global-search-send'}
               type="button"
@@ -2881,6 +3386,9 @@ export function GlobalSearchPanel({
               )}
             </button>
           </div>
+          {(isPage || mode === 'ask') && !embedded && voiceStatus === 'idle' && !voiceNotice ? (
+            <p className="global-search-voice-hint">{t('globalSearch.voice.hint')}</p>
+          ) : null}
         </div>
       </div>
     </div>
@@ -2935,6 +3443,11 @@ function getTopResultTarget(
   return null;
 }
 
+function formatVoiceDuration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 function formatReferenceTime(value: string | undefined, locale: LocaleCode): string {
   if (!value) {
     return '';
@@ -2957,6 +3470,39 @@ function formatReferenceTime(value: string | undefined, locale: LocaleCode): str
 
 function isBlockedSearchPath(pathname: string): boolean {
   return pathname.startsWith(appPath('/admin')) || pathname.startsWith(appPath('/auth'));
+}
+
+/** 读取站点默认模型配置；没有配置或接口不可用时返回 null，按“需自己配 Key”处理。 */
+async function readSiteAssistantDefault(): Promise<{
+  providerId: AssistantProviderId;
+  model: string;
+} | null> {
+  try {
+    const response = await fetch(appPath('/api/assistant/config'), { cache: 'no-store' });
+    if (!response.ok) {
+      return null;
+    }
+    const payload = (await response.json()) as {
+      defaultKeyAvailable?: unknown;
+      providerId?: unknown;
+      model?: unknown;
+    };
+    if (payload?.defaultKeyAvailable !== true) {
+      return null;
+    }
+    const provider =
+      typeof payload.providerId === 'string' ? getAssistantProvider(payload.providerId) : undefined;
+    if (!provider) {
+      return null;
+    }
+    const model =
+      typeof payload.model === 'string' && payload.model.trim()
+        ? payload.model.trim()
+        : provider.defaultModel;
+    return { providerId: provider.id, model };
+  } catch {
+    return null;
+  }
 }
 
 async function readJson<T>(response: Response): Promise<T | undefined> {

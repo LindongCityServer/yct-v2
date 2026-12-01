@@ -1,8 +1,8 @@
 # AI 接入基线
 
-更新时间：2026-10-29
+更新时间：2026-12-01
 
-雨城通采用“A+B+D”的 AI 接入路线：先建设可发现的语义化页面和稳定公共只读 API，再通过 MCP 提供只读工具服务。当前不部署大模型、Embedding、向量数据库或站内 RAG Worker；问一问使用访问者自己配置的模型 Key。
+雨城通采用“A+B+D”的 AI 接入路线：先建设可发现的语义化页面和稳定公共只读 API，再通过 MCP 提供只读工具服务。当前不部署大模型、Embedding、向量数据库或站内 RAG Worker；网页版问一问优先使用访问者自己配置的模型 Key，也可以由站点配置可选的默认 Key。
 
 ## 当前公开边界
 
@@ -101,6 +101,44 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 [`integrations/qq-bot`](../integrations/qq-bot/README.md) 是问一问的 QQ 官方机器人接入层，作为独立 Node 进程运行，不进入 Next.js 部署包。它通过 WebSocket 接收群 @ 和单聊消息，再调用 `/api/assistant/chat`，模型 Key 只保存在机器人自己的 `.env` 里。
 
 聊天渠道和网页的差异通过请求体里的 `channel` 表达：`qq-group` / `qq-c2c` 会在系统提示末尾追加更短、纯文本、不带引用编号和链接的回复规则；网页端不传该字段，行为不变。QQ 回复还会按被动消息窗口和次数切段，平台侧限制见 [QQ_BOT.md](./QQ_BOT.md)。
+
+## 网页版问一问的模型 Key
+
+网页版问一问优先使用访客自己配置的模型 Key；部署方也可以配置站点级默认模型，让没有 Key 的访客直接提问：
+
+| 环境变量                     | 说明                                                     |
+| ---------------------------- | -------------------------------------------------------- |
+| `YCT_WEB_ASSISTANT_KEY`      | 站点默认模型 Key；留空则不启用                           |
+| `YCT_WEB_ASSISTANT_PROVIDER` | 默认服务商：`deepseek` / `glm` / `mimo`，默认 `deepseek` |
+| `YCT_WEB_ASSISTANT_MODEL`    | 默认模型名；留空使用该服务商的默认模型                   |
+
+解析顺序：访客 Key → 站点默认 Key → 401 `missing_key`。访客配置自己的 Key 时优先使用访客的，费用也记在访客账上。`GET /api/assistant/config` 只告诉浏览器“站点是否提供默认模型 + 服务商/模型”，不返回 Key；前端据此决定直接提问还是引导访客配置。
+
+使用站点默认 Key 时，聊天和推荐项接口按来源 IP 做进程内限流（聊天 8 次/分钟、推荐项 20 次/分钟）；公网部署仍应由 Nginx 或上游网关承担主要限流。聊天接口只接受 JSON 请求体，语音转写接口接受 multipart 上传，因此后者在使用站点默认 Key 时额外校验同源 `Origin`。
+
+## 网页版问一问的语音输入
+
+问一问的语音输入由 DeepSeek 语音识别（`POST https://api.deepseek.com/v1/tools/asr`）提供，接口说明见 [DeepSeek 语音识别](https://api-docs.deepseek.com/zh-cn/guides/asr/)。浏览器只在用户主动录音时采集麦克风，把单声道 PCM 重采样为 16 kHz、16 位 PCM WAV，再上传到 `/api/assistant/transcribe`；服务端只负责转发和错误映射，不保存录音。接口限制与计费以 DeepSeek 文档为准（单段不超过 120 秒 / 8 MiB，按音频时长计费）。
+
+触发方式（两条都要求期间没有按下其他键，松开 Shift 结束录音并转写）：
+
+- 问一问浮层或 `/ask` 页面已打开、输入框未聚焦时，按住 Shift 1 秒；
+- 任意页面双击 Shift，并按住第二下 1 秒（输入框聚焦时单按 Shift 不触发，这条双击按住仍可用）；
+- 长按顶栏（或二级页头部）的问一问图标约 0.6 秒，松开结束；短按仍是原来的打开搜索/问一问。
+
+焦点在输入框里时不会响应单次长按 Shift，避免和输入法、大小写输入冲突；普通双击 Shift 打开问一问的既有行为保留。转写结果写入输入框，不会自动发送。
+
+语音识别 Key 的优先级：
+
+1. 访客在账号设置里配置的 DeepSeek Key（服务商选 DeepSeek 时自动复用）；
+2. 站点级专用语音 Key `YCT_DEEPSEEK_ASR_KEY`；
+3. 站点默认聊天 Key `YCT_WEB_ASSISTANT_KEY`（仅当默认服务商是 DeepSeek）；
+4. 环境里已有的 `DEEPSEEK_API_KEY`；
+5. 都没有时返回 `voice_key_missing`，界面提示配置 Key。
+
+使用站点默认 Key 时，`/api/assistant/transcribe` 只接受同源浏览器请求（校验 `Origin` 与 Host；反向代理需要保留 Host，或配置 `x-forwarded-host` / `YCT_PUBLIC_SITE_URL`），并按来源 IP 做进程内限流（每分钟 10 次）；公网部署仍应由 Nginx 或上游网关承担主要限流。
+
+语音识别只负责把录音转成文字，不改变聊天侧的 Key 规则，详见上一节。
 
 ## 事件边界
 

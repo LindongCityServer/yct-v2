@@ -1,9 +1,11 @@
 import type { LocaleCode } from '@yct/contracts';
+import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
+import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
 import {
   getMaterialWorkspaceGuide,
   resolveMaterialWorkspace,
 } from '../../../../lib/assistant/material-workspaces';
-import { getAssistantProvider } from '../../../../lib/assistant/providers';
+import type { AssistantProvider } from '../../../../lib/assistant/providers';
 import { readPublicMapMarkerSnapshot } from '../../../../lib/map-marker-public-snapshot-store';
 import { readOperationsFeed } from '../../../../lib/operations-content';
 import { readServiceEntryGroups } from '../../../../lib/service-entries';
@@ -33,8 +35,8 @@ interface PageSnapshot {
 }
 
 export async function POST(request: Request) {
-  const apiKey = request.headers.get('x-yct-provider-key')?.trim() ?? '';
-  if (!apiKey || apiKey.length > maximumKeyLength) {
+  const visitorKey = request.headers.get('x-yct-provider-key')?.trim() ?? '';
+  if (visitorKey.length > maximumKeyLength) {
     return jsonResponse(401, {
       error: { code: 'missing_key', message: '请先配置你的模型 API Key。' },
     });
@@ -47,14 +49,28 @@ export async function POST(request: Request) {
     return jsonResponse(400, { error: { code: 'invalid_request', message: '请求格式不正确。' } });
   }
 
-  const provider = getAssistantProvider(typeof body.providerId === 'string' ? body.providerId : '');
-  if (!provider) {
-    return jsonResponse(400, {
-      error: { code: 'invalid_provider', message: '不支持的模型提供商。' },
-    });
+  // 访客 Key 优先；没有时回退到站点默认 Key（如果部署时配置了）。
+  const auth = resolveAssistantRequestAuth({
+    visitorKey,
+    visitorProviderId: body.providerId,
+    visitorModel: body.model,
+  });
+  if (!auth.ok) {
+    return jsonResponse(auth.status, { error: { code: auth.code, message: auth.message } });
+  }
+  const { apiKey, provider, model, source } = auth.auth;
+
+  if (source === 'site') {
+    const rateLimit = consumeAssistantDefaultKeyRateLimit('suggestions', resolveClientKey(request));
+    if (!rateLimit.allowed) {
+      return jsonResponse(
+        429,
+        { error: { code: 'rate_limited', message: '推荐项生成请求过多，请稍后再试。' } },
+        { 'Retry-After': String(rateLimit.retryAfterSeconds) },
+      );
+    }
   }
 
-  const model = normalizeModel(body.model) ?? provider.defaultModel;
   const locale = normalizeLocale(body.locale);
   const page = normalizePage(body.page);
   const followUpMode = body.mode === 'followup';
@@ -112,7 +128,7 @@ export async function POST(request: Request) {
 class SuggestionProviderError extends Error {}
 
 async function requestSuggestionContent(input: {
-  provider: ReturnType<typeof getAssistantProvider> & object;
+  provider: AssistantProvider;
   model: string;
   apiKey: string;
   prompt: string;
@@ -429,28 +445,23 @@ function sanitize(value: unknown, maximumLength: number): string {
     : '';
 }
 
-function normalizeModel(value: unknown): string | undefined {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-
-  const model = value.trim();
-  if (!model || model.length > 120 || !/^[a-zA-Z0-9._:/-]+$/.test(model)) {
-    return undefined;
-  }
-  return model;
-}
-
 function normalizeLocale(value: unknown): LocaleCode {
   return value === 'zh-Hant' || value === 'en' ? value : 'zh-CN';
 }
 
-function jsonResponse(status: number, payload: unknown) {
+/** 站点默认 Key 的进程内限流按来源 IP 计数。 */
+function resolveClientKey(request: Request): string {
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return forwarded || request.headers.get('x-real-ip')?.trim() || 'anonymous';
+}
+
+function jsonResponse(status: number, payload: unknown, extraHeaders: Record<string, string> = {}) {
   return Response.json(payload, {
     status,
     headers: {
       'Cache-Control': 'no-store',
       'X-Robots-Tag': 'noindex',
+      ...extraHeaders,
     },
   });
 }

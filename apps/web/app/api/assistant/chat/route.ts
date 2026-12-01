@@ -17,6 +17,8 @@ import {
   resolveCurrentPlayerLocation,
 } from '../../../../lib/assistant/current-location';
 import { isEasterEggQuery } from '../../../../lib/assistant/easter-egg';
+import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
+import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
 import {
   buildAssistantIntentPrecheck,
   classifyAssistantIntent,
@@ -36,7 +38,6 @@ import {
   normalizeAssistantCapabilities,
 } from '../../../../lib/assistant/scope';
 import { buildViewerPrompt, resolveViewerProfile } from '../../../../lib/assistant/viewer-role';
-import { getAssistantProvider } from '../../../../lib/assistant/providers';
 import {
   buildAssistantRetrieval,
   createEmptyAssistantRetrieval,
@@ -90,8 +91,8 @@ export async function POST(request: NextRequest) {
     return errorResponse(413, 'too_large', '请求内容过大。');
   }
 
-  const apiKey = request.headers.get('x-yct-provider-key')?.trim() ?? '';
-  if (!apiKey || apiKey.length > maximumKeyLength) {
+  const visitorKey = request.headers.get('x-yct-provider-key')?.trim() ?? '';
+  if (visitorKey.length > maximumKeyLength) {
     return errorResponse(401, 'missing_key', '请先配置你的模型 API Key。');
   }
 
@@ -102,12 +103,26 @@ export async function POST(request: NextRequest) {
     return errorResponse(400, 'invalid_request', '请求格式不正确。');
   }
 
-  const provider = getAssistantProvider(typeof body.providerId === 'string' ? body.providerId : '');
-  if (!provider) {
-    return errorResponse(400, 'invalid_provider', '不支持的模型提供商。');
+  // 访客 Key 优先；没有时回退到站点默认 Key（如果部署时配置了）。
+  const auth = resolveAssistantRequestAuth({
+    visitorKey,
+    visitorProviderId: body.providerId,
+    visitorModel: body.model,
+  });
+  if (!auth.ok) {
+    return errorResponse(auth.status, auth.code, auth.message);
+  }
+  const { apiKey, provider, model, source } = auth.auth;
+
+  if (source === 'site') {
+    const rateLimit = consumeAssistantDefaultKeyRateLimit('chat', resolveClientKey(request));
+    if (!rateLimit.allowed) {
+      return errorResponse(429, 'rate_limited', '问一问当前使用人数较多，请稍后再试。', {
+        'Retry-After': String(rateLimit.retryAfterSeconds),
+      });
+    }
   }
 
-  const model = normalizeModel(body.model) ?? provider.defaultModel;
   const locale = normalizeLocale(body.locale);
   const messages = normalizeMessages(body.messages);
   const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
@@ -479,18 +494,6 @@ function isMeaningfulAssistantText(value: string): boolean {
   return /[a-z]{2,}/i.test(trimmed) || /\d/.test(trimmed);
 }
 
-function normalizeModel(value: unknown): string | undefined {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-
-  const model = value.trim();
-  if (!model || model.length > 120 || !/^[a-zA-Z0-9._:/-]+$/.test(model)) {
-    return undefined;
-  }
-  return model;
-}
-
 /** 渠道是封闭枚举：只接受 QQ 群聊/单聊，避免被当成任意提示词注入。 */
 function normalizeChannel(value: unknown): AssistantChannel | undefined {
   return value === 'qq-group' || value === 'qq-c2c' ? value : undefined;
@@ -694,7 +697,12 @@ function parseFollowUps(raw: string): string[] {
   }
 }
 
-function errorResponse(status: number, code: string, message: string) {
+function errorResponse(
+  status: number,
+  code: string,
+  message: string,
+  extraHeaders: Record<string, string> = {},
+) {
   return Response.json(
     { error: { code, message } },
     {
@@ -702,7 +710,14 @@ function errorResponse(status: number, code: string, message: string) {
       headers: {
         'Cache-Control': 'no-store',
         'X-Robots-Tag': 'noindex',
+        ...extraHeaders,
       },
     },
   );
+}
+
+/** 站点默认 Key 的进程内限流按来源 IP 计数。 */
+function resolveClientKey(request: Request): string {
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return forwarded || request.headers.get('x-real-ip')?.trim() || 'anonymous';
 }

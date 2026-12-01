@@ -35,6 +35,7 @@ import {
   tripReminderStateChangedEventName,
 } from '../lib/client-trip-reminders';
 import { ProgressiveImage } from './progressive-image';
+import { AssistantEntryButton } from './assistant-entry-button';
 import { ServerStatusPill, ServerStatusRailIcon, serverStatusPillText } from './server-status-pill';
 import { SmartQaGlyph } from './smart-qa-icon';
 import { IconButton } from './ui/button';
@@ -467,13 +468,7 @@ function AppShellFrame({
             <span>{t('quickAction.rideCode')}</span>
           </button>
           {!mobileActionRail?.enabled && assistantEnabled && !hideAssistantEntry ? (
-            <IconButton
-              variant="icon"
-              label={t('globalSearch.action.open')}
-              onClick={openGlobalSearch}
-            >
-              <SmartQaGlyph size={22} />
-            </IconButton>
+            <AssistantEntryButton label={t('globalSearch.action.open')} onOpen={openGlobalSearch} />
           ) : null}
           <Link
             className={accountButtonClassName(accountStatus, accountBadge)}
@@ -734,14 +729,11 @@ function SecondaryShellFrame({
     showAssistantInHeader || secondaryActions ? (
       <>
         {showAssistantInHeader ? (
-          <IconButton
-            variant="icon"
+          <AssistantEntryButton
             className="secondary-assistant-entry"
             label={t('globalSearch.action.open')}
-            onClick={() => publishGlobalSearchRequested()}
-          >
-            <SmartQaGlyph size={22} />
-          </IconButton>
+            onOpen={() => publishGlobalSearchRequested()}
+          />
         ) : null}
         {secondaryActions}
       </>

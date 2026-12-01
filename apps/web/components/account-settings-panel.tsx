@@ -1797,6 +1797,8 @@ export function AccountSettingsPanel({
           </div>
           <p className="settings-row-note">{t('settings.assistant.encryptionNote')}</p>
           <p className="settings-row-note">{t('settings.assistant.modelNote')}</p>
+          <p className="settings-row-note">{t('settings.assistant.siteDefaultNote')}</p>
+          <p className="settings-row-note">{t('settings.assistant.voiceNote')}</p>
           <div className="settings-action-row">
             <Button
               variant="secondary"

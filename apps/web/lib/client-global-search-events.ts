@@ -32,3 +32,39 @@ export function subscribeGlobalSearchRequested(
   window.addEventListener(globalSearchRequestedEventName, handleEvent);
   return () => window.removeEventListener(globalSearchRequestedEventName, handleEvent);
 }
+
+/** 顶栏问一问图标长按等入口通过事件驱动面板开始/结束语音输入。 */
+export const assistantVoiceRequestedEventName = 'yct:assistant-voice-requested';
+
+export type AssistantVoiceRequestAction = 'start' | 'stop' | 'cancel';
+
+export interface AssistantVoiceRequestedPayload {
+  action: AssistantVoiceRequestAction;
+}
+
+export function publishAssistantVoiceRequested(action: AssistantVoiceRequestAction): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.dispatchEvent(
+    new CustomEvent<AssistantVoiceRequestedPayload>(assistantVoiceRequestedEventName, {
+      detail: { action },
+    }),
+  );
+}
+
+export function subscribeAssistantVoiceRequested(
+  listener: (payload: AssistantVoiceRequestedPayload) => void,
+): () => void {
+  if (typeof window === 'undefined') {
+    return () => undefined;
+  }
+
+  const handleEvent = (event: Event) => {
+    listener((event as CustomEvent<AssistantVoiceRequestedPayload>).detail ?? { action: 'cancel' });
+  };
+
+  window.addEventListener(assistantVoiceRequestedEventName, handleEvent);
+  return () => window.removeEventListener(assistantVoiceRequestedEventName, handleEvent);
+}
