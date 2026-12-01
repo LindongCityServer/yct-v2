@@ -5,7 +5,7 @@
     {
       "version": "2.30.2",
       "releasedAt": "2026-12-01T09:54:38.149Z",
-      "sourceFingerprint": "eac68ae01e76dab46ae1f6c6ac6ec1ebf11f0193fa3283074d39407e2d289c6e",
+      "sourceFingerprint": "15966d64f41b913403fee39a78c02eaae949f34636c2bb86656d8fd5b4ad16e8",
       "themes": ["qqbot"],
       "changes": [
         {
@@ -27,6 +27,11 @@
           "category": "fix",
           "breaking": false,
           "summary": "随机物料支持沈阳与其它城市混选：/数据源 混选里暂无本地样式的城市改为忽略并继续保存、不再整单拒绝；沈阳混选时随机物料按站抽取，沈阳出全部地铁模板、其它城市出本地样式导视牌"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复 QQ 网关断线重连偶发卡死：旧连接迟到的 close 事件不再取消新连接的重连与心跳计时器"
         }
       ],
       "bump": "patch"
