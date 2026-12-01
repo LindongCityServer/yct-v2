@@ -3,6 +3,25 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.30.1",
+      "releasedAt": "2026-12-01T08:58:16.682Z",
+      "sourceFingerprint": "8ece17fea70e1e900f5b621f0da49f79877d82efe7a0d709627804dd9f1875cf",
+      "themes": ["qqbot"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人新增车站大屏 /大屏 查询：12306 大屏数据、仿 LED 到发屏卡片，支持出发 / 到达 / 全部、今天 / 明天 / 后天与分页，缓存 90 秒"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "铁路漫游上车 / 换乘改为在最近班次起 30 分钟内随机选车（返航仍取最近一班），并排除终到本站的到达行"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.30.0",
       "releasedAt": "2026-12-01T07:11:53.782Z",
       "sourceFingerprint": "a29b1cf5c4d8cbff849bbe56eada283873b9d33b7432df9ab47032df0822805e",
