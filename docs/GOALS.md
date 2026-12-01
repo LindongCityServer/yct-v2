@@ -795,3 +795,303 @@ DESIGN.md
   `verify-wayfinding-city-style` 49、`verify-city-template-samples` 21 全过；8 workspace tsc、
   UI 控件清单 / ui-plan / 断点 / portal token / Material Symbols 子集校验、prettier 通过；
   `pnpm qqbot:card:check` 确认生成文件与源码一致。未连真实 QQ 群，线上出图效果需部署后实测。
+
+2026-11-30 导视牌外地样式（北京经典）转换口径统一 + 首批还原，当前进展：
+
+- 已处理：排查确认 NaL 导入侧的「北京经典 → 沈阳 / 辽宁标准」转换逻辑仍在且完整
+  （`metro-wayfinding-import.ts`：`parseNalVitoolDocumentV2` / `parseNalAsset` / 原样式与仅语义
+  双模式），回归 `verify-city-template-samples` 21 项、`verify-metro-import-sources` 220 项通过；
+  模板库「本地样式还原」此前没有复用这部分口径，只在 `metro-wayfinding-city-style.ts` 手写了
+  线路标一条（用户上一轮明确点名的那条），其余差异清单项未实现。
+- 已处理：新增共享样式规格 `apps/web/lib/metro-wayfinding-city-style-spec.ts`——北京经典深蓝底
+  `#092F52`、出口绿 `#009F3C`、车头标构造（导入 0.65 / 还原 0.66）、可读前景色阈值 168、
+  `createMetroWayfindingBeijingClassicLineBadge` 与 `applyMetroWayfindingBeijingClassicExitFacility`；
+  导入侧经典线路组合框、`way@` 出口图标、可读前景色改为引用它（导入产出保持不变）。
+- 已处理：模板库本地样式还原首批补齐——画布切 NaL 主题 A 深蓝底 + 白前景；出口设施图标换
+  北京经典绿底白字；与既有的线路标 → 车头标组合框、「乘车」补标、单线路地铁图标染色共用同一份规格。
+- 已处理：三语 UI 说明、FAQ（简 / 繁 / 英）、README 与
+  `docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.1 / 新增 §3.2（两种转换方向对照）同步新口径。
+
+2026-11-30 本地草稿恢复误判沈阳线网修复，当前进展：
+
+- 根因：本机草稿读取是异步的，而数据来源面板在草稿就绪前就完成了首轮初始化——没有在线项目时
+  会回落到**示例线网（沈阳）**并广播 `initialization`；草稿随后恢复时，面板的「只认第一次
+  initialization」守卫把草稿的真实来源事件丢掉了。同时旧逻辑把官方城市来源细分降级成 `none`、
+  草稿也不存城市，恢复时只能按快照推断，最终模板库把北京等城市当成沈阳（不出现本地样式还原）。
+- 已处理：草稿记录新增 `transitSourceCity`，`transitProjectOrigin` **保留真实值（含 `openmap`）**；
+  面板草稿恢复时回填来源细分与城市（不再只恢复 source / 快照）。
+- 已处理：数据来源面板新增 `initialStateReady`（父级草稿就绪前不初始化）与
+  `initialSourceCity` 入参；恢复时按快照推断（`inferRestoredTransitProjectOrigin` /
+  `inferRestoredTransitSourceCity` 已抽到 `client-material-offline-drafts.ts` 纯函数）：
+  只有线路键全部 `shenyang:*` 才算示例线网；OpenMap 快照的城市前缀（如 `beijing:`）判为官方城市，
+  `openmap:` 前缀仍算导入工程；旧草稿只推断出城市 id 时再从官方城市目录补中文名后广播。
+- 验证：`verify-transit-material-workspace` 37 → **44 项**（两种恢复路径的源码守卫 + 旧草稿推断纯函数）；
+  apps/web 全量 tsc 0 错误。
+- 验证：`verify-wayfinding-city-style` 49 → **55 项**；`verify-city-template-samples` 21、
+  `verify-metro-import-sources` 220、`verify-metro-import-preview` 55 全过；变更文件定向 tsc 0 错误。
+  （本机 workspace 依赖不完整：`pnpm -r typecheck` 因 packages 缺 `tsc` 链接、apps/web 全量 tsc 因缺
+  `@types/node`/React 类型无法整跑，属环境问题，已用只含本次变更模块的临时 tsconfig 定向校验。）
+- 未做（如实）：差异清单 #9–#13、#16–#22——站名牌底版、字距 / 字体 / 独立字高、双色设施图标、
+  出口 EXIT 复合牌、车头标图形素材、竖排站名、北京旧版整体填充底板、组合框直角等仍需扩字段、
+  新原语或素材；其它城市（上海 / 大连等）尚未逐城核对专属版式，仍共用北京经典近似。
+
+2026-11-30 外地样式第二轮：压缩判定 / 样式选择器 / 运营单位简称 / 列车图标 / 旧版箭头，当前进展：
+
+- 已处理（宽度不足的压缩判定「基于框本身」）：`resolveMetroWayfindingLayoutSizing` 不再把组合框与
+  带框大文字塞进行级 `textScaleX` 压缩桶——动态宽度开启时框随内容增长、允许溢出并在编辑器提示加宽画布；
+  关闭动态宽度时框宽固定、内容在框内按自身框宽压缩（下限 0.4）；行级压缩只作用于普通文字与无框大文字。
+  SVG / DOM 画布两个渲染入口同步；编辑器宽度警告文案改写并新增「仅溢出」提示。
+- 已处理（样式选择器合并）：模板库不再另起「本地样式」分段控件，而是把「本地样式（北京经典）」
+  作为「样式」选择器**第一项**（新增三语 i18n `metroWayfindingEditor.examples.styleLocal`）；
+  沈阳以外城市默认选中，选新版 / 旧版即回到沈阳标准（不还原）。
+- 已处理（OpenMap 运营单位简称）：`resolveOpenMapOperatorShortName` 按「地区 + 业务」把工商全称
+  推导为导视牌简称（北京市地铁运营有限公司 → 北京地铁、苏州市轨道交通集团有限公司 → 苏州轨道交通、
+  北京京港地铁有限公司 → 北京京港地铁）；`buildOpenMapCityOperators` 的 wordmark 按简称拼版，
+  `name` 保留原始全称、`shortName` 存简称；导视牌品牌元素 `operatorName` 用简称。
+- 已处理（列车图标入库 + 北京经典车头标块）：从用户提供的 CGo ViTool 5.0 导出 / 线上 `cls@` 素材
+  提取车头图形，新增设施图标 `train-head`（plain / framed 两版，`currentColor`）；导入侧 `cls@10` =
+  通用列车图标、`cls@11–27` = (NN−10) 号线车头标块；模板库本地样式还原按真实牌面输出
+  「车头标块 + 线路标块」两个相邻块，「乘车」类入口牌补通用 / 线路色车头标块。
+- 已处理（旧版箭头）：本地样式还原把箭头统一改为 `style: 'classic'`（旧版八方向）。
+- 已处理（导出实证规则更新）：`types` 增加 `nalmainsign`（CGo ViTool 5.0 改名，按 vitool 解析）；
+  `oth@bw` 从「臆造」纠正为 8×132 白色竖条组间分割线；主题 A 深色字由 `#111111` 改为 `#002538`
+  （`--mode-clsdark`），车头标 / 线路标外框恒为白描边（`--mode-cls`）。
+- 已处理（北京经典第二轮，用户指定四条）：
+  1. 本地样式示例集**去掉换乘相关模板与「站外线路标识」**（`isMetroWayfindingExampleAvailableForLocalStyle`，
+     换乘站仍可用普通进站 / 出站牌）；
+  2. **车头标替换地铁标**：模板里的 `subway` 图标换成 `train-head` 车头标块，单线路用线路色填充，
+     多条线路**合并为一个无填充带框车头标**（每行最多一个，不再与线路标并排新增）；
+  3. **出口**直接沿用沈阳旧版绿色出口字标（`exit-classic` + `#009F3C` 底 + 白字，图标自带 EXIT），
+     并删掉重复的「出口 / EXIT」纯标注文本（`isMetroWayfindingExitOnlyTextElement` 与旧版微调共用）；
+  4. 箭头继续用旧版八方向（`style: 'classic'`）。
+- 已处理：「效果折损」提示（用户要求）——模板库本地样式说明常驻写明「近似还原、效果会有折损」，
+  选中「本地样式」与套用模板时再弹 toast（`metroWayfindingEditor.examples.localStyleLossHint`，
+  三语齐全，同一 dedupeKey 合并）；QQ 机器人 `OPENMAP_WAYFINDING_ONLY_TEXT` 及
+  `/数据源` 查看 / 切换、随机物料成功回复同步加「近似还原、效果会有折损」提示；FAQ / README /
+  `docs/QQ_BOT*.md` / `docs/METRO_WAYFINDING_CITY_TEMPLATES.md` 同步。
+- 已处理：两侧车头标 + 城市底色差异（用户指定）——多线路合并规则改为**按分割线分侧**
+  （同一侧内多线路才合并；「双向线路标识」左右两个地铁标各保留一个车头标）；
+  大连 / 长春 / 哈尔滨首轮沿用北京经典版式，但画布底色改用沈阳默认深灰 `#262626`
+  （新样式 id `beijing-classic-shenyang-background`，模板库底色文案与 QQ 随机物料自动跟随；
+  `resolveMetroWayfindingLocalStyleBackground` 统一底色口径）。
+- 验证：apps/web 全量 `tsc` 0 错误（依赖已修好）；`verify-metro-wayfinding-features` 72 → **76**、
+  `verify-wayfinding-city-style` 55 → **60**、`verify-metro-import-sources` 223 → **225**、
+  `verify-openmap-transit-network` 169 → **173**、`verify-city-template-samples` 21、
+  `verify-metro-import-preview` 55、`verify-metro-tree-and-ime` 21、`verify-metro-narrow-width` 15、
+  `verify-transit-network-profiles` 45 全过；6 份 CGo ViTool 5.0 导出工程实测可完整导入。
+- 未做（如实）：站名牌底版、字距 / 字体 / 独立字高、双色设施图标、出口 EXIT 复合牌、竖排站名、
+  组合框直角、北京旧版整体填充底板等仍需扩字段 / 新原语 / 素材；`cls@28+` 线路对应关系未确证。
+
+2026-11-30 合并 `/数据源 开放地图 XX` 到 `/数据源 XX`，非沈阳城市只出本地样式模板，当前进展：
+
+- 已处理（命令合并）：城市名 / 城市 id 直接跟在 `/数据源` 后（`/数据源 苏州`、`/数据源 苏州 南京`、
+  `/数据源 全部`），`开放地图` 前缀保留兼容；解析仍先认 `服务器` / `示例`（`沈阳` 是 `示例` 别名），
+  避免和城市名混淆。沈阳单城（`/数据源 沈阳`、`/数据源 开放地图 沈阳`）统一存为 `sample`，
+  不再出现同一城市两套配置 / 两种牌面。
+- 已处理（数据补齐）：openmap 城市数据集改为接收整个 bundle，接 `supplement.stations`
+  （出口 / 无障碍电梯 / 地面站）；沈阳城市同时用 `resolveShenyangSampleLegacyStyleLineKeys`
+  恢复旧版 / 过渡样式历史区段，与示例线网等价。
+- 已处理（本地样式）：新增 `qqBotMaterialLocalStyleTemplateIds` 白名单（当前＝导视牌），
+  非沈阳城市只开放白名单模板，候选按 `applyMetroWayfindingLocalStyle`
+  套该城市本地样式（含大连 / 长春 / 哈尔滨的 `beijing-classic-shenyang-background` 变体），
+  styleKey 统一为 `wayfinding-local`、卡片摘要标注「本地样式」；以后补齐本地样式的模板自动放开。
+- 已处理（多城分别处理）：不再「含任一非沈阳城市就整单降级」。沈阳城市出全部地铁模板，
+  非沈阳城市按白名单收敛；只有非沈阳城市时 `/盲盒` 保持 random、`/地铁` 映射为导视牌族；
+  `/数据源` 查看 / 切换、`/物料` 菜单与成功回复同步新文案（含「近似还原、效果会有折损」）。
+- 验证：QQ 机器人 `node --test integrations/qq-bot/test/*.test.mjs` **379 通过**；
+  `verify-qq-bot-materials.ts` **19/19**（22/22 模板覆盖；在线部分实测苏州导视牌产出
+  `wayfinding-local` 候选、卡片带「本地样式」，大连 / 长春 / 哈尔滨本地样式 id 断言通过）；
+  `tsc -p apps/web/tsconfig.json --noEmit` 0 错误；相关文件 Prettier 通过。
+- 文档：`docs/QQ_BOT.md`、`docs/QQ_BOT_COMMANDS.md`、`docs/OPENMAP_DATA_SOURCE.md`、
+  `docs/CUSTOM_NETWORK_MAINTENANCE_OPTIONS.md`、`integrations/qq-bot/README.md` 与 `.env.example` 同步。
+
+2026-12-01 城市样式续作前置 + 新增 4 条需求（数据源默认样式 / 机器人城市白名单 / 出站语义电梯牌 / 站台设施牌），当前进展：
+
+- 已处理（需求 1：切换城市默认当地样式）：城市 → 本地样式登记表
+  `METRO_WAYFINDING_CITY_LOCAL_STYLES`（北京 / 大连 / 长春 / 哈尔滨 / 呼和浩特）；模板库「样式」下拉在
+  数据源切换城市时重置为「本地样式」（`resolveMetroWayfindingDefaultStyleSelection`）；沈阳示例 / 服务器线网 /
+  导入工程回落沈阳新版；未登记城市 **北京经典兜底**（`usesFallbackDefaultStyle`）并在模板库说明里三语提示
+  （新增 `localStyleFallbackNote`）。本地样式说明与折损提示改为带样式名（`{style}` 占位）。
+- 已处理（需求 2：机器人 OpenMap 随机物料城市白名单）：`resolveOpenMapCityLocalStyle` 改为只认登记表里的
+  城市（未登记返回 `null`）；候选池在建池前拒绝（新错误码 `openmap_city_unsupported`，400），提示列出可抽取
+  城市；`/api/materials/openmap-cities` 每城下发 `localStyleSupported` / `localStyleId`；机器人 `/数据源`
+  在解析城市时提示、不写配置，`/数据源 全部` 只启用可抽取城市，查看时标出已启用但不会被抽取的城市。
+- 已处理（需求 4：出站语义无障碍电梯牌）：判定哈尔滨 / 呼和浩特区分进出站语义；新增列表级变换
+  `applyMetroWayfindingLocalStyleToExamples`，在入口类「无障碍电梯」保留的同时拆一块
+  `无障碍电梯（出站）` 到出站类，整牌箭头 / 设施 / 文本改强调黄 `#FFD100`；模板库与机器人随机物料统一走
+  列表级入口（避免两边不一致）。出图 `tmp/exit-elevator-<城市>-<entry|exit>.png`。
+- 验证：`verify-wayfinding-city-style` 147 → **167 项**；`verify-qq-bot-materials.ts` 20/20（新增不支持城市
+  拒绝用例，在线 openmap 用例改用大连）；QQ 机器人 `node --test integrations/qq-bot/test/*.test.mjs`
+  **383 通过**（新增 4 条城市白名单 / 错误映射用例）；apps/web 全量 `tsc --noEmit` 0 错误。
+- 已处理（需求 3：站台设施牌拆分 + 机器人 50% 反转）：`MaterialTransitStationProfile` 新增
+  `facilities`（OpenMap `data_facilities.js` 类型 + 位置段原文，同步 contracts / schemas / 解析 / 模板库数据源 /
+  机器人数据源）；模板库对有站台设施数据的车站按实际楼梯 / 扶梯 / 电梯各拆一块向左出口牌，
+  站台端设施（车头 / 车尾位置，A 车头与 B 车尾同一物理端去重）在同一块牌右侧加向上标识；
+  机器人抽中 `flipEligible` 站台设施牌时 50% 水平反转（`applyQqBotMaterialWayfindingFlip`，同 seed 可复现）。
+  出图 `tmp/facility-*.png`；`verify-metro-wayfinding-features` 76 → 82 项，`verify-qq-bot-materials` 新增反转用例。
+- 待办（如实）：站台设施牌的数据源仅覆盖有 `data_facilities.js` 的城市（哈尔滨 / 呼和浩特没有该文件，
+  保留原固定模板）；服务器线网只有楼层 / 到层资料，不出站台端向上标识；
+  城市样式续作（上海 / 南京 / 重庆 / 成都 / 福州 / 香港）按 `docs/PROMPT_METRO_CITY_STYLES.md` 先出方案，
+  公开资料已开始收集（`docs/METRO_CITY_STYLE_EVIDENCE.md`）。
+- 文档：`docs/QQ_BOT.md`、`docs/QQ_BOT_COMMANDS.md`、`docs/OPENMAP_DATA_SOURCE.md`、
+  `docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.4 同步。
+
+2026-12-01 下午：模板库 UI 三点微调 + 外框颜色口径（用户指定），当前进展：
+
+- 已处理（样式下拉换行）：模板库工具条第一行改为「套用车站 / 套用线路 / 样式」三列，
+  `.material-template-example-context-fields` 列宽改 `minmax(min(150px, 100%), 1fr)`，窄屏自动换行；
+  样式不再单独占一行（`metro-wayfinding-editor.tsx`）。
+- 已处理（折叠 / 展开）：标题行右侧新增折叠按钮 `material-template-examples-collapse`
+  （`aria-expanded` + `expand_less / expand_more`）；收起后只保留标题行（数据来源按钮仍可用），
+  示例列表与说明隐藏，画布获得更多高度；三语 i18n `examples.collapse` / `examples.expand`，
+  CSS 补按钮样式与收起态内边距。
+- 已处理（说明精简）：`material-template-local-style-note` 只保留一句「本地样式为近似还原，
+  效果会有折损（与当地正式物料存在差异）」；不再逐项罗列、不再拼兜底说明（`localStyleNote` 三语改写，
+  模板库不再传 `{city}/{style}/{canvas}` 占位）。
+- 已处理（外框颜色）：`metro-wayfinding-svg.ts` 中图标（有填充框）、大文本、组合框的**描边**改为取
+  上一级前景色（行 / 布局；组合框内为外层内容色），元素自身 `foregroundColor` 只染图形 / 文字；
+  依据北京经典「外框白描边、框内可读色」规格。**例外如实**：`rectangle + frameFillMode:none` 的设施图标
+  走单色 framed 素材，外框与图形同色，暂不拆分。
+- 验证：`verify-metro-wayfinding-features` 82 → **88 项**（新增 UI 源码守卫 + 描边颜色 / 跟随布局前景色断言）；
+  `verify-wayfinding-city-style` 170、`verify-metro-import-sources` 225、`verify-city-template-samples` 21、
+  `verify-qq-bot-materials` 21、apps/web 全量 `tsc` 0 错误；`ui:controls:check` 通过。
+- 出图：`tmp/render-frame-colors.ts` → `tmp/frame-*.png`（黄色线路标白描边、大文本 / 组合框 / 图标填充框对照）。
+- 文档：`docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.6 同步。
+
+2026-12-01 晚：城市样式续作——上海首轮方案（方案阶段，未改生产代码）：
+
+- 已处理（依据）：六城公开依据清单 `docs/METRO_CITY_STYLE_EVIDENCE.md`；上海可确认项：
+  画布深青底（2018 上海火车站 1 号线站台实拍近似 `#04303F`）、出口牌深底黄字
+  （实拍 + Commons「Shmetro Exit Sign」复刻矢量 `#F4CD20`）、官方 FAQ 的「数字线路 / 数字出入口 /
+  黑体 + Arial / 进站黄字出站白字」；官方 hex 色卡未公开，维基 vs OpenMap 有 6/12/15/磁浮线差异。
+- 已处理（方案）：`docs/METRO_CITY_STYLE_SHANGHAI_PLAN.md` —— 首轮实现范围（样式 id `shanghai`、
+  深青画布、出口黄体系、线路标沿用北京经典组合框、保留 subway 图标、15 方向箭头、站台设施牌变黄）、
+  未还原清单（出口数字编号 / 站名牌白底 / 官方色卡 / 字体 / 箭头造型 / 设施图标标准）、
+  代码改动清单与断言更新点（含登记表 5→6、机器人白名单断言）、待实拍清单、待用户拍板 4 个问题。
+- 已处理（草图）：`tmp/render-shanghai-preview.ts` → `tmp/sh-proposal-sheet.png`（入口 / 出口 /
+  站台设施 / 双向 四块牌），按「实拍口径：出口黄、进站白」出图；FAQ「出站白」冲突已写在方案 §1/§6。
+- 未做（等确认）：上海样式的生产代码改动；香港 / 南京 / 福州方案；重庆 / 成都需先接 OpenMap 数据源。
+- 验证：本轮只新增文档与 tmp 脚本，未改生产代码；既有套件结果沿用上一轮（features 88、city 170 等）。
+
+2026-12-01 晚：城市样式续作——上海首轮样式落地（样式 id `shanghai`）：
+
+- 已处理（样式实现）：`apps/web/lib/metro-wayfinding-city-style.ts` 新增 `shanghai`：
+  画布深青近似 `#04303F`；出口改普通出口图标（无框）+ 保留「出口 / EXIT」文本，
+  出口图标 / 文本 / 出口侧箭头 / 出口侧设施图标统一 `#F4CD20`（实拍 + Commons 复刻矢量近似）；
+  分割线保留；入口 / 双向牌白前景；保留 subway 图标（不换车头标）；15 方向箭头；
+  线路标沿用北京经典线路色组合框。城市登记表 5 → 6（北京 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / 上海），
+  机器人 OpenMap 随机物料白名单自动包含上海。
+- 已处理（UI / 文档）：模板库样式下拉加「上海」（三语 `examples.styleShanghai`）；
+  `docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.7 记录落地口径 / 未还原 / 数据缺口；
+  `docs/METRO_CITY_STYLE_SHANGHAI_PLAN.md` 标为首轮已实现；`docs/PROMPT_METRO_CITY_STYLES.md`、
+  `docs/OPENMAP_DATA_SOURCE.md`、`docs/QQ_BOT.md`、`docs/QQ_BOT_COMMANDS.md`、README 的可抽城市列表同步。
+- 数据缺口（如实）：CGo OpenMap 上海没有 `data_exits.js` / `data_facilities.js`，
+  真实数据下出口编号为空、站台设施牌不出现；样式对通用牌面生效。FAQ「进站黄 / 出站白」
+  与 2018 出口牌「黄字」冲突仍未解，第一轮按实拍口径出图。
+- 验证：`verify-wayfinding-city-style` 170 → **179 项**（新增上海城市映射 / 背景 / 出口黄 / 入口白 /
+  subway 保留 / 15 方向箭头 / 线路标组合框断言、登记表 6 城、未登记城市改苏州 / 南京 / 成都）；
+  `verify-qq-bot-materials` 21/21（上海白名单断言更新）；apps/web 全量 `tsc` 0 错误。
+- 出图：`tmp/render-shanghai-style.ts` → `tmp/shanghai-*.png`（进站 / 出口方向 / 双向 / 站台设施夹具）；对照总图 `tmp/shanghai-style-sheet.png`。
+- 其他：`pnpm ui:controls:sync` 同步控件清单（模板库折叠态 / 新样式选项）；`verify-transit-material-workspace` 44、`verify-city-template-samples` 21、`verify-metro-import-sources` 225、`verify-openmap-transit-network` 173、QQ 机器人测试 383 全过。
+
+2026-12-01 晚（二）：香港首轮样式落地 + 上海样式按用户反馈修订：
+
+- 已处理（上海反馈修订，用户指定）：
+  - 线路标改为**哈尔滨式拆框**：线路色方框（宽高比 **0.7**、固定宽度、白描边、可读前景色）+「号线 / Line N」文字，
+    不再用北京经典组合框；
+  - **入口牌不写「乘车」文字**（`乘车与自动售票` / `进站线路标识` 里省掉中文 + 英文 To Subway），只补线路标；
+  - **出口编号大文本不带框**（模板出口编号槽位默认矩形外框，上海样式去掉）；
+  - **出口图标缩放 0.9 → 0.8**（用户反馈偏大）；
+  - 车头标是否使用、设施图标是否带框用户未定：当前保持「不用车头标」「其他设施图标沿用带框素材」，写进待确认。
+- 已处理（香港首轮样式，样式 id `hongkong`）：画布中性深灰 `#262626`（公开资料未确认，等实拍）；
+  模板自带文案转繁体（乘车→乘車、自动售票→自動售票、开往→開往等，只动词表、不机器转专名）；
+  编号线路标 → **线名标签**（荃灣綫 / Tsuen Wan Line，线色做底）；入口牌补线名标签；
+  出口复用绿色出口字标（港铁取样绿 `#00944F`，正片「出」字与灯箱版式未还原）；
+  保留 subway 图标、15 方向箭头。城市登记表 6 → 7，机器人 OpenMap 白名单自动包含香港。
+- 文档：`docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.7（上海修订）/ §3.8（香港）；
+  `docs/METRO_CITY_STYLE_EVIDENCE.md` §0.2 / §7.1 更新；`docs/PROMPT_METRO_CITY_STYLES.md`
+  状态改「上海 / 香港首轮已实现」、顺序改「南京 → 福州」；QQ_BOT / OPENMAP / README 可抽城市列表同步。
+- 数据缺口（如实）：CGo OpenMap 香港同样没有 `data_exits.js` / `data_facilities.js`，真实数据下出口编号为空、
+  站台设施牌不出现；港铁宋 / 华康等字体不可商用，只能近似并记录折损。
+- 验证：`verify-wayfinding-city-style` 179 → **189 项**；`verify-metro-wayfinding-features` 88、
+  workspace 44、OpenMap 173、import 225、city-samples 21、qq-bot-materials 21、QQ 机器人 383、tsc 0 错误全过。
+- 出图：`tmp/render-shanghai-style.ts` → `tmp/shanghai-*.png`（修订版）；
+  `tmp/render-hongkong-style.ts` → `tmp/hongkong-*.png`；对照总图 `tmp/shanghai-style-sheet.png` / `tmp/hongkong-style-sheet.png`。
+
+2026-12-02 凌晨（三）：南京首轮样式落地（样式 id `nanjing`）：
+
+- 已处理（样式实现）：`apps/web/lib/metro-wayfinding-city-style.ts` 新增 `nanjing`：
+  画布近黑深藏青 `#0C0C14`（2025 泰冯路站 8 号出入口实拍牌带取样近似，单张照片 B 级）；
+  线路标改「线路色方块 + 白数字」（正方形拆框、固定宽度、白描边 + 号线 / Line N 文字）；
+  保留 subway 图标、15 方向箭头；出口牌代际冲突（2005 绿底「出」vs 2025 深色牌带）未核实，
+  第一轮不臆造，先保留北京经典绿色出口字标；数字出口编号属数据层。
+  城市登记表 7 → 8，机器人 OpenMap 白名单自动包含南京。
+- 已处理（UI / 文档）：模板库样式下拉加「南京」（三语 `examples.styleNanjing`）；
+  `docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.9 记录落地口径 / 未还原 / 数据缺口；
+  `docs/METRO_CITY_STYLE_EVIDENCE.md` §7.1、`docs/PROMPT_METRO_CITY_STYLES.md`、
+  `docs/OPENMAP_DATA_SOURCE.md`、`docs/QQ_BOT.md`、`docs/QQ_BOT_COMMANDS.md` 可抽城市列表同步。
+- 验证：`verify-wayfinding-city-style` 189 → **194 项**（南京映射 / 背景 / 线路色方块 / subway / 出口保留断言）；
+  `verify-qq-bot-materials` 21/21（南京白名单断言）；apps/web 全量 `tsc` 0 错误。
+- 出图：`tmp/render-nanjing-style.ts` → `tmp/nanjing-*.png`（3 号线 / S8 号线夹具）；
+  对照总图 `tmp/nanjing-style-sheet.png`。
+- 下一步：福州首轮（仅颜色 + 命名 + 双语），之后重庆 / 成都等 OpenMap 数据源。
+
+2026-12-01 晚（四）：箭头样式改名 + 香港 / 南京按用户反馈修订 + 福州首轮注册：
+
+- 已处理（箭头样式展示名，用户指定）：两套箭头「15 方向 / 8 方向」改为**「非正定 / 正定」**
+  （zh-CN / zh-Hant 同名，en 用 Non-standard / Standard）；i18n 与断言同步。
+- 已处理（香港，用户反馈）：地铁标改**车头标**；线路文本（荃灣綫 / Tsuen Wan Line）用**组合框括起来**
+  （线色填充 + 白描边）；箭头改用**正定 8 方向**；「双向线路标识」开往方向的车头标位置改为
+  **圆形大文本（站台编号）**——CGo OpenMap 香港数据没有站台编号字段，当前留空待数据源 / 用户填写；
+  站名拼音问题确认是**夹具缺英文**，真实 OpenMap 香港数据带 `en` 站名（`data_stations.js`），
+  端站英文会正常显示；渲染机**没有打包宋体**（只有 HarmonyOS Sans / Material Symbols / 蒙古文），
+  需要宋体的话要另引入开源字体（如 Noto Serif SC）并记录许可与折损。
+- 已处理（南京，用户反馈）：画布改**北京经典深蓝 `#092F52`**；线路编号大文本宽高比 **0.6**；
+  地铁标改**车头标**；箭头用**正定 8 方向**。
+- 已处理（福州首轮注册）：样式 id `fuzhou`，**整体更像北京样式**（深蓝底 / 线路色组合框 / 车头标 /
+  绿色出口字标 / 正定箭头）；编号线路用组合框，无编号线路（滨海快线）用线名文本，不把「滨」当编号；
+  登记表新增 `robotMaterialEligible` 字段，福州置 **false**（公开依据不足，机器人随机物料暂不抽），
+  `/api/materials/openmap-cities` 的 `localStyleSupported` 改用机器人白名单口径，机器人候选池/提示同步。
+- 验证（本轮进行中）：`verify-wayfinding-city-style` 194 → **198 项**（箭头改名 / 香港车头标+组合框+
+  圆形站台编号 / 南京深蓝+0.6+车头标+正定 / 福州注册+机器人不抽 / 滨海快线线名）；`tsc` 0 错误；
+  其余套件随后全量复跑。
+- 文档：`docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.8 / §3.9 修订、新增 §3.10 福州；
+  `docs/METRO_CITY_STYLE_EVIDENCE.md` §7.1、`docs/PROMPT_METRO_CITY_STYLES.md`、QQ_BOT / OPENMAP 同步。
+- 出图：`tmp/render-hongkong-style.ts` / `tmp/render-nanjing-style.ts` / `tmp/render-fuzhou-style.ts` 重新出图。
+
+2026-12-02 凌晨（五）：城市样式总进度交接 + 重庆/成都阻塞预案：
+
+- 已处理（总览文档）：新增 [`docs/METRO_CITY_STYLE_PROGRESS.md`](./METRO_CITY_STYLE_PROGRESS.md)——
+  10 个样式（沈阳 / 北京经典 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / 上海 / 香港 / 南京 / 福州）的状态、
+  画布 / 线路标 / 出口 / 箭头 / 机器人可抽 / 缺口总表；4 条新增需求状态与实现位置；
+  UI / 外框颜色口径；验证命令与计数；待用户输入 4 项（香港站台编号数据、开源宋体、福州实拍、重庆/成都数据源）。
+- 已处理（阻塞预案）：新增 [`docs/METRO_CITY_STYLE_CHONGQING_CHENGDU_PLAN.md`](./METRO_CITY_STYLE_CHONGQING_CHENGDU_PLAN.md)——
+  GitHub Contents API 实测 CGo OpenMap `city/` 41 个城市目录里**没有 chongqing / chengdu**；两城公开依据只到
+  编号 / 颜色规则层（重庆「白进黄出」、成都 A/A1/A2），牌面视觉全是 D 级证据；给出数据源接入后的首轮实现预案
+  （样式注册 + robotMaterialEligible=false 起步、白进黄出分支、数字编号写未还原、断言与出图计划）与外部配合清单。
+- 验证：本轮仅新增文档；既有验证沿用上一轮全绿结果（city-style 198、features 88、workspace 44、OpenMap 173、
+  import 225、city-samples 21、qq-bot-materials 21、QQ 机器人 383、tsc 0 错误）。
+- 待用户输入（阻塞项）：① 香港站台编号数据来源；② 是否引入开源宋体（Noto Serif SC）；③ 福州实拍；
+  ④ 重庆 / 成都需 CGo OpenMap 接入数据。
+- 追加验证（2026-12-02）：`pnpm metro:check` 全量复跑发现 `verify-metro-tree-and-ime` 的「本地样式提示折损」源守卫仍在匹配旧样式选择器写法，已更新为新写法（`if (next !== 'modern' && next !== 'classic') publishLocalStyleLossHint();`）；复跑 **metro:check 全绿**（含 city-style 198、features 88、workspace 44、import 225、qq-bot 相关等所有子套件）。
+
+2026-12-01 下午（六）：文字线路名组合框 / 福州单线路乘车省略线路标 / 香港宋体与站台编号：
+
+- 已处理（用户反馈）：
+  - **文字线路名的线路标统一装进组合框**（北京 / 上海 / 福州 / 南京等）：线色填充 + 白描边组合框，
+    框内放「线名 + 英文」；不再把「房山线」「滨海快线」的首字当编号（`房` / `滨`）。
+  - **福州单线路「乘车」导视牌省略线路标**（用户指定）：只保留乘车文案与其它元素。
+  - **香港站名 / 线名改用仓库已有的扁平宋体** `chill-jinshu-song-wide-bold.otf`（怀旧楼栋模板同款，
+    内部 family「寒蝉锦书宋」、浏览器 @font-face 别名 `YctChillJinshuSong`）：新增文字元素 `fontFamily`
+    字段（归一化 / 渲染 / 序列化全链路），resvg 端按内部 family 匹配并横压 0.86、右对齐内缩 0.6em 防溢出。
+  - **香港站台编号**：确认不在 OpenMap 静态数据里，而在**港铁实时班次开放数据 API**
+    （`rt.data.gov.hk/.../mtr/getSchedule.php`，与 CGo OpenMap 香港页面同源）；新增
+    `apps/web/lib/mtr-platform-numbers.ts`（解析 / 10 分钟缓存 / 超时失败留空），工作室按站点+线路拉取并注入示例，
+    QQ 机器人物料 prepare 时同样拉取；双向牌圆形大文本写 2 / 1。
+- 验证：`verify-wayfinding-city-style` **201 项**（新增文字线路名组合框 / 福州省略 / 香港字体 + 站台编号解析断言）；
+  全量 `pnpm metro:check` 全绿；`tsc` 0 错误。
+- 文档：`docs/METRO_WAYFINDING_CITY_TEMPLATES.md` §3.8 追加（宋体 / 站台编号 / 文字线路名）；
+  `docs/METRO_CITY_STYLE_PROGRESS.md` 待办更新；出图 `tmp/hongkong-style-sheet.png` / `tmp/fuzhou-style-sheet.png`。
+- 2026-12-01：模板库折叠按钮改为**只收起「套用车站 / 套用线路 / 样式」选择区**（收起时保留一行「车站 · 线路 · 样式」摘要），分类筛选与模板列表始终可见，方便移动端滚动；按钮文案同步为「收起 / 展开选择区」（三语）。
+- 2026-12-01：OpenMap 城市列表 chip 语义化（状态标记：本地样式已实现 / 样式待实拍 / 北京经典兜底，aria-label，去掉无意义城市 id），API 按「已实现 → 待实拍 → 兜底」排序；「从官方源加载城市」新增第二步线路勾选（默认只勾地铁线路，无地铁时勾有轨线路；确认后按所选线路过滤快照再加载），线路类型判定与过滤逻辑在 `apps/web/lib/material-transit-line-mode.ts`。
+- 2026-12-01：城市列表口径调整（用户指定）：沈阳不再显示「北京经典兜底」，归入「完善中」；现有本地样式城市（北京 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / 上海 / 香港 / 南京）统一标记为「完善中」；「完善中」城市全部允许机器人随机物料抽取，福州仍为「样式待实拍」且不抽取。
