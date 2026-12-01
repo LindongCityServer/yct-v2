@@ -221,6 +221,31 @@ export interface StationCard {
   footer?: string;
 }
 
+export interface BoardCard {
+  type: 'station-board';
+  station: string;
+  direction: 'departure' | 'arrival' | 'all';
+  dateLabel: string;
+  clock: string;
+  page: number;
+  totalPages: number;
+  total: number;
+  eyebrow?: string;
+  footer?: string;
+  entries: Array<{
+    time: string;
+    code: string;
+    startStation?: string;
+    endStation?: string;
+    destination?: string;
+    stops?: string;
+    status?: string;
+    statusTone?: 'ontime' | 'late' | 'early' | 'unknown';
+    carType?: string;
+    kind?: 'departure' | 'arrival';
+  }>;
+}
+
 export interface NoticeCard {
   type: 'notice';
   icon?: string;
@@ -423,7 +448,8 @@ export type QqBotCard =
   | TrainCard
   | StationCard
   | NoticeCard
-  | JourneyCard;
+  | JourneyCard
+  | BoardCard;
 
 export function parseQqBotCardPayload(payload: string): QqBotCard | null {
   if (!payload || payload.length > 4096) {
@@ -532,6 +558,55 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         mediaCredit: cleanText(card.mediaCredit, 60),
         mediaSourceUrl: cleanText(card.mediaSourceUrl, 200),
         footer: cleanText(card.footer, 80),
+      };
+    }
+    case 'station-board': {
+      const entries =
+        normalizeRows(
+          card.entries,
+          (row) => {
+            const rawKind = cleanText(row.kind, 12);
+            const kind =
+              rawKind === 'departure' || rawKind === 'arrival'
+                ? (rawKind as 'departure' | 'arrival')
+                : undefined;
+            const rawTone = cleanText(row.statusTone, 12);
+            const statusTone: 'ontime' | 'late' | 'early' | 'unknown' =
+              rawTone === 'ontime' || rawTone === 'late' || rawTone === 'early'
+                ? rawTone
+                : 'unknown';
+            return {
+              time: cleanText(row.time, 8),
+              code: cleanText(row.code, 12),
+              startStation: cleanText(row.startStation, 20),
+              endStation: cleanText(row.endStation, 20),
+              destination: cleanText(row.destination, 20),
+              stops: cleanText(row.stops, 40),
+              status: cleanText(row.status, 12),
+              statusTone,
+              carType: cleanText(row.carType, 20),
+              ...(kind ? { kind } : {}),
+            };
+          },
+          10,
+        ) ?? [];
+      const directionText = cleanText(card.direction, 12);
+      const direction =
+        directionText === 'arrival' || directionText === 'all'
+          ? (directionText as 'arrival' | 'all')
+          : 'departure';
+      return {
+        type: 'station-board',
+        station: cleanText(card.station, 20) || '车站',
+        direction,
+        dateLabel: cleanText(card.dateLabel, 16),
+        clock: cleanText(card.clock, 8),
+        page: clampInt(card.page, 1, 99, 1),
+        totalPages: clampInt(card.totalPages, 1, 99, 1),
+        total: clampInt(card.total, 0, 999, 0),
+        eyebrow: cleanText(card.eyebrow, 40),
+        footer: cleanText(card.footer, 80),
+        entries,
       };
     }
     case 'notice': {
@@ -833,6 +908,8 @@ export function buildQqBotCardSvg(card: QqBotCard): string {
       return buildTrainCard(card);
     case 'notice':
       return buildNoticeCard(card);
+    case 'station-board':
+      return buildBoardCard(card);
     case 'journey':
       return buildJourneyCard(card);
     case 'station':
@@ -917,6 +994,130 @@ function buildGenericCard(card: QqBotCard): string {
  * 通用提示卡：标题图标（如登录/登出）+ 可选的车站封面图 + 标签 + 说明文字。
  * 用于铁路漫游的「上车 / 下车」提示。
  */
+/**
+ * 车站大屏卡：仿车站 LED 到发屏——深色屏体、等宽列（时刻/车次/终到/车型）、
+ * 琥珀色时刻、绿色车次号、底部页码与数据时间。
+ */
+/**
+ * 车站大屏卡：仿车站 LED 到发屏——深色屏体、等宽列（时刻/车次/终到/车型）、
+ * 琥珀色时刻、绿色车次号、底部页码与数据时间。
+ */
+/**
+ * 车站大屏卡：仿车站 LED 到发屏——藏蓝色标题栏、深灰/中灰交替行、六列
+ * （时刻/车次/始发/终到/经停/状态）；除状态外文字一律白色，颜色只表达班次状态。
+ */
+/**
+ * 车站大屏卡：仿车站 LED 到发屏——藏蓝色标题栏、深灰/深色交替行、六列
+ * （时刻/车次/始发/终到/经停/状态，全部居中）；除状态外文字统一白色。
+ */
+function buildBoardCard(card: BoardCard): string {
+  const entries = card.entries.slice(0, 10);
+  const directionLabel =
+    card.direction === 'arrival' ? '到达' : card.direction === 'all' ? '到发' : '出发';
+  const panelX = 40;
+  const panelWidth = 640;
+  const top = 152;
+  const headerHeight = 56;
+  const labelY = top + headerHeight + 20;
+  const rowsTop = labelY + 15;
+  const rowHeight = 36;
+  const panelBottom = rowsTop + entries.length * rowHeight + 40;
+  const panelHeight = panelBottom - top;
+  const height = Math.max(400, panelBottom + 120);
+  const white = '#eef4f8';
+  const muted = '#8fa3ad';
+  const navy = '#16294d';
+  const boardBackground = '#181d21';
+  const rowDark = '#23282d';
+  // 交替行直接使用小表头行（时刻/车次/…）的底色。
+  const rowMid = boardBackground;
+  const lineColor = '#374148';
+  const rightEdge = 660;
+  const statusColors: Record<string, string> = {
+    ontime: '#6ee7a8',
+    late: '#ff7b7b',
+    early: '#7cc4ff',
+    unknown: '#9aa7ae',
+  };
+  const centers = {
+    time: 100,
+    code: 172,
+    start: 262,
+    end: 370,
+    stops: 512,
+    status: 630,
+  };
+  const header = [
+    `<rect x="${panelX}" y="${top}" width="${panelWidth}" height="${panelHeight}" rx="20" fill="${boardBackground}"/>`,
+    `<path d="M${panelX} ${top + 20} a20 20 0 0 1 20 -20 h600 a20 20 0 0 1 20 20 v${headerHeight - 20} h-640 z" fill="${navy}"/>`,
+    `<text x="64" y="${top + 35}" font-size="20" font-weight="700" fill="${white}">${escapeXml(
+      shortText(card.station, 16),
+    )}<tspan dx="10" font-size="14" font-weight="600" fill="${white}" opacity="0.85">${directionLabel}</tspan></text>`,
+    `<text x="${rightEdge}" y="${top + 35}" text-anchor="end" font-size="13" font-weight="600" fill="#b9c8e2">${escapeXml(
+      shortText(card.dateLabel, 16),
+    )} · ${escapeXml(card.clock)}</text>`,
+    ...(
+      [
+        ['时刻', centers.time],
+        ['车次', centers.code],
+        ['始发', centers.start],
+        ['终到', centers.end],
+        ['经停', centers.stops],
+        ['状态', centers.status],
+      ] as Array<[string, number]>
+    ).map(
+      ([label, x]) =>
+        `<text x="${x}" y="${labelY}" text-anchor="middle" font-size="11" font-weight="600" fill="${muted}">${label}</text>`,
+    ),
+  ].join('');
+  const rows = entries
+    .map((entry, index) => {
+      const rowTop = rowsTop + index * rowHeight;
+      const baseline = rowTop + 23;
+      const statusColor = statusColors[entry.statusTone ?? 'unknown'] ?? statusColors.unknown;
+      const statusText = entry.status || '—';
+      return [
+        `<rect x="${panelX}" y="${rowTop}" width="${panelWidth}" height="${rowHeight}" fill="${
+          index % 2 === 0 ? rowDark : rowMid
+        }"/>`,
+        index > 0
+          ? `<line x1="64" y1="${rowTop}" x2="${rightEdge}" y2="${rowTop}" stroke="${lineColor}"/>`
+          : '',
+        `<text x="${centers.time}" y="${baseline}" text-anchor="middle" font-size="17" font-weight="700" fill="${white}" letter-spacing="1">${escapeXml(
+          shortText(entry.time, 8),
+        )}</text>`,
+        `<text x="${centers.code}" y="${baseline}" text-anchor="middle" font-size="16" font-weight="700" fill="${white}" letter-spacing="0.5">${escapeXml(
+          shortText(entry.code, 12),
+        )}</text>`,
+        `<text x="${centers.start}" y="${baseline}" text-anchor="middle" font-size="14" fill="${white}">${escapeXml(
+          shortText(entry.startStation ?? '', 6),
+        )}</text>`,
+        `<text x="${centers.end}" y="${baseline}" text-anchor="middle" font-size="14" fill="${white}">${escapeXml(
+          shortText(entry.endStation ?? entry.destination ?? '', 6),
+        )}</text>`,
+        `<text x="${centers.stops}" y="${baseline}" text-anchor="middle" font-size="10.5" fill="${white}" opacity="0.88">${escapeXml(
+          shortText(entry.stops ?? '', 18),
+        )}</text>`,
+        `<text x="${centers.status}" y="${baseline}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${statusColor}">${escapeXml(
+          shortText(statusText, 8),
+        )}</text>`,
+      ].join('');
+    })
+    .join('');
+  const footer = `<text x="64" y="${panelBottom - 15}" font-size="11" fill="${muted}">共 ${card.total} 趟 · 第 ${card.page}/${card.totalPages} 页 · ${escapeXml(
+    shortText(card.footer || '数据：中国铁路 12306 车站大屏', 56),
+  )}</text>`;
+  return buildFrame({
+    height,
+    color: '#168F78',
+    icon: 'assignment',
+    title: `${shortText(card.station, 16)} ${directionLabel}大屏`,
+    eyebrow: card.eyebrow || `车站大屏 · ${card.dateLabel} · ${card.clock}`,
+    footer: '数据：中国铁路 12306 · 状态由实际时刻推算',
+    body: [header, rows, footer].join(''),
+  });
+}
+
 function buildNoticeCard(card: NoticeCard): string {
   const color = normalizeColor(card.color);
   const image = card.imageDataUri;

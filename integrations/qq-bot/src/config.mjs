@@ -36,6 +36,7 @@ const defaults = {
   QQ_BOT_RAIL_CACHE_TRAIN_MS: '300000',
   QQ_BOT_RAIL_CACHE_DELAY_MS: '120000',
   QQ_BOT_RAIL_CACHE_EMU_MS: '900000',
+  QQ_BOT_RAIL_CACHE_BOARD_MS: '90000',
   QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN: '8',
   QQ_BOT_RAIL_MAX_STOPS: '12',
   QQ_BOT_RAIL_STATION_MEDIA: '1',
@@ -403,6 +404,10 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
         emuMs: toInteger(read, 'QQ_BOT_RAIL_CACHE_EMU_MS', 900_000, problems, {
           min: 10_000,
           max: 7_200_000,
+        }),
+        boardMs: toInteger(read, 'QQ_BOT_RAIL_CACHE_BOARD_MS', 90_000, problems, {
+          min: 10_000,
+          max: 3_600_000,
         }),
         stationMediaMs: toInteger(
           read,

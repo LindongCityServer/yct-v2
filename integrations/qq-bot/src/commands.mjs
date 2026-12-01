@@ -158,6 +158,10 @@ const commandAliases = new Map([
   ['列车', 'train'],
   ['查车次', 'train'],
   ['train', 'train'],
+  ['大屏', 'bigscreen'],
+  ['车站大屏', 'bigscreen'],
+  ['大屏查询', 'bigscreen'],
+  ['bigscreen', 'bigscreen'],
   ['交路', 'train'],
   ['车底', 'train'],
   ['jiaolu', 'train'],
@@ -1677,6 +1681,10 @@ function parseRailwayNatural(input) {
       args: [match[1], match[2]].filter(Boolean).join(' '),
       label: '同城车站',
     };
+  }
+  match = /^(?:车站大屏|大屏)\s+([\u4e00-\u9fa5A-Za-z0-9# ]{1,24})$/u.exec(input);
+  if (match && !isQuestion(match[1])) {
+    return { command: 'bigscreen', args: match[1], label: '车站大屏' };
   }
   match = /^(?:车次号|字头)\s*([A-Za-z]{1,2}\d{0,4})?$/u.exec(input);
   if (match) {

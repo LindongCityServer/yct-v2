@@ -252,6 +252,8 @@ test('铁路指令别名解析', () => {
     ['/交路 G1', 'train', 'G1'],
     ['/车底 G1', 'train', 'G1'],
     ['/车组 CR400BF-A-5057', 'emu', 'CR400BF-A-5057'],
+    ['/大屏 上海虹桥', 'bigscreen', '上海虹桥'],
+    ['大屏 北京南 到达', 'bigscreen', '北京南 到达'],
   ];
   for (const [text, command, args] of cases) {
     const parsed = parseIncomingCommand(text);
@@ -1197,4 +1199,189 @@ test('离线车站指令不受限流影响', async () => {
   const second = await runRailway('/电报码 VNP', { config });
   assert.match(first.reply, /VNP/);
   assert.match(second.reply, /VNP/);
+});
+
+// —— 车站大屏 ——
+
+const BOARD_STATION = {
+  code: 'AOH',
+  name: '上海虹桥',
+};
+
+function makeBoardFetch() {
+  const rows = [
+    {
+      station_train_code: 'G712',
+      start_time: '16:03',
+      arrive_time: '16:03',
+      start_station_name: '伊春西',
+      end_station_name: '上海虹桥',
+      train_style: 'CR400BF',
+      platform_no: '6A',
+    },
+    {
+      station_train_code: 'G123',
+      start_time: '14:00',
+      arrive_time: '13:58',
+      start_station_name: '北京南',
+      end_station_name: '上海虹桥',
+      train_style: 'CR400AF',
+    },
+    {
+      station_train_code: 'G456',
+      start_time: '15:00',
+      arrive_time: '----',
+      start_station_name: '上海虹桥',
+      end_station_name: '杭州东',
+      train_style: 'CR400BF-BZ',
+    },
+    {
+      station_train_code: 'D789',
+      start_time: '13:00',
+      arrive_time: '12:58',
+      start_station_name: '南京南',
+      end_station_name: '南京南',
+      train_style: 'CRH2A',
+    },
+  ];
+  return makeFetch([
+    ['bigScreen/queryTrainByStation', () => response({ status: true, data: rows })],
+    ['api.rail.re', () => response([])],
+  ]);
+}
+
+test('车站大屏：出发列表排除终到本站的到达行', async () => {
+  const { fetchImpl } = makeBoardFetch();
+  const result = await runRailway('/大屏 上海虹桥', {
+    fetchImpl,
+    config: { railway: { enabled: true } },
+  });
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /上海虹桥 出发大屏/);
+  assert.match(result.reply, /G456/);
+  assert.doesNotMatch(result.reply, /G712/);
+  assert.equal(result.card?.type, 'station-board');
+  assert.ok(result.card.entries.length >= 1);
+});
+
+test('车站大屏：到达方向包含终到车次', async () => {
+  const { fetchImpl } = makeBoardFetch();
+  const result = await runRailway('/大屏 上海虹桥 到达', {
+    fetchImpl,
+    config: { railway: { enabled: true } },
+  });
+  assert.match(result.reply, /到达大屏/);
+  assert.match(result.reply, /G712/);
+  assert.match(result.reply, /始发 伊春西/);
+});
+
+test('车站大屏：今天没有后续车次时自动看明天', async () => {
+  const today = [
+    {
+      station_train_code: 'D1',
+      start_time: '08:00',
+      arrive_time: '----',
+      start_station_name: '上海虹桥',
+      end_station_name: '南京南',
+    },
+  ];
+  const tomorrow = [
+    {
+      station_train_code: 'G999',
+      start_time: '09:00',
+      arrive_time: '----',
+      start_station_name: '上海虹桥',
+      end_station_name: '北京南',
+      train_style: 'CR400BF',
+    },
+  ];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      const body = String(options.body ?? '');
+      return response({
+        status: true,
+        data: body.includes('20261201') ? tomorrow : today,
+      });
+    }
+    throw new Error(`未预期：${url}`);
+  };
+  const result = await runRailway('/大屏 上海虹桥', {
+    fetchImpl,
+    config: { railway: { enabled: true } },
+  });
+  assert.match(result.reply, /明天/);
+  assert.match(result.reply, /G999/);
+});
+
+test('车站大屏：状态由实际时刻推算，经停站来自时刻表', async () => {
+  const board = [
+    {
+      station_train_code: 'G456',
+      start_time: '15:55',
+      arrive_time: '15:53',
+      update_start_time: '1605',
+      update_arrive_time: '1553',
+      start_station_name: '南京南',
+      end_station_name: '宁波',
+    },
+    {
+      station_train_code: 'G7311',
+      start_time: '17:02',
+      arrive_time: '17:00',
+      update_start_time: '1702',
+      update_arrive_time: '1700',
+      start_station_name: '南京南',
+      end_station_name: '杭州东',
+    },
+    {
+      station_train_code: 'G122',
+      start_time: '16:20',
+      arrive_time: '----',
+      update_start_time: '0618',
+      start_station_name: '上海虹桥',
+      end_station_name: '北京南',
+    },
+  ];
+  const stops = {
+    G456: ['南京南', '镇江南', '常州北', '无锡东', '苏州北', '上海虹桥', '杭州东', '宁波'],
+    G7311: ['南京南', '镇江南', '常州北', '无锡东', '苏州北', '上海虹桥', '嘉兴南', '杭州东'],
+    G122: ['上海虹桥', '苏州北', '无锡东', '常州北', '南京南', '济南西', '北京南'],
+  };
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      return response({ status: true, data: board });
+    }
+    if (url.includes('getTrainMain')) {
+      const code = /trainNum=([^&]+)/u.exec(url)?.[1] ?? '';
+      return response({
+        success: true,
+        data: {
+          car: 'CR400BF',
+          timetable: (stops[code] ?? []).map((station, index) => ({
+            station,
+            stationTelecode: '',
+            arrive: `${String(8 + index).padStart(2, '0')}:00`,
+            depart: `${String(8 + index).padStart(2, '0')}:05`,
+            day: 0,
+            stopTime: 2,
+          })),
+        },
+      });
+    }
+    throw new Error(`未预期：${url}`);
+  };
+  const result = await runRailway('/大屏 上海虹桥', { fetchImpl });
+  const entries = result.card.entries;
+  const byCode = Object.fromEntries(entries.map((entry) => [entry.code, entry]));
+  assert.equal(byCode.G456.status, '晚点10分');
+  assert.equal(byCode.G456.statusTone, 'late');
+  assert.equal(byCode.G7311.status, '正点');
+  assert.equal(byCode.G7311.statusTone, 'ontime');
+  assert.equal(byCode.G122.status, '—');
+  assert.match(byCode.G456.stops, /镇江南/);
+  assert.match(byCode.G456.stops, /等6站/);
+  assert.equal(byCode.G456.startStation, '南京南');
+  assert.equal(byCode.G456.endStation, '宁波');
 });

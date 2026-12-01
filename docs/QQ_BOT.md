@@ -180,6 +180,7 @@ QQ 是聊天窗口，长回答会刷屏、Markdown 符号会原样显示、引�
 | `QQ_BOT_RAIL_CACHE_TRAIN_MS`         | `300000`                            | 车次时刻缓存，5 分钟                                               |
 | `QQ_BOT_RAIL_CACHE_DELAY_MS`         | `120000`                            | 正晚点缓存，2 分钟                                                 |
 | `QQ_BOT_RAIL_CACHE_EMU_MS`           | `900000`                            | 交路和车组缓存，15 分钟                                            |
+| `QQ_BOT_RAIL_CACHE_BOARD_MS`         | `90000`                             | 车站大屏缓存，默认 90 秒                                           |
 | `QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN` | `8`                                 | 每个群每分钟铁路查询上限；离线车站档案不计入                       |
 | `QQ_BOT_RAIL_MAX_STOPS`              | `12`                                | 车次文字回复每段最多展示的经停站数（卡片始终是完整经停表）         |
 | `QQ_BOT_RAIL_STATION_MEDIA`          | `1`                                 | 车站卡是否加载求闻百科外观图与简介；`0` 关闭后只用纯色车站牌       |

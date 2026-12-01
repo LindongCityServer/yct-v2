@@ -18,11 +18,12 @@ export const railwayCommands = [
   'citystations',
   'trainprefix',
   'train',
+  'bigscreen',
   'emu',
 ];
 
 export const railwayHelpLine =
-  '铁路：车站 北京南、车次 G1、车组 CR400BF-A-5057、电报码 VNP、同城 北京、字头 V（加不加 / 都可以；车次卡含完整经停与车底）';
+  '铁路：车站 北京南、车次 G1、大屏 上海虹桥、车组 CR400BF-A-5057、电报码 VNP、同城 北京、字头 V（加不加 / 都可以）';
 
 const MAX_REPLY_LENGTH = 700;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -31,6 +32,12 @@ const BREAKER_THRESHOLD = 3;
 const BREAKER_OPEN_MS = 300_000;
 const RATE_WINDOW_MS = 60_000;
 const NETWORK_PAGE_SIZE = 10;
+const BOARD_PAGE_SIZE = 10;
+const BOARD_DATE_MAX_OFFSET = 2;
+const BOARD_USAGE =
+  '用法：/大屏 上海虹桥 [出发|到达|全部] [今天|明天|后天] [#2]，例如 /大屏 北京南 到达';
+const BOARD_FAILURE_REPLY = '车站大屏暂时不可用（12306 大屏接口没有响应），稍后再试。';
+const BOARD_NO_ROWS_REPLY = '大屏里暂时没有符合条件的车次。';
 const TRAIN_DATE_MIN_OFFSET = -1;
 const TRAIN_DATE_MAX_OFFSET = 14;
 const UPSTREAM_USER_AGENT =
@@ -75,6 +82,10 @@ const commandAliases = {
   车次号: 'trainprefix',
   字头: 'trainprefix',
   车次: 'train',
+  大屏: 'bigscreen',
+  车站大屏: 'bigscreen',
+  电子屏: 'bigscreen',
+  bigscreen: 'bigscreen',
   交路: 'train',
   车底: 'train',
   车组: 'emu',
@@ -191,6 +202,9 @@ export async function handleRailwayCommand({
       case 'train':
         result = await handleTrain(ctx);
         break;
+      case 'bigscreen':
+        result = await handleBigScreen(ctx);
+        break;
       case 'emu':
         result = await handleEmu(ctx);
         break;
@@ -283,6 +297,7 @@ function resolveRailConfig(config) {
       emuMs: clampNumber(cache.emuMs, 1_000, 86_400_000, 900_000),
       unitMs: clampNumber(cache.unitMs, 1_000, 86_400_000, 86_400_000),
       stationMediaMs: clampNumber(cache.stationMediaMs, 3_600_000, 2_592_000_000, 604_800_000),
+      boardMs: clampNumber(cache.boardMs, 10_000, 3_600_000, 90_000),
     },
     maxStops: clampNumber(rail.maxStops, 1, 15, 12),
     ratePerMin: clampNumber(rail.ratePerGroupPerMin, 0, 100, 8),
@@ -1812,6 +1827,33 @@ async function request12306Train(ctx, trainCode, dateKey) {
   return payload;
 }
 
+/** 12306 车站大屏：按车站电报码 + 服务日期查当日到发班次。 */
+async function request12306Board(ctx, stationCode, dateKey) {
+  const body = new URLSearchParams({
+    train_start_date: dateKey.replace(/-/gu, ''),
+    train_station_code: stationCode,
+  });
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(ctx.rail.rail12306Base, '/wxxcx/wechat/bigScreen/queryTrainByStation'),
+    init: {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: 'https://mobile.12306.cn/wxxcx/',
+        Origin: 'https://mobile.12306.cn',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    },
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.status === false) {
+    throw new Error(textValue(payload?.msg) || '12306 大屏返回失败');
+  }
+  return payload;
+}
+
 async function requestRailReRecords(ctx, kind, keyword) {
   return fetchUpstreamJson({
     url: `${ctx.rail.railreBase}/${kind}/${encodeURIComponent(keyword)}`,
@@ -1863,6 +1905,360 @@ async function load12306Train(ctx, { trainCode, dateKey }) {
     load: () => request12306Train(ctx, trainCode, dateKey),
   });
   return normalize12306Train(payload, { trainCode, dateKey });
+}
+
+/** 大屏时间：支持 "16:03" 或 "1603" 或 "----"。 */
+function boardMinute(value) {
+  const match = /(\d{1,2}):?(\d{2})/u.exec(textValue(value));
+  return match ? `${match[1].padStart(2, '0')}:${match[2]}` : '';
+}
+
+function normalizeBoardRows(payload) {
+  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const departures = [];
+  const arrivals = [];
+  for (const row of rows) {
+    const trainCode = textValue(row?.station_train_code);
+    if (!trainCode) {
+      continue;
+    }
+    const arrival = boardMinute(row?.arrive_time);
+    const departure = boardMinute(row?.start_time);
+    const item = {
+      trainCode,
+      startStation: textValue(row?.start_station_name),
+      endStation: textValue(row?.end_station_name),
+      arrivalTime: arrival,
+      departureTime: departure,
+      updateArrivalTime: boardMinute(row?.update_arrive_time),
+      updateDepartureTime: boardMinute(row?.update_start_time),
+      carType: textValue(row?.train_style) || textValue(row?.jiaolu_train_style),
+      platform: textValue(row?.platform_no),
+    };
+    if (departure) {
+      departures.push(item);
+    }
+    if (arrival) {
+      arrivals.push(item);
+    }
+  }
+  return { departures, arrivals };
+}
+
+async function load12306Board(ctx, station, dateKey) {
+  const payload = await cachedUpstream({
+    cacheKey: `12306:board:${station.code}:${dateKey}`,
+    ttlMs: ctx.rail.cacheTtl.boardMs,
+    upstream: '12306',
+    clock: ctx.clock,
+    load: () => request12306Board(ctx, station.code, dateKey),
+  });
+  return normalizeBoardRows(payload);
+}
+
+/** 从大屏行里挑出发/到达事件；出发列表排除「终到本站」的到达行。 */
+function buildBoardEntries(board, direction, stationName, afterClock = '') {
+  const events = [];
+  const push = (item, kind, time, otherStation) => {
+    if (!time) {
+      return;
+    }
+    if (afterClock && time < afterClock) {
+      return;
+    }
+    const status = boardStatus(item, kind, time);
+    events.push({
+      time,
+      trainCode: item.trainCode,
+      carType: item.carType,
+      platform: item.platform,
+      kind,
+      otherStation,
+      startStation: item.startStation,
+      endStation: item.endStation,
+      status,
+    });
+  };
+  if (direction === 'departure' || direction === 'all') {
+    for (const item of board.departures) {
+      // 终到本站的到达行 start_time 与 arrive_time 相同，不能算作出行。
+      if (item.arrivalTime && item.arrivalTime === item.departureTime) {
+        continue;
+      }
+      if (item.endStation && item.endStation === stationName) {
+        continue;
+      }
+      push(item, 'departure', item.departureTime, item.endStation);
+    }
+  }
+  if (direction === 'arrival' || direction === 'all') {
+    for (const item of board.arrivals) {
+      // 始发站就是本站的行不存在到达；12306 里始发行的到达时间通常是空。
+      if (item.startStation === stationName && item.arrivalTime === item.departureTime) {
+        continue;
+      }
+      push(item, 'arrival', item.arrivalTime, item.startStation);
+    }
+  }
+  events.sort((left, right) => left.time.localeCompare(right.time, 'en'));
+  return events;
+}
+
+/** 由大屏实际到发时间与图定时刻推导状态；大屏没有直接的状态字段。 */
+function boardStatus(item, kind, scheduledTime) {
+  const update =
+    kind === 'departure'
+      ? item.updateDepartureTime || item.updateArrivalTime
+      : item.updateArrivalTime || item.updateDepartureTime;
+  if (!update || !/^\d{2}:\d{2}$/u.test(update) || !/^\d{2}:\d{2}$/u.test(scheduledTime)) {
+    return { text: '—', tone: 'unknown' };
+  }
+  const toMinutes = (value) => {
+    const [hour, minute] = value.split(':').map(Number);
+    return hour * 60 + minute;
+  };
+  const diff = toMinutes(update) - toMinutes(scheduledTime);
+  // 大屏实际时间偶有跨日/脏数据，偏差过大时宁可不显示状态。
+  if (Math.abs(diff) > 180) {
+    return { text: '—', tone: 'unknown' };
+  }
+  if (diff === 0) {
+    return { text: '正点', tone: 'ontime' };
+  }
+  if (diff > 0) {
+    return { text: `晚点${diff}分`, tone: 'late' };
+  }
+  return { text: `早点${-diff}分`, tone: 'early' };
+}
+
+/** 经停站摘要：首3个中间站 + 「等N站」。 */
+function summarizeBoardStops(stops, startName, endName) {
+  const names = (Array.isArray(stops) ? stops : [])
+    .map((stop) => textValue(stop?.station))
+    .filter(Boolean);
+  if (names.length <= 2) {
+    return '';
+  }
+  let from = startName ? names.indexOf(startName) : 0;
+  let to = endName ? names.lastIndexOf(endName) : names.length - 1;
+  if (from < 0) {
+    from = 0;
+  }
+  if (to <= from) {
+    to = names.length - 1;
+  }
+  const middle = names.slice(from + 1, to);
+  if (middle.length === 0) {
+    return '';
+  }
+  const shown = middle.slice(0, 3);
+  return middle.length > 3 ? `${shown.join('、')} 等${middle.length}站` : shown.join('、');
+}
+
+async function loadBoardStopSummary(ctx, { trainCode, startStation, endStation }) {
+  const payload = await cachedUpstream({
+    cacheKey: `board:stops:${trainCode}`,
+    ttlMs: 30 * 60 * 1000,
+    upstream: 'railgo',
+    clock: ctx.clock,
+    load: () => requestRailGoPayload(ctx, '/api/v2/getTrainMain', { trainNum: trainCode }),
+  });
+  const timetable = Array.isArray(payload?.data?.timetable) ? payload.data.timetable : [];
+  return summarizeBoardStops(timetable, startStation, endStation);
+}
+
+async function mapWithLimit(items, limit, task) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) {
+        return;
+      }
+      results[index] = await task(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function parseBoardArgs(rawArgs, nowMs) {
+  const tokens = normalizeArgs(rawArgs).split(/\s+/u).filter(Boolean);
+  let direction = 'departure';
+  let offset = null;
+  let page = 1;
+  const stationTokens = [];
+  for (const token of tokens) {
+    if (/^(?:出发|出站)$/u.test(token)) {
+      direction = 'departure';
+      continue;
+    }
+    if (/^(?:到达|到站|进站)$/u.test(token)) {
+      direction = 'arrival';
+      continue;
+    }
+    if (/^(?:全部|到发)$/u.test(token)) {
+      direction = 'all';
+      continue;
+    }
+    if (/^(?:今天|今日)$/u.test(token)) {
+      offset = 0;
+      continue;
+    }
+    if (/^(?:明天|明日)$/u.test(token)) {
+      offset = 1;
+      continue;
+    }
+    if (/^(?:后天)$/u.test(token)) {
+      offset = 2;
+      continue;
+    }
+    const hash = /^#(\d{1,2})$/u.exec(token);
+    if (hash) {
+      page = Math.max(1, Number(hash[1]));
+      continue;
+    }
+    if (stationTokens.length > 0 && /^\d{1,2}$/u.test(token)) {
+      page = Math.max(1, Number(token));
+      continue;
+    }
+    stationTokens.push(token);
+  }
+  if (stationTokens.length === 0) {
+    return { usage: true };
+  }
+  const dateKey =
+    offset === null
+      ? ''
+      : beijingDateKey(nowMs + Math.max(0, Math.min(BOARD_DATE_MAX_OFFSET, offset)) * 86_400_000);
+  return {
+    direction,
+    page,
+    dateKey,
+    query: normalizeStationQuery(stationTokens.join('')),
+  };
+}
+
+function boardDirectionLabel(direction) {
+  return direction === 'arrival' ? '到达' : direction === 'all' ? '到发' : '出发';
+}
+
+function boardEventText(event, nowMs) {
+  const other =
+    event.kind === 'departure'
+      ? event.otherStation
+        ? `终到 ${event.otherStation}`
+        : ''
+      : event.otherStation
+        ? `始发 ${event.otherStation}`
+        : '';
+  return [event.time, event.trainCode, other, event.carType].filter(Boolean).join(' ');
+}
+
+async function handleBigScreen(ctx) {
+  const parsed = parseBoardArgs(ctx.rawArgs, ctx.clock());
+  if (parsed.usage) {
+    return { reply: BOARD_USAGE };
+  }
+  const index = loadStationIndex(ctx.logger);
+  if (!index) {
+    return { reply: STATION_MISSING_REPLY };
+  }
+  const resolution = resolveStations(index, parsed.query);
+  if (resolution.list.length === 0) {
+    return {
+      reply: `没找到「${parsed.query}」这个车站，试试站名、电报码或拼音（如 /大屏 上海虹桥）`,
+    };
+  }
+  if (resolution.list.length > 1) {
+    return {
+      reply: `${formatStationCandidates(resolution.list)}\n大屏需要先确定车站，发送 /大屏 完整站名`,
+    };
+  }
+  const station = resolution.list[0];
+  const limit = takeRateLimit(ctx);
+  if (!limit.allowed) {
+    return { reply: limit.reply };
+  }
+  const nowMs = ctx.clock();
+  const todayKey = beijingDateKey(nowMs);
+  let dateKey = parsed.dateKey || todayKey;
+  let board;
+  try {
+    board = await load12306Board(ctx, station, dateKey);
+  } catch (error) {
+    ctx.logger?.warn?.('车站大屏获取失败：', error?.message ?? error);
+    return { reply: BOARD_FAILURE_REPLY };
+  }
+  let afterClock = dateKey === todayKey ? beijingClock(nowMs) : '';
+  let entries = buildBoardEntries(board, parsed.direction, station.name, afterClock);
+  let fallbackTomorrow = false;
+  if (entries.length === 0 && !parsed.dateKey) {
+    // 今天没有后续车次时自动看明天。
+    const tomorrowKey = beijingDateKey(nowMs + 86_400_000);
+    try {
+      board = await load12306Board(ctx, station, tomorrowKey);
+      dateKey = tomorrowKey;
+      afterClock = '';
+      entries = buildBoardEntries(board, parsed.direction, station.name, '');
+      fallbackTomorrow = entries.length > 0;
+    } catch {
+      // 明天失败就按今天无车处理。
+    }
+  }
+  if (entries.length === 0) {
+    return { reply: BOARD_NO_ROWS_REPLY };
+  }
+  const pageSize = BOARD_PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(entries.length / pageSize));
+  const page = Math.min(parsed.page, totalPages);
+  const pageEntries = entries.slice((page - 1) * pageSize, page * pageSize);
+  const directionLabel = boardDirectionLabel(parsed.direction);
+  const dateLabel = fallbackTomorrow ? '明天' : dateKey === todayKey ? '今天' : dateKey;
+  const header = `${station.name} ${directionLabel}大屏（${dateLabel} · ${beijingClock(nowMs)}，共 ${entries.length} 趟，第 ${page}/${totalPages} 页）`;
+  // 只给当前页的行补经停站摘要（RailGo 时刻表，30 分钟缓存）；失败就留空。
+  const stopSummaries = await mapWithLimit(pageEntries, 4, async (event) => {
+    try {
+      return await loadBoardStopSummary(ctx, event);
+    } catch {
+      return '';
+    }
+  });
+  const lines = [header];
+  for (const event of pageEntries) {
+    lines.push(boardEventText(event, nowMs));
+  }
+  if (page < totalPages) {
+    lines.push(
+      `发送 /大屏 ${station.name} ${boardDirectionLabel(parsed.direction)} #${page + 1} 看下一页`,
+    );
+  }
+  const card = {
+    type: 'station-board',
+    station: station.name,
+    direction: parsed.direction,
+    dateLabel,
+    clock: beijingClock(nowMs),
+    page,
+    totalPages,
+    total: entries.length,
+    entries: pageEntries.map((event, index) => ({
+      time: event.time,
+      code: event.trainCode,
+      startStation: event.startStation,
+      endStation: event.endStation,
+      destination: event.otherStation,
+      stops: stopSummaries[index] || '',
+      status: event.status?.text ?? '',
+      statusTone: event.status?.tone ?? 'unknown',
+      carType: event.carType,
+      kind: event.kind,
+    })),
+    footer: `数据：中国铁路 12306 车站大屏 · ${beijingClock(nowMs)}`,
+  };
+  return { reply: lines.join('\n'), card };
 }
 
 async function loadRailGoEmuRecords(ctx, { keyword, cachePrefix, ttlMs }) {

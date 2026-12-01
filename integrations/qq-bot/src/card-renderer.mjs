@@ -282,6 +282,45 @@ function normalizeCard(input) {
         footer: cleanText(card.footer, 80)
       };
     }
+    case "station-board": {
+      const entries = normalizeRows(
+        card.entries,
+        (row) => {
+          const rawKind = cleanText(row.kind, 12);
+          const kind = rawKind === "departure" || rawKind === "arrival" ? rawKind : void 0;
+          const rawTone = cleanText(row.statusTone, 12);
+          const statusTone = rawTone === "ontime" || rawTone === "late" || rawTone === "early" ? rawTone : "unknown";
+          return {
+            time: cleanText(row.time, 8),
+            code: cleanText(row.code, 12),
+            startStation: cleanText(row.startStation, 20),
+            endStation: cleanText(row.endStation, 20),
+            destination: cleanText(row.destination, 20),
+            stops: cleanText(row.stops, 40),
+            status: cleanText(row.status, 12),
+            statusTone,
+            carType: cleanText(row.carType, 20),
+            ...kind ? { kind } : {}
+          };
+        },
+        10
+      ) ?? [];
+      const directionText = cleanText(card.direction, 12);
+      const direction = directionText === "arrival" || directionText === "all" ? directionText : "departure";
+      return {
+        type: "station-board",
+        station: cleanText(card.station, 20) || "\u8F66\u7AD9",
+        direction,
+        dateLabel: cleanText(card.dateLabel, 16),
+        clock: cleanText(card.clock, 8),
+        page: clampInt(card.page, 1, 99, 1),
+        totalPages: clampInt(card.totalPages, 1, 99, 1),
+        total: clampInt(card.total, 0, 999, 0),
+        eyebrow: cleanText(card.eyebrow, 40),
+        footer: cleanText(card.footer, 80),
+        entries
+      };
+    }
     case "notice": {
       const noticeImage = normalizeInlineImage(card.imageDataUri);
       return {
@@ -564,6 +603,8 @@ function buildQqBotCardSvg(card) {
       return buildTrainCard(card);
     case "notice":
       return buildNoticeCard(card);
+    case "station-board":
+      return buildBoardCard(card);
     case "journey":
       return buildJourneyCard(card);
     case "station":
@@ -603,6 +644,102 @@ function buildGenericCard(card) {
     eyebrow: view.eyebrow,
     footer: view.footer,
     body: [meta.svg, description, rows].join("")
+  });
+}
+function buildBoardCard(card) {
+  const entries = card.entries.slice(0, 10);
+  const directionLabel = card.direction === "arrival" ? "\u5230\u8FBE" : card.direction === "all" ? "\u5230\u53D1" : "\u51FA\u53D1";
+  const panelX = 40;
+  const panelWidth = 640;
+  const top = 152;
+  const headerHeight = 56;
+  const labelY = top + headerHeight + 20;
+  const rowsTop = labelY + 15;
+  const rowHeight = 36;
+  const panelBottom = rowsTop + entries.length * rowHeight + 40;
+  const panelHeight = panelBottom - top;
+  const height = Math.max(400, panelBottom + 120);
+  const white = "#eef4f8";
+  const muted = "#8fa3ad";
+  const navy = "#16294d";
+  const boardBackground = "#181d21";
+  const rowDark = "#23282d";
+  const rowMid = boardBackground;
+  const lineColor = "#374148";
+  const rightEdge = 660;
+  const statusColors = {
+    ontime: "#6ee7a8",
+    late: "#ff7b7b",
+    early: "#7cc4ff",
+    unknown: "#9aa7ae"
+  };
+  const centers = {
+    time: 100,
+    code: 172,
+    start: 262,
+    end: 370,
+    stops: 512,
+    status: 630
+  };
+  const header = [
+    `<rect x="${panelX}" y="${top}" width="${panelWidth}" height="${panelHeight}" rx="20" fill="${boardBackground}"/>`,
+    `<path d="M${panelX} ${top + 20} a20 20 0 0 1 20 -20 h600 a20 20 0 0 1 20 20 v${headerHeight - 20} h-640 z" fill="${navy}"/>`,
+    `<text x="64" y="${top + 35}" font-size="20" font-weight="700" fill="${white}">${escapeXml(
+      shortText(card.station, 16)
+    )}<tspan dx="10" font-size="14" font-weight="600" fill="${white}" opacity="0.85">${directionLabel}</tspan></text>`,
+    `<text x="${rightEdge}" y="${top + 35}" text-anchor="end" font-size="13" font-weight="600" fill="#b9c8e2">${escapeXml(
+      shortText(card.dateLabel, 16)
+    )} \xB7 ${escapeXml(card.clock)}</text>`,
+    ...[
+      ["\u65F6\u523B", centers.time],
+      ["\u8F66\u6B21", centers.code],
+      ["\u59CB\u53D1", centers.start],
+      ["\u7EC8\u5230", centers.end],
+      ["\u7ECF\u505C", centers.stops],
+      ["\u72B6\u6001", centers.status]
+    ].map(
+      ([label, x]) => `<text x="${x}" y="${labelY}" text-anchor="middle" font-size="11" font-weight="600" fill="${muted}">${label}</text>`
+    )
+  ].join("");
+  const rows = entries.map((entry, index) => {
+    const rowTop = rowsTop + index * rowHeight;
+    const baseline = rowTop + 23;
+    const statusColor = statusColors[entry.statusTone ?? "unknown"] ?? statusColors.unknown;
+    const statusText = entry.status || "\u2014";
+    return [
+      `<rect x="${panelX}" y="${rowTop}" width="${panelWidth}" height="${rowHeight}" fill="${index % 2 === 0 ? rowDark : rowMid}"/>`,
+      index > 0 ? `<line x1="64" y1="${rowTop}" x2="${rightEdge}" y2="${rowTop}" stroke="${lineColor}"/>` : "",
+      `<text x="${centers.time}" y="${baseline}" text-anchor="middle" font-size="17" font-weight="700" fill="${white}" letter-spacing="1">${escapeXml(
+        shortText(entry.time, 8)
+      )}</text>`,
+      `<text x="${centers.code}" y="${baseline}" text-anchor="middle" font-size="16" font-weight="700" fill="${white}" letter-spacing="0.5">${escapeXml(
+        shortText(entry.code, 12)
+      )}</text>`,
+      `<text x="${centers.start}" y="${baseline}" text-anchor="middle" font-size="14" fill="${white}">${escapeXml(
+        shortText(entry.startStation ?? "", 6)
+      )}</text>`,
+      `<text x="${centers.end}" y="${baseline}" text-anchor="middle" font-size="14" fill="${white}">${escapeXml(
+        shortText(entry.endStation ?? entry.destination ?? "", 6)
+      )}</text>`,
+      `<text x="${centers.stops}" y="${baseline}" text-anchor="middle" font-size="10.5" fill="${white}" opacity="0.88">${escapeXml(
+        shortText(entry.stops ?? "", 18)
+      )}</text>`,
+      `<text x="${centers.status}" y="${baseline}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${statusColor}">${escapeXml(
+        shortText(statusText, 8)
+      )}</text>`
+    ].join("");
+  }).join("");
+  const footer = `<text x="64" y="${panelBottom - 15}" font-size="11" fill="${muted}">\u5171 ${card.total} \u8D9F \xB7 \u7B2C ${card.page}/${card.totalPages} \u9875 \xB7 ${escapeXml(
+    shortText(card.footer || "\u6570\u636E\uFF1A\u4E2D\u56FD\u94C1\u8DEF 12306 \u8F66\u7AD9\u5927\u5C4F", 56)
+  )}</text>`;
+  return buildFrame({
+    height,
+    color: "#168F78",
+    icon: "assignment",
+    title: `${shortText(card.station, 16)} ${directionLabel}\u5927\u5C4F`,
+    eyebrow: card.eyebrow || `\u8F66\u7AD9\u5927\u5C4F \xB7 ${card.dateLabel} \xB7 ${card.clock}`,
+    footer: "\u6570\u636E\uFF1A\u4E2D\u56FD\u94C1\u8DEF 12306 \xB7 \u72B6\u6001\u7531\u5B9E\u9645\u65F6\u523B\u63A8\u7B97",
+    body: [header, rows, footer].join("")
   });
 }
 function buildNoticeCard(card) {

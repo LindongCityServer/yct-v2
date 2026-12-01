@@ -61,6 +61,7 @@ export const commandLabels = {
   citystations: '同城车站',
   trainprefix: '车次号',
   train: '车次',
+  bigscreen: '车站大屏',
   emu: '车组',
   journeyStart: '上车',
   journeyStatus: '行程',
@@ -186,7 +187,7 @@ const commandModuleDefinitions = [
     defaultEnabled: true,
     description: '车站档案、车次时刻和车组信息',
     aliases: ['铁路', '火车', 'railway'],
-    commands: ['station', 'telecode', 'citystations', 'trainprefix', 'train', 'emu'],
+    commands: ['station', 'telecode', 'citystations', 'trainprefix', 'train', 'bigscreen', 'emu'],
   },
   {
     id: 'railjourney',
