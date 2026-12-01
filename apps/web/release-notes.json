@@ -5,7 +5,7 @@
     {
       "version": "2.30.2",
       "releasedAt": "2026-12-01T09:54:38.149Z",
-      "sourceFingerprint": "ac2753bfe0f08925d5bb648b945dd025c658cb31c1ab2aff407cdd3587fffc24",
+      "sourceFingerprint": "eac68ae01e76dab46ae1f6c6ac6ec1ebf11f0193fa3283074d39407e2d289c6e",
       "themes": ["qqbot"],
       "changes": [
         {
@@ -22,6 +22,11 @@
           "category": "feat",
           "breaking": false,
           "summary": "铁路漫游支持指定下车站（下车 / 换乘 / 返航 站名）与「留在车上」撤单，指定站或下一站在基地城市时提示到达即结算"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "随机物料支持沈阳与其它城市混选：/数据源 混选里暂无本地样式的城市改为忽略并继续保存、不再整单拒绝；沈阳混选时随机物料按站抽取，沈阳出全部地铁模板、其它城市出本地样式导视牌"
         }
       ],
       "bump": "patch"
