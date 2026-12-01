@@ -3,6 +3,110 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.30.0",
+      "releasedAt": "2026-12-01T07:11:53.782Z",
+      "sourceFingerprint": "a29b1cf5c4d8cbff849bbe56eada283873b9d33b7432df9ab47032df0822805e",
+      "themes": ["assistant", "materials", "qqbot", "web", "map", "icons"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问支持站点默认模型：访客未配置模型 Key 时也能直接提问，访客自己的 Key 仍然优先，站点默认模型的聊天与推荐项按来源 IP 限流"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问新增按住 Shift 语音输入：输入框内按住 Shift 1 秒或双击 Shift 并按住第二下开始录音，松开后转写进输入框不自动发送；顶栏问一问图标长按也可开始录音"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "导视牌本地样式新增上海 / 香港 / 南京，并补齐大连 / 长春 / 哈尔滨 / 呼和浩特变体，数据源切到城市时默认当地样式，未登记城市回落北京经典"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "香港双向线路标识按港铁实时班次开放数据取站台编号，10 分钟缓存，取不到时留空占位"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "呼和浩特导视牌支持传统蒙古文竖排站名与线路名，可添加蒙文行并参与排版、缩略图与导出渲染"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "站台设施牌按车站实际楼梯 / 扶梯 / 电梯拆牌，区分进出站语义的城市出站类单独拆「无障碍电梯（出站）」牌，机器人随机物料设施牌可左右翻转"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "OpenMap 加载城市改为先选城市再按地铁 / 有轨 / 其他勾选线路，城市 chip 显示本地样式准备度"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "公交横版线路详情新增走向图版式，按渲染视野取周边道路并去重限量，未测绘区域不再放射状；横版站序长站名改为压扁字高"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "运营单位 wordmark 按「城市 + 业务」推导导视牌简称，工商全称仍保留在运营单位资料"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "NaL 导入兼容 CGo ViTool 5.0 的 nalmainsign 类型"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人新增铁路漫游小游戏：/上车、/行程、/下车、/换乘、/返航、/旅行榜、/结束旅行，全群共享旅程并结算上榜，默认关闭可按群开启"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人车站卡支持求闻百科配图与简介，车次卡补充到发时刻列、正晚点标注与车组近期运用记录"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人随机物料 OpenMap 数据源只从已有本地样式的城市抽取，多城混选时沈阳出全部地铁模板、其他城市只出本地样式导视牌"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "快捷键面板按当前页面实际生效的键位展示，补齐 Tab 采纳补全、中键平移与班次运行图上移 / 下移说明"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "补充 Material Symbols 子集，新增语音输入麦克风与均衡器图标（336 个）"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复本机草稿恢复后数据来源城市与细分被示例线网覆盖的问题"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复问一问在模型配置读取完成前提问会被丢弃的问题"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复地图快捷键提示与实际可用状态不一致，搜索框 / 分享 / 投稿 / 图层面板 / 历史版本下不再错误显示收藏、附近搜索或切换版本"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复操作详情目录 J / K 导航在大写锁定下失效"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
       "version": "2.29.0",
       "releasedAt": "2026-11-30T08:40:57.893Z",
       "sourceFingerprint": "4620f90e84ef628aae4563b26c3c19f250541458e4ad26143377df850386cc43",
