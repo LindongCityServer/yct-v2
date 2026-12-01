@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 
 export const railwayCommands = [
   'station',
+  'randomstation',
   'telecode',
   'citystations',
   'trainprefix',
@@ -23,7 +24,7 @@ export const railwayCommands = [
 ];
 
 export const railwayHelpLine =
-  '铁路：车站 北京南、车次 G1、大屏 上海虹桥、车组 CR400BF-A-5057、电报码 VNP、同城 北京、字头 V（加不加 / 都可以）';
+  '铁路：车站 北京南、随机车站、车次 G1、大屏 上海虹桥、车组 CR400BF-A-5057、电报码 VNP、同城 北京、字头 V（加不加 / 都可以）';
 
 const MAX_REPLY_LENGTH = 700;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -37,6 +38,7 @@ const BOARD_DATE_MAX_OFFSET = 2;
 const BOARD_USAGE =
   '用法：/大屏 上海虹桥 [出发|到达|全部] [今天|明天|后天] [#2]，例如 /大屏 北京南 到达';
 const BOARD_FAILURE_REPLY = '车站大屏暂时不可用（12306 大屏接口没有响应），稍后再试。';
+const RANDOMSTATION_NO_MATCH = '没找到符合条件的车站，试试 /随机车站 或 /随机车站 沈阳';
 const BOARD_NO_ROWS_REPLY = '大屏里暂时没有符合条件的车次。';
 const TRAIN_DATE_MIN_OFFSET = -1;
 const TRAIN_DATE_MAX_OFFSET = 14;
@@ -77,6 +79,10 @@ const EMU_FAILURE_REPLY = '车组数据暂时取不到（RailGo / rail.re 都没
 
 const commandAliases = {
   车站: 'station',
+  随机车站: 'randomstation',
+  随机站: 'randomstation',
+  抽车站: 'randomstation',
+  randomstation: 'randomstation',
   电报码: 'telecode',
   同城: 'citystations',
   车次号: 'trainprefix',
@@ -167,6 +173,7 @@ export async function handleRailwayCommand({
   fetchImpl = fetch,
   logger,
   now = Date.now,
+  random = Math.random,
 } = {}) {
   try {
     const rail = resolveRailConfig(config);
@@ -179,6 +186,7 @@ export async function handleRailwayCommand({
       fetchImpl,
       logger,
       context: context && typeof context === 'object' ? context : {},
+      random: typeof random === 'function' ? random : Math.random,
       rawArgs:
         typeof args === 'string'
           ? args
@@ -189,6 +197,9 @@ export async function handleRailwayCommand({
     switch (commandId) {
       case 'station':
         result = await handleStation(ctx);
+        break;
+      case 'randomstation':
+        result = await handleRandomStation(ctx);
         break;
       case 'telecode':
         result = await handleTelecode(ctx);
@@ -1247,7 +1258,7 @@ function buildStationCard(ctx, index, station, { eyebrow, media }) {
     imageDataUri: media?.imageDataUri ?? '',
     mediaCredit: media?.credit ?? '',
     mediaSourceUrl: media?.sourceUrl ?? '',
-    footer: '数据：中国铁路 12306 · rail.re（本地快照）',
+    footer: `数据：中国铁路 12306 · rail.re（本地快照） · /大屏 ${station.name}`,
   };
 }
 
@@ -1257,6 +1268,7 @@ async function buildStationReply(ctx, index, station, { eyebrow, header }) {
   if (media?.sourceUrl) {
     lines.push(`图/文：求闻百科 · ${media.credit} · ${media.sourceUrl}`);
   }
+  lines.push(`查实时到发大屏：/大屏 ${station.name}`);
   return {
     reply: lines.join('\n'),
     card: buildStationCard(ctx, index, station, { eyebrow, media }),
@@ -1370,6 +1382,40 @@ async function handleStation(ctx) {
   }
   const resolution = resolveStations(index, query);
   return formatStationResolution(ctx, index, resolution, query, { eyebrow: '车站档案' });
+}
+
+/** 随机车站：可带城市/站名关键词过滤，例如 /随机车站 沈阳。 */
+async function handleRandomStation(ctx) {
+  const index = loadStationIndex(ctx.logger);
+  if (!index) {
+    return { reply: STATION_MISSING_REPLY };
+  }
+  const query = normalizeStationQuery(ctx.rawArgs);
+  let pool = index.stations;
+  if (query) {
+    const resolution = resolveStations(index, query);
+    if (resolution.list.length === 1) {
+      pool = resolution.list;
+    } else if (resolution.city) {
+      pool = index.byCity.get(resolution.city) ?? [];
+    } else {
+      pool = index.stations.filter((station) => station.name.includes(query));
+    }
+  }
+  pool = pool.filter((station) => station.name && station.code);
+  if (pool.length === 0) {
+    return { reply: RANDOMSTATION_NO_MATCH };
+  }
+  const random = typeof ctx.random === 'function' ? ctx.random : Math.random;
+  const station = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+  const result = await buildStationReply(ctx, index, station, {
+    eyebrow: '随机车站',
+    header: `随机车站：${station.name}（${station.code}）`,
+  });
+  return {
+    ...result,
+    reply: [result.reply, '再抽一个：/随机车站；查实时到发：/大屏 ' + station.name].join('\n'),
+  };
 }
 
 async function handleTelecode(ctx) {
@@ -2235,6 +2281,7 @@ async function handleBigScreen(ctx) {
       `发送 /大屏 ${station.name} ${boardDirectionLabel(parsed.direction)} #${page + 1} 看下一页`,
     );
   }
+  lines.push(`查车站档案：/车站 ${station.name} · 查车次时刻：/车次 车次号`);
   const card = {
     type: 'station-board',
     station: station.name,
@@ -2256,7 +2303,7 @@ async function handleBigScreen(ctx) {
       carType: event.carType,
       kind: event.kind,
     })),
-    footer: `数据：中国铁路 12306 车站大屏 · ${beijingClock(nowMs)}`,
+    footer: `数据：12306 车站大屏 · ${beijingClock(nowMs)} · /车站 站名 · /车次 G1`,
   };
   return { reply: lines.join('\n'), card };
 }
@@ -2761,6 +2808,9 @@ function buildTrainReply(ctx, model, page) {
   if (page < totalPages) {
     lines.push(`…共 ${stops.length} 站，发送 /车次 ${model.trainCode} ${page + 1} 看下一段`);
   }
+  if (firstStation) {
+    lines.push(`查车站档案：/车站 ${firstStation}`);
+  }
 
   const sourceLabel = model.source === 'railgo' ? 'RailGo' : '中国铁路 12306';
   // 涂装颜色优先按最新担当车组号匹配（可识别冬奥/亚运等特殊涂装），没有交路再按车型。
@@ -2815,7 +2865,7 @@ function buildTrainReply(ctx, model, page) {
     footer:
       stops.length > 120
         ? `卡片仅显示前 120 站（共 ${stops.length} 站）· 数据：${sourceLabel} · ${beijingClock(ctx.clock())}`
-        : `数据：${sourceLabel} · ${beijingClock(ctx.clock())}`,
+        : `数据：${sourceLabel} · ${beijingClock(ctx.clock())} · /车站 ${firstStation}`,
   };
   return { reply: lines.join('\n').trimEnd(), card };
 }

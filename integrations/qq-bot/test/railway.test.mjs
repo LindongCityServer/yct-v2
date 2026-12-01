@@ -222,7 +222,7 @@ function makeFetch(routes) {
 
 async function runRailway(
   text,
-  { context, config, fetchImpl, now = () => Date.parse('2026-11-30T05:30:00Z') } = {},
+  { context, config, fetchImpl, now = () => Date.parse('2026-11-30T05:30:00Z'), random } = {},
 ) {
   const parsed = parseIncomingCommand(text);
   assert.ok(parsed && !parsed.unknown, `未解析出指令：${text}`);
@@ -235,6 +235,7 @@ async function runRailway(
     fetchImpl,
     logger: noopLogger,
     now,
+    random,
   });
 }
 
@@ -243,6 +244,9 @@ async function runRailway(
 test('铁路指令别名解析', () => {
   const cases = [
     ['/车站 北京南', 'station', '北京南'],
+    ['/随机车站', 'randomstation', ''],
+    ['/随机车站 沈阳', 'randomstation', '沈阳'],
+    ['随机车站', 'randomstation', ''],
     ['/电报码 VNP', 'telecode', 'VNP'],
     ['/同城 北京', 'citystations', '北京'],
     ['/车次号 G1', 'trainprefix', 'G1'],
@@ -1262,6 +1266,9 @@ test('车站大屏：出发列表排除终到本站的到达行', async () => {
   assert.doesNotMatch(result.reply, /G712/);
   assert.equal(result.card?.type, 'station-board');
   assert.ok(result.card.entries.length >= 1);
+  assert.match(result.reply, /查车站档案：\/车站 上海虹桥/);
+  assert.match(result.reply, /查车次时刻：\/车次/);
+  assert.match(result.card.footer, /\/车站/);
 });
 
 test('车站大屏：到达方向包含终到车次', async () => {
@@ -1384,4 +1391,33 @@ test('车站大屏：状态由实际时刻推算，经停站来自时刻表', as
   assert.match(byCode.G456.stops, /等6站/);
   assert.equal(byCode.G456.startStation, '南京南');
   assert.equal(byCode.G456.endStation, '宁波');
+});
+
+// —— 随机车站 & 卡片互推 ——
+
+test('随机车站：可指定城市，卡片提示查大屏', async () => {
+  const result = await runRailway('/随机车站 沈阳', { random: () => 0 });
+  assert.equal(result.handled, true);
+  assert.equal(result.card?.type, 'station');
+  assert.equal(result.card.city, '沈阳');
+  assert.match(result.reply, /随机车站：/);
+  assert.match(result.reply, /\/大屏 /);
+  assert.match(result.card.footer, /\/大屏 /);
+});
+
+test('车站卡提示查大屏，车次卡提示查车站', async () => {
+  const station = await runRailway('/车站 北京南');
+  assert.match(station.reply, /查实时到发大屏：\/大屏 北京南/);
+  assert.match(station.card.footer, /\/大屏 北京南/);
+
+  const { fetchImpl } = makeFetch([
+    ['getTrainMain', railgoMain],
+    ['getTrainDelayAll', railgoDelay],
+  ]);
+  const train = await runRailway('/车次 G1', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.match(train.reply, /查车站档案：\/车站 北京南/);
+  assert.match(train.card.footer, /\/车站 北京南/);
 });

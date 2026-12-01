@@ -146,6 +146,10 @@ const commandAliases = new Map([
   ['车站', 'station'],
   ['查站', 'station'],
   ['station', 'station'],
+  ['随机车站', 'randomstation'],
+  ['随机站', 'randomstation'],
+  ['抽车站', 'randomstation'],
+  ['randomstation', 'randomstation'],
   ['电报码', 'telecode'],
   ['telecode', 'telecode'],
   ['同城', 'citystations'],
@@ -1681,6 +1685,10 @@ function parseRailwayNatural(input) {
       args: [match[1], match[2]].filter(Boolean).join(' '),
       label: '同城车站',
     };
+  }
+  match = /^(?:随机车站|随机站|抽车站)(?:\s+([\u4e00-\u9fa5A-Za-z0-9]{1,20}))?$/u.exec(input);
+  if (match) {
+    return { command: 'randomstation', args: match[1] ?? '', label: '随机车站' };
   }
   match = /^(?:车站大屏|大屏)\s+([\u4e00-\u9fa5A-Za-z0-9# ]{1,24})$/u.exec(input);
   if (match && !isQuestion(match[1])) {
