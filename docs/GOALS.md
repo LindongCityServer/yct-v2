@@ -1095,3 +1095,20 @@ DESIGN.md
 - 2026-12-01：模板库折叠按钮改为**只收起「套用车站 / 套用线路 / 样式」选择区**（收起时保留一行「车站 · 线路 · 样式」摘要），分类筛选与模板列表始终可见，方便移动端滚动；按钮文案同步为「收起 / 展开选择区」（三语）。
 - 2026-12-01：OpenMap 城市列表 chip 语义化（状态标记：本地样式已实现 / 样式待实拍 / 北京经典兜底，aria-label，去掉无意义城市 id），API 按「已实现 → 待实拍 → 兜底」排序；「从官方源加载城市」新增第二步线路勾选（默认只勾地铁线路，无地铁时勾有轨线路；确认后按所选线路过滤快照再加载），线路类型判定与过滤逻辑在 `apps/web/lib/material-transit-line-mode.ts`。
 - 2026-12-01：城市列表口径调整（用户指定）：沈阳不再显示「北京经典兜底」，归入「完善中」；现有本地样式城市（北京 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / 上海 / 香港 / 南京）统一标记为「完善中」；「完善中」城市全部允许机器人随机物料抽取，福州仍为「样式待实拍」且不抽取。
+
+2026-12-02 城市样式准备度调整 + 运营单位 wordmark 参考：
+
+- 用户要求：福州从「样式待实拍」升级为「完善中」并纳入机器人随机物料；沈阳在「完善中」之上再加一级。
+- 已处理（准备度）：`MetroWayfindingCityStyleReadiness` 新增 `baseline`「标准基线」（目前仅沈阳），排序改为
+  标准基线 → 完善中 → 待实拍 → 北京经典兜底；新增三语文案；福州登记表移除 `robotMaterialEligible: false`，
+  `resolveMetroWayfindingCityStyleReadiness('shenyang') === 'baseline'`、`('fuzhou') === 'implemented'`。
+- 已处理（机器人）：福州进入 OpenMap 随机物料白名单（`describeQqBotMaterialLocalStyleCities` 自动包含）；
+  机器人兜底城市列表、QQ_BOT / QQ_BOT_COMMANDS / OPENMAP_DATA_SOURCE / PROMPT 文档同步；FAQ「混选忽略城市」
+  示例由福州改为苏州 / 成都。
+- 已处理（校验）：verify-wayfinding-city-style / verify-metro-wayfinding-features / verify-qq-bot-materials
+  断言更新（标准基线、福州可抽、准备度四档与排序）。
+- 已处理（wordmark 参考）：新增 `docs/METRO_OPERATOR_WORDMARK_REFERENCES.md`，整理「完善中」9 城的
+  OpenMap `company` 字段、官方主体、官网、维基 / 官网 logo 文件与造型配色要点；官方素材只作描制参照、
+  不入库；本地参考图在 `tmp/operator-wordmark-refs/`（gitignore）。
+- 下一步：等用户描制 SVG 后按 `apps/web/lib/data/cgo-city-operator-wordmarks.ts` 投放并跑
+  `pnpm operator:wordmarks:check`；重庆 / 成都仍等 CGo OpenMap 数据源。
