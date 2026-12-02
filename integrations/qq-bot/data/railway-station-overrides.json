@@ -1,0 +1,10 @@
+{
+  "stations": [
+    {
+      "name": "深州东",
+      "code": "SZI",
+      "province": "冀",
+      "bureau": "北京局"
+    }
+  ]
+}

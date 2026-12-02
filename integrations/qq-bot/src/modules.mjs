@@ -19,6 +19,9 @@ export const alwaysOnCommands = {
   about: { label: '关于' },
   version: { label: '版本' },
   modules: { label: '模块管理' },
+  // 说明类指令常开：铁路漫游默认关闭时，成员也能先看到玩法再请群主开启。
+  railwayguide: { label: '铁路介绍' },
+  journeyGuide: { label: '漫游介绍' },
 };
 
 /** 指令 id → 中文名；用于日志、提示和 /模块 详情。 */
@@ -56,6 +59,7 @@ export const commandLabels = {
   stopsign: '站牌',
   metro: '地铁',
   materialsource: '数据源',
+  railwayguide: '铁路介绍',
   station: '车站',
   telecode: '电报码',
   citystations: '同城车站',
@@ -65,6 +69,7 @@ export const commandLabels = {
   randomstation: '随机车站',
   bigscreen: '车站大屏',
   emu: '车组',
+  journeyGuide: '漫游介绍',
   journeyStart: '上车',
   journeyStatus: '行程',
   journeyAlight: '下车',
@@ -191,6 +196,7 @@ const commandModuleDefinitions = [
     description: '车站档案、车次时刻和车组信息',
     aliases: ['铁路', '火车', 'railway'],
     commands: [
+      'railwayguide',
       'station',
       'randomstation',
       'telecode',
@@ -209,6 +215,7 @@ const commandModuleDefinitions = [
     description: '全群共享一条旅程的铁路漫游小游戏，依赖铁路查询',
     aliases: ['铁路漫游', '铁路旅行', '漫游', 'railjourney'],
     commands: [
+      'journeyGuide',
       'journeyStart',
       'journeyStatus',
       'journeyAlight',

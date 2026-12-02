@@ -216,6 +216,8 @@ export interface StationCard {
   intro?: string;
   /** 图/文署名，例如「图 N509FZ · 文 求闻百科 · CC BY-SA 4.0」。 */
   mediaCredit?: string;
+  /** 求闻百科选段 / 图片的最后更新时间，例如「百科选段更新 2026-05-30 · 图片更新 2026-05-30」。 */
+  mediaUpdated?: string;
   /** 求闻百科页面地址（文字回复里做署名链接）。 */
   mediaSourceUrl?: string;
   footer?: string;
@@ -257,6 +259,26 @@ export interface NoticeCard {
   imageCredit?: string;
   meta?: string[];
   description?: string[];
+  /** 经停站预览：label 站名、detail 备注（上车站/终到/停 N 分）、time 到开时刻。 */
+  stops?: Array<{ label: string; detail?: string; time?: string }>;
+  stopsTitle?: string;
+  stopsNote?: string;
+  footer?: string;
+}
+
+/** 同城车站列表：城市封面 + 站名/电报码 chip 网格，一次放下全部同城站。 */
+export interface StationListCard {
+  type: 'station-list';
+  city: string;
+  title: string;
+  eyebrow?: string;
+  color?: string;
+  count: number;
+  /** 城市封面图（机器人侧预取后注入 data URI）。 */
+  imageDataUri?: string;
+  imageCredit?: string;
+  imageSourceUrl?: string;
+  stations: Array<{ name: string; code?: string }>;
   footer?: string;
 }
 
@@ -447,6 +469,7 @@ export type QqBotCard =
   | DiceCard
   | TrainCard
   | StationCard
+  | StationListCard
   | NoticeCard
   | JourneyCard
   | BoardCard;
@@ -556,6 +579,7 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         imageDataUri: normalizeInlineImage(card.imageDataUri),
         intro: cleanText(card.intro, 160),
         mediaCredit: cleanText(card.mediaCredit, 60),
+        mediaUpdated: cleanText(card.mediaUpdated, 80),
         mediaSourceUrl: cleanText(card.mediaSourceUrl, 200),
         footer: cleanText(card.footer, 80),
       };
@@ -611,6 +635,16 @@ export function normalizeCard(input: unknown): QqBotCard | null {
     }
     case 'notice': {
       const noticeImage = normalizeInlineImage(card.imageDataUri);
+      const stops =
+        normalizeRows(
+          card.stops,
+          (row) => ({
+            label: cleanText(row.label, 20) || '车站',
+            detail: cleanText(row.detail, 24),
+            time: cleanText(row.time, 16),
+          }),
+          14,
+        ) ?? [];
       return {
         type: 'notice',
         icon: cleanText(card.icon, 32) || 'train',
@@ -621,6 +655,33 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         imageCredit: cleanText(card.imageCredit, 60),
         meta: normalizeTextArray(card.meta, 4, 32),
         description: normalizeTextArray(card.description, 6, 160),
+        stops,
+        stopsTitle: cleanText(card.stopsTitle, 20),
+        stopsNote: cleanText(card.stopsNote, 80),
+        footer: cleanText(card.footer, 80),
+      };
+    }
+    case 'station-list': {
+      const stations =
+        normalizeRows(
+          card.stations,
+          (row) => ({
+            name: cleanText(row.name, 20) || '车站',
+            code: cleanText(row.code, 8).toUpperCase(),
+          }),
+          120,
+        ) ?? [];
+      return {
+        type: 'station-list',
+        city: cleanText(card.city, 24) || '城市',
+        title: cleanText(card.title, 30) || '同城车站',
+        eyebrow: cleanText(card.eyebrow, 40),
+        color: normalizeColor(card.color),
+        count: clampInt(card.count, 0, 999, stations.length),
+        imageDataUri: normalizeInlineImage(card.imageDataUri),
+        imageCredit: cleanText(card.imageCredit, 80),
+        imageSourceUrl: cleanText(card.imageSourceUrl, 200),
+        stations,
         footer: cleanText(card.footer, 80),
       };
     }
@@ -914,6 +975,8 @@ export function buildQqBotCardSvg(card: QqBotCard): string {
       return buildJourneyCard(card);
     case 'station':
       return buildStationCard(card);
+    case 'station-list':
+      return buildStationListCard(card);
     default:
       return buildGenericCard(card);
   }
@@ -1127,8 +1190,48 @@ function buildNoticeCard(card: NoticeCard): string {
   const meta = layoutMeta(card.meta ?? []);
   const descriptionLines = wrapDescription(card.description ?? []);
   const descriptionStart = (meta.height > 0 ? meta.endY + 24 : 166) + delta;
-  const contentEnd = descriptionStart + descriptionLines.length * 30;
+  const stops = (card.stops ?? []).slice(0, 14);
+  const stopsTop = descriptionStart + descriptionLines.length * 30 + (stops.length > 0 ? 36 : 0);
+  const stopRowHeight = 30;
+  const stopsBottom = stopsTop + stops.length * stopRowHeight;
+  const noteTop = stopsBottom + (card.stopsNote ? 22 : 0);
+  const contentEnd = stops.length > 0 ? noteTop : descriptionStart + descriptionLines.length * 30;
   const height = Math.max(360, contentEnd + 110);
+  const stopsHeader = stops.length
+    ? [
+        `<text x="40" y="${stopsTop - 14}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">${escapeXml(
+          shortText(card.stopsTitle || '经停站', 12),
+        )}</text>`,
+        `<text x="680" y="${stopsTop - 14}" text-anchor="end" font-size="10" fill="${colors.textMuted}">到 / 开</text>`,
+      ].join('')
+    : '';
+  const stopRows = stops
+    .map((stop, index) => {
+      const y = stopsTop + index * stopRowHeight;
+      return [
+        `<circle cx="48" cy="${y + 13}" r="4" fill="${color}" opacity="${index === 0 ? 1 : 0.35}"/>`,
+        `<text x="64" y="${y + 18}" font-size="14" font-weight="600" fill="${colors.text}">${escapeXml(
+          shortText(stop.label, 18),
+        )}</text>`,
+        stop.detail
+          ? `<text x="250" y="${y + 18}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+              shortText(stop.detail, 24),
+            )}</text>`
+          : '',
+        `<text x="680" y="${y + 18}" text-anchor="end" font-size="13" font-weight="600" fill="${colors.textSecondary}">${escapeXml(
+          shortText(stop.time ?? '', 16),
+        )}</text>`,
+        index < stops.length - 1
+          ? `<line x1="64" y1="${y + stopRowHeight - 4}" x2="680" y2="${y + stopRowHeight - 4}" stroke="${colors.borderSubtle}"/>`
+          : '',
+      ].join('');
+    })
+    .join('');
+  const stopsNote = card.stopsNote
+    ? `<text x="40" y="${stopsBottom + 14}" font-size="11" fill="${colors.textMuted}">${escapeXml(
+        shortText(card.stopsNote, 54),
+      )}</text>`
+    : '';
   const body = [
     image
       ? [
@@ -1136,7 +1239,7 @@ function buildNoticeCard(card: NoticeCard): string {
           `<image x="40" y="150" width="640" height="200" href="${image}" preserveAspectRatio="xMidYMid slice" clip-path="url(#notice-cover-clip)"/>`,
           card.imageCredit
             ? `<text x="40" y="${coverBottom + 20}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
-                shortText(card.imageCredit, 64),
+                clipTextToWidth(card.imageCredit, 640, 10.5),
               )}</text>`
             : '',
         ].join('')
@@ -1148,6 +1251,9 @@ function buildNoticeCard(card: NoticeCard): string {
           line,
         )}</text>`,
     ),
+    stopsHeader,
+    stopRows,
+    stopsNote,
   ].join('');
   return buildFrame({
     height,
@@ -1260,7 +1366,7 @@ function buildStationCard(card: StationCard): string {
     { label: '铁路局', value: card.bureau },
     { label: '城市', value: card.sameCityName || card.city },
     { label: '城市码', value: card.cityCode },
-    { label: 'TMIS', value: card.tmis },
+    { label: 'TMIS', value: card.tmis || '—' },
     {
       label: '同城车站',
       value:
@@ -1276,10 +1382,13 @@ function buildStationCard(card: StationCard): string {
   const gridRows = Math.ceil(gridItems.length / 2);
   const gridBottom = gridTop + Math.max(0, gridRows - 1) * rowHeight + 34;
   const hasCredit = Boolean(card.mediaCredit);
+  const hasUpdated = Boolean(card.mediaUpdated);
   const creditY = gridBottom + 18;
-  const noteTop = creditY + (hasCredit ? 24 : 0) + 10;
-  const noteText =
-    card.sameCityCount && card.sameCityCount > 1
+  const updatedY = creditY + (hasCredit ? 18 : 0);
+  const noteTop = updatedY + (hasUpdated ? 22 : 0) + 10;
+  const noteText = !card.tmis
+    ? '本地快照暂无 TMIS（rail.re 车站表更新至 2023-03）'
+    : card.sameCityCount && card.sameCityCount > 1
       ? `同城 ${card.sameCityCount} 站 · 发送「同城 ${card.sameCityName || card.city}」查看全部`
       : '数据来自本地车站快照，不联网也能查询';
   const height = noteTop + 52 + 120;
@@ -1325,7 +1434,12 @@ function buildStationCard(card: StationCard): string {
     }),
     hasCredit
       ? `<text x="40" y="${creditY}" font-size="11" fill="${colors.textMuted}">${escapeXml(
-          shortText(card.mediaCredit ?? '', 64),
+          clipTextToWidth(card.mediaCredit ?? '', 640, 11),
+        )}</text>`
+      : '',
+    hasUpdated
+      ? `<text x="40" y="${updatedY}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+          clipTextToWidth(card.mediaUpdated ?? '', 640, 10.5),
         )}</text>`
       : '',
     `<rect x="40" y="${noteTop}" width="640" height="52" rx="16" fill="${colors.surfaceMuted}"/>`,
@@ -1342,6 +1456,95 @@ function buildStationCard(card: StationCard): string {
     eyebrow: card.eyebrow || '车站档案',
     footer: card.footer || '数据：中国铁路 12306 · rail.re',
     body,
+  });
+}
+
+/**
+ * 同城车站卡：城市封面 + 站名/电报码 chip 网格。
+ * chip 按内容自适应宽度并自动换行，一次放下全部同城站，不再分页。
+ */
+function buildStationListCard(card: StationListCard): string {
+  const color = normalizeColor(card.color);
+  const image = card.imageDataUri;
+  const coverTop = 150;
+  const coverHeight = 180;
+  const coverBottom = coverTop + coverHeight;
+  const contentTop = image ? coverBottom + (card.imageCredit ? 38 : 26) : 166;
+  const labelY = contentTop;
+  const chipsTop = labelY + 28;
+  const maxWidth = 640;
+  const gapX = 10;
+  const gapY = 9;
+  const chipHeight = 38;
+  const stations = (card.stations ?? []).slice(0, 120);
+  const chips: Array<{
+    x: number;
+    y: number;
+    width: number;
+    name: string;
+    code: string;
+    nameWidth: number;
+  }> = [];
+  let cursorX = 0;
+  let cursorY = 0;
+  let rowHeight = 0;
+  for (const station of stations) {
+    const name = shortText(station.name, 10);
+    const code = shortText(station.code ?? '', 6).toUpperCase();
+    const nameWidth = estimateTextWidth(name, 13.5);
+    const codeWidth = code ? estimateTextWidth(code, 9) : 0;
+    // 站名和电报码横向排列：站名加粗，电报码用更小的字号跟在后面。
+    const width = Math.max(58, 28 + nameWidth + (code ? 8 + codeWidth : 0));
+    if (cursorX > 0 && cursorX + width > maxWidth) {
+      cursorX = 0;
+      cursorY += rowHeight + gapY;
+      rowHeight = 0;
+    }
+    chips.push({ x: cursorX, y: cursorY, width, name, code, nameWidth });
+    cursorX += width + gapX;
+    rowHeight = Math.max(rowHeight, chipHeight);
+  }
+  const gridHeight = stations.length > 0 ? cursorY + rowHeight : 0;
+  const gridBottom = chipsTop + gridHeight;
+  const height = Math.max(380, gridBottom + 120);
+  const sections = [
+    image
+      ? [
+          '<defs><clipPath id="station-list-cover-clip"><rect x="40" y="150" width="640" height="180" rx="20"/></clipPath></defs>',
+          `<image x="40" y="150" width="640" height="180" href="${image}" preserveAspectRatio="xMidYMid slice" clip-path="url(#station-list-cover-clip)"/>`,
+          card.imageCredit
+            ? `<text x="40" y="${coverBottom + 18}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+                clipTextToWidth(card.imageCredit, 640, 10.5),
+              )}</text>`
+            : '',
+        ].join('')
+      : '',
+    `<text x="40" y="${labelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">同城车站</text>`,
+    `<text x="680" y="${labelY}" text-anchor="end" font-size="11" fill="${colors.textMuted}">共 ${card.count || stations.length} 站</text>`,
+    ...chips.map((chip) => {
+      const x = 40 + chip.x;
+      const y = chipsTop + chip.y;
+      return [
+        `<rect x="${x}" y="${y}" width="${chip.width}" height="${chipHeight}" rx="11" fill="${colors.surfaceMuted}" stroke="${colors.borderSubtle}"/>`,
+        `<text x="${x + 12}" y="${y + 24}" font-size="13.5" font-weight="700" fill="${colors.text}">${escapeXml(
+          chip.name,
+        )}</text>`,
+        chip.code
+          ? `<text x="${x + 12 + chip.nameWidth + 8}" y="${y + 23}" font-size="9.5" font-weight="600" letter-spacing="0.5" fill="${colors.textMuted}">${escapeXml(
+              chip.code,
+            )}</text>`
+          : '',
+      ].join('');
+    }),
+  ].join('');
+  return buildFrame({
+    height,
+    color,
+    icon: 'location_on',
+    title: card.title || `${card.city} 同城车站`,
+    eyebrow: card.eyebrow || '同城车站',
+    footer: card.footer || '数据：中国铁路 12306 · rail.re',
+    body: sections,
   });
 }
 

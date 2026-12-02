@@ -518,3 +518,78 @@ test('本地 POI 卡片会生成二维码，不依赖网页卡片路由', async 
   });
   assert.ok(png.length > 10_000);
 });
+
+test('同城车站卡：站名与电报码 chip 自动排版', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'station-list',
+    city: '北京',
+    title: '北京 同城车站',
+    eyebrow: '同城车站 · 2026-12-02',
+    count: 2,
+    stations: [
+      { name: '北京站', code: 'BJP' },
+      { name: '北京南站', code: 'VNP' },
+    ],
+    footer: '数据：中国铁路 12306',
+  });
+  assert.match(svg, /北京 同城车站/u);
+  assert.match(svg, />北京南站</u);
+  assert.match(svg, />VNP</u);
+  assert.match(svg, /共 2 站/u);
+  const height = Number(/<svg[^>]*height="(\d+)"/u.exec(svg)?.[1] ?? 0);
+  assert.ok(height > 380);
+});
+
+test('上车提示卡：经停站与时刻按行渲染', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'notice',
+    icon: 'login',
+    title: '已上车 G1',
+    eyebrow: '铁路漫游 · 基地 北京',
+    meta: ['北京南 09:00 开'],
+    description: ['本车经停站与时刻如下。'],
+    stops: [
+      { label: '北京南', detail: '上车站', time: '09:00' },
+      { label: '济南西', detail: '停 2 分', time: '10:20/10:22' },
+    ],
+    stopsTitle: '经停站',
+    stopsNote: '另有 3 站',
+  });
+  assert.match(svg, /经停站/u);
+  assert.match(svg, />北京南</u);
+  assert.match(svg, /10:20\/10:22/u);
+  assert.match(svg, /另有 3 站/u);
+});
+
+test('到发大屏：全部方向靠始发/终到列区分，不再加方向徽标', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'station-board',
+    station: '上海虹桥',
+    direction: 'all',
+    dateLabel: '今天',
+    clock: '10:15',
+    page: 1,
+    totalPages: 1,
+    total: 2,
+    entries: [
+      {
+        time: '10:16',
+        code: 'G1',
+        startStation: '北京南',
+        endStation: '上海虹桥',
+        kind: 'departure',
+      },
+      {
+        time: '10:19',
+        code: 'G2',
+        startStation: '南京南',
+        endStation: '上海虹桥',
+        kind: 'arrival',
+      },
+    ],
+  });
+  assert.match(svg, />北京南</u);
+  assert.match(svg, />南京南</u);
+  assert.doesNotMatch(svg, />发</u);
+  assert.doesNotMatch(svg, />到</u);
+});

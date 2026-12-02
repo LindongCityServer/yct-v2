@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const journeyCommands = [
+  'journeyGuide',
   'journeyStart',
   'journeyStatus',
   'journeyAlight',
@@ -29,7 +30,7 @@ export const journeyCommands = [
 ];
 
 export const journeyHelpLine =
-  '铁路漫游：上车 → 行程 → 下车 / 换乘 / 返航 [下车站] → 留在车上 / 旅行榜（群里 @我 发送，/模块 开 铁路漫游 后可用）';
+  '铁路漫游：发送「漫游介绍」看玩法与计分；上车 → 行程 → 下车 / 换乘 / 返航 [下车站] → 留在车上 / 旅行榜（群里 @我 发送，/模块 开 铁路漫游 后可用）';
 
 const BOT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STATION_SNAPSHOT_PATH = join(BOT_ROOT, 'data', 'railway-stations.json');
@@ -585,13 +586,13 @@ async function findTrackableDeparture(options) {
       return null;
     }
     try {
-      await loadTrainTimetable({
+      const timetable = await loadTrainTimetable({
         fetchImpl: options.fetchImpl,
         config: options.config,
         trainCode: found.departure.trainCode,
         originDateKey: found.departure.originDateKey,
       });
-      return found;
+      return { ...found, timetable };
     } catch {
       tried.add(found.departure.trainCode);
     }
@@ -611,10 +612,22 @@ function loadState(config) {
   try {
     const payload = JSON.parse(readFileSync(resolveStatePath(config), 'utf8'));
     if (payload && typeof payload === 'object') {
+      // 旧状态可能保存了同一个群的多段旅程；只保留排序后的第一条（最好成绩）。
+      const seenGroups = new Set();
+      const leaderboard = (Array.isArray(payload.leaderboard) ? payload.leaderboard : [])
+        .slice()
+        .sort((left, right) => (right.score ?? 0) - (left.score ?? 0))
+        .filter((entry) => {
+          if (!entry?.groupId || seenGroups.has(entry.groupId)) {
+            return false;
+          }
+          seenGroups.add(entry.groupId);
+          return true;
+        });
       return {
         version: 1,
         groups: payload.groups && typeof payload.groups === 'object' ? payload.groups : {},
-        leaderboard: Array.isArray(payload.leaderboard) ? payload.leaderboard : [],
+        leaderboard,
       };
     }
   } catch {
@@ -656,6 +669,7 @@ function newJourney(groupId, baseCity, actor, nowMs) {
     currentView: null,
     pending: null,
     waiting: null,
+    lastBoarding: null,
     legs: [],
     trainCodes: [],
     visitedStations: [],
@@ -774,7 +788,8 @@ function settleJourney(state, journey, reason, nowMs) {
     reason === 'base'
       ? baseScore(journey) + 100
       : Math.max(0, baseScore(journey) - (reason === 'timeout' ? 20 : 0));
-  state.leaderboard.push({
+  // 每个群只保留历史最好成绩，避免同一群刷屏占满跨群榜。
+  const entry = {
     groupId: journey.groupId,
     groupMask: groupMask(journey.groupId),
     score: journey.score,
@@ -788,7 +803,12 @@ function settleJourney(state, journey, reason, nowMs) {
     passStopCount: journey.legs.reduce((sum, leg) => sum + (leg.passedStops || 0), 0),
     durationMs: Math.max(0, nowMs - journey.createdAt),
     participants: Object.values(journey.participants).reduce((sum, item) => sum + item.ops, 0),
-  });
+  };
+  const previousBest = state.leaderboard.find((item) => item.groupId === journey.groupId);
+  if (!previousBest || entry.score > previousBest.score) {
+    state.leaderboard = state.leaderboard.filter((item) => item.groupId !== journey.groupId);
+    state.leaderboard.push(entry);
+  }
   state.leaderboard.sort((left, right) => right.score - left.score || left.at - right.at);
   state.leaderboard = state.leaderboard.slice(0, 100);
 }
@@ -1049,6 +1069,17 @@ async function applyAlightAction({
   journey.autoNote = `${
     action === 'return' ? '已下单返航' : '已换乘'
   }：${found.departure.trainCode} ${beijingDateTime(found.departureEpoch, nowMs)} 开`;
+  // 换乘/返航成功时记下新一段的上车信息，下一条指令里用它出「换乘上车卡」。
+  journey.lastBoarding = {
+    station,
+    trainCode: found.departure.trainCode,
+    originDateKey: found.departure.originDateKey,
+    carType: found.departure.carType,
+    unit,
+    endStation: found.departure.endStation,
+    boardEpoch: found.departureEpoch,
+    action: action === 'return' ? 'return' : 'transfer',
+  };
   void currentCode;
 }
 
@@ -1062,17 +1093,33 @@ async function loadCoverFast({ fetchImpl, config, logger, stationName }) {
     const result = await Promise.race([
       loadStationCoverForName({ config, fetchImpl, logger, stationName }),
       new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(null), 2500);
+        // 求闻百科偶尔较慢；给封面多留一点时间，避免整张卡静默丢图。
+        const timer = setTimeout(() => resolve(null), 4000);
         timer.unref?.();
       }),
     ]);
-    return result && result.imageDataUri ? result : null;
+    if (!result?.imageDataUri) {
+      logger?.info?.(`铁路漫游车站封面暂不可用：${stationName}`);
+      return null;
+    }
+    return result;
   } catch {
     return null;
   }
 }
 
-function buildNoticeCard({ icon, title, eyebrow, meta, description, cover, footer }) {
+function buildNoticeCard({
+  icon,
+  title,
+  eyebrow,
+  meta,
+  description,
+  cover,
+  footer,
+  stops,
+  stopsTitle,
+  stopsNote,
+}) {
   return {
     type: 'notice',
     icon,
@@ -1083,11 +1130,78 @@ function buildNoticeCard({ icon, title, eyebrow, meta, description, cover, foote
     imageCredit: cover?.credit ?? '',
     meta: meta.filter(Boolean),
     description,
+    stops: Array.isArray(stops) ? stops : [],
+    stopsTitle: stopsTitle || '',
+    stopsNote: stopsNote || '',
     footer,
   };
 }
 
-/** 上车提示卡：车站封面 + 登录图标。 */
+/** 上车卡上的经停站预览：从上车站开始，最多 14 行，末尾标注还有多少站。 */
+function buildBoardingStops({ timetable, stationName, originDateKey, boardEpoch }) {
+  const stops = Array.isArray(timetable?.stops) ? timetable.stops : [];
+  if (stops.length === 0) {
+    return { rows: [], note: '' };
+  }
+  let boardIndex = stops.findIndex((stop) => stop.station === stationName);
+  if (boardIndex < 0) {
+    boardIndex = Math.max(
+      0,
+      stops.findIndex((stop) => stop.departure && stop.departure === beijingTime(boardEpoch)),
+    );
+  }
+  const upcoming = stops.slice(Math.max(0, boardIndex));
+  const shown = upcoming.slice(0, 14);
+  const dateKey = textValue(originDateKey) || beijingDateKey(boardEpoch);
+  const boardClock = beijingTime(boardEpoch);
+  const rows = shown.map((stop, index) => {
+    const isBoard = index === 0;
+    const isLast = index === shown.length - 1 && upcoming.length <= shown.length;
+    const dayOffset = Math.max(0, Number(stop.day) || 0) * 86_400_000;
+    const base = (value) => {
+      const epoch = epochFromDateTime(dateKey, value);
+      return epoch === null ? null : epoch + dayOffset;
+    };
+    const middleTimes = [stop.arrival, stop.departure].filter(Boolean);
+    const timeText = isBoard
+      ? boardClock
+      : isLast
+        ? stop.arrival || stop.departure
+        : middleTimes.join('/');
+    const epoch = isBoard
+      ? boardEpoch
+      : base(isLast ? stop.arrival || stop.departure : stop.arrival || stop.departure);
+    const detailParts = [];
+    if (isBoard) {
+      detailParts.push('上车站');
+    }
+    if (isLast) {
+      detailParts.push('终到');
+    }
+    if (!isBoard && stop.stopTime > 0) {
+      detailParts.push(`停 ${stop.stopTime} 分`);
+    }
+    return {
+      label: stop.station,
+      detail: detailParts.join(' · '),
+      time:
+        isBoard || isLast
+          ? epoch === null
+            ? timeText
+            : beijingDateTime(epoch, boardEpoch)
+          : `${stop.day > 0 ? `+${stop.day} ` : ''}${timeText}`,
+    };
+  });
+  return {
+    rows,
+    note:
+      upcoming.length > shown.length
+        ? `另有 ${upcoming.length - shown.length} 站，发送「行程」查看完整时间轴`
+        : '',
+  };
+}
+
+/** 上车提示卡：车站封面 + 登录图标 + 本车经停站时刻。 */
 async function buildBoardNotice({
   fetchImpl,
   config,
@@ -1100,16 +1214,29 @@ async function buildBoardNotice({
   endStation,
   boardEpoch,
   nowMs,
+  timetable,
+  originDateKey,
+  title = `已上车 ${trainCode}`,
+  cover: providedCover,
 }) {
-  const cover = await loadCoverFast({
-    fetchImpl,
-    config,
-    logger,
+  const cover =
+    providedCover === undefined
+      ? await loadCoverFast({
+          fetchImpl,
+          config,
+          logger,
+          stationName: station.name,
+        })
+      : providedCover;
+  const boarding = buildBoardingStops({
+    timetable,
     stationName: station.name,
+    originDateKey,
+    boardEpoch,
   });
   return buildNoticeCard({
     icon: 'login',
-    title: `已上车 ${trainCode}`,
+    title,
     eyebrow: `铁路漫游 · 基地 ${baseCity}`,
     meta: [
       `${station.name} ${beijingDateTime(boardEpoch, nowMs)} 开`,
@@ -1117,9 +1244,55 @@ async function buildBoardNotice({
       unit ? `车组 ${unit}` : '',
       endStation ? `终到 ${endStation}` : '',
     ],
-    description: ['发送「行程」查看下一站，或决定下车 / 换乘 / 返航。'],
+    description: [
+      boarding.rows.length > 0
+        ? '本车经停站与时刻如下；发送「行程」查看实时进度，或决定下车 / 换乘 / 返航。'
+        : '发送「行程」查看下一站，或决定下车 / 换乘 / 返航。',
+    ],
+    stops: boarding.rows,
+    stopsTitle: '经停站',
+    stopsNote: boarding.note,
     cover,
     footer: `数据：12306 大屏 · ${beijingTime(nowMs)}`,
+  });
+}
+
+/** 换乘/返航上车卡：复用上车卡版式，保留换乘站封面和本车经停站。 */
+async function buildTransferNotice({ fetchImpl, config, logger, journey, boarding, nowMs }) {
+  // 封面和时刻并行取，减少换乘卡的总等待时间。
+  const [timetable, cover] = await Promise.all([
+    loadTrainTimetable({
+      fetchImpl,
+      config,
+      trainCode: boarding.trainCode,
+      originDateKey: boarding.originDateKey,
+    }).catch(() => null),
+    loadCoverFast({
+      fetchImpl,
+      config,
+      logger,
+      stationName: boarding.station.name,
+    }),
+  ]);
+  return buildBoardNotice({
+    fetchImpl,
+    config,
+    logger,
+    baseCity: journey.baseCity,
+    station: boarding.station,
+    trainCode: boarding.trainCode,
+    carType: boarding.carType,
+    unit: boarding.unit,
+    endStation: boarding.endStation,
+    boardEpoch: boarding.boardEpoch,
+    nowMs,
+    timetable,
+    originDateKey: boarding.originDateKey,
+    cover,
+    title:
+      boarding.action === 'return'
+        ? `已返航 ${boarding.trainCode}`
+        : `已换乘 ${boarding.trainCode}`,
   });
 }
 
@@ -1409,6 +1582,39 @@ function buildSettlementText(journey) {
   )} 站。`;
 }
 
+const JOURNEY_GUIDE_TEXT = [
+  '铁路漫游是全群共享一条旅程的小游戏，默认关闭：群主或管理员发送 /模块 开 铁路漫游 开启，依赖「铁路查询」模块。',
+  '玩法：上车从本群默认城市（基地城市）挑 10 分钟后最近的一班，并在最近班次起 30 分钟内随机一班；换乘同样随机，返航取最近一班。在基地城市下车、坐到重复车次、在站等待超过 24 小时或管理员结束旅行时结算。',
+  '指令：上车、行程、下车 [站名]、换乘 [站名]、返航 [站名]、留在车上、旅行榜、结束旅行（群主/管理员）。下车/换乘/返航默认在下一停靠站执行，也可以指定前方车站；发「留在车上」可撤单。',
+  '计分：完赛 +100；独特到访车站 ×10、城市 ×20、到达铁路枢纽 ×25、乘车次数 ×15、经过停靠站 ×2、换乘 ×5；超时 −20（最低 0 分）。到访车站/城市按上下车站去重，排行榜每群保留历史最好成绩。',
+  '上车卡会列出本车经停站和时刻；如果上段旅程已经自动结算但还没出结算卡，发「上车」会先结算再立刻开始新旅程。',
+].join('\n');
+
+function buildJourneyGuideCard(ctx) {
+  return {
+    type: 'action',
+    icon: 'train',
+    title: '铁路漫游使用说明',
+    eyebrow: `铁路漫游 · ${beijingDateKey(ctx.clock())}`,
+    color: '#168F78',
+    meta: ['默认关闭', '全群共享旅程', '跨群旅行榜'],
+    description: [
+      '基地城市 = 本群默认天气/数据源城市；基地城市内下车即完赛，注意同城换乘也会直接结算。',
+      '综合分：完赛 +100；独特车站 ×10、城市 ×20、枢纽 ×25、乘车 ×15、经过停靠站 ×2、换乘 ×5；超时 −20（最低 0 分）。',
+      '机器人不能主动发消息，所有到站/超时都在下一条指令时懒结算；上车卡会列出经停站与时刻。',
+    ],
+    rows: [
+      { label: '上车', detail: '从基地城市或当前等待站找车', value: '开始' },
+      { label: '行程', detail: '当前车次、下一站、待定动作与历史', value: '查看' },
+      { label: '下车 / 换乘 / 返航', detail: '可带站名，如 下车 济南西', value: '到站执行' },
+      { label: '留在车上', detail: '撤销待定的下车/换乘/返航', value: '撤单' },
+      { label: '旅行榜', detail: '跨群综合分排行与本群最好成绩', value: '排行' },
+      { label: '结束旅行', detail: '群主或管理员手动结算', value: '管理' },
+    ],
+    footer: `${HUB_CITIES.size} 个铁路枢纽 · 发送「漫游介绍」`,
+  };
+}
+
 function buildSettlementCard(journey, nowMs) {
   const passedStops = journey.legs.reduce((sum, leg) => sum + (leg.passedStops || 0), 0);
   const durationMs = Math.max(0, (journey.finishedAt || nowMs) - journey.createdAt);
@@ -1452,7 +1658,7 @@ function buildLeaderboardCard(state, groupId) {
     eyebrow: '铁路漫游 · 综合分',
     color: '#168F78',
     meta: [
-      `已收录 ${state.leaderboard.length} 段旅程`,
+      `已收录 ${state.leaderboard.length} 个群的最好成绩`,
       own ? `本群最好 ${own.score} 分` : '本群暂无成绩',
     ],
     description: rows.length === 0 ? ['还没有完成的旅程，发送「上车」开始第一段。'] : [],
@@ -1497,7 +1703,16 @@ async function settleCurrent({ fetchImpl, config, state, groupId, nowMs }) {
   }
   const result = await advanceJourney({ fetchImpl, config, state, journey, nowMs });
   state.groups[groupId] = journey;
-  return { journey, note: result.note, justSettled: result.justSettled || '' };
+  const boarding = journey.lastBoarding ?? null;
+  if (boarding) {
+    delete journey.lastBoarding;
+  }
+  return {
+    journey,
+    note: result.note,
+    justSettled: result.justSettled || '',
+    boarding,
+  };
 }
 
 async function handleStartJourney({
@@ -1532,7 +1747,10 @@ async function handleStartJourney({
     };
   }
   const journey = newJourney(groupId, city, actor, nowMs);
-  const unit = await loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode });
+  const [unit, cover] = await Promise.all([
+    loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode }),
+    loadCoverFast({ fetchImpl, config, logger, stationName: found.station.name }),
+  ]);
   beginLeg(journey, {
     trainCode: found.departure.trainCode,
     originDateKey: found.departure.originDateKey,
@@ -1570,6 +1788,9 @@ async function handleStartJourney({
       endStation: found.departure.endStation,
       boardEpoch: found.departureEpoch,
       nowMs,
+      timetable: found.timetable,
+      originDateKey: found.departure.originDateKey,
+      cover,
     }),
   };
 }
@@ -1607,7 +1828,10 @@ async function handleWaitingBoard({
     };
   }
   const actor = actorFromContext(context);
-  const unit = await loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode });
+  const [unit, cover] = await Promise.all([
+    loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode }),
+    loadCoverFast({ fetchImpl, config, logger, stationName: station.name }),
+  ]);
   beginLeg(journey, {
     trainCode: found.departure.trainCode,
     originDateKey: found.departure.originDateKey,
@@ -1635,6 +1859,9 @@ async function handleWaitingBoard({
       endStation: found.departure.endStation,
       boardEpoch: found.departureEpoch,
       nowMs,
+      timetable: found.timetable,
+      originDateKey: found.departure.originDateKey,
+      cover,
     }),
   };
 }
@@ -1654,21 +1881,91 @@ export async function handleJourneyCommand({
   void text;
   void args;
   try {
+    const nowMs = resolveNow(now);
+    const ctx = {
+      clock: () => nowMs,
+      context: context && typeof context === 'object' ? context : {},
+    };
+    if (command === 'journeyGuide') {
+      return {
+        handled: true,
+        reply: clipReply(JOURNEY_GUIDE_TEXT),
+        card: buildJourneyGuideCard(ctx),
+      };
+    }
     if (context?.kind !== 'group' || !context.groupId) {
       return { handled: true, reply: '铁路漫游只能在群里玩，先在群里 @我 使用。' };
     }
     const groupId = String(context.groupId);
     activeRandom = typeof random === 'function' ? random : Math.random;
-    const nowMs = resolveNow(now);
     const state = loadState(config);
     const settled = await settleCurrent({ fetchImpl, config, state, groupId, nowMs });
     const journey = settled.journey;
+    const boarding = settled.boarding ?? null;
+    if (boarding) {
+      // 先把「已换乘」落盘，避免 journeyBoard 等不写状态的分支重复出换乘卡。
+      saveState(config, state);
+    }
+    const transferCard =
+      boarding && command !== 'journeyBoard' && command !== 'journeyEnd'
+        ? await buildTransferNotice({
+            fetchImpl,
+            config,
+            logger,
+            journey,
+            boarding,
+            nowMs,
+          })
+        : null;
+    const transferText = boarding
+      ? `已在 ${boarding.station.name} ${
+          boarding.action === 'return' ? '返航' : '换乘'
+        } ${boarding.trainCode} ${beijingDateTime(boarding.boardEpoch, nowMs)} 开。`
+      : '';
+    const useTransfer = (result) =>
+      transferCard
+        ? {
+            ...result,
+            reply: clipReply(`${transferText}\n${result.reply}`),
+            card: transferCard,
+          }
+        : result;
     if (settled.justSettled) {
+      const previous = journey;
+      const settlementText = `${finishReasonText(previous.finishReason)} ${buildSettlementText(
+        previous,
+      )}`;
+      // 旅程已经自动结束但结算卡还没发出去时，直接「上车」应当先结算、再立刻开新旅程，
+      // 不让玩家还要再发一次「上车」。
+      if (command === 'journeyStart') {
+        const result = await handleStartJourney({
+          fetchImpl,
+          config,
+          context,
+          state,
+          groupId,
+          baseCity,
+          nowMs,
+          logger,
+        });
+        saveState(config, state);
+        const started = state.groups[groupId];
+        const startedNew = started && started.status !== 'finished';
+        return {
+          handled: true,
+          reply: clipReply(
+            `上段旅程已结算：${settlementText}\n${
+              startedNew ? '已开始新旅程。' : ''
+            }\n${result.reply}`,
+          ),
+          card: result.card || buildSettlementCard(previous, nowMs),
+        };
+      }
       saveState(config, state);
       return {
         handled: true,
-        reply: `${finishReasonText(journey.finishReason)} ${buildSettlementText(journey)}`,
-        card: buildSettlementCard(journey, nowMs),
+        reply: `${settlementText}\n发送「上车」可直接开始新旅程。`,
+        card: buildSettlementCard(previous, nowMs),
       };
     }
     if (command === 'journeyStatus') {
@@ -1690,11 +1987,11 @@ export async function handleJourneyCommand({
               nowMs,
             })
           : buildStatusCard(journey, nowMs);
-      return {
+      return useTransfer({
         handled: true,
         reply: clipReply(buildStatusReply(journey, nowMs)),
         card,
-      };
+      });
     }
     if (command === 'journeyBoard') {
       return {
@@ -1720,11 +2017,11 @@ export async function handleJourneyCommand({
       }
       if (journey && journey.status !== 'finished') {
         saveState(config, state);
-        return {
+        return useTransfer({
           handled: true,
           reply: `本群已经有一段进行中的旅程：${buildStatusReply(journey, nowMs)}`,
           card: buildStatusCard(journey, nowMs),
-        };
+        });
       }
       const result = await handleStartJourney({
         fetchImpl,
@@ -1767,11 +2064,11 @@ export async function handleJourneyCommand({
     }
     if (command === 'journeyStay') {
       if (!journey.pending) {
-        return {
+        return useTransfer({
           handled: true,
           reply: '当前没有待定的下车 / 换乘 / 返航指令，继续在车上即可。',
           card: buildStatusCard(journey, nowMs),
-        };
+        });
       }
       const label = actionLabel(journey.pending.type);
       journey.pending = null;
@@ -1865,7 +2162,7 @@ export async function handleJourneyCommand({
         });
       }
     }
-    return {
+    const actionResult = {
       handled: true,
       reply: targetInfo
         ? `已记录「${actionLabel(type)}」：${targetInfo.station.name} ${beijingDateTime(
@@ -1875,6 +2172,13 @@ export async function handleJourneyCommand({
         : `已记录「${actionLabel(type)}」，将在下一停靠站执行；到站前发「留在车上」可取消。${warning}`,
       card,
     };
+    // 刚换乘完又下「下车」时保留下车卡；换乘/返航待定则用换乘上车卡。
+    if (type === 'alight') {
+      return transferCard
+        ? { ...actionResult, reply: clipReply(`${transferText}\n${actionResult.reply}`) }
+        : actionResult;
+    }
+    return useTransfer(actionResult);
   } catch (error) {
     logger?.warn?.('铁路漫游指令执行失败：', error?.message ?? error);
     return { handled: true, reply: '铁路漫游暂时出错了，稍后再试。' };

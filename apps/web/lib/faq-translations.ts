@@ -160,7 +160,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-commands': {
             question: 'QQ 機器人支援哪些指令？',
             answer:
-              '群聊需先 @機器人；快捷指令加不加 / 都可以。常用：/随机、/骰子、/算 1+2、/电码 临东、/gb2312 临东、/天气 上海、/ip 8.8.8.8、/历史、/对联 春风拂柳、/随机地点、/人数。群互動：/签到、/签到榜、/发言统计 [天數]、/发言榜 [天數]、/运势、/重置运势。物料：/物料、/盲盒、/路牌、/樓牌、/站牌、/地鐵、/数据源。問一問與帳號：/帮助、/关于、/版本、/绑定 [綁定碼]、/确认 6 位碼、/我的绑定、/解绑 确认、/新对话。也支援「计算 1+2」「上海天气」「历史上的今天」「菜单」等自然觸發詞；未知的 /xxx 會提示傳送「菜单」。',
+              '群聊需先 @機器人；快捷指令加不加 / 都可以。常用：/随机、/骰子、/算 1+2、/电码 临东、/gb2312 临东、/天气 上海、/ip 8.8.8.8、/历史、/对联 春风拂柳、/随机地点、/人数。鐵路：/铁路介绍、/车站、/同城、/电报码、/随机车站、/车次、/大屏、/车组；/漫游介绍 查看鐵路漫遊玩法。群互動：/签到、/签到榜、/发言统计 [天數]、/发言榜 [天數]、/运势、/重置运势。物料：/物料、/盲盒、/路牌、/樓牌、/站牌、/地鐵、/数据源。問一問與帳號：/帮助、/关于、/版本、/绑定 [綁定碼]、/确认 6 位碼、/我的绑定、/解绑 确认、/新对话。也支援「计算 1+2」「上海天气」「历史上的今天」「菜单」等自然觸發詞；未知的 /xxx 會提示傳送「菜单」。',
             keywords: [
               'QQ 機器人',
               '指令',
@@ -177,7 +177,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-bigscreen': {
             question: 'QQ 機器人怎麼查車站大屏或隨機車站？',
             answer:
-              '在群裡 @機器人 傳送 /大屏 站名，可看 12306 車站到發大屏（支援 出發 / 到達 / 全部、今天 / 明天 / 後天、#N 翻頁），卡片是仿車站 LED 到發屏的六列樣式，狀態依實際到發時刻推算、僅供參考；大屏資料快取 90 秒。傳送 /隨機車站（可帶城市篩選，例如 /隨機車站 瀋陽）會從本機 3400+ 車站快照隨機抽一個站並回傳完整車站檔案卡。兩者都屬於「鐵路查詢」模組，預設開啟，群主或管理員可用 /模块 关 铁路查询 按群關閉。',
+              '在群裡 @機器人 傳送 /大屏 站名，可看 12306 車站到發大屏（支援 出發 / 到達 / 全部、今天 / 明天 / 後天、#N 翻頁）；「全部」會合併到發班次，想只看一個方向時加「出發」或「到達」即可，行內的始發／終到欄也能判斷方向。卡片是仿車站 LED 到發屏的六列樣式，狀態依實際到發時刻推算、僅供參考；大屏資料快取 90 秒。傳送 /隨機車站（可帶城市篩選，例如 /隨機車站 瀋陽）會從本機 3400+ 車站快照隨機抽一個站並回傳完整車站檔案卡。兩者都屬於「鐵路查詢」模組，預設開啟，群主或管理員可用 /模块 关 铁路查询 按群關閉。',
             keywords: [
               'QQ 機器人',
               '/大屏',
@@ -191,7 +191,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-rail-journey': {
             question: 'QQ 機器人的鐵路漫遊怎麼玩？',
             answer:
-              '鐵路漫遊是選用的小遊戲，預設關閉：群主或管理員用 /模块 开 铁路漫游 開啟，它依賴「鐵路查詢」模組。全群共享一條旅程，指令有 上车、行程、下车、换乘、返航、留在车上、旅行榜、结束旅行（群主／管理員）。上車從本群資料來源城市挑最近可用的班次，並在最近班次起 30 分鐘內隨機一班；換乘同樣隨機、返航取最近一班；下車／換乘／返航預設在下一停靠站執行，也可以帶站名指定前方車站，例如 /下车 济南西，傳送 /留在车上 可取消待定動作。到達基地城市下車站、坐到重複車次、在站等待超過 24 小時或管理員結束旅行時結算並計入跨群旅行榜。',
+              '鐵路漫遊是選用的小遊戲，預設關閉：群主或管理員用 /模块 开 铁路漫游 開啟，它依賴「鐵路查詢」模組。全群共享一條旅程，指令有 上车、行程、下车、换乘、返航、留在车上、旅行榜、结束旅行（群主／管理員），傳送「漫遊介紹」可看完整規則。上車會從本群資料來源城市挑最近可用的班次，並在最近班次起 30 分鐘內隨機一班；上車卡會列出本車經停站和時刻。下車／換乘／返航預設在下一停靠站執行，也可以帶站名指定前方車站，例如 /下车 济南西，傳送 /留在车上 可取消待定動作。到達基地城市下車站、坐到重複車次、在站等待超過 24 小時或管理員結束旅行時結算並計入跨群旅行榜；如果旅程已經自動結束但還沒出結算卡，直接傳送「上车」會先結算再立刻開始新旅程。計分見「鐵路漫遊怎麼計分」。',
             keywords: [
               'QQ 機器人',
               '鐵路漫遊',
@@ -200,8 +200,15 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '/下车',
               '/换乘',
               '/旅行榜',
+              '漫遊介紹',
               '小遊戲',
             ],
+          },
+          'qq-bot-rail-journey-score': {
+            question: 'QQ 機器人的鐵路漫遊怎麼計分？',
+            answer:
+              '鐵路漫遊按綜合分排名：完賽回基地城市 +100；獨特到訪車站 ×10、獨特到訪城市 ×20、到達鐵路樞紐 ×25、乘車次數 ×15、經過停靠站 ×2、換乘次數 ×5；超時結束再 −20（最低 0 分），重複車次和管理員結束不扣分、也沒有完賽獎勵。到訪車站／城市按上車站和下車站去重統計，經過停靠站按每段實際停靠站數累計；排行榜每群保留歷史最好成績，跨群按綜合分排序。傳送「漫遊介紹」可隨時查看規則。',
+            keywords: ['QQ 機器人', '鐵路漫遊', '計分', '綜合分', '排行榜', '規則', '漫遊介紹'],
           },
           'qq-bot-materials': {
             question: 'QQ 機器人能隨機產生路牌、站牌這些物料嗎？',
@@ -1056,7 +1063,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-commands': {
             question: 'Which commands does the QQ bot support?',
             answer:
-              'Mention the bot first in a group; commands work with or without a leading /. Common: /随机, /骰子, /算 1+2, /电码 临东, /gb2312 临东, /天气 上海, /ip 8.8.8.8, /历史, /对联 春风拂柳, /随机地点, /人数. Group activity: /签到, /签到榜, /发言统计 [days], /发言榜 [days], /运势, /重置运势. Materials: /物料, /盲盒, /路牌, /楼牌, /站牌, /地铁, /数据源. Ask and account: /帮助, /关于, /版本, /绑定 [code], /确认 6-digit-code, /我的绑定, /解绑 确认, /新对话. Natural triggers such as “计算 1+2”, “上海天气”, “历史上的今天”, and “菜单” also work; an unknown /xxx tells you to send “菜单”.',
+              'Mention the bot first in a group; commands work with or without a leading /. Common: /随机, /骰子, /算 1+2, /电码 临东, /gb2312 临东, /天气 上海, /ip 8.8.8.8, /历史, /对联 春风拂柳, /随机地点, /人数. Railway: /铁路介绍, /车站, /同城, /电报码, /随机车站, /车次, /大屏, /车组; /漫游介绍 explains Railway Journey. Group activity: /签到, /签到榜, /发言统计 [days], /发言榜 [days], /运势, /重置运势. Materials: /物料, /盲盒, /路牌, /楼牌, /站牌, /地铁, /数据源. Ask and account: /帮助, /关于, /版本, /绑定 [code], /确认 6-digit-code, /我的绑定, /解绑 确认, /新对话. Natural triggers such as “计算 1+2”, “上海天气”, “历史上的今天”, and “菜单” also work; an unknown /xxx tells you to send “菜单”.',
             keywords: [
               'QQ bot',
               'commands',
@@ -1073,7 +1080,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-bigscreen': {
             question: 'How do I view a station board or a random station with the QQ bot?',
             answer:
-              'Mention the bot in a group and send /大屏 <station> to view the 12306 arrival/departure board (filter by 出发 / 到达 / 全部, today / tomorrow / the day after, and page with #N). The card imitates a station LED board with six columns; status is inferred from actual vs. scheduled times and is for reference only. Board data is cached for 90 seconds. Send /随机车站 (optionally with a city, e.g. /随机车站 沈阳) to draw a random station from the local 3,400+ station snapshot and get its full profile card. Both belong to the Railway Query module, enabled by default; group owners and admins can disable it per group with /模块 关 铁路查询.',
+              'Mention the bot in a group and send /大屏 <station> to view the 12306 arrival/departure board (filter by 出发 / 到达 / 全部, today / tomorrow / the day after, and page with #N). The 全部 view merges both directions; add 出发 or 到达 to see only one direction, and the origin/destination columns also show the direction of each row. The card imitates a station LED board with six columns; status is inferred from actual vs. scheduled times and is for reference only. Board data is cached for 90 seconds. Send /随机车站 (optionally with a city, e.g. /随机车站 沈阳) to draw a random station from the local 3,400+ station snapshot and get its full profile card. Both belong to the Railway Query module, enabled by default; group owners and admins can disable it per group with /模块 关 铁路查询.',
             keywords: [
               'QQ bot',
               '/大屏',
@@ -1087,7 +1094,7 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'qq-bot-rail-journey': {
             question: 'How does the QQ bot railway journey game work?',
             answer:
-              'Railway Journey is an optional mini-game, disabled by default: group owners or admins enable it with /模块 开 铁路漫游, and it depends on the Railway Query module. The whole group shares one journey. Commands: 上车, 行程, 下车, 换乘, 返航, 留在车上, 旅行榜 and 结束旅行 (owner/admin). Boarding picks the nearest available departure from the group data source city and randomly chooses among departures within 30 minutes of the nearest one; transfers are also random while return trips take the nearest one. 下车 / 换乘 / 返航 happen at the next stop by default and can name a forward station, e.g. /下车 济南西; send /留在车上 to cancel a pending action. The journey settles when you get off in the base city, ride a repeated train number, wait more than 24 hours, or an admin ends it, and is recorded on the cross-group leaderboard.',
+              'Railway Journey is an optional mini-game, disabled by default: group owners or admins enable it with /模块 开 铁路漫游, and it depends on the Railway Query module. The whole group shares one journey. Commands: 上车, 行程, 下车, 换乘, 返航, 留在车上, 旅行榜 and 结束旅行 (owner/admin); send 漫游介绍 for the full rules. Boarding picks the nearest available departure from the group data source city and randomly chooses among departures within 30 minutes of the nearest one; the boarding card lists the train stops and times. Transfers are also random while return trips take the nearest one. 下车 / 换乘 / 返航 happen at the next stop by default and can name a forward station, e.g. /下车 济南西; send /留在车上 to cancel a pending action. The journey settles when you get off in the base city, ride a repeated train number, wait more than 24 hours, or an admin ends it, and is recorded on the cross-group leaderboard. If a journey has already ended automatically but its settlement card has not been sent yet, sending 上车 settles it and immediately starts a new journey. See “How is Railway Journey scored?” for scoring.',
             keywords: [
               'QQ bot',
               'railway journey',
@@ -1096,7 +1103,22 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '/下车',
               '/换乘',
               '/旅行榜',
+              '漫游介绍',
               'mini-game',
+            ],
+          },
+          'qq-bot-rail-journey-score': {
+            question: 'How is the QQ bot Railway Journey scored?',
+            answer:
+              'Railway Journey ranks groups by a composite score: finishing back in the base city +100; unique visited stations ×10, unique visited cities ×20, railway hubs reached ×25, rides ×15, passed stops ×2, transfers ×5; ending by timeout subtracts another 20 (minimum 0), while a repeated train or an admin ending neither deducts points nor grants the completion bonus. Visited stations and cities are counted uniquely from boarding and alighting stations; passed stops accumulate the actual stops on each leg. The leaderboard keeps each group’s best result and ranks all groups by score. Send 漫游介绍 to see the rules at any time.',
+            keywords: [
+              'QQ bot',
+              'railway journey',
+              'score',
+              'scoring',
+              'leaderboard',
+              'rules',
+              '漫游介绍',
             ],
           },
           'qq-bot-materials': {

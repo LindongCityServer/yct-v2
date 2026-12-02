@@ -78,6 +78,7 @@ pnpm typecheck
 - [AI 接入基线](docs/AI_ACCESS.md)
 - [QQ 机器人接入](docs/QQ_BOT.md)
 - [QQ 机器人快捷指令](docs/QQ_BOT_COMMANDS.md)
+- [QQ 机器人菜单配置](docs/QQ_BOT_MENU.md)
 - [QQ 机器人按群功能模块](docs/QQ_BOT_GROUP_MODULES.md)
 - [QQ 机器人运维提醒](docs/QQ_BOT_OPS_REMINDER.md)
 - [问一问信息覆盖缺口](docs/ASK_COVERAGE_GAPS.md)

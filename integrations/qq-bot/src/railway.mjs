@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs';
 
 export const railwayCommands = [
+  'railwayguide',
   'station',
   'randomstation',
   'telecode',
@@ -24,7 +25,7 @@ export const railwayCommands = [
 ];
 
 export const railwayHelpLine =
-  '铁路：车站 北京南、随机车站、车次 G1、大屏 上海虹桥、车组 CR400BF-A-5057、电报码 VNP、同城 北京、字头 V（加不加 / 都可以）';
+  '铁路：发送「铁路介绍」查看用法；车站 北京南、随机车站、车次 G1、大屏 上海虹桥、车组 CR400BF-A-5057、电报码 VNP、同城 北京、字头 V（加不加 / 都可以）';
 
 const MAX_REPLY_LENGTH = 700;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -36,7 +37,7 @@ const NETWORK_PAGE_SIZE = 10;
 const BOARD_PAGE_SIZE = 10;
 const BOARD_DATE_MAX_OFFSET = 2;
 const BOARD_USAGE =
-  '用法：/大屏 上海虹桥 [出发|到达|全部] [今天|明天|后天] [#2]，例如 /大屏 北京南 到达';
+  '用法：/大屏 上海虹桥 [出发|到达|全部] [今天|明天|后天] [#2]，例如 /大屏 北京南 到达；「全部」合并到发，可再加「出发」或「到达」只看单向';
 const BOARD_FAILURE_REPLY = '车站大屏暂时不可用（12306 大屏接口没有响应），稍后再试。';
 const RANDOMSTATION_NO_MATCH = '没找到符合条件的车站，试试 /随机车站 或 /随机车站 沈阳';
 const BOARD_NO_ROWS_REPLY = '大屏里暂时没有符合条件的车次。';
@@ -64,7 +65,7 @@ const STATION_MISSING_REPLY =
   '车站数据还没有生成，请管理员先运行 scripts/sync-railway-stations.mjs';
 const STATION_USAGE = '发送 /车站 北京南、/车站 VNP 或 /车站 bjn';
 const TELECODE_USAGE = '发送 /电报码 VNP 或 /电报码 北京南';
-const CITYSTATIONS_USAGE = '发送 /同城 北京 查看同城车站，可加页码（如 /同城 北京 2）';
+const CITYSTATIONS_USAGE = '发送 /同城 北京 一次列出该城市全部同城车站，不再分页';
 const TRAIN_USAGE = '用法：/车次 G1，可加日期（明天、后天、2026-12-05、+2）或页码（#2）';
 const EMU_USAGE = '用法：/车组 CR400BF-A-5057（加 #2 查看下一页）';
 const PREFIX_USAGE = '用法：/字头 V 查看字头规则，/字头 G1 解读车次号';
@@ -78,6 +79,12 @@ const TRAIN_DATE_RANGE_REPLY = '12306 预售期约 15 天，只能查今天到 1
 const EMU_FAILURE_REPLY = '车组数据暂时取不到（RailGo / rail.re 都没有响应），稍后再试。';
 
 const commandAliases = {
+  铁路: 'railwayguide',
+  铁路查询: 'railwayguide',
+  铁路介绍: 'railwayguide',
+  铁路帮助: 'railwayguide',
+  铁路指令: 'railwayguide',
+  railwayguide: 'railwayguide',
   车站: 'station',
   随机车站: 'randomstation',
   随机站: 'randomstation',
@@ -162,6 +169,8 @@ const rateBuckets = new Map();
 // 车站封面图 / 简介缓存（独立于 JSON 请求缓存，因为要存 data URI）。
 const stationMediaCache = new Map();
 const stationMediaInflight = new Map();
+const cityMediaCache = new Map();
+const cityMediaInflight = new Map();
 
 /** 铁路指令统一入口：始终返回 { handled: true, reply, card? }，不抛异常。 */
 export async function handleRailwayCommand({
@@ -195,6 +204,9 @@ export async function handleRailwayCommand({
     const commandId = resolveCommandName(command, text);
     let result;
     switch (commandId) {
+      case 'railwayguide':
+        result = handleRailwayGuide(ctx);
+        break;
       case 'station':
         result = await handleStation(ctx);
         break;
@@ -205,7 +217,7 @@ export async function handleRailwayCommand({
         result = await handleTelecode(ctx);
         break;
       case 'citystations':
-        result = handleCityStations(ctx);
+        result = await handleCityStations(ctx);
         break;
       case 'trainprefix':
         result = handleTrainPrefix(ctx);
@@ -266,7 +278,16 @@ export async function loadStationCoverForName({
     if (!media?.imageDataUri) {
       return null;
     }
-    return { imageDataUri: media.imageDataUri, credit: media.credit || '' };
+    const updated = formatQiuwenDate(media.imageUpdatedAt);
+    // 上车/换乘卡只显示车站封面，不需要「文 求闻百科」这一半署名。
+    const imageCredit = textValue(media.credit)
+      .split(' · ')
+      .filter((part) => !part.startsWith('文 '))
+      .join(' · ');
+    return {
+      imageDataUri: media.imageDataUri,
+      credit: [imageCredit, updated ? `图片更新 ${updated}` : ''].filter(Boolean).join(' · '),
+    };
   } catch {
     return null;
   }
@@ -279,6 +300,8 @@ export function clearRailwayCache() {
   rateBuckets.clear();
   stationMediaCache.clear();
   stationMediaInflight.clear();
+  cityMediaCache.clear();
+  cityMediaInflight.clear();
   stationStore.index = null;
   stationStore.retryAt = 0;
   stationStore.warned = false;
@@ -919,7 +942,17 @@ function buildStationIndex(payload) {
   for (const list of byCity.values()) {
     list.sort((left, right) => compareStationNames(left.name, right.name));
   }
-  return { stations, byName, byCode, byPinyin, byShort, byCity };
+  return {
+    stations,
+    byName,
+    byCode,
+    byPinyin,
+    byShort,
+    byCity,
+    version: textValue(payload?.version),
+    generatedAt: textValue(payload?.generatedAt),
+    sources: payload?.sources && typeof payload.sources === 'object' ? payload.sources : {},
+  };
 }
 
 function appendMapList(map, key, value) {
@@ -1041,7 +1074,7 @@ function buildStationDetailLines(index, station) {
     station.bureau,
     station.city,
     station.cityCode ? `城市码 ${station.cityCode}` : '',
-    station.tmis ? `TMIS ${station.tmis}` : '',
+    `TMIS ${station.tmis || '暂无'}`,
   ].filter(Boolean);
   if (meta.length > 0) {
     lines.push(meta.join(' · '));
@@ -1049,6 +1082,9 @@ function buildStationDetailLines(index, station) {
   const cityCount = station.city ? (index.byCity.get(station.city)?.length ?? 0) : 0;
   if (station.city && cityCount > 1) {
     lines.push(`同城 ${cityCount} 站，发送 /同城 ${station.city} 查看全部`);
+  }
+  if (index.version) {
+    lines.push(`数据快照：${index.version}`);
   }
   return lines;
 }
@@ -1060,12 +1096,14 @@ async function requestQiuwenPage(ctx, title) {
     url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
       action: 'query',
       titles: title,
-      prop: 'extracts|pageimages|info',
+      prop: 'extracts|pageimages|info|categories|pageprops',
       exintro: '1',
       explaintext: '1',
       piprop: 'thumbnail|name',
       pithumbsize: '640',
       inprop: 'url',
+      ppprop: 'disambiguation',
+      cllimit: 'max',
       redirects: '1',
       format: 'json',
       formatversion: '2',
@@ -1079,13 +1117,180 @@ async function requestQiuwenPage(ctx, title) {
   return payload;
 }
 
+/** 求闻百科搜索：精确条目缺失或撞到消歧义页时，用「站名 + 城市 + 铁路车站」找回真正的车站条目。 */
+async function searchQiuwenStationTitle(ctx, station) {
+  const base = textValue(station?.name).replace(/站$/u, '');
+  if (!base) {
+    return '';
+  }
+  const city = textValue(station?.city);
+  const queries = [`${base}站 ${city} 铁路车站`.trim(), `${base}站 铁路车站`.trim()].filter(
+    (query, index, list) => query && list.indexOf(query) === index,
+  );
+  for (const query of queries) {
+    const payload = await fetchUpstreamJson({
+      url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+        action: 'query',
+        list: 'search',
+        srsearch: query,
+        srlimit: '10',
+        format: 'json',
+        formatversion: '2',
+      }),
+      timeoutMs: ctx.rail.timeoutMs,
+      fetchImpl: ctx.fetchImpl,
+    });
+    if (payload?.error) {
+      throw new Error(textValue(payload.error.info) || '求闻百科搜索失败');
+    }
+    const results = Array.isArray(payload?.query?.search) ? payload.query.search : [];
+    const titles = results.map((item) => textValue(item?.title)).filter(Boolean);
+    const exact = titles.filter((title) => title === `${base}站`);
+    const qualified = titles.filter(
+      (title) =>
+        title.startsWith(`${base}站（`) || title.startsWith(`${base}站(`) || title === `${base}站`,
+    );
+    const found = exact[0] || qualified.sort((left, right) => left.length - right.length)[0];
+    if (found) {
+      return found;
+    }
+  }
+  return '';
+}
+
+function qiuwenPageIsDisambiguation(page) {
+  if (page?.pageprops?.disambiguation !== undefined) {
+    return true;
+  }
+  const categories = Array.isArray(page?.categories) ? page.categories : [];
+  return categories.some((item) => textValue(item?.title).includes('消歧义'));
+}
+
+/** 只接受明确的车站条目：标题必须是「站名站」或带括号消歧义的同名站，且不能是线路/城市条目。 */
+function qiuwenPageLooksLikeStation(page, stationName) {
+  const base = textValue(stationName).replace(/站$/u, '');
+  const title = textValue(page?.title);
+  if (!base || !title) {
+    return false;
+  }
+  if (title === `${base}站` || title.startsWith(`${base}站（`) || title.startsWith(`${base}站(`)) {
+    return true;
+  }
+  const categories = Array.isArray(page?.categories) ? page.categories : [];
+  const categoryText = categories.map((item) => textValue(item?.title)).join(' ');
+  return title === base && categoryText.includes('铁路车站');
+}
+
+/** 城市封面：依次尝试城市名、XX 市 / 地区 / 自治州条目；失败返回 null。 */
+async function fetchCityMedia(ctx, city) {
+  const name = textValue(city);
+  if (!name) {
+    return null;
+  }
+  const titles = [...new Set([name, `${name}市`, `${name}地区`, `${name}自治州`])];
+  for (const title of titles) {
+    let payload;
+    try {
+      payload = await requestQiuwenPage(ctx, title);
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      ctx.logger?.warn?.(`城市封面获取失败（${title}）：`, error?.message ?? error);
+      continue;
+    }
+    const page = payload?.query?.pages?.[0];
+    if (!page || page.missing || qiuwenPageIsDisambiguation(page)) {
+      continue;
+    }
+    const pageImage = textValue(page.pageimage);
+    const thumbUrl = textValue(page.thumbnail?.source);
+    if (!thumbUrl) {
+      continue;
+    }
+    recordBreakerSuccess(QIUWEN_MEDIA_UPSTREAM);
+    let artist = '';
+    let license = '';
+    let imageUpdatedAt = '';
+    if (pageImage) {
+      try {
+        const meta = await requestQiuwenImageInfo(ctx, pageImage);
+        artist = meta.artist;
+        license = meta.license;
+        imageUpdatedAt = meta.timestamp;
+      } catch (error) {
+        ctx.logger?.warn?.('城市封面授权信息获取失败：', error?.message ?? error);
+      }
+    }
+    try {
+      const image = await fetchUpstreamBytes({
+        url: thumbUrl,
+        timeoutMs: ctx.rail.timeoutMs,
+        fetchImpl: ctx.fetchImpl,
+      });
+      return {
+        imageDataUri: image.dataUri,
+        credit: `图 ${artist || '求闻百科'}（${license || 'CC BY-SA 4.0'}）`,
+        sourceUrl:
+          textValue(page.fullurl) || `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(title)}`,
+        pageUpdatedAt: textValue(page.touched),
+        imageUpdatedAt,
+      };
+    } catch (error) {
+      ctx.logger?.warn?.('城市封面图片下载失败：', error?.message ?? error);
+    }
+  }
+  return null;
+}
+
+/** 供同城车站卡调用：限时返回城市封面，慢或失败都不阻塞指令。 */
+async function loadCityCoverFast(ctx, city) {
+  if (!ctx.rail.stationMedia) {
+    return null;
+  }
+  const key = textValue(city);
+  if (!key) {
+    return null;
+  }
+  const now = ctx.clock();
+  const cached = cityMediaCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const inflight = cityMediaInflight.get(key);
+  if (inflight) {
+    return inflight;
+  }
+  const task = (async () => {
+    try {
+      const value = await Promise.race([
+        fetchCityMedia(ctx, key),
+        new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(null), 2500);
+          timer.unref?.();
+        }),
+      ]);
+      if (value) {
+        cityMediaCache.set(key, { expiresAt: now + ctx.rail.cacheTtl.stationMediaMs, value });
+      }
+      return value;
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      ctx.logger?.warn?.('城市封面加载失败：', error?.message ?? error);
+      return null;
+    } finally {
+      cityMediaInflight.delete(key);
+    }
+  })();
+  cityMediaInflight.set(key, task);
+  return task;
+}
+
 async function requestQiuwenImageInfo(ctx, fileName) {
   const payload = await fetchUpstreamJson({
     url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
       action: 'query',
       titles: `File:${fileName}`,
       prop: 'imageinfo',
-      iiprop: 'extmetadata',
+      iiprop: 'extmetadata|timestamp',
       format: 'json',
       formatversion: '2',
     }),
@@ -1102,7 +1307,31 @@ async function requestQiuwenImageInfo(ctx, fileName) {
   return {
     artist: clipText(strip(meta.Artist?.value ?? meta.Credit?.value), 40),
     license: clipText(strip(meta.LicenseShortName?.value ?? meta.UsageTerms?.value), 24),
+    timestamp: textValue(info?.timestamp),
   };
+}
+
+/** 求闻百科时间戳转北京时间日期；页面 touched 和图片 timestamp 都用这个格式。 */
+function formatQiuwenDate(value) {
+  const stamp = Date.parse(textValue(value));
+  if (!Number.isFinite(stamp)) {
+    return '';
+  }
+  const date = new Date(stamp + BEIJING_OFFSET_MS);
+  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
+function buildMediaUpdatedText(media) {
+  const parts = [];
+  const pageDate = formatQiuwenDate(media?.pageUpdatedAt);
+  const imageDate = formatQiuwenDate(media?.imageUpdatedAt);
+  if (pageDate) {
+    parts.push(`百科选段更新 ${pageDate}`);
+  }
+  if (imageDate) {
+    parts.push(`图片更新 ${imageDate}`);
+  }
+  return parts.join(' · ');
 }
 
 function buildStationIntro(extract) {
@@ -1135,63 +1364,105 @@ async function fetchStationMedia(ctx, station) {
   if (!name) {
     return null;
   }
-  const titles = name.endsWith('站') ? [name] : [`${name}站`, name];
-  for (const title of titles) {
-    let payload;
+  const base = name.replace(/站$/u, '');
+  let page = null;
+  let pageTitle = '';
+  const readPage = async (title) => {
     try {
-      payload = await requestQiuwenPage(ctx, title);
+      const payload = await requestQiuwenPage(ctx, title);
+      const found = payload?.query?.pages?.[0];
+      if (!found || found.missing || qiuwenPageIsDisambiguation(found)) {
+        return null;
+      }
+      if (!qiuwenPageLooksLikeStation(found, name)) {
+        return null;
+      }
+      return { page: found, title };
     } catch (error) {
       recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
       ctx.logger?.warn?.(`车站配图/简介获取失败（${title}）：`, error?.message ?? error);
-      continue;
-    }
-    const page = payload?.query?.pages?.[0];
-    if (!page || page.missing) {
-      continue;
-    }
-    recordBreakerSuccess(QIUWEN_MEDIA_UPSTREAM);
-    const intro = buildStationIntro(page.extract);
-    const pageImage = textValue(page.pageimage);
-    const thumbUrl = textValue(page.thumbnail?.source);
-    const sourceUrl =
-      textValue(page.fullurl) || `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(title)}`;
-    let imageDataUri = '';
-    let artist = '';
-    let license = '';
-    if (pageImage) {
-      try {
-        const meta = await requestQiuwenImageInfo(ctx, pageImage);
-        artist = meta.artist;
-        license = meta.license;
-      } catch (error) {
-        ctx.logger?.warn?.('车站封面图片授权信息获取失败：', error?.message ?? error);
-      }
-    }
-    if (thumbUrl) {
-      try {
-        const image = await fetchUpstreamBytes({
-          url: thumbUrl,
-          timeoutMs: ctx.rail.timeoutMs,
-          fetchImpl: ctx.fetchImpl,
-        });
-        imageDataUri = image.dataUri;
-      } catch (error) {
-        ctx.logger?.warn?.('车站封面图片下载失败：', error?.message ?? error);
-      }
-    }
-    if (!intro && !imageDataUri) {
       return null;
     }
-    const creditParts = [];
-    if (imageDataUri) {
-      creditParts.push(`图 ${artist || '求闻百科'}（${license || 'CC BY-SA 4.0'}）`);
+  };
+  // 先试精确条目：大成站（不存在）→ 大成（消歧义页，跳过），再走搜索找回「大成站（辽宁省）」。
+  for (const title of [...new Set([`${base}站`, base])]) {
+    const found = await readPage(title);
+    if (found) {
+      page = found.page;
+      pageTitle = found.title;
+      break;
     }
-    if (intro) {
-      creditParts.push('文 求闻百科（CC BY-SA 4.0）');
-    }
-    return { intro, imageDataUri, credit: creditParts.join(' · '), sourceUrl };
   }
-  return null;
+  if (!page) {
+    let searchTitle = '';
+    try {
+      searchTitle = await searchQiuwenStationTitle(ctx, station);
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      ctx.logger?.warn?.('车站条目搜索失败：', error?.message ?? error);
+    }
+    if (searchTitle) {
+      const found = await readPage(searchTitle);
+      if (found) {
+        page = found.page;
+        pageTitle = found.title;
+      }
+    }
+  }
+  if (!page) {
+    return null;
+  }
+  recordBreakerSuccess(QIUWEN_MEDIA_UPSTREAM);
+  const intro = buildStationIntro(page.extract);
+  const pageImage = textValue(page.pageimage);
+  const thumbUrl = textValue(page.thumbnail?.source);
+  const sourceUrl =
+    textValue(page.fullurl) ||
+    `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(pageTitle || name)}`;
+  let imageDataUri = '';
+  let artist = '';
+  let license = '';
+  let imageUpdatedAt = '';
+  if (pageImage) {
+    try {
+      const meta = await requestQiuwenImageInfo(ctx, pageImage);
+      artist = meta.artist;
+      license = meta.license;
+      imageUpdatedAt = meta.timestamp;
+    } catch (error) {
+      ctx.logger?.warn?.('车站封面图片授权信息获取失败：', error?.message ?? error);
+    }
+  }
+  if (thumbUrl) {
+    try {
+      const image = await fetchUpstreamBytes({
+        url: thumbUrl,
+        timeoutMs: ctx.rail.timeoutMs,
+        fetchImpl: ctx.fetchImpl,
+      });
+      imageDataUri = image.dataUri;
+    } catch (error) {
+      ctx.logger?.warn?.('车站封面图片下载失败：', error?.message ?? error);
+    }
+  }
+  if (!intro && !imageDataUri) {
+    return null;
+  }
+  const creditParts = [];
+  if (imageDataUri) {
+    creditParts.push(`图 ${artist || '求闻百科'}（${license || 'CC BY-SA 4.0'}）`);
+  }
+  if (intro) {
+    creditParts.push('文 求闻百科（CC BY-SA 4.0）');
+  }
+  return {
+    intro,
+    imageDataUri,
+    credit: creditParts.join(' · '),
+    sourceUrl,
+    pageUpdatedAt: textValue(page.touched),
+    imageUpdatedAt,
+  };
 }
 
 /** 车站封面图 + 简介：求闻百科 API（文字 CC BY-SA 4.0），失败时静默降级为纯色车站牌。 */
@@ -1257,8 +1528,9 @@ function buildStationCard(ctx, index, station, { eyebrow, media }) {
     intro: media?.intro ?? '',
     imageDataUri: media?.imageDataUri ?? '',
     mediaCredit: media?.credit ?? '',
+    mediaUpdated: buildMediaUpdatedText(media),
     mediaSourceUrl: media?.sourceUrl ?? '',
-    footer: `数据：中国铁路 12306 · rail.re（本地快照） · /大屏 ${station.name}`,
+    footer: `12306 · rail.re · /大屏 ${station.name}`,
   };
 }
 
@@ -1267,6 +1539,10 @@ async function buildStationReply(ctx, index, station, { eyebrow, header }) {
   const media = await loadStationMedia(ctx, station);
   if (media?.sourceUrl) {
     lines.push(`图/文：求闻百科 · ${media.credit} · ${media.sourceUrl}`);
+    const updated = buildMediaUpdatedText(media);
+    if (updated) {
+      lines.push(updated);
+    }
   }
   lines.push(`查实时到发大屏：/大屏 ${station.name}`);
   return {
@@ -1371,6 +1647,46 @@ function normalizePrefixBook(payload) {
 // 本地命令：/车站 /电报码 /同城 /车次号
 // ---------------------------------------------------------------------------
 
+function handleRailwayGuide(ctx) {
+  const index = loadStationIndex(ctx.logger);
+  const snapshot = index?.version ? `车站快照 ${index.version}（${index.stations.length} 站）` : '';
+  const lines = [
+    '铁路查询：在群里 @我 发送，加不加 / 都可以。',
+    '车站档案：车站 北京南 / 车站 VNP / 车站 bjn',
+    '同城车站：同城 北京（一次列出全部同城站，不分页）',
+    '电报码：电报码 VNP（反查站名）',
+    '随机车站：随机车站 / 随机车站 沈阳',
+    '车次时刻：车次 G1 [明天|后天|MM-DD]（含经停站、正晚点和近期车底）',
+    '车站大屏：大屏 上海虹桥 [出发|到达|全部] [今天|明天|后天] [#2]',
+    '车组：车组 CR400BF-A-5057；车次号：车次号 G1；字头：字头 V',
+    snapshot,
+    '数据：车站来自 12306 + rail.re 本地快照；车次/大屏来自 RailGo 与 12306；交路/车组 rail.re 兜底。均为非官方接口，可能延迟或缺失，实际以 12306 App 为准。',
+  ].filter(Boolean);
+  return {
+    reply: clipReply(lines.join('\n')),
+    card: {
+      type: 'action',
+      icon: 'train',
+      title: '铁路查询使用说明',
+      eyebrow: `铁路查询 · ${contextDateLabel(ctx.context, ctx.clock())}`,
+      color: '#168F78',
+      meta: [snapshot, '8 类查询入口', '默认开启'].filter(Boolean),
+      description: [
+        '车站档案、同城车站和电报码读本地快照，断网也能查；车次、大屏、车组和交路需要联网。',
+        '群主或管理员可用 /模块 关 铁路查询 按群关闭；铁路漫游另需 /模块 开 铁路漫游。',
+      ],
+      rows: [
+        { label: '车站 / 电报码', detail: '车站 北京南 · 电报码 VNP', value: '离线' },
+        { label: '同城 / 随机车站', detail: '同城 北京 · 随机车站 沈阳', value: '离线' },
+        { label: '车次', detail: '车次 G1 明天（含经停站与车底）', value: '联网' },
+        { label: '车站大屏', detail: '大屏 上海虹桥 出发 / 到达 / 全部', value: '联网' },
+        { label: '车组 / 字头', detail: '车组 CR400BF-A-5057 · 字头 V', value: '联网' },
+      ],
+      footer: `12306 · rail.re · ${index?.version || '本地快照'}`,
+    },
+  };
+}
+
 async function handleStation(ctx) {
   const index = loadStationIndex(ctx.logger);
   if (!index) {
@@ -1472,7 +1788,13 @@ function parseCityStationsArgs(rawArgs) {
   return { page, query: normalizeStationQuery(queryTokens.join('')) };
 }
 
-function handleCityStations(ctx) {
+/** 同城列表里的站名统一带「站」字，已经是「XX站」的不重复追加。 */
+function formatStationDisplayName(name) {
+  const text = textValue(name);
+  return text.endsWith('站') ? text : `${text}站`;
+}
+
+async function handleCityStations(ctx) {
   const index = loadStationIndex(ctx.logger);
   if (!index) {
     return { reply: STATION_MISSING_REPLY };
@@ -1490,35 +1812,37 @@ function handleCityStations(ctx) {
   if (list.length === 0) {
     return { reply: `没找到「${city}」的同城车站` };
   }
-  const pageSize = 10;
-  const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
-  const page = parsed.page;
-  if (page > totalPages) {
-    return { reply: `这个页码没有更多车站了（共 ${list.length} 站，${totalPages} 页）` };
-  }
-  const startIndex = (page - 1) * pageSize;
-  const pageStations = list.slice(startIndex, startIndex + pageSize);
-  const lines = [`${city} 同城车站（${list.length}）第 ${page}/${totalPages} 页`];
-  pageStations.forEach((station, index0) => {
-    lines.push(`${startIndex + index0 + 1}. ${formatStationCandidate(station)}`);
-  });
-  if (page < totalPages) {
-    lines.push(`发送 /同城 ${city} ${page + 1} 查看下一页`);
-  }
-  const card = railwayCard({
-    icon: 'location_on',
+  const names = list.map((station) => formatStationDisplayName(station.name));
+  const cover = await loadCityCoverFast(ctx, city);
+  const coverPageUpdated = formatQiuwenDate(cover?.pageUpdatedAt);
+  const coverUpdated = formatQiuwenDate(cover?.imageUpdatedAt);
+  const card = {
+    type: 'station-list',
+    city,
     title: `${city} 同城车站`,
     eyebrow: `同城车站 · ${contextDateLabel(ctx.context, ctx.clock())}`,
     color: '#168F78',
-    meta: [`共 ${list.length} 站`, `第 ${page}/${totalPages} 页`],
-    rows: pageStations.map((station) => ({
-      label: station.name,
-      detail: [station.code, buildStationPinyinLabel(station)].filter(Boolean).join(' · '),
-      value: station.bureau || '—',
+    count: list.length,
+    imageDataUri: cover?.imageDataUri ?? '',
+    imageCredit: [
+      cover?.credit,
+      coverPageUpdated ? `百科页更新 ${coverPageUpdated}` : '',
+      coverUpdated ? `图片更新 ${coverUpdated}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    imageSourceUrl: cover?.sourceUrl ?? '',
+    stations: list.map((station, index0) => ({
+      name: names[index0],
+      code: station.code || '',
     })),
-    footer: '数据：中国铁路 12306 · rail.re',
-  });
-  return { reply: lines.join('\n'), card };
+    footer: `12306 · rail.re · ${index.version || '未知'}`,
+  };
+  // 文字回复保持单行「XX站、XX站……」，不再分页。
+  return {
+    reply: clipReply(`${city} 同城车站（${list.length}）：${names.join('、')}`),
+    card,
+  };
 }
 
 function handleTrainPrefix(ctx) {
@@ -2101,16 +2425,19 @@ function summarizeBoardStops(stops, startName, endName) {
   return middle.length > 3 ? `${shown.join('、')} 等${middle.length}站` : shown.join('、');
 }
 
-async function loadBoardStopSummary(ctx, { trainCode, startStation, endStation }) {
+async function loadBoardStopSummary(ctx, event, currentStation) {
   const payload = await cachedUpstream({
-    cacheKey: `board:stops:${trainCode}`,
+    cacheKey: `board:stops:${event.trainCode}`,
     ttlMs: 30 * 60 * 1000,
     upstream: 'railgo',
     clock: ctx.clock,
-    load: () => requestRailGoPayload(ctx, '/api/v2/getTrainMain', { trainNum: trainCode }),
+    load: () => requestRailGoPayload(ctx, '/api/v2/getTrainMain', { trainNum: event.trainCode }),
   });
   const timetable = Array.isArray(payload?.data?.timetable) ? payload.data.timetable : [];
-  return summarizeBoardStops(timetable, startStation, endStation);
+  // 出发行只看本站之后到终到站；到达行只看始发站到本站之前，避免把已经过站或还没到的站列进来。
+  const startName = event.kind === 'arrival' ? event.startStation : currentStation;
+  const endName = event.kind === 'arrival' ? currentStation : event.endStation;
+  return summarizeBoardStops(timetable, startName, endName);
 }
 
 async function mapWithLimit(items, limit, task) {
@@ -2191,7 +2518,7 @@ function boardDirectionLabel(direction) {
   return direction === 'arrival' ? '到达' : direction === 'all' ? '到发' : '出发';
 }
 
-function boardEventText(event, nowMs) {
+function boardEventText(event) {
   const other =
     event.kind === 'departure'
       ? event.otherStation
@@ -2267,19 +2594,22 @@ async function handleBigScreen(ctx) {
   // 只给当前页的行补经停站摘要（RailGo 时刻表，30 分钟缓存）；失败就留空。
   const stopSummaries = await mapWithLimit(pageEntries, 4, async (event) => {
     try {
-      return await loadBoardStopSummary(ctx, event);
+      return await loadBoardStopSummary(ctx, event, station.name);
     } catch {
       return '';
     }
   });
   const lines = [header];
   for (const event of pageEntries) {
-    lines.push(boardEventText(event, nowMs));
+    lines.push(boardEventText(event));
   }
   if (page < totalPages) {
     lines.push(
       `发送 /大屏 ${station.name} ${boardDirectionLabel(parsed.direction)} #${page + 1} 看下一页`,
     );
+  }
+  if (parsed.direction === 'all') {
+    lines.push(`可加「出发」或「到达」只看单向，例如 /大屏 ${station.name} 到达`);
   }
   lines.push(`查车站档案：/车站 ${station.name} · 查车次时刻：/车次 车次号`);
   const card = {

@@ -2,13 +2,17 @@
 /**
  * 同步铁路车站快照：以 12306 车站码表为主表，用 rail.re 车站表补 TMIS 与省份。
  *
+ * rail.re 车站表自 2023-03 起没有更新，新站（如北京通州）会缺少 TMIS/省份；
+ * 脚本会按城市多数票补路局/省份，并支持 data/railway-station-overrides.json 手工补齐。
+ * rail.re 不可用时不再整单失败，只用 12306 生成快照，缺失字段留空。
+ *
  * 用法（在 integrations/qq-bot 目录下执行）：
  *   node scripts/sync-railway-stations.mjs
  *
  * 产物：data/railway-stations.json（单行压缩 JSON，UTF-8 无 BOM）。
  * 只用 Node 内置模块和原生 fetch，不依赖第三方包。
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,6 +20,9 @@ const SOURCE_12306 = 'https://kyfw.12306.cn/otn/resources/js/framework/station_n
 const SOURCE_RAILRE = 'https://rail.re/station.js';
 const SOURCE_RAILRE_VERSION = 'https://rail.re/version.js';
 const OUTPUT_PATH = fileURLToPath(new URL('../data/railway-stations.json', import.meta.url));
+const OVERRIDES_PATH = fileURLToPath(
+  new URL('../data/railway-station-overrides.json', import.meta.url),
+);
 const REQUEST_TIMEOUT_MS = 20_000;
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
@@ -185,18 +192,117 @@ function buildStationRows(stations, patchIndex) {
   return stations.map((station) => {
     const candidates = patchIndex.get(normalizeStationName(station.name)) ?? [];
     const patch = pickPatch(candidates, station.code);
-    return [
-      station.name,
-      station.code,
-      station.pinyin,
-      station.short,
-      station.cityCode,
-      station.city,
-      patch?.tmis ?? '',
-      patch?.province ?? '',
-      BUREAU_BY_CODE_SUFFIX[station.code.slice(-1)] ?? '',
-    ];
+    return {
+      row: [
+        station.name,
+        station.code,
+        station.pinyin,
+        station.short,
+        station.cityCode,
+        station.city,
+        patch?.tmis ?? '',
+        patch?.province ?? '',
+        // 新站电报码末位不一定还遵循旧路局规则：BUI 北京通州、BII 北辰、DPI 大埔
+        // 都以 I 结尾但都不是口岸站。I 结尾一律留给下面的城市多数票。
+        station.code.endsWith('I') ? '' : (BUREAU_BY_CODE_SUFFIX[station.code.slice(-1)] ?? ''),
+      ],
+    };
   });
+}
+
+// 城市多数票：rail.re 未收录的新站通常和高铁新线一起出现，同城既有站的路局/省份最可靠。
+function buildCityMajority(rows) {
+  const stats = new Map();
+  for (const entry of rows) {
+    const [, , , , , city, , province, bureau] = entry.row;
+    if (!city) {
+      continue;
+    }
+    const bucket = stats.get(city) ?? { bureau: new Map(), province: new Map() };
+    if (bureau && bureau !== '口岸站') {
+      bucket.bureau.set(bureau, (bucket.bureau.get(bureau) ?? 0) + 1);
+    }
+    if (province) {
+      bucket.province.set(province, (bucket.province.get(province) ?? 0) + 1);
+    }
+    stats.set(city, bucket);
+  }
+  const majority = (counts) =>
+    [...counts.entries()].sort((left, right) => right[1] - left[1])[0]?.[0] ?? '';
+  const result = new Map();
+  for (const [city, bucket] of stats) {
+    result.set(city, {
+      bureau: majority(bucket.bureau),
+      province: majority(bucket.province),
+    });
+  }
+  return result;
+}
+
+function applyCityFallbacks(rows) {
+  const cityMajority = buildCityMajority(rows);
+  let filledBureau = 0;
+  let filledProvince = 0;
+  for (const entry of rows) {
+    const [, , , , , city, , , bureau] = entry.row;
+    const fallback = cityMajority.get(city);
+    if (!fallback) {
+      continue;
+    }
+    if (!bureau && fallback.bureau) {
+      entry.row[8] = fallback.bureau;
+      filledBureau += 1;
+    }
+    if (!entry.row[7] && fallback.province) {
+      entry.row[7] = fallback.province;
+      filledProvince += 1;
+    }
+  }
+  return { filledBureau, filledProvince };
+}
+
+function loadOverrides(logger) {
+  if (!existsSync(OVERRIDES_PATH)) {
+    return { list: [], warning: '' };
+  }
+  try {
+    const payload = JSON.parse(readFileSync(OVERRIDES_PATH, 'utf8'));
+    const list = (Array.isArray(payload?.stations) ? payload.stations : [])
+      .map((item) => ({
+        name: normalizeStationName(String(item?.name ?? '')),
+        code: String(item?.code ?? '')
+          .trim()
+          .toUpperCase(),
+        tmis: String(item?.tmis ?? '').trim(),
+        province: String(item?.province ?? '').trim(),
+        bureau: String(item?.bureau ?? '').trim(),
+      }))
+      .filter((item) => item.name);
+    return { list, warning: '' };
+  } catch (error) {
+    return { list: [], warning: `手工补丁读取失败：${errorReason(error)}` };
+  }
+}
+
+function applyOverrides(rows, overrides) {
+  let applied = 0;
+  const missed = [];
+  for (const patch of overrides) {
+    const entry = rows.find(
+      (item) =>
+        normalizeStationName(item.row[0]) === patch.name &&
+        (!patch.code || String(item.row[1]).toUpperCase() === patch.code),
+    );
+    if (!entry) {
+      missed.push(patch.name);
+      continue;
+    }
+    if (patch.tmis) entry.row[6] = patch.tmis;
+    if (patch.province) entry.row[7] = patch.province;
+    if (patch.bureau) entry.row[8] = patch.bureau;
+    applied += 1;
+  }
+  return { applied, missed };
 }
 
 // 按站名的 Unicode 码点排序，保证重复运行的输出完全一致。
@@ -239,16 +345,46 @@ async function fetchRailreVersion() {
 async function main() {
   console.log('开始同步铁路车站快照…');
   const source12306 = await fetchSource(SOURCE_12306, '12306 车站码表');
-  const sourceRailre = await fetchSource(SOURCE_RAILRE, 'rail.re 车站表');
-  const railreVersion = await fetchRailreVersion();
-
   const stations12306 = parseSource12306(extractRows(source12306.text, 'station_names'));
-  const patches = parseSourceRailre(extractRows(sourceRailre.text, 'stationNames'));
   if (stations12306.length === 0) {
     throw new Error('12306 车站码表解析结果为空');
   }
+  // rail.re 车站表停留在 2023-03，且可能维护/宕机；失败时只用 12306 继续生成，不再整单失败。
+  let sourceRailre = null;
+  let railreVersion = '';
+  let railreWarning = '';
+  try {
+    sourceRailre = await fetchSource(SOURCE_RAILRE, 'rail.re 车站表');
+    railreVersion = await fetchRailreVersion();
+  } catch (error) {
+    railreWarning = errorReason(error);
+    console.warn(`rail.re 车站表不可用，将只使用 12306 生成：${railreWarning}`);
+  }
 
-  const rows = buildStationRows(stations12306, indexPatches(patches)).sort(compareByName);
+  let patches = [];
+  if (sourceRailre) {
+    try {
+      patches = parseSourceRailre(extractRows(sourceRailre.text, 'stationNames'));
+    } catch (error) {
+      railreWarning = `rail.re 车站表解析失败：${errorReason(error)}`;
+      sourceRailre = null;
+      console.warn(`rail.re 车站表不可用，将只使用 12306 生成：${railreWarning}`);
+    }
+  }
+
+  const entries = buildStationRows(stations12306, indexPatches(patches));
+  const fallback = applyCityFallbacks(entries);
+  const overrides = loadOverrides();
+  if (overrides.warning) {
+    console.warn(overrides.warning);
+  }
+  const applied = applyOverrides(entries, overrides.list);
+  if (applied.missed.length > 0) {
+    console.warn(
+      `手工补丁有 ${applied.missed.length} 条没有匹配到车站：${applied.missed.join('、')}`,
+    );
+  }
+  const rows = entries.map((entry) => entry.row).sort(compareByName);
   const tmisCount = rows.filter((row) => row[6]).length;
   const bureauCount = rows.filter((row) => row[8]).length;
 
@@ -262,19 +398,37 @@ async function main() {
         lastModified: toIsoString(source12306.lastModified),
         count: stations12306.length,
       },
-      railre: { url: SOURCE_RAILRE, version: railreVersion, count: patches.length },
+      railre: {
+        url: SOURCE_RAILRE,
+        version: railreVersion,
+        count: patches.length,
+        available: Boolean(sourceRailre),
+        ...(railreWarning ? { error: railreWarning } : {}),
+      },
+    },
+    inferred: {
+      bureau: fallback.filledBureau,
+      province: fallback.filledProvince,
+      overrides: applied.applied,
     },
     fields: FIELDS,
     stations: rows,
   };
 
-  // 两个主请求都成功后才落盘，避免留下半成品快照。
+  // 12306 成功即可落盘；rail.re 失败时缺失字段留空，避免留下半成品或旧数据覆盖。
   const json = JSON.stringify(snapshot);
   mkdirSync(dirname(OUTPUT_PATH), { recursive: true });
   writeFileSync(OUTPUT_PATH, json, 'utf8');
 
-  console.log(`12306 车站 ${stations12306.length} 条，rail.re 车站 ${patches.length} 条`);
-  console.log(`匹配到 TMIS ${tmisCount} 条，推导出路局 ${bureauCount} 条`);
+  console.log(
+    `12306 车站 ${stations12306.length} 条，rail.re 车站 ${patches.length} 条${
+      sourceRailre ? '' : '（不可用）'
+    }`,
+  );
+  console.log(
+    `匹配到 TMIS ${tmisCount} 条；城市多数票补路局 ${fallback.filledBureau} 条、补省份 ${fallback.filledProvince} 条；手工补丁 ${applied.applied} 条`,
+  );
+  console.log(`推导出路局 ${bureauCount} 条`);
   console.log(
     `已写入 ${OUTPUT_PATH}（${Buffer.byteLength(json, 'utf8')} 字节，版本 ${snapshot.version}）`,
   );

@@ -169,29 +169,30 @@ QQ 是聊天窗口，长回答会刷屏、Markdown 符号会原样显示、引�
 
 ### 铁路查询（可选）
 
-`车站`、`电报码`、`同城`、`车次号`、`车次`、`车组` 是铁路查询指令，**默认开启**（加不加 `/` 都能触发）；
-群主或群管理员可以用 `/模块 关 铁路查询` 按群关闭。完整用法、输出和降级文案见
+`铁路介绍`、`车站`、`电报码`、`同城`、`随机车站`、`车次号`、`车次`、`大屏`、`车组` 是铁路查询指令，
+**默认开启**（加不加 `/` 都能触发）；发送 `铁路介绍` 可看总览、离线/联网范围和快照版本。群主或群管理员
+可以用 `/模块 关 铁路查询` 按群关闭。完整用法、输出和降级文案见
 [QQ_BOT_COMMANDS.md](./QQ_BOT_COMMANDS.md) 的「铁路查询」。
 
-| 配置项                               | 默认值                              | 说明                                                               |
-| ------------------------------------ | ----------------------------------- | ------------------------------------------------------------------ |
-| `QQ_BOT_RAILWAY`                     | `1`                                 | 铁路查询总开关；设成 `0` 后 6 个铁路指令都提示未开启               |
-| `QQ_BOT_RAIL_PROVIDER`               | `auto`                              | `auto` / `railgo` / `12306` / `railre`；默认按查询类型自动选数据源 |
-| `QQ_BOT_RAIL_TIMEOUT_MS`             | `8000`                              | 单次上游请求超时，单位毫秒                                         |
-| `QQ_BOT_RAIL_CACHE_TRAIN_MS`         | `300000`                            | 车次时刻缓存，5 分钟                                               |
-| `QQ_BOT_RAIL_CACHE_DELAY_MS`         | `120000`                            | 正晚点缓存，2 分钟                                                 |
-| `QQ_BOT_RAIL_CACHE_EMU_MS`           | `900000`                            | 交路和车组缓存，15 分钟                                            |
-| `QQ_BOT_RAIL_CACHE_BOARD_MS`         | `90000`                             | 车站大屏缓存，默认 90 秒                                           |
-| `QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN` | `8`                                 | 每个群每分钟铁路查询上限；离线车站档案不计入                       |
-| `QQ_BOT_RAIL_MAX_STOPS`              | `12`                                | 车次文字回复每段最多展示的经停站数（卡片始终是完整经停表）         |
-| `QQ_BOT_RAIL_STATION_MEDIA`          | `1`                                 | 车站卡是否加载求闻百科外观图与简介；`0` 关闭后只用纯色车站牌       |
-| `QQ_BOT_RAIL_CACHE_STATION_MEDIA_MS` | `604800000`                         | 车站配图/简介缓存，默认 7 天                                       |
-| `QQ_BOT_RAIL_QIUWEN_BASE`            | `https://www.qiuwenbaike.cn`        | 求闻百科 API 根地址（车站卡配图/简介）                             |
-| `QQ_BOT_RAIL_JOURNEY_STATE_PATH`     | `state/railway-journeys.json`       | 铁路漫游小游戏的旅程与排行榜状态文件（模块默认关闭）               |
-| `QQ_BOT_RAIL_RAILGO_BASE`            | `https://rg-api.zenglingkun.cn`     | RailGo 车次接口根地址                                              |
-| `QQ_BOT_RAIL_RAILGO_EMU_BASE`        | `https://emu.railgo.zenglingkun.cn` | RailGo 车组接口根地址                                              |
-| `QQ_BOT_RAIL_RE_BASE`                | `https://api.rail.re`               | rail.re 兜底接口根地址                                             |
-| `QQ_BOT_RAIL_12306_MOBILE_BASE`      | `https://mobile.12306.cn`           | 12306 微信小程序接口根地址                                         |
+| 配置项                               | 默认值                              | 说明                                                                |
+| ------------------------------------ | ----------------------------------- | ------------------------------------------------------------------- |
+| `QQ_BOT_RAILWAY`                     | `1`                                 | 铁路查询总开关；设成 `0` 后全部铁路指令都提示未开启                 |
+| `QQ_BOT_RAIL_PROVIDER`               | `auto`                              | `auto` / `railgo` / `12306` / `railre`；默认按查询类型自动选数据源  |
+| `QQ_BOT_RAIL_TIMEOUT_MS`             | `8000`                              | 单次上游请求超时，单位毫秒                                          |
+| `QQ_BOT_RAIL_CACHE_TRAIN_MS`         | `300000`                            | 车次时刻缓存，5 分钟                                                |
+| `QQ_BOT_RAIL_CACHE_DELAY_MS`         | `120000`                            | 正晚点缓存，2 分钟                                                  |
+| `QQ_BOT_RAIL_CACHE_EMU_MS`           | `900000`                            | 交路和车组缓存，15 分钟                                             |
+| `QQ_BOT_RAIL_CACHE_BOARD_MS`         | `90000`                             | 车站大屏缓存，默认 90 秒                                            |
+| `QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN` | `8`                                 | 每个群每分钟铁路查询上限；离线车站档案不计入                        |
+| `QQ_BOT_RAIL_MAX_STOPS`              | `12`                                | 车次文字回复每段最多展示的经停站数（卡片始终是完整经停表）          |
+| `QQ_BOT_RAIL_STATION_MEDIA`          | `1`                                 | 是否加载求闻百科外观图/简介、更新时间与同城卡城市封面；`0` 关闭配图 |
+| `QQ_BOT_RAIL_CACHE_STATION_MEDIA_MS` | `604800000`                         | 车站配图/简介/城市封面缓存，默认 7 天                               |
+| `QQ_BOT_RAIL_QIUWEN_BASE`            | `https://www.qiuwenbaike.cn`        | 求闻百科 API 根地址（车站卡配图/简介、同城卡城市封面）              |
+| `QQ_BOT_RAIL_JOURNEY_STATE_PATH`     | `state/railway-journeys.json`       | 铁路漫游小游戏的旅程与排行榜状态文件（模块默认关闭）                |
+| `QQ_BOT_RAIL_RAILGO_BASE`            | `https://rg-api.zenglingkun.cn`     | RailGo 车次接口根地址                                               |
+| `QQ_BOT_RAIL_RAILGO_EMU_BASE`        | `https://emu.railgo.zenglingkun.cn` | RailGo 车组接口根地址                                               |
+| `QQ_BOT_RAIL_RE_BASE`                | `https://api.rail.re`               | rail.re 兜底接口根地址                                              |
+| `QQ_BOT_RAIL_12306_MOBILE_BASE`      | `https://mobile.12306.cn`           | 12306 微信小程序接口根地址                                          |
 
 车站档案保存在 `data/railway-stations.json`，由 `scripts/sync-railway-stations.mjs` 生成。在
 `integrations/qq-bot` 目录下运行：
@@ -202,6 +203,13 @@ node scripts/sync-railway-stations.mjs
 
 调图、新线开通或车站改名后手动刷新一次，重新启动机器人后生效；文件缺失时，`/车站`、`/电报码`、
 `/同城` 会提示管理员先生成，联网的车次与车组查询仍可用。
+
+`rail.re/station.js` 的车站表停留在 2023-03，新站（如北京通州）缺 TMIS / 省份。同步脚本会：
+以 12306 为主表；rail.re 只作补丁；按同城既有站多数票补路局/省份（不再把电报码以 `I` 结尾的新站
+误判为口岸站）；rail.re 请求失败时只用 12306 继续生成，不中断同步。仍有缺失的值可在
+`data/railway-station-overrides.json` 按站名/电报码手工补齐（格式见
+[QQ_BOT_COMMANDS.md](./QQ_BOT_COMMANDS.md) 的「车站快照与手工补丁」）。车站文字回复和同城卡会
+显示快照日期，缺 TMIS 时显示 `TMIS 暂无`。
 
 铁路查询的数据来自 12306、rail.re 和 RailGo 的非官方接口，不是铁路官方渠道，可能变更、限速或返回
 缺失数据，仅供参考，实际以 12306 App 为准；RailGo 要求标注来源、不得商用。上游失败时自动降级，

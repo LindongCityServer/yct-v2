@@ -148,13 +148,21 @@ function config() {
 
 function run(
   command,
-  { fetchImpl, now = NOW, baseCity = '北京', context = CONTEXT, random = () => 0, args = '' } = {},
+  {
+    fetchImpl,
+    now = NOW,
+    baseCity = '北京',
+    context = CONTEXT,
+    random = () => 0,
+    args = '',
+    config: configOverride,
+  } = {},
 ) {
   return handleJourneyCommand({
     text: command,
     args,
     command,
-    config: config(),
+    config: configOverride ?? config(),
     context,
     fetchImpl,
     now,
@@ -175,11 +183,103 @@ test('上车：选出 10 分钟后最早的一班，并写入状态', async () =
   assert.match(result.reply, /G200/);
   assert.match(result.reply, /北京南/);
   assert.equal(result.card?.type, 'notice');
+  assert.ok(result.card.stops.length >= 3);
+  assert.equal(result.card.stops[0].label, '北京南');
+  assert.equal(result.card.stops[0].detail, '上车站');
+  assert.equal(result.card.stops[1].label, '天津南');
+  assert.match(result.card.stops[1].time, /10:55\/10:57/u);
   const state = readState();
   const journey = state.groups[GROUP_ID];
   assert.equal(journey.status, 'riding');
   assert.equal(journey.current.trainCode, 'G200');
   assert.equal(journey.legs.length, 0);
+});
+
+test('上车卡保留车站封面图，并标注求闻百科图片更新时间', async () => {
+  const { fetchImpl: baseFetch } = makeFetch();
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const imageResponse = {
+    ok: true,
+    status: 200,
+    headers: {
+      get: (name) => (String(name).toLowerCase() === 'content-type' ? 'image/jpeg' : null),
+    },
+    async arrayBuffer() {
+      return jpeg.buffer.slice(jpeg.byteOffset, jpeg.byteOffset + jpeg.byteLength);
+    },
+  };
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('iiprop=')) {
+      return response({
+        query: {
+          pages: [
+            {
+              imageinfo: [
+                {
+                  timestamp: '2025-12-22T08:00:00Z',
+                  extmetadata: {
+                    Artist: { value: 'N509FZ' },
+                    LicenseShortName: { value: 'CC BY-SA 4.0' },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    if (url.includes('qiuwenbaike.cn/api.php')) {
+      const title = new URL(url).searchParams.get('titles') || '北京南站';
+      return response({
+        query: {
+          pages: [
+            {
+              title,
+              extract: `${title}简介。`,
+              pageimage: 'demo.jpg',
+              thumbnail: { source: 'https://tu.zhongwen.wiki/demo.jpg' },
+              fullurl: `https://www.qiuwenbaike.cn/wiki/${encodeURIComponent(title)}`,
+              touched: '2026-05-30T00:00:00Z',
+            },
+          ],
+        },
+      });
+    }
+    if (url.includes('tu.zhongwen.wiki')) {
+      return imageResponse;
+    }
+    return baseFetch(input, options);
+  };
+  const result = await run('journeyStart', {
+    fetchImpl,
+    config: {
+      weather: { city: '北京' },
+      railway: { enabled: true, stationMedia: true },
+      journey: { statePath },
+    },
+  });
+  assert.match(result.card.imageDataUri ?? '', /^data:image\/jpeg;base64,/u);
+  assert.match(result.card.imageCredit ?? '', /N509FZ/u);
+  assert.match(result.card.imageCredit ?? '', /图片更新 2025-12-22/u);
+});
+
+test('漫游介绍：解释玩法、指令和计分公式', async () => {
+  const result = await run('journeyGuide');
+  assert.equal(result.handled, true);
+  assert.match(result.reply, /铁路漫游/);
+  assert.match(result.reply, /完赛 \+100/);
+  assert.match(result.reply, /经过停靠站 ×2/);
+  assert.equal(result.card?.type, 'action');
+  assert.match(result.card.title, /铁路漫游使用说明/);
+  assert.ok(result.card.rows.some((row) => row.label.includes('旅行榜')));
+});
+
+test('指令解析：漫游介绍（斜杠与自然语言）', () => {
+  for (const text of ['/漫游介绍', '漫游介绍', '铁路漫游', '漫游帮助']) {
+    const parsed = parseIncomingCommand(text);
+    assert.equal(parsed?.command, 'journeyGuide', text);
+  }
 });
 
 test('行程：显示下一站与终点，卡片是时间轴', async () => {
@@ -202,6 +302,10 @@ test('换乘：在下一停靠站执行，记录两段行程', async () => {
     now: Date.parse('2026-12-01T03:10:00Z'),
   });
   assert.match(result.reply, /G300/);
+  assert.match(result.reply, /换乘/u);
+  assert.equal(result.card?.type, 'notice');
+  assert.match(result.card.title, /已换乘 G300/u);
+  assert.ok(result.card.stops.length >= 2);
   const journey = readState().groups[GROUP_ID];
   assert.equal(journey.legs.length, 1);
   assert.equal(journey.legs[0].trainCode, 'G200');
@@ -252,6 +356,27 @@ test('下车：进入等待，24 小时后懒结算为超时', async () => {
   assert.equal(readState().leaderboard[0].reason, 'timeout');
 });
 
+test('懒结算后直接上车：先结算上段，再立刻开始新旅程', async () => {
+  const { fetchImpl } = makeFetch();
+  await run('journeyStart', { fetchImpl });
+  await run('journeyAlight', { fetchImpl });
+  // 2026-12-02 11:00 已超过「下车后 24 小时」，此时发「上车」应先结算再开新旅程。
+  const restarted = await run('journeyStart', {
+    fetchImpl,
+    now: Date.parse('2026-12-02T03:00:00Z'),
+  });
+  assert.match(restarted.reply, /上段旅程已结算/u);
+  assert.match(restarted.reply, /超时|结束/u);
+  assert.match(restarted.reply, /已开始新旅程/u);
+  assert.equal(restarted.card?.type, 'notice');
+  const state = readState();
+  const journey = state.groups[GROUP_ID];
+  assert.equal(journey.status, 'riding');
+  assert.notEqual(journey.current.trainCode, 'G200');
+  assert.equal(state.leaderboard.length, 1);
+  assert.equal(state.leaderboard[0].reason, 'timeout');
+});
+
 test('重复车次：从等待站重新上车时坐到本段坐过的车次会结束', async () => {
   const fetchImpl = async (input, options = {}) => {
     const url = String(input);
@@ -284,6 +409,18 @@ test('重复车次：从等待站重新上车时坐到本段坐过的车次会�
   const journey = readState().groups[GROUP_ID];
   assert.equal(journey.status, 'finished');
   assert.equal(journey.finishReason, 'repeat');
+});
+
+test('旅行榜：同一个群只保留历史最好成绩', async () => {
+  const { fetchImpl } = makeFetch();
+  const owner = { ...CONTEXT, role: 'owner' };
+  await run('journeyStart', { fetchImpl });
+  await run('journeyEnd', { fetchImpl, context: owner });
+  await run('journeyStart', { fetchImpl });
+  await run('journeyEnd', { fetchImpl, context: owner });
+  const state = readState();
+  assert.equal(state.leaderboard.length, 1);
+  assert.equal(state.leaderboard[0].groupId, GROUP_ID);
 });
 
 test('结束旅行：普通成员无权，群主可以结束', async () => {

@@ -143,6 +143,11 @@ const commandAliases = new Map([
   ['数据源', 'materialsource'],
   ['物料数据源', 'materialsource'],
   ['materialsource', 'materialsource'],
+  ['铁路', 'railwayguide'],
+  ['铁路查询', 'railwayguide'],
+  ['铁路介绍', 'railwayguide'],
+  ['铁路帮助', 'railwayguide'],
+  ['railwayguide', 'railwayguide'],
   ['车站', 'station'],
   ['查站', 'station'],
   ['station', 'station'],
@@ -172,6 +177,11 @@ const commandAliases = new Map([
   ['车组', 'emu'],
   ['动车组', 'emu'],
   ['emu', 'emu'],
+  ['漫游介绍', 'journeyGuide'],
+  ['漫游说明', 'journeyGuide'],
+  ['漫游帮助', 'journeyGuide'],
+  ['铁路漫游', 'journeyGuide'],
+  ['journeyGuide', 'journeyGuide'],
   ['上车', 'journeyStart'],
   ['行程', 'journeyStatus'],
   ['我的行程', 'journeyStatus'],
@@ -1649,6 +1659,10 @@ function parseNaturalCommand(raw) {
  */
 function parseJourneyNatural(input) {
   const mapping = {
+    漫游介绍: 'journeyGuide',
+    漫游说明: 'journeyGuide',
+    漫游帮助: 'journeyGuide',
+    铁路漫游: 'journeyGuide',
     上车: 'journeyStart',
     行程: 'journeyStatus',
     我的行程: 'journeyStatus',
@@ -1682,6 +1696,9 @@ function parseJourneyNatural(input) {
 }
 
 function parseRailwayNatural(input) {
+  if (/^(?:铁路|铁路查询|铁路介绍|铁路帮助|铁路指令)$/u.test(input)) {
+    return { command: 'railwayguide', args: '', label: '铁路介绍' };
+  }
   let match =
     /^(?:查车次|查询车次|车次|查列车|列车)\s+([A-Za-z]{1,2}\d{1,4}(?:\s+(?:今天|明天|后天|今日|明日|[+-]\d{1,2}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}|#\d{1,3})){0,2})$/u.exec(
       input,

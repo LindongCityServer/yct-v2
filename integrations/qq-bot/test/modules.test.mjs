@@ -20,6 +20,8 @@ test('模块和指令别名都能解析', () => {
   assert.equal(resolveTarget('车次')?.commandId, 'train');
   assert.equal(resolveTarget('运维提醒'), null);
   assert.equal(resolveTarget('菜单')?.type, 'always');
+  assert.equal(resolveTarget('铁路介绍')?.type, 'always');
+  assert.equal(resolveTarget('漫游介绍')?.type, 'always');
   assert.equal(resolveTarget('问一问')?.moduleIds?.length, 5);
   assert.equal(resolveTarget('指令')?.moduleIds?.length, 11);
   assert.equal(resolveTarget('不存在的功能'), null);

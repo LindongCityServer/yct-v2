@@ -16,7 +16,9 @@
   也支持自然触发词（`计算 1+2`、`上海天气`、`历史上的今天`、`菜单`）。这些在本地处理，
   不经过问一问，详见 [快捷指令文档](../../docs/QQ_BOT_COMMANDS.md)。
   `/天气` 配置 `QQ_BOT_AMAP_KEY` 时走高德，未配置则回退 wttr.in。
-- **铁路查询**：`/车站`、`/电报码`、`/同城`、`/车次号`、`/车次`、`/交路`、`/车组` 七个指令；
+- **铁路查询**：`/铁路介绍`、`/车站`、`/电报码`、`/同城`、`/随机车站`、`/车次号`、`/车次`、`/大屏`、`/车组`；
+  发送 `铁路介绍` 可看总览、离线/联网范围和快照版本。`/同城` 一次列出全部同城站，文字单行，卡片用
+  站名与电报码横向排列的 chip，并可带城市封面和图片更新日期；车站卡也会标注求闻百科选段/图片更新时间。
   车站档案与车次字头读本地快照，车次时刻 / 正晚点 / 交路 / 车组走 RailGo、12306 与 rail.re 的公开接口，
   带缓存、熔断和按群限流，失败自动降级。默认开启，群管理员可用 `/模块 关 铁路查询` 关闭。
 - **随机物料**：`/物料`、`/盲盒`、`/地铁` 等出图指令；群管理员可用 `/数据源` 按群切换服务器线网、
@@ -111,40 +113,41 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\install-qq-bot-task.ps1 -NodePat
 
 ## 文件说明
 
-| 文件                       | 作用                                                         |
-| -------------------------- | ------------------------------------------------------------ |
-| `src/index.mjs`            | 命令行入口：常驻运行、`--check`、`--probe`、`--ask`          |
-| `src/gateway.mjs`          | QQ 网关 WebSocket：Hello/Identify/Resume、心跳、压缩帧、重连 |
-| `src/qq-api.mjs`           | access_token、网关地址、群聊/单聊消息、输入状态              |
-| `src/assistant-client.mjs` | 调用 `/api/assistant/chat` 并消费 SSE                        |
-| `src/condense.mjs`         | 长回答二次精炼（直连模型服务商，失败自动回退）               |
-| `src/answer.mjs`           | Markdown 转 QQ 纯文本、表格转列表、按句取舍、分段            |
-| `src/bot.mjs`              | 事件处理、去重、限流、被动回复序号、对话上下文               |
-| `src/commands.mjs`         | 本地快捷指令分发                                             |
-| `src/modules.mjs`          | 按群功能模块注册表、别名和帮助文本                           |
-| `src/group-modules.mjs`    | 按群开关存储、优先级、锁定、审计和热加载                     |
-| `src/ops-reminder.mjs`     | 运维提醒校验、模板、私聊接收人、幂等和 pending               |
-| `src/module-command.mjs`   | `/模块` 命令、权限和变更文案                                 |
-| `src/hints.mjs`            | 功能关闭后的提示节流                                         |
-| `src/group-link.mjs`       | 群绑定 token 内存缓存、URL token 与确认码解析                |
-| `src/card-render.mjs`      | 卡片封面/二维码预处理和本地 PNG 渲染                         |
-| `src/card-renderer.mjs`    | 由网页卡片源码生成的本地渲染器，更新卡片后同步重建           |
-| `assets/`                  | 字体、品牌图标和格纸模板，由 `qqbot:card:assets` 同步        |
-| `src/community.mjs`        | 签到、发言统计、今日运势与本地状态                           |
-| `src/images.mjs`           | 从引用里挑选可发送的配图                                     |
-| `src/calc.mjs`             | 安全算式求值，不调用 eval                                    |
-| `src/random.mjs`           | 随机整数与骰子                                               |
-| `src/weather.mjs`          | 高德天气（优先）与 wttr.in 回退                              |
-| `src/railway.mjs`          | 铁路查询：车站档案、车次时刻、交路与车组                     |
-| `src/ip.mjs`               | IP 属地查询（ipwho.is，失败回退 ipapi.co）                   |
-| `src/history.mjs`          | 历史上的今天（百度百科按月数据）                             |
-| `src/couplet.mjs`          | 对对联提示词与模型调用                                       |
-| `src/model-api.mjs`        | 模型服务商兼容接口封装                                       |
-| `data/`                    | 中文电码、GB2312、铁路车站与字头快照                         |
-| `state/`                   | 签到、发言统计、运势、按群开关和审计；更新时保留             |
-| `src/conversation.mjs`     | 对话记录、限流器、去重集合、会话队列                         |
-| `src/config.mjs`           | `.env` 读取与校验                                            |
-| `start-qq-bot.ps1`         | Windows 常驻启动脚本（自动重启 + 日志）                      |
-| `notify-ops.ps1`           | 手动/部署时向 `/ops` 发运维提醒                              |
-| `install-qq-bot-task.ps1`  | 注册/卸载开机计划任务                                        |
-| `test/`                    | `node --test test`，不依赖网络和真实 QQ 凭证                 |
+| 文件                       | 作用                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------- |
+| `src/index.mjs`            | 命令行入口：常驻运行、`--check`、`--probe`、`--ask`                                             |
+| `src/gateway.mjs`          | QQ 网关 WebSocket：Hello/Identify/Resume、心跳、压缩帧、重连                                    |
+| `src/qq-api.mjs`           | access_token、网关地址、群聊/单聊消息、输入状态                                                 |
+| `src/assistant-client.mjs` | 调用 `/api/assistant/chat` 并消费 SSE                                                           |
+| `src/condense.mjs`         | 长回答二次精炼（直连模型服务商，失败自动回退）                                                  |
+| `src/answer.mjs`           | Markdown 转 QQ 纯文本、表格转列表、按句取舍、分段                                               |
+| `src/bot.mjs`              | 事件处理、去重、限流、被动回复序号、对话上下文                                                  |
+| `src/commands.mjs`         | 本地快捷指令分发                                                                                |
+| `src/modules.mjs`          | 按群功能模块注册表、别名和帮助文本                                                              |
+| `src/group-modules.mjs`    | 按群开关存储、优先级、锁定、审计和热加载                                                        |
+| `src/ops-reminder.mjs`     | 运维提醒校验、模板、私聊接收人、幂等和 pending                                                  |
+| `src/module-command.mjs`   | `/模块` 命令、权限和变更文案                                                                    |
+| `src/hints.mjs`            | 功能关闭后的提示节流                                                                            |
+| `src/group-link.mjs`       | 群绑定 token 内存缓存、URL token 与确认码解析                                                   |
+| `src/card-render.mjs`      | 卡片封面/二维码预处理和本地 PNG 渲染                                                            |
+| `src/card-renderer.mjs`    | 由网页卡片源码生成的本地渲染器，更新卡片后同步重建                                              |
+| `assets/`                  | 字体、品牌图标和格纸模板，由 `qqbot:card:assets` 同步                                           |
+| `src/community.mjs`        | 签到、发言统计、今日运势与本地状态                                                              |
+| `src/images.mjs`           | 从引用里挑选可发送的配图                                                                        |
+| `src/calc.mjs`             | 安全算式求值，不调用 eval                                                                       |
+| `src/random.mjs`           | 随机整数与骰子                                                                                  |
+| `src/weather.mjs`          | 高德天气（优先）与 wttr.in 回退                                                                 |
+| `src/railway.mjs`          | 铁路查询：车站档案、同城车站、车站大屏、车次时刻、交路与车组                                    |
+| `src/railjourney.mjs`      | 铁路漫游小游戏：状态机、懒结算、计分与旅行榜                                                    |
+| `src/ip.mjs`               | IP 属地查询（ipwho.is，失败回退 ipapi.co）                                                      |
+| `src/history.mjs`          | 历史上的今天（百度百科按月数据）                                                                |
+| `src/couplet.mjs`          | 对对联提示词与模型调用                                                                          |
+| `src/model-api.mjs`        | 模型服务商兼容接口封装                                                                          |
+| `data/`                    | 中文电码、GB2312、铁路车站与字头快照；`railway-station-overrides.json` 可手工补新站 TMIS / 路局 |
+| `state/`                   | 签到、发言统计、运势、按群开关和审计；更新时保留                                                |
+| `src/conversation.mjs`     | 对话记录、限流器、去重集合、会话队列                                                            |
+| `src/config.mjs`           | `.env` 读取与校验                                                                               |
+| `start-qq-bot.ps1`         | Windows 常驻启动脚本（自动重启 + 日志）                                                         |
+| `notify-ops.ps1`           | 手动/部署时向 `/ops` 发运维提醒                                                                 |
+| `install-qq-bot-task.ps1`  | 注册/卸载开机计划任务                                                                           |
+| `test/`                    | `node --test test`，不依赖网络和真实 QQ 凭证                                                    |

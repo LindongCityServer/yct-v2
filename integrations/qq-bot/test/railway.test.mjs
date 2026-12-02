@@ -243,6 +243,8 @@ async function runRailway(
 
 test('铁路指令别名解析', () => {
   const cases = [
+    ['/铁路介绍', 'railwayguide', ''],
+    ['铁路', 'railwayguide', ''],
     ['/车站 北京南', 'station', '北京南'],
     ['/随机车站', 'randomstation', ''],
     ['/随机车站 沈阳', 'randomstation', '沈阳'],
@@ -309,6 +311,17 @@ test('帮助文本包含铁路入口', () => {
 
 // —— P0：离线车站档案 ——
 
+test('铁路介绍：一次说清入口、数据来源和快照版本', async () => {
+  const result = await runRailway('/铁路介绍');
+  assert.match(result.reply, /铁路查询/);
+  assert.match(result.reply, /车站档案/);
+  assert.match(result.reply, /大屏/);
+  assert.match(result.reply, /同城/);
+  assert.equal(result.card?.type, 'action');
+  assert.match(result.card.title, /铁路查询使用说明/);
+  assert.ok(result.card.rows.length >= 4);
+});
+
 test('车站档案：名称、电报码与路局', async () => {
   const result = await runRailway('/车站 北京南');
   assert.equal(result.handled, true);
@@ -319,7 +332,8 @@ test('车站档案：名称、电报码与路局', async () => {
   assert.equal(result.card.telecode, 'VNP');
   assert.match(result.card.pinyin ?? '', /beijingnan/);
   assert.match(result.card.bureau ?? '', /北京局/);
-  assert.equal(result.card.footer.includes('本地快照'), true);
+  assert.equal(result.card.footer.includes('/大屏 北京南'), true);
+  assert.match(result.reply, /数据快照：\d{4}-\d{2}-\d{2}/u);
 });
 
 test('车站卡片：配图与简介来自求闻百科', async () => {
@@ -336,6 +350,7 @@ test('车站卡片：配图与简介来自求闻百科', async () => {
             source: 'https://tu.zhongwen.wiki/images/qiuwenbaike/zh/thumb/demo.jpg/640px-demo.jpg',
           },
           fullurl: 'https://www.qiuwenbaike.cn/wiki/%E5%8C%97%E4%BA%AC%E5%8D%97%E7%AB%99',
+          touched: '2026-05-30T10:06:48Z',
         },
       ],
     },
@@ -346,6 +361,7 @@ test('车站卡片：配图与简介来自求闻百科', async () => {
         {
           imageinfo: [
             {
+              timestamp: '2025-12-22T08:00:00Z',
               extmetadata: {
                 Artist: { value: 'N509FZ' },
                 LicenseShortName: { value: 'CC BY-SA 4.0' },
@@ -377,7 +393,10 @@ test('车站卡片：配图与简介来自求闻百科', async () => {
   assert.match(result.card.intro ?? '', /北京南站位于/);
   assert.match(result.card.mediaCredit ?? '', /N509FZ/);
   assert.match(result.card.mediaCredit ?? '', /CC BY-SA 4\.0/);
+  assert.match(result.card.mediaUpdated ?? '', /百科选段更新 2026-05-30/u);
+  assert.match(result.card.mediaUpdated ?? '', /图片更新 2025-12-22/u);
   assert.match(result.reply, /求闻百科/);
+  assert.match(result.reply, /百科选段更新 2026-05-30/u);
 });
 
 test('车站卡片：求闻百科不可用时静默降级', async () => {
@@ -393,6 +412,61 @@ test('车站卡片：求闻百科不可用时静默降级', async () => {
   assert.equal(result.card.imageDataUri, '');
   assert.equal(result.card.intro, '');
   assert.match(result.reply, /北京南/);
+});
+
+test('求闻百科：精确条目缺失时跳过消歧义页，搜索到真正的车站条目', async () => {
+  const fetchImpl = async (input) => {
+    const url = new URL(String(input));
+    if (url.searchParams.get('list') === 'search') {
+      return response({
+        query: {
+          search: [{ title: '大成站（辽宁省）' }, { title: '沈山铁路' }, { title: '大成' }],
+        },
+      });
+    }
+    const title = url.searchParams.get('titles');
+    if (title === '大成站') {
+      return response({ query: { pages: [{ title: '大成站', missing: true }] } });
+    }
+    if (title === '大成') {
+      return response({
+        query: {
+          pages: [
+            {
+              title: '大成',
+              pageprops: { disambiguation: '' },
+              categories: [{ title: 'Category:全部消歧义页面' }],
+              extract: '大成作为年号的名称……',
+            },
+          ],
+        },
+      });
+    }
+    if (title === '大成站（辽宁省）') {
+      return response({
+        query: {
+          pages: [
+            {
+              title: '大成站（辽宁省）',
+              extract:
+                '大成站位于辽宁省沈阳市铁西区，是沈山铁路北道、沈于线上的车站，由沈阳局集团沈阳车务段管辖。',
+              fullurl:
+                'https://www.qiuwenbaike.cn/wiki/%E5%A4%A7%E6%88%90%E7%AB%99%EF%BC%88%E8%BE%BD%E5%AE%81%E7%9C%81%EF%BC%89',
+              categories: [{ title: 'Category:沈阳市铁路车站' }],
+            },
+          ],
+        },
+      });
+    }
+    throw new Error(`未预期的请求：${url}`);
+  };
+  const result = await runRailway('/车站 大成', {
+    fetchImpl,
+    config: { railway: { enabled: true, stationMedia: true } },
+  });
+  assert.match(result.card.intro ?? '', /沈山铁路/u);
+  assert.doesNotMatch(result.card.intro ?? '', /年号/u);
+  assert.match(result.card.mediaSourceUrl ?? '', /%E5%A4%A7%E6%88%90%E7%AB%99%EF%BC%88/u);
 });
 
 test('车站档案：电报码反查与拼音匹配', async () => {
@@ -412,18 +486,83 @@ test('车站档案：未命中给出用法提示', async () => {
   assert.match(result.reply, /没找到|没有找到/);
 });
 
-test('同城车站分页', async () => {
-  const first = await runRailway('/同城 北京');
-  assert.match(first.reply, /北京/);
-  assert.match(first.reply, /同城车站（\d+）第 1\//);
+test('同城车站：一次列出全部，文字单行，卡片是 chip 网格', async () => {
+  const result = await runRailway('/同城 北京');
+  assert.match(result.reply, /北京 同城车站（65）：/);
+  assert.match(result.reply, /北京站、北京北站/);
+  assert.doesNotMatch(result.reply, /\n/u);
+  assert.doesNotMatch(result.reply, /第 1\/|下一页/u);
+  assert.equal(result.card?.type, 'station-list');
+  assert.equal(result.card.count, 65);
+  assert.equal(result.card.stations.length, 65);
+  assert.ok(result.card.stations.every((station) => station.name.endsWith('站')));
+  assert.equal(result.card.stations.find((station) => station.name === '北京南站')?.code, 'VNP');
 
-  const second = await runRailway('/同城 北京 2');
-  assert.equal(second.handled, true);
-  assert.match(second.reply, /第 2\//);
+  const ignoredPage = await runRailway('/同城 北京 2');
+  assert.equal(ignoredPage.handled, true);
+  assert.match(ignoredPage.reply, /北京 同城车站（65）：/);
+  assert.doesNotMatch(ignoredPage.reply, /第 2\/|下一页/u);
+});
 
-  const overflow = await runRailway('/同城 北京 999');
-  assert.equal(overflow.handled, true);
-  assert.match(overflow.reply, /页|没有更多/);
+test('同城车站：可带城市封面，失败时静默降级', async () => {
+  const page = {
+    query: {
+      pages: [
+        {
+          title: '北京市',
+          missing: false,
+          pageimage: 'Skyline of Beijing.jpg',
+          thumbnail: {
+            source:
+              'https://tu.zhongwen.wiki/images/qiuwenbaike/zh/thumb/beijing.jpg/640px-beijing.jpg',
+          },
+          fullurl: 'https://www.qiuwenbaike.cn/wiki/%E5%8C%97%E4%BA%AC%E5%B8%82',
+          categories: [],
+        },
+      ],
+    },
+  };
+  const imageInfo = {
+    query: {
+      pages: [
+        {
+          imageinfo: [
+            {
+              extmetadata: {
+                Artist: { value: 'N509FZ' },
+                LicenseShortName: { value: 'CC BY-SA 4.0' },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url.includes('iiprop=')) return response(imageInfo);
+    if (url.includes('qiuwenbaike.cn/api.php')) return response(page);
+    if (url.includes('tu.zhongwen.wiki')) return response(jpeg);
+    throw new Error(`未预期的请求：${url}`);
+  };
+  const result = await runRailway('/同城 北京', {
+    fetchImpl,
+    config: { railway: { enabled: true, stationMedia: true } },
+  });
+  assert.equal(result.card?.type, 'station-list');
+  assert.match(result.card.imageDataUri ?? '', /^data:image\/jpeg;base64,/u);
+  assert.match(result.card.imageCredit ?? '', /N509FZ/);
+});
+
+test('车站卡：新站缺失 TMIS 时显示暂无，路局按城市多数票补全', async () => {
+  const result = await runRailway('/车站 北京通州');
+  assert.equal(result.card?.type, 'station');
+  assert.equal(result.card.bureau, '北京局');
+  assert.equal(result.card.tmis, '');
+  assert.match(result.reply, /TMIS 暂无/);
+  assert.match(result.reply, /数据快照：\d{4}-\d{2}-\d{2}/u);
+  assert.match(result.card.footer, /\/大屏 北京通州/);
 });
 
 test('车次字头解读', async () => {
@@ -1282,6 +1421,26 @@ test('车站大屏：到达方向包含终到车次', async () => {
   assert.match(result.reply, /始发 伊春西/);
 });
 
+test('车站大屏：全部方向合并到发，并提示可只看单向', async () => {
+  const { fetchImpl } = makeBoardFetch();
+  const result = await runRailway('/大屏 上海虹桥 全部', {
+    fetchImpl,
+    config: { railway: { enabled: true } },
+  });
+  assert.match(result.reply, /上海虹桥 到发大屏/);
+  assert.match(result.reply, /15:00 G456 终到 杭州东/u);
+  assert.match(result.reply, /13:58 G123 始发 北京南/u);
+  assert.doesNotMatch(result.reply, /\[发\]|\[到\]/u);
+  assert.match(result.reply, /可加「出发」或「到达」只看单向/u);
+  assert.equal(result.card?.type, 'station-board');
+  assert.equal(result.card.direction, 'all');
+  assert.deepEqual(result.card.entries.map((entry) => entry.kind).sort(), [
+    'arrival',
+    'arrival',
+    'departure',
+  ]);
+});
+
 test('车站大屏：今天没有后续车次时自动看明天', async () => {
   const today = [
     {
@@ -1387,8 +1546,9 @@ test('车站大屏：状态由实际时刻推算，经停站来自时刻表', as
   assert.equal(byCode.G7311.status, '正点');
   assert.equal(byCode.G7311.statusTone, 'ontime');
   assert.equal(byCode.G122.status, '—');
-  assert.match(byCode.G456.stops, /镇江南/);
-  assert.match(byCode.G456.stops, /等6站/);
+  // 出发行的经停摘要从本站（上海虹桥）之后算起，不再把已经过站的镇江南等列进来。
+  assert.match(byCode.G456.stops, /杭州东/);
+  assert.doesNotMatch(byCode.G456.stops, /镇江南/);
   assert.equal(byCode.G456.startStation, '南京南');
   assert.equal(byCode.G456.endStation, '宁波');
 });
