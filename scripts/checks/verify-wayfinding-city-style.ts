@@ -25,6 +25,7 @@ import {
   isMetroWayfindingLocalStyleId,
   listMetroWayfindingCityLocalStyles,
   resolveMetroWayfindingCityLocalStyleId,
+  resolveMetroWayfindingCityStyleReadiness,
   resolveMetroWayfindingDefaultStyleSelection,
   resolveMetroWayfindingLocalStyleBackground,
   supportsMetroWayfindingCityLocalStyle,
@@ -414,7 +415,7 @@ function combinationBadges(layout: MetroWayfindingLayout): MetroWayfindingCombin
       listMetroWayfindingCityLocalStyles(),
     );
     check(
-      '需求2：未登记城市（苏州 / 成都 / 沈阳）不满足机器人抽取条件；福州有样式但暂不抽',
+      '需求2：未登记城市（苏州 / 成都）不满足机器人抽取条件；福州已升级为「完善中」并参与抽取；沈阳为标准基线',
       resolveMetroWayfindingCityLocalStyleId('suzhou') === null &&
         resolveMetroWayfindingCityLocalStyleId('chengdu') === null &&
         resolveMetroWayfindingCityLocalStyleId('shenyang') === null &&
@@ -423,11 +424,15 @@ function combinationBadges(layout: MetroWayfindingLayout): MetroWayfindingCombin
         supportsMetroWayfindingCityLocalStyle('shanghai') &&
         supportsMetroWayfindingCityLocalStyle('hongkong') &&
         supportsMetroWayfindingCityLocalStyle('nanjing') &&
-        // 福州：样式已注册，但公开依据不足，机器人随机物料暂不抽。
+        // 福州：2026-12-02 用户要求升级为「完善中」，机器人随机物料开始抽取。
         supportsMetroWayfindingCityLocalStyle('fuzhou') &&
-        !supportsMetroWayfindingCityRobotMaterial('fuzhou') &&
+        supportsMetroWayfindingCityRobotMaterial('fuzhou') &&
         supportsMetroWayfindingCityRobotMaterial('nanjing') &&
-        !describeMetroWayfindingRobotMaterialCities().includes('福州'),
+        describeMetroWayfindingRobotMaterialCities().includes('福州') &&
+        // 准备度：沈阳新增「标准基线」一级，其余已登记城市为「完善中」，未登记城市兜底。
+        resolveMetroWayfindingCityStyleReadiness('shenyang') === 'baseline' &&
+        resolveMetroWayfindingCityStyleReadiness('fuzhou') === 'implemented' &&
+        resolveMetroWayfindingCityStyleReadiness('suzhou') === 'fallback',
     );
   }
 }
@@ -2338,7 +2343,7 @@ check(
 }
 
 // ---------------------------------------------------------------------------
-// 福州首轮样式（2026-12-01）：公开依据不足，整体更像北京样式 + 无编号线路用线名
+// 福州本地样式（2026-12-01 首轮注册，2026-12-02 升级为「完善中」）：整体更像北京样式 + 无编号线路用线名
 // ---------------------------------------------------------------------------
 {
   const fuzhouContext = resolveMetroWayfindingCityStyleContext({
@@ -2348,11 +2353,12 @@ check(
     cityName: '福州',
   });
   check(
-    '福州：城市 → 专属样式 fuzhou，但机器人随机物料暂不抽（公开依据不足）',
+    '福州：城市 → 专属样式 fuzhou，已升级为「完善中」并纳入机器人随机物料',
     fuzhouContext.supportsLocalStyleRestore &&
       fuzhouContext.defaultStyle === METRO_WAYFINDING_FUZHOU_STYLE_ID &&
       fuzhouContext.usesFallbackDefaultStyle === false &&
-      !supportsMetroWayfindingCityRobotMaterial('fuzhou'),
+      supportsMetroWayfindingCityRobotMaterial('fuzhou') &&
+      resolveMetroWayfindingCityStyleReadiness('fuzhou') === 'implemented',
   );
   const fuzhouStation: MetroWayfindingExampleStation = {
     name: '南门兜',

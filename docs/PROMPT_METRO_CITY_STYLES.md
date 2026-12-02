@@ -1,8 +1,8 @@
 # 提示词：继续实现「福州 / 南京 / 上海 / 香港 / 重庆 / 成都」导视牌本地样式
 
-更新时间：2026-12-01
+更新时间：2026-12-02
 
-状态：**上海 / 香港 / 南京首轮已实现；福州已注册样式（机器人暂不抽，等实拍）；重庆 / 成都等 OpenMap 数据源**。当前总览见 [`METRO_CITY_STYLE_PROGRESS.md`](./METRO_CITY_STYLE_PROGRESS.md)，重庆 / 成都预案见 [`METRO_CITY_STYLE_CHONGQING_CHENGDU_PLAN.md`](./METRO_CITY_STYLE_CHONGQING_CHENGDU_PLAN.md)。本文件是一份可直接粘贴给下一个会话的开工提示词，
+状态：**上海 / 香港 / 南京 / 福州首轮已实现（「完善中」）；沈阳为「标准基线」；重庆 / 成都等 OpenMap 数据源**。福州 2026-12-02 起升级为「完善中」并纳入机器人随机物料。当前总览见 [`METRO_CITY_STYLE_PROGRESS.md`](./METRO_CITY_STYLE_PROGRESS.md)，重庆 / 成都预案见 [`METRO_CITY_STYLE_CHONGQING_CHENGDU_PLAN.md`](./METRO_CITY_STYLE_CHONGQING_CHENGDU_PLAN.md)。本文件是一份可直接粘贴给下一个会话的开工提示词，
 附带落地口径与验收清单，避免上下文丢失。已实现的城市样式（北京经典 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / **上海** / **香港** / **南京** / **福州**）作为参照样板。
 
 > 2026-12-01 追加：六城公开资料调研已写入 [`METRO_CITY_STYLE_EVIDENCE.md`](./METRO_CITY_STYLE_EVIDENCE.md)，
@@ -15,7 +15,7 @@
 >    模板库不会出现这两城的「本地样式」入口，必须先等数据源接入，光写样式代码无法验收；
 > 2. 南京 / 福州只能先做线路色 + 命名 + 双语，出口/站名牌造型等实拍；
 >    **上海 / 香港 OpenMap 都没有 `data_exits.js` / `data_facilities.js`**，出口编号与站台设施数据为空。
->    福州已注册（机器人 `robotMaterialEligible=false`，等实拍确认后再开）；重庆 / 成都等数据源。
+>    福州 2026-12-02 已升级为「完善中」并开放机器人随机物料（仍按近似还原口径）；重庆 / 成都等数据源。
 
 ---
 

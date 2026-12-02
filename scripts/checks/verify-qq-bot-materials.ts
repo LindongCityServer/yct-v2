@@ -1788,18 +1788,17 @@ assert.equal(isQqBotMaterialOpenMapCitySupported('hongkong'), true);
 assert.equal(isQqBotMaterialOpenMapCitySupported('nanjing'), true);
 assert.equal(
   isQqBotMaterialOpenMapCitySupported('fuzhou'),
-  false,
-  '福州公开依据不足，机器人随机物料暂不抽',
+  true,
+  '福州 2026-12-02 升级为「完善中」，机器人随机物料开始抽取',
 );
 assert.equal(isQqBotMaterialOpenMapCitySupported('shenyang'), true, '沈阳走示例线网口径');
 assert.equal(isQqBotMaterialOpenMapCitySupported('suzhou'), false);
 assert.equal(isQqBotMaterialOpenMapCitySupported(''), false);
 assert.match(
   describeQqBotMaterialLocalStyleCities(),
-  /北京.*大连.*长春.*哈尔滨.*呼和浩特.*上海.*香港.*南京/u,
+  /北京.*大连.*长春.*哈尔滨.*呼和浩特.*上海.*香港.*南京.*福州/u,
 );
-assert.doesNotMatch(describeQqBotMaterialLocalStyleCities(), /福州/u);
-console.log('✅ OpenMap 随机物料城市白名单：只认已确认可抽的城市（苏州 / 成都 / 福州不参与抽取）');
+console.log('✅ OpenMap 随机物料城市白名单：已登记本地样式的城市均可抽（苏州 / 成都仍不参与）');
 
 test('OpenMap 随机物料：不支持的城市在装载数据前就给出可读错误', async () => {
   await assert.rejects(

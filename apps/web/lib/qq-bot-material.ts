@@ -642,8 +642,7 @@ export function describeQqBotMaterialLocalStyleCities(): string {
 /**
  * 城市 id 是否满足机器人随机物料的 OpenMap 抽取条件：
  * - 沈阳：示例线网口径（数据源切换时已统一存成 sample），这里视为满足；
- * - 其它城市：必须已登记本地样式，**且**该样式已确认可用于机器人成品牌面
- *   （公开依据不足、视觉仍是北京经典兜底的城市如福州暂不抽）。
+ * - 其它城市：必须已登记本地样式（2026-12-02 起福州也纳入，公开依据不足的部分按近似还原处理）。
  */
 export function isQqBotMaterialOpenMapCitySupported(cityId: string): boolean {
   return supportsMetroWayfindingCityRobotMaterial(cityId);

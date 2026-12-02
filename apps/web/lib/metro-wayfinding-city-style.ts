@@ -71,8 +71,8 @@ import type { MetroWayfindingTransitSourceOrigin } from './client-metro-wayfindi
  *   15 方向箭头；港铁宋等字体不可商用，只能近似并记录折损）；
  * - `nanjing`：南京（深色牌带近似、线路色方块 + 白数字的拆框线路标、保留已确认口径外的造型不动；
  *   出口牌代际冲突、官方线路色未核实）；
- * - `fuzhou`：福州（公开依据不足：只做样式注册 / 线名文本 / 命名保持，视觉仍按北京经典兜底近似；
- *   出口编号规则属数据层、官方线路色与牌面版式未核实；**暂不纳入机器人随机物料白名单**）。
+ * - `fuzhou`：福州（2026-12-02 起升级为「完善中」并纳入机器人随机物料；视觉仍按北京经典近似，
+ *   公开依据不足的部分继续按近似口径，出口编号规则属数据层、官方线路色与牌面版式待实拍复核）。
  */
 export type MetroWayfindingCityStyleId =
   | 'shenyang-standard'
@@ -239,8 +239,8 @@ export interface MetroWayfindingCityLocalStyleEntry {
    * 机器人随机物料是否可抽该城市（缺省 `true`）。
    *
    * 2026-12-01 用户要求：机器人 OpenMap 随机物料只从「已有本地样式 / 已确认可直接复用」的城市抽取。
-   * 公开依据不足、视觉仍按北京经典兜底的城市（如福州）先注册样式供模板库预览，
-   * 但这里置 `false`，避免把近似兜底当成当地正式样式出图。
+   * 2026-12-02 用户要求：福州升级为「完善中」并允许抽取；公开依据仍不足时可在 `note` 里说明，
+   * 但不再单独用 `false` 排除城市（真正缺本地样式、没有登记条目的城市仍会被拦在抽取之外）。
    */
   robotMaterialEligible?: boolean;
   /** 依据说明：改动这一条前先读它。 */
@@ -309,8 +309,7 @@ const METRO_WAYFINDING_CITY_LOCAL_STYLES: readonly MetroWayfindingCityLocalStyle
     cityName: '福州',
     styleId: METRO_WAYFINDING_FUZHOU_STYLE_ID,
     kind: 'dedicated',
-    robotMaterialEligible: false,
-    note: '2026-12-01：公开依据不足（只有出口编号规则 / 线路命名，牌面版式与官方线路色未核实），先注册样式供模板库预览并做线名文本；机器人随机物料暂不抽（避免把北京经典兜底当福州正式样式）。',
+    note: '2026-12-01 首轮注册：公开依据不足（只有出口编号规则 / 线路命名，牌面版式与官方线路色未核实），视觉按北京经典近似；2026-12-02 用户要求升级为「完善中」并开放机器人随机物料（仍属近似还原，后续实拍后继续替换细节）。',
   },
 ];
 
@@ -380,12 +379,15 @@ export function describeMetroWayfindingLocalStyleCities(): string {
 /**
  * 城市本地样式的「准备程度」（2026-12-01 用户要求：城市 chip 要反映样式准备情况）。
  *
+ * - `baseline`：标准基线（2026-12-02 用户要求新增，目前仅沈阳）：沈阳标准就是当地样式、
+ *   也是其它城市近似还原的对照基线，模板库不需要额外还原，标记为「标准基线」；
  * - `implemented`：已有可用本地样式（含只缺个别板式的城市），界面上标记为「完善中」，
- *   **允许机器人随机物料抽取**；沈阳标准也是当地样式，同样归入这一档；
- * - `pending-evidence`：样式已注册，但公开依据不足、暂不用于机器人（如福州，等实拍）；
+ *   **允许机器人随机物料抽取**；
+ * - `pending-evidence`：样式已注册，但公开依据不足、暂不用于机器人（目前没有城市处于该档，保留扩展）；
  * - `fallback`：没有专属本地样式，模板库按北京经典兜底。
  */
-export type MetroWayfindingCityStyleReadiness = 'implemented' | 'pending-evidence' | 'fallback';
+export type MetroWayfindingCityStyleReadiness =
+  'baseline' | 'implemented' | 'pending-evidence' | 'fallback';
 
 export function resolveMetroWayfindingCityStyleReadiness(
   cityId: string,
@@ -394,22 +396,23 @@ export function resolveMetroWayfindingCityStyleReadiness(
     .trim()
     .toLowerCase();
   // 沈阳：沈阳标准就是当地样式（走示例线网口径，不登记「本地样式还原」），
-  // 城市列表里不能显示成「北京经典兜底」。
-  if (normalized === METRO_WAYFINDING_SHENYANG_CITY_ID) return 'implemented';
+  // 也是所有本地样式近似还原的对照基线；城市列表里不能显示成「北京经典兜底」。
+  if (normalized === METRO_WAYFINDING_SHENYANG_CITY_ID) return 'baseline';
   const entry = METRO_WAYFINDING_CITY_LOCAL_STYLE_BY_ID.get(normalized);
   if (!entry) return 'fallback';
   return entry.robotMaterialEligible === false ? 'pending-evidence' : 'implemented';
 }
 
-/** 准备程度排序：已实现 → 已注册待实拍 → 北京经典兜底。 */
+/** 准备程度排序：标准基线 → 完善中 → 待实拍 → 北京经典兜底。 */
 export function compareMetroWayfindingCityStyleReadiness(
   left: MetroWayfindingCityStyleReadiness,
   right: MetroWayfindingCityStyleReadiness,
 ): number {
   const order: Record<MetroWayfindingCityStyleReadiness, number> = {
-    implemented: 0,
-    'pending-evidence': 1,
-    fallback: 2,
+    baseline: 0,
+    implemented: 1,
+    'pending-evidence': 2,
+    fallback: 3,
   };
   return order[left] - order[right];
 }

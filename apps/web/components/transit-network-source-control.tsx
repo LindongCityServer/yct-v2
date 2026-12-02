@@ -129,7 +129,7 @@ interface OpenMapCityListItem {
   localStyleSupported?: boolean;
   localStyleId?: string | null;
   /** 样式准备程度（2026-12-01 用户要求：chip 要能反映）。 */
-  localStyleReadiness?: 'implemented' | 'pending-evidence' | 'fallback';
+  localStyleReadiness?: 'baseline' | 'implemented' | 'pending-evidence' | 'fallback';
 }
 
 /** 「加载城市」第二步：按线路勾选后过滤快照。 */
@@ -1778,15 +1778,17 @@ export function TransitNetworkSourceControl({
                 aria-label={t('transitNetworkSource.openmap.cityLabel')}
               >
                 {openMapCities.map((city) => {
-                  // 城市 chip 语义化：默认数据源城市没有本地样式时明确写「北京经典兜底」，
-                  // 已实现 / 待实拍也各有一枚状态标记，不再展示无意义的城市 id。
+                  // 城市 chip 语义化：标准基线 / 完善中 / 待实拍 / 北京经典兜底各有一枚状态标记，
+                  // 不再展示无意义的城市 id。
                   const readiness = city.localStyleReadiness ?? 'fallback';
                   const readinessLabel = t(
-                    readiness === 'implemented'
-                      ? 'transitNetworkSource.openmap.styleReadiness.implemented'
-                      : readiness === 'pending-evidence'
-                        ? 'transitNetworkSource.openmap.styleReadiness.pending'
-                        : 'transitNetworkSource.openmap.styleReadiness.fallback',
+                    readiness === 'baseline'
+                      ? 'transitNetworkSource.openmap.styleReadiness.baseline'
+                      : readiness === 'implemented'
+                        ? 'transitNetworkSource.openmap.styleReadiness.implemented'
+                        : readiness === 'pending-evidence'
+                          ? 'transitNetworkSource.openmap.styleReadiness.pending'
+                          : 'transitNetworkSource.openmap.styleReadiness.fallback',
                   );
                   return (
                     <button

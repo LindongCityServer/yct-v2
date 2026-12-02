@@ -48,8 +48,10 @@ GET /api/materials/openmap-cities/<cityId>     → 单城市线网 + 运营单�
 
 城市目录每条数据除 `id/name/stationCount/available` 外，还带导视牌本地样式字段（2026-12-01）：
 `localStyleSupported`（机器人随机物料白名单）、`localStyleId`（已登记样式 id）与
-`localStyleReadiness`（`implemented` 完善中（已有可用本地样式，含沈阳当地样式，可参与机器人抽取）/ `pending-evidence` 已注册待实拍（如福州，暂不参与机器人）/ `fallback` 北京经典兜底）。
-目录按「已实现 → 待实拍 → 兜底」排序，同档按城市名；工作台城市 chip 据此显示样式准备度。
+`localStyleReadiness`（`baseline` 标准基线（沈阳：沈阳标准即当地样式，也是近似还原的对照基线）/
+`implemented` 完善中（已有可用本地样式，可参与机器人抽取）/ `pending-evidence` 已注册待实拍（目前无城市处于该档）/
+`fallback` 北京经典兜底）。
+目录按「标准基线 → 完善中 → 待实拍 → 兜底」排序，同档按城市名；工作台城市 chip 据此显示样式准备度。
 工作台「从官方源加载城市」为两步：选城市 → 勾选要加载的线路（默认只勾地铁，城市没有地铁时勾有轨，
 确认后按所选线路过滤快照再加载）。
         │
@@ -288,7 +290,8 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 - 城市可用中文名或官方 id；机器人调 `/api/materials/openmap-cities` 解析（中文名/id 精确匹配，唯一模糊匹配），
   找不到会列出候选；
 - **2026-12-01 起：随机物料的 OpenMap 数据源只从「已有本地样式」或「已确认可直接复用其他城市样式」的城市抽取**
-  （`METRO_WAYFINDING_CITY_LOCAL_STYLES` 登记表；当前为北京 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / 上海 / 香港 / 南京 / 沈阳；福州已注册样式但 `robotMaterialEligible: false`，机器人暂不抽）。
+  （`METRO_WAYFINDING_CITY_LOCAL_STYLES` 登记表；当前为北京 / 大连 / 长春 / 哈尔滨 / 呼和浩特 / 上海 / 香港 / 南京 / 福州 / 沈阳；
+  福州于 2026-12-02 升级为「完善中」并纳入随机物料）。
   城市目录接口给每个城市下发 `localStyleSupported` / `localStyleId`，机器人据此在 `/数据源` 阶段就提示；
   未登记城市即使旧配置里已启用，随机物料也会返回 `openmap_city_unsupported` 并列出可抽取城市；
 - **2026-12-02 起：沈阳可与其它城市混选**（`/数据源 沈阳 北京`）。随机物料按站抽取、按城市分别收敛——

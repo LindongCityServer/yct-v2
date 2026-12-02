@@ -1876,6 +1876,7 @@ export type CommonMessageKey =
   | 'transitNetworkSource.openmap.license'
   | 'transitNetworkSource.openmap.sourceLink'
   | 'transitNetworkSource.openmap.localAdminSource'
+  | 'transitNetworkSource.openmap.styleReadiness.baseline'
   | 'transitNetworkSource.openmap.styleReadiness.implemented'
   | 'transitNetworkSource.openmap.styleReadiness.pending'
   | 'transitNetworkSource.openmap.styleReadiness.fallback'

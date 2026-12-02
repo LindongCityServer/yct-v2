@@ -1926,7 +1926,6 @@ check(
 // ---------------------------------------------------------------------------
 {
   const implementedCities = [
-    'shenyang',
     'beijing',
     'dalian',
     'changchun',
@@ -1935,35 +1934,40 @@ check(
     'shanghai',
     'hongkong',
     'nanjing',
+    'fuzhou',
   ] as const;
   check(
-    '城市样式准备度：完善中（含沈阳当地样式）/ 已注册待实拍 / 北京经典兜底 三档',
+    '城市样式准备度：标准基线 / 完善中 / 已注册待实拍 / 北京经典兜底 四档',
     implementedCities.every(
       (cityId) => resolveMetroWayfindingCityStyleReadiness(cityId) === 'implemented',
     ) &&
-      resolveMetroWayfindingCityStyleReadiness('fuzhou') === 'pending-evidence' &&
+      resolveMetroWayfindingCityStyleReadiness('shenyang') === 'baseline' &&
       resolveMetroWayfindingCityStyleReadiness('suzhou') === 'fallback' &&
       resolveMetroWayfindingCityStyleReadiness('chengdu') === 'fallback',
   );
   check(
-    '完善中的城市（含沈阳）允许机器人抽取；待实拍福州暂不抽取',
+    '标准基线与完善中城市（含福州）允许机器人抽取；未登记城市不抽取',
     implementedCities.every((cityId) => supportsMetroWayfindingCityRobotMaterial(cityId)) &&
-      !supportsMetroWayfindingCityRobotMaterial('fuzhou') &&
+      supportsMetroWayfindingCityRobotMaterial('shenyang') &&
       !supportsMetroWayfindingCityRobotMaterial('suzhou'),
   );
   check(
-    '城市 chip 的「完善中」文案与口径一致（中文 / 英文）',
-    commonCatalogs['zh-CN']['transitNetworkSource.openmap.styleReadiness.implemented'] ===
-      '完善中' &&
+    '城市 chip 的「标准基线 / 完善中」文案与口径一致（中文 / 英文）',
+    commonCatalogs['zh-CN']['transitNetworkSource.openmap.styleReadiness.baseline'] ===
+      '标准基线' &&
+      commonCatalogs['zh-CN']['transitNetworkSource.openmap.styleReadiness.implemented'] ===
+        '完善中' &&
+      commonCatalogs['en']['transitNetworkSource.openmap.styleReadiness.baseline'] ===
+        'Baseline standard' &&
       commonCatalogs['en']['transitNetworkSource.openmap.styleReadiness.implemented'] ===
         'In progress',
   );
-  const readinessOrder = (['fallback', 'pending-evidence', 'implemented'] as const).sort(
-    compareMetroWayfindingCityStyleReadiness,
-  );
+  const readinessOrder = (
+    ['fallback', 'pending-evidence', 'implemented', 'baseline'] as const
+  ).sort(compareMetroWayfindingCityStyleReadiness);
   check(
-    '城市列表排序：有本地样式的排前面（完善中 → 待实拍 → 兜底）',
-    readinessOrder.join(',') === 'implemented,pending-evidence,fallback',
+    '城市列表排序：有本地样式的排前面（标准基线 → 完善中 → 待实拍 → 兜底）',
+    readinessOrder.join(',') === 'baseline,implemented,pending-evidence,fallback',
   );
   const lineModes: MaterialTransitLineMode[] = [
     resolveMaterialTransitLineMode('1号线', 'Line 1'),
@@ -2024,6 +2028,7 @@ check(
       controlSource.includes('filterMaterialTransitNetworkSnapshotByLineKeys'),
   );
   const readinessKeys = [
+    'transitNetworkSource.openmap.styleReadiness.baseline',
     'transitNetworkSource.openmap.styleReadiness.implemented',
     'transitNetworkSource.openmap.styleReadiness.pending',
     'transitNetworkSource.openmap.styleReadiness.fallback',

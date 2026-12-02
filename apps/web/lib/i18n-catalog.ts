@@ -1939,6 +1939,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'transitNetworkSource.openmap.sourceLink': 'CGo OpenMap 官方源',
     // 本地管理员联调：OpenMap 域名切到本机 dev server 时在来源行标注，避免与官方源混淆。
     'transitNetworkSource.openmap.localAdminSource': '本地联调源',
+    'transitNetworkSource.openmap.styleReadiness.baseline': '标准基线',
     'transitNetworkSource.openmap.styleReadiness.implemented': '完善中',
     'transitNetworkSource.openmap.styleReadiness.pending': '样式待实拍',
     'transitNetworkSource.openmap.styleReadiness.fallback': '北京经典兜底',
@@ -4307,6 +4308,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'transitNetworkSource.openmap.sourceLink': 'CGo OpenMap 官方來源',
     // 本機管理員聯調：OpenMap 網域切到本機 dev server 時在來源列標註，避免與官方來源混淆。
     'transitNetworkSource.openmap.localAdminSource': '本機聯調源',
+    'transitNetworkSource.openmap.styleReadiness.baseline': '標準基線',
     'transitNetworkSource.openmap.styleReadiness.implemented': '完善中',
     'transitNetworkSource.openmap.styleReadiness.pending': '樣式待實拍',
     'transitNetworkSource.openmap.styleReadiness.fallback': '北京經典兜底',
@@ -6765,6 +6767,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'transitNetworkSource.openmap.sourceLink': 'Official CGo OpenMap source',
     // Local-admin integration: OpenMap base URL switches to the local dev server.
     'transitNetworkSource.openmap.localAdminSource': 'Local dev source',
+    'transitNetworkSource.openmap.styleReadiness.baseline': 'Baseline standard',
     'transitNetworkSource.openmap.styleReadiness.implemented': 'In progress',
     'transitNetworkSource.openmap.styleReadiness.pending': 'Style pending photos',
     'transitNetworkSource.openmap.styleReadiness.fallback': 'Beijing Classic fallback',
