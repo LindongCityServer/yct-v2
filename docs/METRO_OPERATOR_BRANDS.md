@@ -57,6 +57,23 @@ OpenMap `data_lines.js` 的 `company` 是工商全称（「北京市地铁运营
 
 回归：`verify-openmap-transit-network.ts`（173 项，含简称推导与 wordmark 按简称拼版断言）。
 
+### 2.2.2 OpenMap 城市运营单位近似 wordmark（2026-12-02 预留投放位）
+
+- **先放本地**：CGo OpenMap 的 `data_lines.js` 只有 `company` 中文全称，没有公司 logo / wordmark 字段；
+  要让上游支持需要先设计新字段与资产许可口径。当前把「按公开资料描制的近似字标」放在雨城通本地：
+  `apps/web/lib/data/cgo-city-operator-wordmarks.ts`，独立于服务器线网种子（`metro-operator-brands.ts`），
+  将来上游提供官方资产时可以整批迁移或删除。
+- **匹配方式**：种子的 `name` 必须与 OpenMap `company` **全称一致**（简称 / 旧名放 `aliases`）；
+  `buildOpenMapCityOperators` 会用 `findBuiltinOperatorBrand(company)` 自动命中，不改渲染链路。
+  同一城市可能有多家运营公司（如北京地铁 + 京港地铁），按公司分别登记，不要按城市共用一个字标。
+- **资产规则**：源 SVG 存档到 `assets/brand/`；文字与单色图形用 `currentColor`，品牌色可保留；
+  `viewBox` 必填；`wordmarkLogoBox` 填 wordmark 自身坐标里的图形区裁剪框；单枚 ≤ 60 KB，
+  不允许脚本、事件属性、外部引用；`sourceNote` 写清官方来源或描制依据（URL / 截图 / 日期）。
+- **验证**：`pnpm operator:wordmarks:check` 校验结构、viewBox、裁剪框与公司名命中；
+  再跑 `pnpm openmap:check`、`pnpm wayfinding-city-style:check`。
+- **口径**：近似还原、效果会有折损，**不是官方素材**；不得对外宣称是运营方官方文件。
+  如果后续 CGo OpenMap 提供官方公司 logo 字段，这里可降级为「本地覆盖」或整体移除。
+
 ### 2.3 自定义线网
 
 自定义线网的运营单位存在项目「资料层」`supplement.operators` 里，和车站出口/结构并列，随 PATCH 持久化：

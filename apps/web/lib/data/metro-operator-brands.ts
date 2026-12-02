@@ -1,5 +1,6 @@
 import type { MaterialTransitSvgCrop } from '@yct/contracts';
 import { cgoCityLogoPaths } from './cgo-city-logo-paths';
+import { cgoCityOperatorWordmarkSeeds } from './cgo-city-operator-wordmarks';
 import { lindongMetroWordmarkSvg } from './lindong-metro-wordmark';
 import { shenyangMetroWordmarkSvg } from './shenyang-metro-wordmark';
 
@@ -37,6 +38,10 @@ export interface MetroOperatorBrandSeed {
   wordmarkLogoBox?: MaterialTransitSvgCrop;
   /** 旧名 / 全称等别名，用于匹配服务器线网 `operator` 文本。 */
   aliases?: readonly string[];
+  /** 所属城市 id（仅文档 / 检索用；CGo OpenMap 城市运营单位的近似字标会填）。 */
+  cityId?: string;
+  /** 资产来源与近似说明（仅文档用，不进入渲染）。 */
+  sourceNote?: string;
 }
 
 /** 临东地铁自绘图形：圆角方框 + 白色 M 形隧道（临东地铁公共交通有限公司A区等未提供字标的单位复用）。 */
@@ -54,7 +59,7 @@ export function buildCgoCityLogoSvg(cityId: string): string | undefined {
  * 服务器线网（临东市）与示例线网（沈阳）里出现的运营单位。
  * 未登记的名称会在解析时按同一套版式生成“文字字标”兜底，不会丢数据。
  */
-export const metroOperatorBrandSeeds: readonly MetroOperatorBrandSeed[] = [
+const serverOperatorBrandSeeds: readonly MetroOperatorBrandSeed[] = [
   {
     // 运营方提供：字标含图形 + “临东地铁 / Lindong Metro”，明暗两版只在文字 fill 上不同。
     // 源文件存档于 assets/brand/临东地铁wordmark-亮.svg、-暗.svg；入库素材把文字收敛为 currentColor。
@@ -85,6 +90,20 @@ export const metroOperatorBrandSeeds: readonly MetroOperatorBrandSeed[] = [
     wordmarkSvg: shenyangMetroWordmarkSvg,
     wordmarkLogoBox: { x: 0, y: 0, width: 51, height: 51 },
   },
+];
+
+/**
+ * 内置品牌目录。
+ *
+ * - `serverOperatorBrandSeeds`：临东市 / 沈阳服务器的真实运营方资产（官方 wordmark 或统一版式文字字标）；
+ * - `cgoCityOperatorWordmarkSeeds`：CGo OpenMap 城市运营单位的**近似** wordmark（用户按公开资料描制），
+ *   放在独立文件方便将来上游提供官方资产时整批迁移或删除。
+ *
+ * OpenMap 生成运营单位时用公司全称走 `findBuiltinOperatorBrand()`，两批种子共用同一套匹配口径。
+ */
+export const metroOperatorBrandSeeds: readonly MetroOperatorBrandSeed[] = [
+  ...serverOperatorBrandSeeds,
+  ...cgoCityOperatorWordmarkSeeds,
 ];
 
 /** 示例线网（沈阳）的线路 → 运营单位绑定。 */
