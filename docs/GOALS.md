@@ -1123,3 +1123,17 @@ DESIGN.md
 - 报站线网名：新增 `apps/web/lib/data/metro-announcement-networks.ts`（沈阳 + 9 个完善中城市，
   中 / 英线网名，香港简繁，呼和浩特蒙文），`pnpm announcement:networks:check` 69 项通过并并入
   `pnpm metro:check`；文档 `docs/METRO_ANNOUNCEMENT_NETWORKS.md`。线路级中英文名 / 三语报站模板仍未做。
+
+2026-12-02（修订）wordmark 资源取舍与差距分析：
+
+- 按用户反馈回退 simple-icons 图标种子：CGoUI（Apache-2.0）内置城市 / 轨道交通图标本身已是各地
+  官方 logo 形状，OpenMap 自动拼版已经在用；只换左侧图形、文字仍是统一版式，对「更像官方 wordmark」
+  没有实质帮助，反而多一层授权说明。`cgo-city-operator-wordmarks.ts` 恢复为「只放完整 wordmark」，
+  `verify-operator-wordmarks` 恢复为 wordmark-only 校验。
+- 新增 `docs/METRO_OPERATOR_WORDMARK_GAP_ANALYSIS.md` 并生成对比图
+  `tmp/operator-wordmark-comparison.png`（本地，不随仓库提交）：逐城对比当前自动拼版 vs 官方字标，
+  明确差距集中在——缺英文、中文名口径错误（上海/南京/呼和浩特/大连）、官方标准字 / 品牌色缺失、
+  多运营方共用城市图形、呼和浩特缺图形与蒙文。
+- 下一步建议（按收益排序）：① 维护 `OpenMap company → 中文简称 / 英文名` 表并让自动拼版传 `nameEn`；
+  ② 按城市补官方完整 `wordmarkSvg`（北京 / 上海 / 南京 / 福州 / 哈尔滨 / 呼和浩特含蒙文优先）；
+  ③ 多运营方与品牌色策略单独拍板；不再引入第三方图标库。
