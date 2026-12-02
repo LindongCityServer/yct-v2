@@ -87,7 +87,7 @@ OpenMap `data_lines.js` 的 `company` 是工商全称（「北京市地铁运营
   再跑 `pnpm openmap:check`、`pnpm wayfinding-city-style:check`。
 - **口径**：近似还原、效果会有折损，**不是官方素材**；不得对外宣称是运营方官方文件。
   如果后续 CGo OpenMap 提供官方公司 logo 字段，这里可降级为「本地覆盖」或整体移除。
-- **相关文档**：官方文件 / 官网链接见 [`METRO_OPERATOR_WORDMARK_REFERENCES.md`](./METRO_OPERATOR_WORDMARK_REFERENCES.md)；
+- **UI 提醒（2026-12-02 用户要求）**：运营单位面板与导视牌 Inspector 的字标区已明确标注「自动拼版 / 手填的近似效果，`n  不是运营方官方文件」；后续版本由用户仿制的 wordmark（`wordmarkSvg`+`wordmarkLogoBox`）替换自动拼版。`n- **相关文档**：官方文件 / 官网链接见 [`METRO_OPERATOR_WORDMARK_REFERENCES.md`](./METRO_OPERATOR_WORDMARK_REFERENCES.md)；
   站内 / 站外实际应用照片见 [`METRO_OPERATOR_WORDMARK_SIGNAGE_PHOTOS.md`](./METRO_OPERATOR_WORDMARK_SIGNAGE_PHOTOS.md)。
 
 ### 2.3 自定义线网

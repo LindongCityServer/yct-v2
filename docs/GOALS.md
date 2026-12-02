@@ -1162,3 +1162,11 @@ DESIGN.md
 - 校验：verify-openmap-transit-network 增加 svglogo 解析 / 兜底 / 优先级 / 无 viewBox 规范化断言
   （177 项通过）；对比图更新后呼和浩特已有图形。文档 OPENMAP_DATA_SOURCE / METRO_OPERATOR_BRANDS /
   WORDMARK_GAP_ANALYSIS 同步；剩余差距 = 官方标准字、品牌色、多运营方图形区分、呼和浩特蒙文。
+
+2026-12-02 用户要求：wordmark 明确标注为「填出来的」近似效果，后续版本由用户仿制字标替换：
+
+- 运营单位面板 wordmark 输入区、导视牌 Inspector 插入建议区各加一条三语提醒
+  （transitNetworkSource.operator.wordmarkNotice / metroWayfindingEditor.brand.approximateNotice）：
+  「字标由已登记图形与中英文名自动拼版（或手动粘贴），属于近似还原，不是运营方官方文件。」
+- 校验：verify-metro-wayfinding-features 增加「两个编辑入口均有提示 + 三语齐全」断言（101 项通过）。
+- 后续：用户仿制 wordmark（`wordmarkSvg` + `wordmarkLogoBox`）在后续版本经其他会话入库，替换自动拼版。

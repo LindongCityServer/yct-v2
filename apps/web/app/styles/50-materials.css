@@ -2019,10 +2019,16 @@
 }
 
 .metro-wayfinding-brand-suggestion-empty,
-.metro-wayfinding-brand-suggestion-hint {
+.metro-wayfinding-brand-suggestion-hint,
+.metro-wayfinding-brand-suggestion-disclaimer {
   margin: 0;
   color: var(--yct-color-text-muted);
   font-size: var(--yct-font-size-11);
+}
+
+.metro-wayfinding-brand-suggestion-disclaimer {
+  margin-top: 2px;
+  line-height: 1.5;
 }
 
 .metro-wayfinding-brand-mark {
@@ -2492,6 +2498,13 @@
 .transit-network-operator-wordmark-meta small {
   color: var(--yct-color-text-muted);
   font-size: var(--yct-font-size-11);
+}
+
+.transit-network-operator-wordmark-notice {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+  line-height: 1.5;
 }
 
 .transit-network-operator-preview {

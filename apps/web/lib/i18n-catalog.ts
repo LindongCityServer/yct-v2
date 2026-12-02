@@ -1960,6 +1960,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'transitNetworkSource.operator.shortName': '简称',
     'transitNetworkSource.operator.url': '官网',
     'transitNetworkSource.operator.wordmark': 'Wordmark 字标 SVG',
+    'transitNetworkSource.operator.wordmarkNotice':
+      '字标由已登记的图形与中英文名自动拼版（或手动粘贴），属于近似还原，不是运营方官方文件。',
     'transitNetworkSource.operator.logo': 'Logo 徽标',
     'transitNetworkSource.operator.logoCrop': '从字标裁剪徽标',
     'transitNetworkSource.operator.lineBinding': '线路绑定',
@@ -1982,6 +1984,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
       '标志以牌面前景色单色绘制，跟随导视牌深浅底色；插入后仍可缩放、复制或删除。',
     'metroWayfindingEditor.brand.noBrand': '当前线网没有可用的运营单位标志',
     'metroWayfindingEditor.brand.sourceOperator': '来源：{name}',
+    'metroWayfindingEditor.brand.approximateNotice':
+      '该字标是自动拼版 / 手填的近似效果，不是运营方官方文件。',
     'metroWayfindingEditor.brand.wordmark': '字标',
     'metroWayfindingEditor.brand.logo': '徽标',
     'metroWayfindingEditor.brand.tint': '单色染色',
@@ -4329,6 +4333,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'transitNetworkSource.operator.shortName': '簡稱',
     'transitNetworkSource.operator.url': '官網',
     'transitNetworkSource.operator.wordmark': 'Wordmark 字標 SVG',
+    'transitNetworkSource.operator.wordmarkNotice':
+      '字標由已登記的圖形與中英文名自動拼版（或手動貼上），屬於近似還原，不是營運方官方文件。',
     'transitNetworkSource.operator.logo': 'Logo 徽標',
     'transitNetworkSource.operator.logoCrop': '從字標裁剪徽標',
     'transitNetworkSource.operator.lineBinding': '路線綁定',
@@ -4351,6 +4357,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
       '標誌以牌面前景色單色繪製，跟隨導視牌深淺底色；插入後仍可縮放、複製或刪除。',
     'metroWayfindingEditor.brand.noBrand': '目前線網沒有可用的營運單位標誌',
     'metroWayfindingEditor.brand.sourceOperator': '來源：{name}',
+    'metroWayfindingEditor.brand.approximateNotice':
+      '該字標是自動拼版 / 手填的近似效果，不是營運方官方文件。',
     'metroWayfindingEditor.brand.wordmark': '字標',
     'metroWayfindingEditor.brand.logo': '徽標',
     'metroWayfindingEditor.brand.tint': '單色染色',
@@ -6790,6 +6798,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'transitNetworkSource.operator.shortName': 'Short name',
     'transitNetworkSource.operator.url': 'Website',
     'transitNetworkSource.operator.wordmark': 'Wordmark SVG',
+    'transitNetworkSource.operator.wordmarkNotice':
+      'The wordmark is auto-composed from the registered logo and Chinese/English names (or pasted manually). It is an approximation, not an official operator file.',
     'transitNetworkSource.operator.logo': 'Logo',
     'transitNetworkSource.operator.logoCrop': 'Crop logo from wordmark',
     'transitNetworkSource.operator.lineBinding': 'Line bindings',
@@ -6812,6 +6822,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
       'The identity is drawn in the sign foreground color so it follows light and dark boards; you can still scale, duplicate or delete it after insertion.',
     'metroWayfindingEditor.brand.noBrand': 'The current network has no operator identity',
     'metroWayfindingEditor.brand.sourceOperator': 'Source: {name}',
+    'metroWayfindingEditor.brand.approximateNotice':
+      'This wordmark is an auto-composed or manually filled approximation, not an official operator file.',
     'metroWayfindingEditor.brand.wordmark': 'Wordmark',
     'metroWayfindingEditor.brand.logo': 'Logo',
     'metroWayfindingEditor.brand.tint': 'Tint to foreground',

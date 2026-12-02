@@ -1969,6 +1969,26 @@ check(
     '城市列表排序：有本地样式的排前面（标准基线 → 完善中 → 待实拍 → 兜底）',
     readinessOrder.join(',') === 'baseline,implemented,pending-evidence,fallback',
   );
+  const operatorPanelSource = readFileSync(
+    new URL('../../apps/web/components/transit-network-operator-panel.tsx', import.meta.url),
+    'utf8',
+  );
+  const inspectorSource = readFileSync(
+    new URL('../../apps/web/components/metro-wayfinding-inspector.tsx', import.meta.url),
+    'utf8',
+  );
+  check(
+    'wordmark 近似提醒：两个编辑入口均有用户提示',
+    operatorPanelSource.includes('wordmarkNotice') && inspectorSource.includes('approximateNotice'),
+  );
+  check(
+    'wordmark 近似提醒文案三语齐全',
+    (['zh-CN', 'zh-Hant', 'en'] as const).every(
+      (locale) =>
+        Boolean(commonCatalogs[locale]['metroWayfindingEditor.brand.approximateNotice']) &&
+        Boolean(commonCatalogs[locale]['transitNetworkSource.operator.wordmarkNotice']),
+    ),
+  );
   const lineModes: MaterialTransitLineMode[] = [
     resolveMaterialTransitLineMode('1号线', 'Line 1'),
     resolveMaterialTransitLineMode('有轨电车1号线'),

@@ -685,6 +685,9 @@ export function TransitNetworkOperatorPanel({
 
                   <section className="transit-network-profile-section">
                     <h4>{t('transitNetworkSource.operator.wordmark')}</h4>
+                    <p className="transit-network-operator-wordmark-notice">
+                      {t('transitNetworkSource.operator.wordmarkNotice')}
+                    </p>
                     <Textarea
                       className="transit-network-operator-svg-input"
                       value={selectedDraft.wordmarkSvg}

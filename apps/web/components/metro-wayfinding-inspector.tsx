@@ -596,6 +596,9 @@ export function MetroWayfindingInsertionSuggestions({
               {t('metroWayfindingEditor.brand.sourceOperator', { name: operatorBrand.name })}
             </small>
           )}
+          <small className="metro-wayfinding-brand-suggestion-disclaimer">
+            {t('metroWayfindingEditor.brand.approximateNotice')}
+          </small>
         </section>
       ) : null}
       {suggestions.length ? (

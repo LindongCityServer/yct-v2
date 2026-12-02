@@ -31343,7 +31343,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [540, 637, 655]
+          "lines": [540, 640, 658]
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
@@ -31363,7 +31363,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [550, 570, 677]
+          "lines": [550, 570, 680]
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
@@ -31397,13 +31397,23 @@
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
+          "element": "small",
+          "kind": "surface",
+          "classes": ["metro-wayfinding-brand-suggestion-disclaimer"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [599]
+        },
+        {
+          "owner": "MetroWayfindingInsertionSuggestions",
           "element": "div",
           "kind": "surface",
           "classes": ["metro-wayfinding-line-template-suggestion"],
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [605]
+          "lines": [608]
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
@@ -31413,7 +31423,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [606, 683]
+          "lines": [609, 686]
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
@@ -31423,7 +31433,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [611]
+          "lines": [614]
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
@@ -31433,7 +31443,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [614]
+          "lines": [617]
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
@@ -31443,7 +31453,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [615]
+          "lines": [618]
         },
         {
           "owner": "MetroWayfindingInsertionSuggestions",
@@ -31453,7 +31463,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["disabled"],
-          "lines": [628, 646]
+          "lines": [631, 649]
         },
         {
           "owner": "MetroWayfindingSuggestionIcon",
@@ -31463,7 +31473,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [805, 823]
+          "lines": [808, 826]
         },
         {
           "owner": "MetroWayfindingSuggestionIcon",
@@ -31473,7 +31483,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [818]
+          "lines": [821]
         },
         {
           "owner": "MetroFacilityAssetIcon",
@@ -31483,7 +31493,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [963]
+          "lines": [966]
         },
         {
           "owner": "MetroWayfindingBrandMark",
@@ -31493,7 +31503,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [990]
+          "lines": [993]
         }
       ]
     },
@@ -37231,7 +37241,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [523, 592, 823, 896, 898, 900]
+          "lines": [523, 592, 826, 899, 901, 903]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37261,7 +37271,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [536, 605, 909]
+          "lines": [536, 605, 912]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37301,7 +37311,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [575, 868, 879]
+          "lines": [575, 871, 882]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37341,7 +37351,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [601, 686, 729, 828]
+          "lines": [601, 686, 732, 831]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37351,7 +37361,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [602, 730]
+          "lines": [602, 733]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37371,7 +37381,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [616, 631, 642, 653, 665, 754, 767, 780, 793]
+          "lines": [616, 631, 642, 653, 665, 757, 770, 783, 796]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37405,13 +37415,23 @@
         },
         {
           "owner": "TransitNetworkOperatorPanel",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["transit-network-operator-wordmark-notice"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [688]
+        },
+        {
+          "owner": "TransitNetworkOperatorPanel",
           "element": "Textarea",
           "kind": "component",
           "classes": ["transit-network-operator-svg-input"],
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [688]
+          "lines": [691]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37421,7 +37441,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [705]
+          "lines": [708]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37431,7 +37451,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [710]
+          "lines": [713]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37441,7 +37461,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [712, 817]
+          "lines": [715, 820]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37451,7 +37471,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [720, 892]
+          "lines": [723, 895]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37461,7 +37481,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["disabled"],
-          "lines": [733]
+          "lines": [736]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37471,7 +37491,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [743]
+          "lines": [746]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37481,7 +37501,7 @@
           "roles": [],
           "types": ["checkbox"],
           "states": ["checked", "disabled"],
-          "lines": [744, 847]
+          "lines": [747, 850]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37491,7 +37511,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [753]
+          "lines": [756]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37501,7 +37521,7 @@
           "roles": [],
           "types": ["number"],
           "states": ["disabled"],
-          "lines": [756, 769, 782, 795]
+          "lines": [759, 772, 785, 798]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37511,7 +37531,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [808]
+          "lines": [811]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37521,7 +37541,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [815]
+          "lines": [818]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37531,7 +37551,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [831]
+          "lines": [834]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37541,7 +37561,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [839]
+          "lines": [842]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37551,7 +37571,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [889]
+          "lines": [892]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37561,7 +37581,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [894]
+          "lines": [897]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37571,7 +37591,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [908]
+          "lines": [911]
         },
         {
           "owner": "TransitNetworkOperatorPanel",
@@ -37581,7 +37601,7 @@
           "roles": [],
           "types": ["submit"],
           "states": ["disabled"],
-          "lines": [912]
+          "lines": [915]
         }
       ]
     },
