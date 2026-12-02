@@ -8,7 +8,27 @@
 > 入库的近似字标按 `docs/METRO_OPERATOR_BRANDS.md` §2.2.2 的口径处理：`currentColor`、记录 `sourceNote`、
 > 声明「近似还原、非官方素材」。
 
-## 1. 总表
+## 1. 已用上的免费 SVG（2026-12-02）
+
+不需要等手绘，先把**授权允许的单色图形**用起来：下面这些已按
+[`apps/web/lib/data/cgo-city-operator-wordmarks.ts`](../apps/web/lib/data/cgo-city-operator-wordmarks.ts)
+入库，由 `composeOperatorWordmarkSvg` 拼上中英文名，生成「官方图形 + 统一版式文字」的近似 wordmark。
+
+| 城市 / 运营方 | 图形来源                                                                            | 授权    | 接入方式                     |
+| ------------- | ----------------------------------------------------------------------------------- | ------- | ---------------------------- |
+| 北京地铁      | simple-icons `beijingsubway`（上游 zh.wikipedia File:Beijing_Subway_Logo.svg）      | CC0 1.0 | `logoSvg` + 中英文名自动拼版 |
+| 上海地铁      | simple-icons `shanghaimetro`（上游 en.wikipedia File:Shanghai_Metro_Full_Logo.svg） | CC0 1.0 | 同上                         |
+| 港铁 MTR      | simple-icons `mtr`（上游 Commons File:MTR_(logo_with_text).svg）                    | CC0 1.0 | 同上                         |
+| 中国铁路      | simple-icons `chinarailway`（上游 Commons File:China_Railways.svg）                 | CC0 1.0 | 同上，覆盖各铁路局别名       |
+
+> simple-icons 只解决图标文件的著作权，**商标权仍归运营方**；字标仅用于识别运营单位，
+> 不宣称官方完整字标，也不单独分发图形素材。Unicode / 字体渲染由本地版式负责，和官方标准字会有差异。
+
+**其余城市**（大连、长春、哈尔滨、呼和浩特、南京、福州）目前 simple-icons 没有对应图标；
+维基百科文件多为「非自由授权」的商标 / 著作权文件，**不能直接入库**，只能按本文件第 1 节链接描制。
+若用户后续提供官方 SVG（或确认可用），再按种子 `wordmarkSvg` + `wordmarkLogoBox` 接入。
+
+## 2. 总表
 
 | 城市     | OpenMap `company` 字段（wordmark 种子 `name` / `aliases` 必须按这些字符串匹配）                                                                                  | 官方运营主体（中 / 英）                                                                         | 官网（页眉可见完整 wordmark）                                                                 | 标志文件参考（icon / 完整字标）                                                                                                                                                                                                                                       | 造型与配色要点                                                                                                                                                                                               |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -22,7 +42,7 @@
 | 南京     | `南京轨道交通`、`宁马城际`                                                                                                                                       | 南京地铁集团有限公司 / Nanjing Metro                                                            | <https://www.njmetro.com.cn/>                                                                 | 官网完整字标 PNG：<https://www.njmetro.com.cn/njdtweb/dtweb/images/logo.png>（红梅 icon + 南京地铁 + Nanjing Metro）；zh：[Nanjing Metro Logo.svg](https://zh.wikipedia.org/wiki/File:Nanjing_Metro_Logo.svg)（icon，源官网）                                         | 红色梅花（南京市花）+ 变形「M」花蕊，「M」出头一点像「市」；wordmark「南京地铁 Nanjing Metro」                                                                                                               |
 | 福州     | `福州地铁`                                                                                                                                                       | 福州地铁集团有限公司 / Fuzhou Metro                                                             | <https://www.fzmtr.com/>                                                                      | 官网 icon PNG：<https://www.fzmtr.com/images/logo.png>；官网 footer 完整字标：<https://www.fzmtr.com/images/footer-logo.png>（白色透明底）；en：[Fuzhou Metro logo.svg](https://en.wikipedia.org/wiki/File:Fuzhou_Metro_logo.svg)（icon，源官网顶部）                 | 榕树为设计元素，加入「三山一水」（于山、乌山、屏山、闽江）意象；标准色「榕城绿」；wordmark「福州地铁 Fuzhou Metro」                                                                                          |
 
-## 2. 按城市补充说明
+## 3. 按城市补充说明
 
 ### 北京：一家城市、多家运营公司
 
@@ -59,7 +79,7 @@
   南京 `https://www.njmetro.com.cn/njdtweb/dtweb/images/logo.png`、福州 `https://www.fzmtr.com/images/footer-logo.png`。
 - 福州标准色是「榕城绿」，南京以红色梅花为主色；具体色值建议以官网 / VI 手册取色，不要直接抄第三方近似值。
 
-## 3. 本地参考素材（未入库）
+## 4. 本地参考素材（未入库）
 
 已抓取到 `tmp/operator-wordmark-refs/`（`tmp/` 在 `.gitignore` 中，不随仓库提交，仅供本次描制参考）：
 
@@ -74,7 +94,7 @@
 其余城市（北京地铁、大连、哈尔滨、上海、港铁、呼和浩特）本次受网络限制未能直接下载官方图片，
 上表已给出官网 / 维基文件页链接，可直接点开截图或下载描制。
 
-## 4. 入库与命名口径
+## 5. 入库与命名口径
 
 - `name` 必须与 OpenMap `data_lines.js` 的 `company` 字符串**完全一致**（当前值见本文件总表第一列）；
   公司简称 / 子公司 / 旧名放 `aliases`。
@@ -86,7 +106,7 @@
   1. 每家公司单独一条种子（最准确）；或
   2. 主品牌一条 + 其余公司共用一条（适合都是同一运营集团子公司的城市，如大连），并在 `sourceNote` 注明近似范围。
 
-## 5. 来源
+## 6. 来源
 
 - 各城市官网（见上表）
 - 维基百科 / 维基共享资源文件页（见上表）

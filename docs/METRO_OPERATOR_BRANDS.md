@@ -60,9 +60,15 @@ OpenMap `data_lines.js` 的 `company` 是工商全称（「北京市地铁运营
 ### 2.2.2 OpenMap 城市运营单位近似 wordmark（2026-12-02 预留投放位）
 
 - **先放本地**：CGo OpenMap 的 `data_lines.js` 只有 `company` 中文全称，没有公司 logo / wordmark 字段；
-  要让上游支持需要先设计新字段与资产许可口径。当前把「按公开资料描制的近似字标」放在雨城通本地：
+  要让上游支持需要先设计新字段与资产许可口径。当前把「按公开资料还原的近似字标」放在雨城通本地：
   `apps/web/lib/data/cgo-city-operator-wordmarks.ts`，独立于服务器线网种子（`metro-operator-brands.ts`），
   将来上游提供官方资产时可以整批迁移或删除。
+- **免费 SVG 先用（2026-12-02）**：能拿到 CC0 / 公共领域单色图形的城市，直接「图形 + 统一版式文字」拼版，
+  不再等手绘：目前北京地铁、上海地铁、港铁 MTR、中国铁路使用 [simple-icons](https://simpleicons.org/)
+  的 CC0 图形（上游来源写在种子 `sourceNote`），由 `composeOperatorWordmarkSvg` 拼上中英文名；
+  其余城市继续用 CGoUI 城市图标 + 文字兜底，或等运营方完整字标 / 用户描制的近似字标。
+  ⚠️ CC0 只解决图标文件著作权，**商标权仍归运营方**，字标只用于识别运营单位、不单独分发图形素材。
+  维基百科上多数地铁标志 SVG 是「非自由授权」文件，不能直接入库，只能作为描制参照。
 - **匹配方式**：种子的 `name` 必须与 OpenMap `company` **全称一致**（简称 / 旧名放 `aliases`）；
   `buildOpenMapCityOperators` 会用 `findBuiltinOperatorBrand(company)` 自动命中，不改渲染链路。
   同一城市可能有多家运营公司（如北京地铁 + 京港地铁），按公司分别登记，不要按城市共用一个字标。
@@ -73,6 +79,8 @@ OpenMap `data_lines.js` 的 `company` 是工商全称（「北京市地铁运营
   再跑 `pnpm openmap:check`、`pnpm wayfinding-city-style:check`。
 - **口径**：近似还原、效果会有折损，**不是官方素材**；不得对外宣称是运营方官方文件。
   如果后续 CGo OpenMap 提供官方公司 logo 字段，这里可降级为「本地覆盖」或整体移除。
+- **相关文档**：官方文件 / 官网链接见 [`METRO_OPERATOR_WORDMARK_REFERENCES.md`](./METRO_OPERATOR_WORDMARK_REFERENCES.md)；
+  站内 / 站外实际应用照片见 [`METRO_OPERATOR_WORDMARK_SIGNAGE_PHOTOS.md`](./METRO_OPERATOR_WORDMARK_SIGNAGE_PHOTOS.md)。
 
 ### 2.3 自定义线网
 

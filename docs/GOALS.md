@@ -1112,3 +1112,14 @@ DESIGN.md
   不入库；本地参考图在 `tmp/operator-wordmark-refs/`（gitignore）。
 - 下一步：等用户描制 SVG 后按 `apps/web/lib/data/cgo-city-operator-wordmarks.ts` 投放并跑
   `pnpm operator:wordmarks:check`；重庆 / 成都仍等 CGo OpenMap 数据源。
+
+2026-12-02 运营单位 wordmark：先用免费 SVG + 站内外应用照片 + 报站线网名：
+
+- wordmark：simple-icons（CC0）已接入北京地铁 / 上海地铁 / 港铁 MTR / 中国铁路 四个图形种子，
+  用 `logoSvg` + 统一版式文字自动拼版；`verify-operator-wordmarks` 升级为支持 logo-only 种子并校验
+  生成后的完整 wordmark（51 项通过）。其余城市仍等描制或官方可用资产。
+- 参考照片：新增 `docs/METRO_OPERATOR_WORDMARK_SIGNAGE_PHOTOS.md`，按城市整理站外立柱 / 出入口灯箱 /
+  站名牌 / 站厅导向 / 三语标识等实际应用照片入口与观察清单（外部链接，不下载入库）。
+- 报站线网名：新增 `apps/web/lib/data/metro-announcement-networks.ts`（沈阳 + 9 个完善中城市，
+  中 / 英线网名，香港简繁，呼和浩特蒙文），`pnpm announcement:networks:check` 69 项通过并并入
+  `pnpm metro:check`；文档 `docs/METRO_ANNOUNCEMENT_NETWORKS.md`。线路级中英文名 / 三语报站模板仍未做。
