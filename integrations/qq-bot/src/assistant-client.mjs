@@ -5,7 +5,29 @@
  * 提示词和引用编号都与站内问一问保持一致；QQ 机器人只负责把最终文本发出去。
  */
 
+import { createHash, createHmac } from 'node:crypto';
 import { createAccountContextToken } from './account-context.mjs';
+
+/**
+ * 生成机器人 → 网页端接口的共享签名头。
+ *
+ * 网页版问一问的大模型回答只允许登录用户，机器人没有浏览器登录态，必须用
+ * 机器人 / 网页端共享的 HMAC secret（QQ_BOT_MATERIAL_SECRET ↔ YCT_QQ_MATERIAL_SECRET）
+ * 证明请求来自机器人进程。签名格式与物料接口一致：
+ * `x-yct-bot-signature: <unix秒>.<hex(HMAC-SHA256(secret, "<unix秒>.<sha256(body)>"))>`。
+ */
+export function createQqBotRequestSignature({ secret, body, timestampSeconds } = {}) {
+  const normalizedSecret = typeof secret === 'string' ? secret.trim() : '';
+  if (!normalizedSecret || typeof body !== 'string') {
+    return '';
+  }
+  const timestamp = timestampSeconds ?? Math.floor(Date.now() / 1000);
+  const bodyHash = createHash('sha256').update(body, 'utf8').digest('hex');
+  const signature = createHmac('sha256', normalizedSecret)
+    .update(`${timestamp}.${bodyHash}`, 'utf8')
+    .digest('hex');
+  return `${timestamp}.${signature}`;
+}
 
 export class AssistantError extends Error {
   constructor(message, { status = 0, code = '' } = {}) {
@@ -116,6 +138,7 @@ export async function askAssistant({
   messages,
   accountContext,
   accountContextSecret,
+  botSecret,
   timeoutMs = 120_000,
   fetchImpl = fetch,
   logger,
@@ -140,6 +163,15 @@ export async function askAssistant({
     openId: accountContext?.openId,
     secret: accountContextSecret,
   });
+  const requestBody = JSON.stringify({
+    providerId,
+    model,
+    locale,
+    channel,
+    messages,
+    ...(capabilities ? { capabilities } : {}),
+  });
+  const botSignature = createQqBotRequestSignature({ secret: botSecret, body: requestBody });
   let response;
   try {
     response = await fetchImpl(endpoint, {
@@ -149,15 +181,9 @@ export async function askAssistant({
         Accept: 'text/event-stream',
         'x-yct-provider-key': apiKey,
         ...(contextToken ? { 'x-yct-qq-account-context': contextToken } : {}),
+        ...(botSignature ? { 'x-yct-bot-signature': botSignature } : {}),
       },
-      body: JSON.stringify({
-        providerId,
-        model,
-        locale,
-        channel,
-        messages,
-        ...(capabilities ? { capabilities } : {}),
-      }),
+      body: requestBody,
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {

@@ -111,6 +111,7 @@ QQ 是聊天窗口，长回答会刷屏、Markdown 符号会原样显示、引�
 | `QQ_BOT_LINK_SECRET`          | 空                          | 临东通内部 QQ 绑定接口的 Bearer secret，必须与临东通一致                                                                               |
 | `QQ_BOT_LINK_TIMEOUT_MS`      | `20000`                     | 绑定接口请求超时；公网偶发慢请求时可调大，范围 3-60 秒                                                                                 |
 | `QQ_BOT_CONTEXT_SECRET`       | 空                          | 问一问账号上下文签名 secret，必须与网页 `YCT_QQ_CONTEXT_SECRET` 一致                                                                   |
+| `QQ_BOT_MATERIAL_SECRET`      | 空                          | 物料渲染 + 问一问请求签名 secret，必须与网页 `YCT_QQ_MATERIAL_SECRET` 一致；未配置时网页启用问一问登录门禁后机器人问一问会被拒绝       |
 | `QQ_GROUP_LINK_ENABLED`       | `1`                         | 群聊绑定开关；关闭后群内 `/绑定`、`/确认`、`/我的绑定`、`/解绑` 都提示未开启                                                           |
 | `QQ_BOT_GROUP_LINK_TTL_MS`    | `300000`                    | 群 token 缓存 TTL；实际取它和临东通 `expiresAt` 中更早者                                                                               |
 | `QQ_BOT_GROUP_LINK_CACHE_MAX` | `10000`                     | 群 token 缓存条数上限；超限按最早过期时间淘汰                                                                                          |
@@ -399,6 +400,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\install-qq-bot-task.ps1 -Uninsta
   `ldpassUserId` 传给问一问；问一问据此找到已验证的服务器账号，复用当前位置和 Wiki 玩家资料。
   群聊不带账号上下文。网页侧需要 `YCT_QQ_CONTEXT_SECRET`，机器人侧 `QQ_BOT_CONTEXT_SECRET`
   必须与它一致。
+- **问一问请求签名（2026-12-02 起）**：网页版问一问的大模型回答只允许登录用户，机器人没有浏览器
+  登录态，必须用 `QQ_BOT_MATERIAL_SECRET`（网页 `YCT_QQ_MATERIAL_SECRET`）对请求体签名，
+  请求头 `x-yct-bot-signature` 与物料接口同一套格式。**先升级机器人包，再部署网页包**：网页先上
+  而机器人未升级时，机器人问一问会收到 `bot_signature_required` 并提示升级；`QQ_BOT_MATERIAL_SECRET`
+  未配置时同样会被拒绝。未登录网页访客只能使用站内搜索 / 地图 / 班次，不能用大模型回答。
 - **群聊绑定**：群里 @机器人 `/绑定` 生成群专属一次性链接；用户登录临东通网页看到 6 位确认码后，
   回同一个群 @机器人 `/确认 482913` 完成绑定。`/我的绑定` 查询，`/解绑 确认` 只解除当前群。
   群绑定只使用事件里的 `group_openid` + `author.member_openid`，与单聊的 `user_openid` 不互通；

@@ -13,9 +13,11 @@ import {
   resetAssistantDefaultKeyRateLimits,
 } from '../../apps/web/lib/assistant/default-key-rate-limit';
 import { resolveAssistantAsrApiKey } from '../../apps/web/lib/assistant/asr';
+import { createQqBotSignature, verifyQqBotSignature } from '../../apps/web/lib/qq-bot-signature';
 import { GET as assistantConfigRoute } from '../../apps/web/app/api/assistant/config/route';
 import { POST as suggestionsRoute } from '../../apps/web/app/api/assistant/suggestions/route';
 import { POST as chatRoute } from '../../apps/web/app/api/assistant/chat/route';
+import { ensureAssistantLoginSession } from './assistant-check-session';
 
 let passed = 0;
 let failed = 0;
@@ -191,15 +193,36 @@ async function checkSuggestionsRoute() {
     return Response.json({ choices: [{ message: { content: '["问A","问B","问C"]' } }] });
   }) as typeof fetch;
   resetAssistantDefaultKeyRateLimits();
+  const cookie = await ensureAssistantLoginSession();
 
   try {
     process.env.YCT_WEB_ASSISTANT_KEY = 'sk-site';
     process.env.YCT_WEB_ASSISTANT_PROVIDER = 'glm';
     process.env.YCT_WEB_ASSISTANT_MODEL = 'glm-4.5';
 
+    const anonymousResponse = await suggestionsRoute(
+      new Request('http://127.0.0.1/api/assistant/suggestions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'followup',
+          locale: 'zh-CN',
+          query: '匿名推荐项',
+          answer: '匿名回答',
+          page: { pathname: '/', title: '首页', highlights: [] },
+        }),
+      }),
+    );
+    check(
+      '未登录时推荐项返回 login_required',
+      anonymousResponse.status === 401 &&
+        ((await anonymousResponse.json()) as { error?: { code?: string } }).error?.code ===
+          'login_required',
+    );
+
     const request = new Request('http://127.0.0.1/api/assistant/suggestions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', cookie },
       body: JSON.stringify({
         mode: 'followup',
         locale: 'zh-CN',
@@ -228,6 +251,7 @@ async function checkSuggestionsRoute() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        cookie,
         'x-yct-provider-key': 'sk-visitor',
       },
       body: JSON.stringify({
@@ -264,30 +288,94 @@ async function checkSuggestionsRoute() {
 }
 
 async function checkChatRouteGates() {
-  console.log('── 5. 聊天路由 Key 门禁 ──────────────────────');
+  console.log('── 5. 聊天路由登录 / 机器人签名 / Key 门禁 ────');
   const originalKey = process.env.YCT_WEB_ASSISTANT_KEY;
   const originalProvider = process.env.YCT_WEB_ASSISTANT_PROVIDER;
   const originalModel = process.env.YCT_WEB_ASSISTANT_MODEL;
-  const buildRequest = (options: { key?: string; providerId?: string } = {}) =>
-    new Request('http://127.0.0.1/api/assistant/chat', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.key ? { 'x-yct-provider-key': options.key } : {}),
-      },
-      body: JSON.stringify({
-        providerId: options.providerId,
-        model: 'deepseek-v4-flash',
-        locale: 'zh-CN',
-        messages: [{ role: 'user', content: '你好' }],
-      }),
+  const originalSecret = process.env.YCT_QQ_MATERIAL_SECRET;
+  const cookie = await ensureAssistantLoginSession();
+  process.env.YCT_QQ_MATERIAL_SECRET = 'assistant-check-secret';
+
+  const buildRequest = (
+    options: {
+      key?: string;
+      providerId?: string;
+      channel?: string;
+      withoutCookie?: boolean;
+      signature?: string;
+    } = {},
+  ) => {
+    const rawBody = JSON.stringify({
+      providerId: options.providerId,
+      model: 'deepseek-v4-flash',
+      locale: 'zh-CN',
+      ...(options.channel ? { channel: options.channel } : {}),
+      messages: [{ role: 'user', content: '你好' }],
     });
+    return {
+      rawBody,
+      request: new Request('http://127.0.0.1/api/assistant/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options.withoutCookie ? {} : { cookie }),
+          ...(options.key ? { 'x-yct-provider-key': options.key } : {}),
+          ...(options.signature ? { 'x-yct-bot-signature': options.signature } : {}),
+        },
+        body: rawBody,
+      }),
+    };
+  };
 
   try {
     delete process.env.YCT_WEB_ASSISTANT_KEY;
     delete process.env.YCT_WEB_ASSISTANT_PROVIDER;
     delete process.env.YCT_WEB_ASSISTANT_MODEL;
-    const missing = await chatRoute(buildRequest());
+
+    const anonymous = buildRequest({ withoutCookie: true });
+    const anonymousResponse = await chatRoute(anonymous.request);
+    check(
+      '网页端未登录返回 login_required',
+      anonymousResponse.status === 401 &&
+        ((await anonymousResponse.json()) as { error?: { code?: string } }).error?.code ===
+          'login_required',
+    );
+
+    const unsignedBot = buildRequest({
+      channel: 'qq-group',
+      withoutCookie: true,
+      key: 'sk-visitor',
+    });
+    const unsignedBotResponse = await chatRoute(unsignedBot.request);
+    check(
+      '机器人 channel 缺少签名返回 bot_signature_required',
+      unsignedBotResponse.status === 401 &&
+        ((await unsignedBotResponse.json()) as { error?: { code?: string } }).error?.code ===
+          'bot_signature_required',
+    );
+
+    const signature = createQqBotSignature({
+      secret: 'assistant-check-secret',
+      body: unsignedBot.rawBody,
+    });
+    check(
+      '机器人签名通过网页端同一套 HMAC 校验',
+      verifyQqBotSignature({
+        secret: 'assistant-check-secret',
+        signature,
+        body: unsignedBot.rawBody,
+      }).ok,
+    );
+    check(
+      '机器人签名对篡改后的请求体失效',
+      !verifyQqBotSignature({
+        secret: 'assistant-check-secret',
+        signature,
+        body: `${unsignedBot.rawBody} `,
+      }).ok,
+    );
+
+    const missing = await chatRoute(buildRequest().request);
     check(
       '没有访客 Key 且站点未配置时返回 missing_key',
       missing.status === 401 &&
@@ -295,7 +383,7 @@ async function checkChatRouteGates() {
     );
 
     const invalidProvider = await chatRoute(
-      buildRequest({ key: 'sk-visitor', providerId: 'not-a-provider' }),
+      buildRequest({ key: 'sk-visitor', providerId: 'not-a-provider' }).request,
     );
     check(
       '访客 Key + 未知服务商返回 invalid_provider',
@@ -310,6 +398,8 @@ async function checkChatRouteGates() {
     else process.env.YCT_WEB_ASSISTANT_PROVIDER = originalProvider;
     if (originalModel === undefined) delete process.env.YCT_WEB_ASSISTANT_MODEL;
     else process.env.YCT_WEB_ASSISTANT_MODEL = originalModel;
+    if (originalSecret === undefined) delete process.env.YCT_QQ_MATERIAL_SECRET;
+    else process.env.YCT_QQ_MATERIAL_SECRET = originalSecret;
   }
 }
 

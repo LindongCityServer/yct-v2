@@ -1230,6 +1230,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.assistant.followUpsUnavailable': 'AI 追问建议暂时不可用。',
     'globalSearch.assistant.key': 'API Key',
     'globalSearch.assistant.keyPlaceholder': '粘贴你的 API Key',
+    'globalSearch.assistant.loginRequired': '问一问的大模型回答需要先用临东通登录。',
     'globalSearch.assistant.model': '模型',
     'globalSearch.assistant.needsKey': '配置模型 Key 后可使用问一问',
     'globalSearch.assistant.networkError': '网络连接失败，请检查网络后重试。',
@@ -1241,7 +1242,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
       'Key 会加密保存在本机，本站不记录；站点提供默认模型时也可以不填。',
     'globalSearch.assistant.setupTitle': '配置问一问',
     'globalSearch.assistant.siteDefaultNote':
-      '站点已提供默认模型，直接提问即可；配置自己的 Key 后会优先使用你自己的。',
+      '站点已提供默认模型，登录临东通后可直接提问；配置自己的 Key 后会优先使用你自己的。',
     'globalSearch.assistant.stop': '停止回答',
     'globalSearch.assistant.streaming': '正在回答…',
     'globalSearch.capability.account': '打开账号设置',
@@ -1305,6 +1306,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.voice.keyMissing':
       '语音识别需要 DeepSeek Key：可在账号设置填写，或让站点配置默认语音 Key。',
     'globalSearch.voice.listening': '正在听，松开结束',
+    'globalSearch.voice.loginRequired': '语音输入需要先用临东通登录。',
     'globalSearch.voice.permissionHint':
       '已松开。首次使用请允许麦克风权限，再按住 Shift 或长按问一问图标说话。',
     'globalSearch.voice.requesting': '正在请求麦克风权限…',
@@ -3596,6 +3598,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.assistant.followUpsUnavailable': 'AI 追問建議暫時不可用。',
     'globalSearch.assistant.key': 'API Key',
     'globalSearch.assistant.keyPlaceholder': '貼上你的 API Key',
+    'globalSearch.assistant.loginRequired': '問一問的大模型回答需要先用臨東通登入。',
     'globalSearch.assistant.model': '模型',
     'globalSearch.assistant.needsKey': '設定模型 Key 後可使用問一問',
     'globalSearch.assistant.networkError': '網路連線失敗，請檢查網路後重試。',
@@ -3607,7 +3610,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
       'Key 會加密儲存在本機，本站不記錄；站點提供預設模型時也可以不填。',
     'globalSearch.assistant.setupTitle': '設定問一問',
     'globalSearch.assistant.siteDefaultNote':
-      '站點已提供預設模型，直接提問即可；設定自己的 Key 後會優先使用你自己的。',
+      '站點已提供預設模型，登入臨東通後可直接提問；設定自己的 Key 後會優先使用你自己的。',
     'globalSearch.assistant.stop': '停止回答',
     'globalSearch.assistant.streaming': '正在回答…',
     'globalSearch.capability.account': '開啟帳號設定',
@@ -3671,6 +3674,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.voice.keyMissing':
       '語音辨識需要 DeepSeek Key：可在帳號設定填寫，或讓站點設定預設語音 Key。',
     'globalSearch.voice.listening': '正在聽，放開結束',
+    'globalSearch.voice.loginRequired': '語音輸入需要先用臨東通登入。',
     'globalSearch.voice.permissionHint':
       '已放開。首次使用請允許麥克風權限，再按住 Shift 或長按問一問圖示說話。',
     'globalSearch.voice.requesting': '正在請求麥克風權限…',
@@ -6012,6 +6016,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.assistant.followUpsUnavailable': 'AI follow-up suggestions are unavailable.',
     'globalSearch.assistant.key': 'API key',
     'globalSearch.assistant.keyPlaceholder': 'Paste your API key',
+    'globalSearch.assistant.loginRequired': 'Ask model answers require signing in with LDPASS.',
     'globalSearch.assistant.model': 'Model',
     'globalSearch.assistant.needsKey': 'Configure a model key to use Ask',
     'globalSearch.assistant.networkError':
@@ -6024,7 +6029,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
       'The key is encrypted and stored on this device; this site does not record it. You can leave it empty when the site provides a default model.',
     'globalSearch.assistant.setupTitle': 'Configure Ask',
     'globalSearch.assistant.siteDefaultNote':
-      'This site provides a default model, so you can ask directly. If you configure your own key, it takes priority.',
+      'This site provides a default model. Sign in with LDPASS to ask directly; if you configure your own key, it takes priority.',
     'globalSearch.assistant.stop': 'Stop answering',
     'globalSearch.assistant.streaming': 'Answering…',
     'globalSearch.capability.account': 'Open account settings',
@@ -6095,6 +6100,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.voice.keyMissing':
       'Voice recognition needs a DeepSeek key. Add one in account settings, or configure a default voice key for the site.',
     'globalSearch.voice.listening': 'Listening — release to stop',
+    'globalSearch.voice.loginRequired': 'Voice input requires signing in with LDPASS.',
     'globalSearch.voice.permissionHint':
       'Released. Allow microphone access on first use, then hold Shift or long-press the Ask icon again.',
     'globalSearch.voice.requesting': 'Requesting microphone permission…',

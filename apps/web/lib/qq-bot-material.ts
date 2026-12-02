@@ -23,7 +23,15 @@
  *   签名 = HMAC-SHA256(secret, `<unix秒>.<sha256(原始请求体) hex>`)，时间窗 ±60 秒；
  * - 进程内限流：全局 60 次/分钟、渲染并发 2。
  */
-import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
+import {
+  QQ_BOT_SIGNATURE_HEADER,
+  QQ_BOT_SIGNATURE_TIME_WINDOW_SECONDS,
+  createQqBotSignature,
+  readQqBotSharedSecret,
+  verifyQqBotSignature,
+  type QqBotSignatureFailure,
+} from './qq-bot-signature';
 import sharp from 'sharp';
 import type {
   MaterialCanvasConfig,
@@ -3503,21 +3511,14 @@ export async function renderQqBotMaterial(
 // HMAC 验签（机器人 → 网页端）
 // ---------------------------------------------------------------------------
 
-/** 机器人物料接口的签名请求头。 */
-export const QQ_BOT_MATERIAL_SIGNATURE_HEADER = 'x-yct-bot-signature';
+/** 机器人物料接口的签名请求头（与问一问机器人签名共用同一套 HMAC）。 */
+export const QQ_BOT_MATERIAL_SIGNATURE_HEADER = QQ_BOT_SIGNATURE_HEADER;
 /** 签名时间窗：±60 秒。 */
-export const QQ_BOT_MATERIAL_SIGNATURE_TIME_WINDOW_SECONDS = 60;
+export const QQ_BOT_MATERIAL_SIGNATURE_TIME_WINDOW_SECONDS = QQ_BOT_SIGNATURE_TIME_WINDOW_SECONDS;
 
-/** 读取机器人物料签名 secret；未配置返回 undefined（路由按 403 处理）。 */
+/** 读取机器人共享签名 secret；未配置返回 undefined（路由按 403 处理）。 */
 export function readQqBotMaterialSecret(): string | undefined {
-  const secret =
-    process.env.YCT_QQ_MATERIAL_SECRET?.trim() || process.env.QQ_BOT_MATERIAL_SECRET?.trim();
-  return secret || undefined;
-}
-
-function buildQqBotMaterialSigningPayload(timestampSeconds: number, body: string): string {
-  const bodyHash = createHash('sha256').update(body, 'utf8').digest('hex');
-  return `${timestampSeconds}.${bodyHash}`;
+  return readQqBotSharedSecret();
 }
 
 /**
@@ -3529,14 +3530,10 @@ export function createQqBotMaterialSignature(input: {
   body: string;
   timestampSeconds?: number;
 }): string {
-  const timestampSeconds = input.timestampSeconds ?? Math.floor(Date.now() / 1000);
-  const signature = createHmac('sha256', input.secret)
-    .update(buildQqBotMaterialSigningPayload(timestampSeconds, input.body), 'utf8')
-    .digest('hex');
-  return `${timestampSeconds}.${signature}`;
+  return createQqBotSignature(input);
 }
 
-export type QqBotMaterialSignatureFailure = 'malformed' | 'expired' | 'invalid';
+export type QqBotMaterialSignatureFailure = QqBotSignatureFailure;
 
 /** 校验签名头：格式、时间窗（±60 秒）、HMAC 常量时间比较。 */
 export function verifyQqBotMaterialSignature(input: {
@@ -3545,32 +3542,7 @@ export function verifyQqBotMaterialSignature(input: {
   body: string;
   nowMs?: number;
 }): { ok: true; timestampSeconds: number } | { ok: false; reason: QqBotMaterialSignatureFailure } {
-  const header = input.signature?.trim() ?? '';
-  if (!header || header.length > 256) {
-    return { ok: false, reason: 'malformed' };
-  }
-  const separatorIndex = header.indexOf('.');
-  if (separatorIndex <= 0 || separatorIndex !== header.lastIndexOf('.')) {
-    return { ok: false, reason: 'malformed' };
-  }
-  const timestampText = header.slice(0, separatorIndex);
-  const signatureText = header.slice(separatorIndex + 1);
-  if (!/^\d{1,12}$/u.test(timestampText) || !/^[0-9a-fA-F]{64}$/u.test(signatureText)) {
-    return { ok: false, reason: 'malformed' };
-  }
-  const timestampSeconds = Number(timestampText);
-  const nowSeconds = Math.floor((input.nowMs ?? Date.now()) / 1000);
-  if (Math.abs(nowSeconds - timestampSeconds) > QQ_BOT_MATERIAL_SIGNATURE_TIME_WINDOW_SECONDS) {
-    return { ok: false, reason: 'expired' };
-  }
-  const expected = createHmac('sha256', input.secret)
-    .update(buildQqBotMaterialSigningPayload(timestampSeconds, input.body), 'utf8')
-    .digest();
-  const actual = Buffer.from(signatureText, 'hex');
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    return { ok: false, reason: 'invalid' };
-  }
-  return { ok: true, timestampSeconds };
+  return verifyQqBotSignature(input);
 }
 
 // ---------------------------------------------------------------------------

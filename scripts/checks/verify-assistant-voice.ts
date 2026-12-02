@@ -10,6 +10,7 @@ import {
 } from '../../apps/web/lib/assistant/asr';
 import { POST as transcribeRoute } from '../../apps/web/app/api/assistant/transcribe/route';
 import { resetAssistantVoiceRateLimit } from '../../apps/web/lib/assistant/voice-rate-limit';
+import { ensureAssistantLoginSession } from './assistant-check-session';
 import {
   ShiftVoiceShortcut,
   type ShiftVoiceShortcutContext,
@@ -379,10 +380,16 @@ async function checkTranscribeRoute() {
   resetAssistantVoiceRateLimit();
 
   const wav = buildPcm16WavBuffer(new Float32Array(1600).fill(0.1), 16_000);
-  const buildRequest = (options: { key?: string; bytes?: ArrayBuffer; origin?: string } = {}) => {
+  const cookie = await ensureAssistantLoginSession();
+  const buildRequest = (
+    options: { key?: string; bytes?: ArrayBuffer; origin?: string; withoutCookie?: boolean } = {},
+  ) => {
     const form = new FormData();
     form.append('file', new Blob([options.bytes ?? wav], { type: 'audio/wav' }), 'question.wav');
     const headers: Record<string, string> = {};
+    if (!options.withoutCookie) {
+      headers.cookie = cookie;
+    }
     if (options.key) {
       headers['x-yct-provider-key'] = options.key;
     }
@@ -397,6 +404,14 @@ async function checkTranscribeRoute() {
   };
 
   try {
+    const anonymous = await transcribeRoute(buildRequest({ withoutCookie: true }));
+    check(
+      '未登录时语音识别返回 login_required',
+      anonymous.status === 401 &&
+        ((await anonymous.json()) as { error?: { code?: string } }).error?.code ===
+          'login_required',
+    );
+
     const response = await transcribeRoute(buildRequest({ key: 'sk-visitor' }));
     const payload = (await response.json()) as { text?: string; durationMs?: number };
     check(

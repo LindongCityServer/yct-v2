@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
-import { askAssistant, createSseParser } from '../src/assistant-client.mjs';
+import {
+  askAssistant,
+  createQqBotRequestSignature,
+  createSseParser,
+} from '../src/assistant-client.mjs';
 
 test('SSE 解析器能处理分块、多行 data 和空行分隔', () => {
   const events = [];
@@ -29,7 +34,7 @@ test('askAssistant 消费完整 SSE 流并返回最终文本', async () => {
       body += chunk;
     });
     request.on('end', () => {
-      captured = { headers: request.headers, body: JSON.parse(body) };
+      captured = { headers: request.headers, body: JSON.parse(body), rawBody: body };
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('event: meta\ndata: {"references":[{"id":1,"title":"中华路站"}]}\n\n');
       response.write('event: delta\ndata: {"text":"15 路"}\n\n');
@@ -55,6 +60,7 @@ test('askAssistant 消费完整 SSE 流并返回最终文本', async () => {
       messages: [{ role: 'user', content: '中华路有哪些公交站' }],
       accountContext: { ldpassUserId: 'ldpass-user-1', openId: 'qq-openid-1' },
       accountContextSecret: 'context-secret',
+      botSecret: 'bot-shared-secret',
     });
 
     assert.equal(result.error, '');
@@ -63,6 +69,16 @@ test('askAssistant 消费完整 SSE 流并返回最终文本', async () => {
     assert.deepEqual(result.followups, ['末班几点']);
     assert.equal(captured.headers['x-yct-provider-key'], 'sk-test');
     assert.ok(captured.headers['x-yct-qq-account-context']);
+    const signatureHeader = captured.headers['x-yct-bot-signature'];
+    assert.ok(signatureHeader, '机器人请求应携带问一问 HMAC 签名');
+    const [timestampText, signatureText] = String(signatureHeader).split('.');
+    const expectedSignature = createHmac('sha256', 'bot-shared-secret')
+      .update(
+        `${timestampText}.${createHash('sha256').update(captured.rawBody, 'utf8').digest('hex')}`,
+        'utf8',
+      )
+      .digest('hex');
+    assert.equal(signatureText, expectedSignature);
     assert.equal(captured.body.channel, 'qq-group');
     assert.deepEqual(captured.body.messages, [{ role: 'user', content: '中华路有哪些公交站' }]);
   } finally {
@@ -185,4 +201,24 @@ test('接口返回错误时抛出可直接展示的 AssistantError', async () =>
   } finally {
     server.close();
   }
+});
+
+test('createQqBotRequestSignature 与网页端签名格式一致', () => {
+  assert.equal(createQqBotRequestSignature({ secret: '', body: '{}' }), '');
+  assert.equal(createQqBotRequestSignature({ secret: '  ', body: '{}' }), '');
+  assert.equal(createQqBotRequestSignature({ secret: 's' }), '');
+
+  const header = createQqBotRequestSignature({
+    secret: 'shared-secret',
+    body: '{"a":1}',
+    timestampSeconds: 1_700_000_000,
+  });
+  const [timestampText, signatureText] = header.split('.');
+  assert.equal(timestampText, '1700000000');
+  assert.equal(
+    signatureText,
+    createHmac('sha256', 'shared-secret')
+      .update(`1700000000.${createHash('sha256').update('{"a":1}', 'utf8').digest('hex')}`)
+      .digest('hex'),
+  );
 });

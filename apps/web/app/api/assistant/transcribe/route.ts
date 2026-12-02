@@ -7,6 +7,7 @@ import {
   transcribeAssistantAudio,
 } from '../../../../lib/assistant/asr';
 import { consumeAssistantVoiceRateLimit } from '../../../../lib/assistant/voice-rate-limit';
+import { readWebAssistantAccess } from '../../../../lib/assistant/web-access';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -23,6 +24,16 @@ const maximumKeyLength = MAXIMUM_ASR_KEY_LENGTH;
  * 使用默认 Key 时按来源 IP 做进程内限流，避免匿名请求放大费用。
  */
 export async function POST(request: Request) {
+  // 语音识别也会产生上游费用：网页版问一问只允许登录用户使用。
+  const access = await readWebAssistantAccess(request);
+  if (!access.ok) {
+    return jsonError(
+      access.reason === 'cross_site_embed' ? 403 : 401,
+      'login_required',
+      '语音输入需要先用临东通登录。',
+    );
+  }
+
   const contentLength = Number(request.headers.get('content-length') ?? 0);
   if (
     Number.isFinite(contentLength) &&

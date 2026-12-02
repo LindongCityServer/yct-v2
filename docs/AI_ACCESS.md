@@ -102,9 +102,20 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 
 聊天渠道和网页的差异通过请求体里的 `channel` 表达：`qq-group` / `qq-c2c` 会在系统提示末尾追加更短、纯文本、不带引用编号和链接的回复规则；网页端不传该字段，行为不变。QQ 回复还会按被动消息窗口和次数切段，平台侧限制见 [QQ_BOT.md](./QQ_BOT.md)。
 
+网页版问一问自 2026-12-02 起只允许登录用户使用大模型回答；QQ 机器人没有浏览器登录态，改为用机器人 / 网页端共享的 HMAC secret 对请求体签名（`x-yct-bot-signature`，与物料渲染接口同一套 secret：机器人 `QQ_BOT_MATERIAL_SECRET` ↔ 网页 `YCT_QQ_MATERIAL_SECRET`）。**部署顺序：先升级机器人包，再部署网页包**；网页先上而机器人未升级时，机器人问一问会收到 `bot_signature_required` 并提示升级。网页端未配置该 secret 时机器人问一问返回 `bot_signature_required`（服务端 503）。
+
+## 网页版问一问的登录要求
+
+2026-12-02 起，网页版问一问的**大模型回答**只允许登录用户使用：
+
+- 覆盖 `POST /api/assistant/chat`（聊天）、`POST /api/assistant/suggestions`（AI 推荐项）和 `POST /api/assistant/transcribe`（语音识别）；未登录返回 401 `login_required`，前端沿用站内统一的登录提示并跳转临东通登录。
+- 未登录访客仍可使用站内搜索、地图、班次、运营信息和常见问题，只是不能调用模型；访客即使自带模型 Key 也需要先登录。
+- QQ 机器人是独立渠道：使用机器人自己的模型 Key，并以共享 secret 签名证明请求来自机器人进程，不受网页登录限制；QQ 用户要用到本人位置 / Wiki 资料时仍需私聊绑定并验证服务器账号。
+- 嵌入模式（FluentOS / KJ OS）使用 `SameSite=None` 的独立会话 Cookie，读取登录态时会额外校验请求来自本站页面（同源 `Sec-Fetch-Site` 或本站 Origin），避免被跨站页面借用登录态。
+
 ## 网页版问一问的模型 Key
 
-网页版问一问优先使用访客自己配置的模型 Key；部署方也可以配置站点级默认模型，让没有 Key 的访客直接提问：
+网页版问一问优先使用访客自己配置的模型 Key；部署方也可以配置站点级默认模型，让登录后的访客无需填写 Key 直接提问（大模型回答仍要求登录，见上一节）：
 
 | 环境变量                     | 说明                                                     |
 | ---------------------------- | -------------------------------------------------------- |
@@ -112,7 +123,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 | `YCT_WEB_ASSISTANT_PROVIDER` | 默认服务商：`deepseek` / `glm` / `mimo`，默认 `deepseek` |
 | `YCT_WEB_ASSISTANT_MODEL`    | 默认模型名；留空使用该服务商的默认模型                   |
 
-解析顺序：访客 Key → 站点默认 Key → 401 `missing_key`。访客配置自己的 Key 时优先使用访客的，费用也记在访客账上。`GET /api/assistant/config` 只告诉浏览器“站点是否提供默认模型 + 服务商/模型”，不返回 Key；前端据此决定直接提问还是引导访客配置。
+解析顺序：登录校验 → 访客 Key → 站点默认 Key → 401 `missing_key`。访客配置自己的 Key 时优先使用访客的，费用也记在访客账上。`GET /api/assistant/config` 只告诉浏览器“站点是否提供默认模型 + 服务商/模型”，不返回 Key；前端据此决定直接提问还是引导访客配置。
 
 使用站点默认 Key 时，聊天和推荐项接口按来源 IP 做进程内限流（聊天 8 次/分钟、推荐项 20 次/分钟）；公网部署仍应由 Nginx 或上游网关承担主要限流。聊天接口只接受 JSON 请求体，语音转写接口接受 multipart 上传，因此后者在使用站点默认 Key 时额外校验同源 `Origin`。
 
@@ -138,7 +149,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 
 使用站点默认 Key 时，`/api/assistant/transcribe` 只接受同源浏览器请求（校验 `Origin` 与 Host；反向代理需要保留 Host，或配置 `x-forwarded-host` / `YCT_PUBLIC_SITE_URL`），并按来源 IP 做进程内限流（每分钟 10 次）；公网部署仍应由 Nginx 或上游网关承担主要限流。
 
-语音识别只负责把录音转成文字，不改变聊天侧的 Key 规则，详见上一节。
+语音识别只负责把录音转成文字，不改变聊天侧的 Key 规则；语音转写同样要求登录（2026-12-02 起），未登录返回 401 `login_required`。
 
 ## 事件边界
 

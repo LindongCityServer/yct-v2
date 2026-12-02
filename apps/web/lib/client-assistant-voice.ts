@@ -26,6 +26,7 @@ export type AssistantVoiceErrorCode =
   | 'capture_failed'
   | 'voice_key_missing'
   | 'invalid_key'
+  | 'login_required'
   | 'invalid_audio'
   | 'empty_transcript'
   | 'rate_limited'
@@ -425,6 +426,7 @@ function normalizeVoiceErrorCode(value: unknown): AssistantVoiceErrorCode {
     case 'capture_failed':
     case 'voice_key_missing':
     case 'invalid_key':
+    case 'login_required':
     case 'invalid_audio':
     case 'empty_transcript':
     case 'rate_limited':

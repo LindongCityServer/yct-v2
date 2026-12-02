@@ -1019,6 +1019,7 @@ export class QQBot {
         messages: [...history, { role: 'user', content: question }],
         accountContext,
         accountContextSecret: this.config.link?.contextSecret,
+        botSecret: this.config.materials?.secret,
         timeoutMs: this.config.reply.answerTimeoutMs,
         logger: this.logger,
         onDelta: (payload) => {

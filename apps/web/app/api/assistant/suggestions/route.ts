@@ -6,6 +6,7 @@ import {
   resolveMaterialWorkspace,
 } from '../../../../lib/assistant/material-workspaces';
 import type { AssistantProvider } from '../../../../lib/assistant/providers';
+import { readWebAssistantAccess } from '../../../../lib/assistant/web-access';
 import { readPublicMapMarkerSnapshot } from '../../../../lib/map-marker-public-snapshot-store';
 import { readOperationsFeed } from '../../../../lib/operations-content';
 import { readServiceEntryGroups } from '../../../../lib/service-entries';
@@ -35,6 +36,14 @@ interface PageSnapshot {
 }
 
 export async function POST(request: Request) {
+  // AI 推荐项同样会调用模型：网页版问一问只允许登录用户使用。
+  const access = await readWebAssistantAccess(request);
+  if (!access.ok) {
+    return jsonResponse(access.reason === 'cross_site_embed' ? 403 : 401, {
+      error: { code: 'login_required', message: '使用问一问的推荐项需要先用临东通登录。' },
+    });
+  }
+
   const visitorKey = request.headers.get('x-yct-provider-key')?.trim() ?? '';
   if (visitorKey.length > maximumKeyLength) {
     return jsonResponse(401, {

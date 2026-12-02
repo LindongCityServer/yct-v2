@@ -512,9 +512,9 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
       'LDPASS_API_BASE_URL 和 QQ_BOT_LINK_SECRET 需要同时配置，否则 /绑定（含群聊）会提示功能未配置。',
     );
   }
-  if (config.materials.enabled && !config.materials.secret) {
+  if (!config.materials.secret) {
     warnings.push(
-      '物料盲盒已开启但没有配置 QQ_BOT_MATERIAL_SECRET，群里的物料指令会提示「物料功能还没有配置完成」。',
+      'QQ_BOT_MATERIAL_SECRET 未配置：物料盲盒会提示未配置；网页端启用问一问登录门禁后，机器人问一问请求也会因缺少签名被拒绝。',
     );
   }
   if (config.link.secret && !config.link.contextSecret) {

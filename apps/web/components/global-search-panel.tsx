@@ -59,6 +59,7 @@ import {
   transcribeAssistantVoice,
   type AssistantVoiceStatus,
 } from '../lib/client-assistant-voice';
+import { publishLoginRequired } from '../lib/client-auth-events';
 import { ShiftVoiceShortcut, type ShiftVoiceShortcutSource } from '../lib/assistant/voice-hotkeys';
 import { useI18n, type CommonMessageKey } from '../lib/client-i18n';
 import { getMarkerCategoryLabel } from '../lib/map-marker-categories';
@@ -1526,6 +1527,9 @@ export function GlobalSearchPanel({
           return t('globalSearch.voice.keyMissing');
         case 'invalid_key':
           return t('globalSearch.voice.invalidKey');
+        case 'login_required':
+          publishLoginRequired({ message: t('globalSearch.voice.loginRequired') });
+          return t('globalSearch.voice.loginRequired');
         case 'rate_limited':
           return t('globalSearch.voice.busy');
         case 'audio_too_large':
@@ -1959,6 +1963,10 @@ export function GlobalSearchPanel({
           // 站点默认 Key 可能在部署时被移除：清掉本地认知并引导配置。
           setSiteAssistantDefault(null);
           setAssistantSetupOpen(true);
+        }
+        if (payload?.error?.code === 'login_required') {
+          // 大模型回答只允许登录用户：沿用站内统一的登录提示 + 跳转登录流程。
+          publishLoginRequired({ message: t('globalSearch.assistant.loginRequired') });
         }
         throw new Error(payload?.error?.message ?? t('globalSearch.assistant.error'));
       }

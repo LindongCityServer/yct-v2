@@ -153,6 +153,7 @@ async function runAsk({ config, problems, warnings, question, logger }) {
       model: config.yct.model,
       locale: config.yct.locale,
       messages: [{ role: 'user', content: question.trim() }],
+      botSecret: config.materials?.secret,
       timeoutMs: config.reply.answerTimeoutMs,
       logger,
     });

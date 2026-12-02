@@ -50,6 +50,12 @@ import {
   runAssistantTool,
   type AssistantToolReference,
 } from '../../../../lib/assistant/tools';
+import { readWebAssistantAccess } from '../../../../lib/assistant/web-access';
+import {
+  QQ_BOT_SIGNATURE_HEADER,
+  readQqBotSharedSecret,
+  verifyQqBotSignature,
+} from '../../../../lib/qq-bot-signature';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -96,11 +102,49 @@ export async function POST(request: NextRequest) {
     return errorResponse(401, 'missing_key', '请先配置你的模型 API Key。');
   }
 
+  // 原始请求体保留给机器人签名校验；网页端与机器人都按同一份 JSON 解析。
+  const rawBody = await request.text();
   let body: ChatRequestBody;
   try {
-    body = (await request.json()) as ChatRequestBody;
+    body = JSON.parse(rawBody) as ChatRequestBody;
   } catch {
     return errorResponse(400, 'invalid_request', '请求格式不正确。');
+  }
+
+  // 访问门禁：网页版问一问的大模型回答只允许登录用户；QQ 机器人没有浏览器登录态，
+  // 但必须携带与网页端共享 secret 的 HMAC 签名，避免浏览器伪造 channel 绕过登录限制。
+  const gateChannel = normalizeChannel(body.channel);
+  const isBotChannel = gateChannel === 'qq-group' || gateChannel === 'qq-c2c';
+  if (isBotChannel) {
+    const botSecret = readQqBotSharedSecret();
+    if (!botSecret) {
+      return errorResponse(
+        503,
+        'bot_signature_required',
+        '网页端还没有配置机器人共享 secret（YCT_QQ_MATERIAL_SECRET），机器人问一问暂时不可用。',
+      );
+    }
+    const verification = verifyQqBotSignature({
+      secret: botSecret,
+      signature: request.headers.get(QQ_BOT_SIGNATURE_HEADER),
+      body: rawBody,
+    });
+    if (!verification.ok) {
+      return errorResponse(
+        401,
+        'bot_signature_required',
+        '机器人问一问请求缺少有效签名，请升级机器人版本并确认两端共享 secret 一致。',
+      );
+    }
+  } else {
+    const access = await readWebAssistantAccess(request);
+    if (!access.ok) {
+      return errorResponse(
+        access.reason === 'cross_site_embed' ? 403 : 401,
+        'login_required',
+        '使用问一问的大模型回答需要先用临东通登录。',
+      );
+    }
   }
 
   // 访客 Key 优先；没有时回退到站点默认 Key（如果部署时配置了）。
@@ -131,7 +175,7 @@ export async function POST(request: NextRequest) {
   }
 
   const page = normalizePageContext(body.page);
-  const channel = normalizeChannel(body.channel);
+  const channel = gateChannel;
   // 按群范围只来自 QQ 机器人；网页端不传，等于所有范围开启。
   const capabilities = normalizeAssistantCapabilities(body.capabilities);
   const allowedScopes = capabilities ? allowedScopesFor(capabilities) : undefined;
