@@ -80,6 +80,12 @@ export interface OpenMapCityRegistryEntry {
   stationCount?: number;
   officialMapUrl?: string;
   folder?: string;
+  /**
+   * 城市自定义图标 SVG（`svglogo`）。CGo OpenMap 约定：优先使用 CGoUI 内置官方图标并设
+   * `svglogo: null`，CGoUI 未收录时才填自定义 SVG；因此这里只在非空字符串时提供，
+   * 作为 CGoUI 图标缺失时的运营单位 logo 兜底。
+   */
+  svgLogo?: string;
   maintainers?: Array<{ name?: string; role?: string; github?: string }>;
 }
 
@@ -181,6 +187,10 @@ export function parseOpenMapCityRegistry(source: string): OpenMapCityRegistryEnt
           : undefined,
       officialMapUrl: typeof record.officialMapUrl === 'string' ? record.officialMapUrl : undefined,
       folder: typeof record.folder === 'string' ? record.folder : undefined,
+      svgLogo:
+        typeof record.svglogo === 'string' && record.svglogo.trim()
+          ? record.svglogo.trim()
+          : undefined,
       maintainers: Array.isArray(record.maintainers)
         ? record.maintainers.flatMap((maintainer) =>
             maintainer && typeof maintainer === 'object' && !Array.isArray(maintainer)

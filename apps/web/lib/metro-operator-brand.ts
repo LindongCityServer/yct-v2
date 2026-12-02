@@ -9,6 +9,8 @@ import {
   shenyangSampleOperatorLineKeys,
   type MetroOperatorBrandSeed,
 } from './data/metro-operator-brands';
+import { findMetroAnnouncementNetwork } from './data/metro-announcement-networks';
+import { findOpenMapOperatorDisplayNameOverride } from './data/openmap-operator-display-names';
 import { escapeXml, parseSvgMarkup, type MetroWayfindingSvgMarkup } from './metro-wayfinding-svg';
 
 /**
@@ -308,27 +310,82 @@ const OPERATOR_LEGAL_SUFFIXES: readonly RegExp[] = [
 ];
 
 /**
+ * OpenMap 运营单位的 wordmark 显示名：
+ * 1. 公司级覆盖（京港地铁、磁浮、中国铁路各局等特殊运营方）；
+ * 2. 默认使用报站线网名（中文 + 英文，例如「上海轨道交通」→「上海地铁 / Shanghai Metro」）；
+ * 3. 未登记城市才退回短名推导。
+ */
+function resolveOpenMapOperatorDisplayName(input: {
+  cityId: string;
+  cityName: string;
+  company: string;
+}): { nameZh: string; nameEn?: string } {
+  const override = findOpenMapOperatorDisplayNameOverride(input.cityId, input.company);
+  if (override) {
+    return {
+      nameZh: override.nameZh,
+      ...(override.nameEn ? { nameEn: override.nameEn } : {}),
+    };
+  }
+  const network = findMetroAnnouncementNetwork(input.cityId);
+  if (network) {
+    return { nameZh: network.networkNameZh, nameEn: network.networkNameEn };
+  }
+  const shortName = resolveOpenMapOperatorShortName(input.company, input.cityName);
+  return { nameZh: shortName || input.company };
+}
+
+/**
+ * 规范化 CGo OpenMap 注册表 `svglogo`：
+ * - 必须是一段完整 `<svg>`；
+ * - 官方自定义图标可能**没有 viewBox**（如呼和浩特），约定按 100×100 画布绘制，
+ *   这里补 `viewBox="0 0 100 100"`（有 width/height 时用它们）；
+ * - 已有 viewBox 的原样返回。
+ */
+function normalizeOpenMapCityLogoSvg(svg: string): string | undefined {
+  const trimmed = svg.trim();
+  if (!/^<svg[\s>]/iu.test(trimmed)) return undefined;
+  if (/\bviewBox\s*=/iu.test(trimmed)) return trimmed;
+  const sizeOf = (attribute: 'width' | 'height'): string | undefined => {
+    const match = new RegExp(`\\b${attribute}\\s*=\\s*["']([^"']+)["']`, 'iu').exec(trimmed);
+    const numeric = match?.[1]?.match(/^[\d.]+/u)?.[0];
+    return numeric && Number(numeric) > 0 ? numeric : undefined;
+  };
+  const width = sizeOf('width');
+  const height = sizeOf('height');
+  const viewBox = width && height ? `0 0 ${width} ${height}` : '0 0 100 100';
+  return trimmed.replace(/<svg\b/iu, `<svg viewBox="${viewBox}"`);
+}
+
+/**
  * CGo OpenMap 城市工程的运营单位资料组。
  *
  * OpenMap 城市目录里 `data_lines.js` 的 `company` 是运营单位中文名
  * （如「苏州市轨道交通集团」），线路徽标 `svg` 是线路标而不是公司标；
- * 公司徽标优先用 CGoUI 内置城市矢量图标，没有就生成纯文字字标。
+ * 公司徽标优先用 CGoUI 内置城市矢量图标，CGoUI 未收录时用 CGo OpenMap 注册表的
+ * `svglogo` 兜底（官方约定：有 CGoUI 图标时 `svglogo` 为 null），两者都没有才生成纯文字字标。
  *
  * 名称口径：`name` 保留 OpenMap 原始全称（数据保真），`shortName` 用
  * {@link resolveOpenMapOperatorShortName} 推导的导视牌简称，**wordmark 按简称拼版**
  * （否则牌面上会印出「北京市地铁运营有限公司」这种工商全称）。
+ * 2026-12-02 起：中文 / 英文显示名默认取报站线网名，特殊运营方走公司级覆盖。
  */
 export function buildOpenMapCityOperators(input: {
   cityId: string;
   cityName: string;
-  /** CGoUI 24×24 城市图标 path 内容；缺省时只生成文字字标。 */
+  /** CGoUI 24×24 城市图标 path 内容；缺省时回落到 `cityLogoSvg` / 纯文字字标。 */
   cityLogoPath?: string;
+  /** CGo OpenMap 注册表 `svglogo`（完整 `<svg>`），CGoUI 未收录时的 logo 兜底。 */
+  cityLogoSvg?: string;
   lines: ReadonlyArray<{ lineKey: string; company?: string }>;
 }): MaterialTransitNetworkOperators | undefined {
   const logoPath = input.cityLogoPath?.trim();
+  const openMapLogoSvg = input.cityLogoSvg
+    ? normalizeOpenMapCityLogoSvg(input.cityLogoSvg)
+    : undefined;
   const logoSvg = logoPath
     ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="currentColor">${logoPath}</g></svg>`
-    : undefined;
+    : openMapLogoSvg;
   const operators: MaterialTransitOperatorProfile[] = [];
   const profileByCompany = new Map<string, MaterialTransitOperatorProfile>();
   const lineOperators: Array<{ lineKey: string; operatorIds: string[] }> = [];
@@ -349,15 +406,22 @@ export function buildOpenMapCityOperators(input: {
         if (builtin) {
           profile = builtin;
         } else {
-          const shortName = resolveOpenMapOperatorShortName(name, input.cityName);
+          const display = resolveOpenMapOperatorDisplayName({
+            cityId: input.cityId,
+            cityName: input.cityName,
+            company: name,
+          });
+          const shortName = display.nameZh;
           const wordmark = composeOperatorWordmarkSvg({
             name: shortName || name,
+            ...(display.nameEn ? { nameEn: display.nameEn } : {}),
             logoSvg,
           });
           profile = {
             id: `openmap-${input.cityId}-${hashOperatorName(name)}`,
             name,
             ...(shortName && shortName !== name ? { shortName } : {}),
+            ...(display.nameEn ? { nameEn: display.nameEn } : {}),
             wordmark: { svg: wordmark.svg },
             ...(wordmark.logoBox ? { logo: { cropFromWordmark: wordmark.logoBox } } : {}),
           };

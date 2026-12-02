@@ -165,6 +165,11 @@ const linesSource = `
 const registryEntries = parseOpenMapCityRegistry(literalSource);
 check('官方目录：解析城市注册表条目', registryEntries.length === 2);
 check('官方目录：按中文名排序', registryEntries[0]?.name === '甲城');
+check(
+  '官方目录：解析 svglogo（CGoUI 未收录城市的 logo 兜底）',
+  registryEntries.find((entry) => entry.id === 'alpha')?.svgLogo?.includes('http://www.w3.org') ===
+    true && registryEntries.find((entry) => entry.id === 'beta')?.svgLogo === undefined,
+);
 
 const cityStations = parseOpenMapCityStations(stationsSource);
 const cityLines = parseOpenMapCityLines(linesSource);
@@ -546,6 +551,47 @@ check(
   'OpenMap 运营单位 wordmark 按简称拼版（不再印工商全称）',
   Boolean(openmapOperators?.operators[0]?.wordmark?.svg?.includes('北京地铁')) &&
     !openmapOperators?.operators[0]?.wordmark?.svg?.includes('运营有限公司'),
+);
+check(
+  'OpenMap 运营单位 wordmark 补上英文（默认取报站线网名）',
+  Boolean(openmapOperators?.operators[0]?.wordmark?.svg?.includes('BEIJING SUBWAY')),
+);
+const fallbackLogoOperators = buildOpenMapCityOperators({
+  cityId: 'alpha',
+  cityName: '甲城',
+  cityLogoSvg:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1h2v2H1z" fill="currentColor"/></svg>',
+  lines: [{ lineKey: 'alpha:L1', company: '甲公司' }],
+});
+check(
+  'OpenMap 运营单位：CGoUI 缺图标时用 svglogo 兜底',
+  Boolean(fallbackLogoOperators?.operators[0]?.wordmark?.svg?.includes('M1 1h2v2H1z')),
+);
+const noViewBoxLogoOperators = buildOpenMapCityOperators({
+  cityId: 'alpha',
+  cityName: '甲城',
+  // 官方自定义 svglogo 可能没有 viewBox（如呼和浩特），约定按 100×100 画布。
+  cityLogoSvg:
+    '<svg xmlns="http://www.w3.org/2000/svg"><path d="M50 0h2v100h-2z" fill="currentColor"/></svg>',
+  lines: [{ lineKey: 'alpha:L1', company: '甲公司' }],
+});
+check(
+  'OpenMap 运营单位：无 viewBox 的 svglogo 按 100×100 兜底',
+  Boolean(noViewBoxLogoOperators?.operators[0]?.wordmark?.svg?.includes('viewBox="0 0 100 100"')) &&
+    Boolean(noViewBoxLogoOperators?.operators[0]?.wordmark?.svg?.includes('M50 0h2v100h-2z')),
+);
+const pathWinsOperators = buildOpenMapCityOperators({
+  cityId: 'alpha',
+  cityName: '甲城',
+  cityLogoPath: '<path d="M2 2h3v3H2z"/>',
+  cityLogoSvg:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1h2v2H1z" fill="currentColor"/></svg>',
+  lines: [{ lineKey: 'alpha:L1', company: '甲公司' }],
+});
+check(
+  'OpenMap 运营单位：CGoUI 图标优先于 svglogo',
+  Boolean(pathWinsOperators?.operators[0]?.wordmark?.svg?.includes('M2 2h3v3H2z')) &&
+    !pathWinsOperators?.operators[0]?.wordmark?.svg?.includes('M1 1h2v2H1z'),
 );
 
 // 导视牌版式内联 wordmark 后单字段会超过 16KB：layout 字段放宽到 256KB，其余字段仍限 16KB。

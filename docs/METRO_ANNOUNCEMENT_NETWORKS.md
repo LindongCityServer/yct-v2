@@ -2,6 +2,9 @@
 
 > 目的：地铁报站（欢迎语、换乘提示、线路播报等）需要稳定的线网 / 系统名称。
 > 当前覆盖沈阳（标准基线）+ 9 个「完善中」城市：北京、大连、长春、哈尔滨、呼和浩特、上海、香港、南京、福州。
+> **同一张表也是 OpenMap 运营单位 wordmark 的默认中英文名来源**（2026-12-02 起）：
+> `buildOpenMapCityOperators()` 找不到公司级覆盖时，直接取本表的中文 / 英文线网名；
+> 公司级覆盖见 [`openmap-operator-display-names.ts`](../apps/web/lib/data/openmap-operator-display-names.ts)。
 > 数据文件：[`apps/web/lib/data/metro-announcement-networks.ts`](../apps/web/lib/data/metro-announcement-networks.ts)；
 > 校验：`pnpm announcement:networks:check`（已并入 `pnpm metro:check`）。
 

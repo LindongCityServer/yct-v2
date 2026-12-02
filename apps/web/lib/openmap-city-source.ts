@@ -341,6 +341,8 @@ export function buildOpenMapCityBundleFromSources(
     cityId,
     cityName: input.city.name,
     cityLogoPath: cgoCityLogoPaths[cityId],
+    // CGoUI 未收录该城市时，用 CGo OpenMap 注册表的 `svglogo` 兜底。
+    cityLogoSvg: input.city.svgLogo,
     lines: built.lineCompanies,
   });
   const operatorBrands = (operators?.operators ?? [])

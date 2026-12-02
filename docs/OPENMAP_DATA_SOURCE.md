@@ -21,7 +21,7 @@
 CGo OpenMap 是纯前端、零构建的开源城市轨道交通线路图引擎（AGPL-3.0 / ODbL）。城市数据随仓库部署：
 
 ```
-city/data.js                       # 城市注册表：id / 名称 / 状态 / 官方外链 / 主理人
+city/data.js                       # 城市注册表：id / 名称 / 状态 / 官方外链 / 主理人 / svglogo（CGoUI 未收录时的城市自定义图标）
 city/<id>/data_stations.js         # 车站：中英文名 + 示意图坐标 + 类型（dot/tsf/no/rdot）
 city/<id>/data_lines.js            # 线路：名称 / 颜色 / 站序 / 运营公司 / 折线 / isPointOnly
 # —— 以下文件**可选**：缺失 = 该城市项目没有这项数据，服务端一律按空处理、不报错 ——
@@ -73,8 +73,10 @@ GET /api/materials/openmap-cities/<cityId>     → 单城市线网 + 运营单�
   管理员本地 `baseUrl` 联调与官方源互不污染；
 - **快照投影**：车站/线路/站序/颜色/换乘线路 → 现有 `MaterialTransitNetworkSnapshot`，物料渲染、导视牌、
   机器人全部复用，不引入第二套渲染器；
-- **运营单位**：`data_lines.js` 的 `company` 按**已开通线路**归并，图形用 CGoUI 内置城市矢量图标
-  （24×24，单色 `currentColor`），按统一 wordmark 版式生成字标并从 wordmark 裁剪 logo；
+- **运营单位**：`data_lines.js` 的 `company` 按**已开通线路**归并，图形优先用 CGoUI 内置城市矢量图标
+  （24×24，单色 `currentColor`）；CGoUI 未收录时用注册表 `svglogo` 兜底（官方约定的自定义图标，
+  `null` 表示用 CGoUI），两者都没有才纯文字字标；名称 / 英文默认取报站线网名。
+  统一 wordmark 版式生成字标并从 wordmark 裁剪 logo；
 - **口径审计**：bundle 额外返回 `dataFiles`（哪些可选文件真的读到）、`dataStatus`
   （开通时刻应用/未到点条目、生效未开通区段、被排除的车站/线路、出口与无障碍电梯数量、降级输入）；
 - **容量**：与 RMP 同一上限（车站 ≤ 2,000、连接 ≤ 4,000），超限报可读错误。
@@ -210,7 +212,7 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 | 折点 / 圆角 / 并行偏移    | ❌   | 折线退化为直线（`pathKind: 'unknown'`），线路图形态与原图有差异                                                           |
 | 水域 / 图例 / 题字 / 装饰 | ❌   | 不进入快照                                                                                                                |
 | 运营单位名称              | ◐    | 城市目录有 `company`（只取参与拓扑的线路）；工程 JSON 没有                                                                |
-| 运营单位徽标              | ◐    | 有 CGoUI 内置城市图标时生成字标/徽标，否则纯文字字标                                                                      |
+| 运营单位徽标              | ◐    | 有 CGoUI 内置城市图标时生成字标/徽标；CGoUI 未收录时用注册表 svglogo 兜底；都没有则纯文字字标                             |
 
 ### 3.4 当前状态口径：默认快照排除什么（本轮明确定义）
 

@@ -72,6 +72,14 @@ OpenMap `data_lines.js` 的 `company` 是工商全称（「北京市地铁运营
 - **匹配方式**：种子的 `name` 必须与 OpenMap `company` **全称一致**（简称 / 旧名放 `aliases`）；
   `buildOpenMapCityOperators` 会用 `findBuiltinOperatorBrand(company)` 自动命中，不改渲染链路。
   同一城市可能有多家运营公司（如北京地铁 + 京港地铁），按公司分别登记，不要按城市共用一个字标。
+- **名称 + 英文（2026-12-02）**：OpenMap 自动拼版 wordmark 的中文 / 英文名默认取**报站线网名**
+  （`apps/web/lib/data/metro-announcement-networks.ts`，例如「上海轨道交通」→「上海地铁 / Shanghai Metro」）；
+  特殊运营方（京港地铁、京城地铁、磁浮、申铁、中国铁路各局、宁马城际、苏州轨道交通等）用公司级覆盖
+  `apps/web/lib/data/openmap-operator-display-names.ts`。`name` 字段仍保留 OpenMap 的 company 原始字符串，
+  wordmark 只印品牌名 + 英文。校验：`pnpm operator:display-names:check`。
+- **图形兜底顺序（2026-12-02）**：优先 CGoUI 内置城市矢量图标；CGoUI 未收录的城市用 CGo OpenMap 注册表
+  `city/data.js` 的 `svglogo` 兜底（官方约定：有 CGoUI 图标时 `svglogo: null`，未收录才填自定义 SVG；
+  没有 `viewBox` 的自定义图标按 100×100 画布补齐）；两者都没有才用纯文字字标。目前呼和浩特即走 `svglogo` 兜底。
 - **资产规则**：源 SVG 存档到 `assets/brand/`；文字与单色图形用 `currentColor`，品牌色可保留；
   `viewBox` 必填；`wordmarkLogoBox` 填 wordmark 自身坐标里的图形区裁剪框；单枚 ≤ 60 KB，
   不允许脚本、事件属性、外部引用；`sourceNote` 写清官方来源或描制依据（URL / 截图 / 日期）。

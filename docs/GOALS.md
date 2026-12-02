@@ -1137,3 +1137,28 @@ DESIGN.md
 - 下一步建议（按收益排序）：① 维护 `OpenMap company → 中文简称 / 英文名` 表并让自动拼版传 `nameEn`；
   ② 按城市补官方完整 `wordmarkSvg`（北京 / 上海 / 南京 / 福州 / 哈尔滨 / 呼和浩特含蒙文优先）；
   ③ 多运营方与品牌色策略单独拍板；不再引入第三方图标库。
+
+2026-12-02 补 OpenMap 运营单位 wordmark 的名称 + 英文（默认取报站线网名）：
+
+- `buildOpenMapCityOperators()` 自动拼版 wordmark 的中英文名改为：公司级覆盖 → **报站线网名表**
+  (`metro-announcement-networks.ts`) → 原短名推导。上海轨道交通→上海地铁 / Shanghai Metro，
+  南京轨道交通→南京地铁 / Nanjing Metro，呼和浩特城市交通投资建设集团→呼和浩特地铁 / Hohhot Metro，
+  大连交通集团→大连地铁 / Dalian Metro；港铁→港铁 / MTR，福州→福州地铁 / Fuzhou Metro。
+- 新增 `apps/web/lib/data/openmap-operator-display-names.ts` 公司级覆盖：京港地铁→Beijing MTR、
+  京城地铁→CAPITAL METRO、京投轨道运营、北京公交有轨电车、上海磁浮、上海申铁、苏州轨道交通、
+  宁马城际、长春公共交通、中国铁路北京/沈阳/哈尔滨/呼和浩特各局；参考译名在 sourceNote 标注。
+- 校验：新增 `pnpm operator:display-names:check`（221 项通过，24 条 fixture + 14 条覆盖），
+  并并入 `metro:check`；`openmap:check` 173 项仍通过。对比图同步更新（当前列已有中英文）。
+- 文档：METRO_OPERATOR_BRANDS §2.2.2、METRO_ANNOUNCEMENT_NETWORKS、WORDMARK_GAP_ANALYSIS
+  更新；剩余差距 = 官方标准字 / 品牌色 / 多运营方图形区分 / 呼和浩特图形 + 蒙文。
+
+2026-12-02 运营单位 logo 的 CGo OpenMap 兜底（用户指出）：
+
+- 按 CGo OpenMap 官方约定：城市图标优先用 CGoUI 内置图标（`svglogo: null`），CGoUI 未收录时才用注册表
+  `city/data.js` 的 `svglogo`。之前只接了 CGoUI，呼和浩特因此退化成纯文字。
+- 已解析 `OpenMapCityRegistryEntry.svgLogo`；`buildOpenMapCityOperators()` 新增 `cityLogoSvg` 兜底参数，
+  优先 `cityLogoPath`（CGoUI），其次 `cityLogoSvg`（OpenMap 注册表），都没有才纯文字；
+  无 `viewBox` 的自定义 svglogo（呼和浩特即如此，路径坐标 0–100）按 100×100 画布补齐。
+- 校验：verify-openmap-transit-network 增加 svglogo 解析 / 兜底 / 优先级 / 无 viewBox 规范化断言
+  （177 项通过）；对比图更新后呼和浩特已有图形。文档 OPENMAP_DATA_SOURCE / METRO_OPERATOR_BRANDS /
+  WORDMARK_GAP_ANALYSIS 同步；剩余差距 = 官方标准字、品牌色、多运营方图形区分、呼和浩特蒙文。
