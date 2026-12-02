@@ -63,8 +63,8 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'login-required': {
             question: '使用雨城通必須登入嗎？',
             answer:
-              '不需要。營運資訊、地圖、線路和班次查詢可以直接使用。登入臨東通帳號後，才可使用跨裝置同步、伺服器推送和乘車碼等帳號能力。',
-            keywords: ['訪客', '未登入', '匿名使用'],
+              '不需要登入也能使用營運資訊、地圖、線路、班次查詢和站內搜尋。需要登入臨東通帳號的場景：跨裝置同步、伺服器推送、乘車碼等帳號能力，以及網頁版問一問的大模型回答（聊天、AI 推薦項和語音辨識自 2026-12-02 起只對登入使用者開放；未登入仍可查看站內搜尋結果與常見問題）。QQ 機器人問一問是獨立管道，不需要 QQ 使用者登入雨城通。',
+            keywords: ['訪客', '未登入', '匿名使用', '登入', '問一問', '模型'],
           },
           'global-search': {
             question: '怎樣快速找到地點、線路或服務？',
@@ -124,6 +124,12 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '問一問的回答由你設定的模型或站點提供的預設模型產生，只能依據當次注入的站內資料和工具結果；資料不足時應回答「站內資料暫時沒有」，而不是猜測。回答下方的引用與入口可以核對來源；發現不對時可以用「重新回答」，或透過問題回饋提交說明。如果你設定了自己的模型 Key，它會加密儲存在本機，不會上傳到雨城通伺服器；站點預設模型由站點維護，不需要你填寫。回答品質也取決於本次使用的模型。',
             keywords: ['回答不準', '幻覺', '編造', '模型', '引用核對', '重新回答'],
           },
+          'assistant-login-required': {
+            question: '網頁版問一問為什麼需要登入？',
+            answer:
+              '2026-12-02 起，網頁版問一問的大模型回答（聊天、追問建議的 AI 推薦項和語音辨識）只對登入使用者開放，避免匿名請求放大模型費用。未登入時仍可以使用站內搜尋、地圖、班次和常見問題；在問一問裡提問會提示先登入臨東通。QQ 機器人是獨立管道：它使用機器人自己的模型 Key，並透過服務端共享 secret 簽名存取問一問，因此 QQ 使用者不需要登入雨城通；但要用到本人位置或 Wiki 資料時，仍需私聊綁定並驗證伺服器帳號。',
+            keywords: ['問一問', '登入', '臨東通', '匿名', '模型費用', 'QQ 機器人'],
+          },
           'assistant-account-data': {
             question: '問一問能查我的訂單、車票或乘車碼嗎？',
             answer:
@@ -168,10 +174,39 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '/发言统计',
             ],
           },
+          'qq-bot-bigscreen': {
+            question: 'QQ 機器人怎麼查車站大屏或隨機車站？',
+            answer:
+              '在群裡 @機器人 傳送 /大屏 站名，可看 12306 車站到發大屏（支援 出發 / 到達 / 全部、今天 / 明天 / 後天、#N 翻頁），卡片是仿車站 LED 到發屏的六列樣式，狀態依實際到發時刻推算、僅供參考；大屏資料快取 90 秒。傳送 /隨機車站（可帶城市篩選，例如 /隨機車站 瀋陽）會從本機 3400+ 車站快照隨機抽一個站並回傳完整車站檔案卡。兩者都屬於「鐵路查詢」模組，預設開啟，群主或管理員可用 /模块 关 铁路查询 按群關閉。',
+            keywords: [
+              'QQ 機器人',
+              '/大屏',
+              '車站大屏',
+              '/隨機車站',
+              '12306',
+              '車站檔案',
+              '鐵路查詢',
+            ],
+          },
+          'qq-bot-rail-journey': {
+            question: 'QQ 機器人的鐵路漫遊怎麼玩？',
+            answer:
+              '鐵路漫遊是選用的小遊戲，預設關閉：群主或管理員用 /模块 开 铁路漫游 開啟，它依賴「鐵路查詢」模組。全群共享一條旅程，指令有 上车、行程、下车、换乘、返航、留在车上、旅行榜、结束旅行（群主／管理員）。上車從本群資料來源城市挑最近可用的班次，並在最近班次起 30 分鐘內隨機一班；換乘同樣隨機、返航取最近一班；下車／換乘／返航預設在下一停靠站執行，也可以帶站名指定前方車站，例如 /下车 济南西，傳送 /留在车上 可取消待定動作。到達基地城市下車站、坐到重複車次、在站等待超過 24 小時或管理員結束旅行時結算並計入跨群旅行榜。',
+            keywords: [
+              'QQ 機器人',
+              '鐵路漫遊',
+              '/上车',
+              '/行程',
+              '/下车',
+              '/换乘',
+              '/旅行榜',
+              '小遊戲',
+            ],
+          },
           'qq-bot-materials': {
             question: 'QQ 機器人能隨機產生路牌、站牌這些物料嗎？',
             answer:
-              '可以。群裡 @機器人 傳送 /物料 查看入口：/盲盒 從 19 個系統模板隨機一張，/路牌、/樓牌、/站牌、/地鐵 按族抽。每張圖帶編號和 QR 碼，30 天內掃碼可回到工作台繼續編輯，過期後仍會按原模板打開。產生的是「非正式物料」，改字後需要審核才能下載無浮水印圖；群主或管理員可用 /数据源 在本群切換伺服器線網、瀋陽示例線網或 CGo OpenMap 官方城市（示例與官方城市只開放地鐵物料，並標註 AGPL-3.0 / ODbL），也可以用 /模块 關閉本群物料功能。注意：OpenMap 官方城市如果啟用了瀋陽以外的城市，隨機物料暫只抽「地鐵導視牌」範本（本機樣式還原目前只涵蓋導視牌），瀋陽示例與伺服器線網不受影響。',
+              '可以。群裡 @機器人 傳送 /物料 查看入口：/盲盒 從 19 個系統模板隨機一張，/路牌、/樓牌、/站牌、/地鐵 按族抽。每張圖帶編號和 QR 碼，30 天內掃碼可回到工作台繼續編輯，過期後仍會按原模板打開。產生的是「非正式物料」，改字後需要審核才能下載無浮水印圖；群主或管理員可用 /数据源 在本群切換伺服器線網、瀋陽示例線網或 CGo OpenMap 官方城市（示例與官方城市只開放地鐵物料，並標註 AGPL-3.0 / ODbL），也可以用 /模块 關閉本群物料功能。注意：OpenMap 官方城市如果啟用了瀋陽以外的城市，這些城市只抽「地鐵導視牌」範本（本機樣式還原目前只涵蓋導視牌），把瀋陽一起選入時瀋陽仍出全部地鐵範本；混選裡暫無本機樣式的城市（如福州）會被忽略並在成功回覆裡提示。瀋陽示例與伺服器線網不受影響。',
             keywords: [
               '物料盲盒',
               '隨機物料',
@@ -616,6 +651,20 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               'OpenMap 城市',
             ],
           },
+          'material-operator-wordmark': {
+            question: '導視牌上的營運單位字標（wordmark）都是官方素材嗎？',
+            answer:
+              '不全是。臨東地鐵與瀋陽地鐵使用營運方提供的官方 wordmark；CGo OpenMap 城市營運單位目前沒有官方字標欄位，本機樣式使用的是我們按公開資料描製的近似 wordmark（例如北京、上海等城市），只用於預覽和近似還原，效果會有折損，不代表營運方官方文件，也不得對外宣稱是官方素材。未登記的公司仍會按統一版式自動拼出文字字標，不會留空。後續如果拿到營運方官方素材，或 CGo OpenMap 提供官方公司 logo 欄位，會逐步替換這些近似字標。',
+            keywords: [
+              'wordmark',
+              '營運單位',
+              '字標',
+              '官方素材',
+              '近似還原',
+              '本機樣式',
+              'OpenMap',
+            ],
+          },
           'material-workspace-actions': {
             question: '物料工作台頂端的圖示按鈕分別做什麼？',
             answer: [
@@ -884,8 +933,8 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
           'login-required': {
             question: 'Do I need to sign in to use Yuchengtong?',
             answer:
-              'No. Updates, maps, lines, and schedule search are available without signing in. An LDPASS account is required for cross-device sync, server push notifications, and ride codes.',
-            keywords: ['guest', 'anonymous', 'sign in', 'login'],
+              'You can use updates, maps, lines, schedule search and site search without signing in. An LDPASS account is required for cross-device sync, server push notifications, ride codes and other account features, and for web Ask model answers (chat, AI follow-up suggestions and voice transcription have been sign-in only since 2026-12-02; signed-out visitors can still use site search results and the FAQ). The QQ bot’s Ask is a separate channel and does not require QQ users to sign in to Yuchengtong.',
+            keywords: ['guest', 'anonymous', 'sign in', 'login', 'Ask', 'model'],
           },
           'global-search': {
             question: 'How can I quickly find a place, line, or service?',
@@ -953,6 +1002,12 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               'goalkeeper',
             ],
           },
+          'assistant-login-required': {
+            question: 'Why does web Ask require signing in?',
+            answer:
+              'Since 2026-12-02, web Ask model answers (chat, AI follow-up suggestions and voice transcription) are available only to signed-in users so anonymous requests cannot inflate model costs. Signed-out visitors can still use site search, the map, schedules and the FAQ; asking in Ask prompts you to sign in with LDPASS. The QQ bot is a separate channel: it uses its own model key and signs requests to Ask with a shared server secret, so QQ users do not need a Yuchengtong account. Using your own location or Wiki profile there still requires linking in a private chat and verifying your server account.',
+            keywords: ['Ask', 'sign in', 'LDPASS', 'anonymous', 'model cost', 'QQ bot'],
+          },
           'assistant-account-data': {
             question: 'Can Ask look up my orders, tickets, or ride code?',
             answer:
@@ -1015,10 +1070,39 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '/发言统计',
             ],
           },
+          'qq-bot-bigscreen': {
+            question: 'How do I view a station board or a random station with the QQ bot?',
+            answer:
+              'Mention the bot in a group and send /大屏 <station> to view the 12306 arrival/departure board (filter by 出发 / 到达 / 全部, today / tomorrow / the day after, and page with #N). The card imitates a station LED board with six columns; status is inferred from actual vs. scheduled times and is for reference only. Board data is cached for 90 seconds. Send /随机车站 (optionally with a city, e.g. /随机车站 沈阳) to draw a random station from the local 3,400+ station snapshot and get its full profile card. Both belong to the Railway Query module, enabled by default; group owners and admins can disable it per group with /模块 关 铁路查询.',
+            keywords: [
+              'QQ bot',
+              '/大屏',
+              'station board',
+              '/随机车站',
+              '12306',
+              'station profile',
+              'railway query',
+            ],
+          },
+          'qq-bot-rail-journey': {
+            question: 'How does the QQ bot railway journey game work?',
+            answer:
+              'Railway Journey is an optional mini-game, disabled by default: group owners or admins enable it with /模块 开 铁路漫游, and it depends on the Railway Query module. The whole group shares one journey. Commands: 上车, 行程, 下车, 换乘, 返航, 留在车上, 旅行榜 and 结束旅行 (owner/admin). Boarding picks the nearest available departure from the group data source city and randomly chooses among departures within 30 minutes of the nearest one; transfers are also random while return trips take the nearest one. 下车 / 换乘 / 返航 happen at the next stop by default and can name a forward station, e.g. /下车 济南西; send /留在车上 to cancel a pending action. The journey settles when you get off in the base city, ride a repeated train number, wait more than 24 hours, or an admin ends it, and is recorded on the cross-group leaderboard.',
+            keywords: [
+              'QQ bot',
+              'railway journey',
+              '/上车',
+              '/行程',
+              '/下车',
+              '/换乘',
+              '/旅行榜',
+              'mini-game',
+            ],
+          },
           'qq-bot-materials': {
             question: 'Can the QQ bot generate random road signs, stop signs and other materials?',
             answer:
-              'Yes. Mention the bot in a group and send /物料 for the entry points: /盲盒 picks one of 19 system templates, while /路牌, /楼牌, /站牌 and /地铁 pick within a family. Every image carries a code and a QR link that opens the workbench for 30 days; after expiry the same template still opens. Output is marked as unofficial material, and edited text needs review before a watermark-free download. Group owners and admins can switch the group between the server network, the Shenyang sample network and CGo OpenMap official cities with /数据源 (samples and official cities only expose metro materials and keep the AGPL-3.0 / ODbL notice); they can also disable the feature with /模块. Note: when an OpenMap data source enables cities other than Shenyang, random materials currently only draw metro wayfinding sign templates (local style restore only covers wayfinding signs for now); the Shenyang sample and the server network are unaffected.',
+              'Yes. Mention the bot in a group and send /物料 for the entry points: /盲盒 picks one of 19 system templates, while /路牌, /楼牌, /站牌 and /地铁 pick within a family. Every image carries a code and a QR link that opens the workbench for 30 days; after expiry the same template still opens. Output is marked as unofficial material, and edited text needs review before a watermark-free download. Group owners and admins can switch the group between the server network, the Shenyang sample network and CGo OpenMap official cities with /数据源 (samples and official cities only expose metro materials and keep the AGPL-3.0 / ODbL notice); they can also disable the feature with /模块. Note: when an OpenMap data source enables cities other than Shenyang, those cities only draw metro wayfinding sign templates (local style restore currently covers wayfinding signs only); if Shenyang is selected together with them, Shenyang still draws the full metro template set. Cities without a local style in a mixed selection (e.g. Fuzhou) are ignored with a note in the success reply. The Shenyang sample and the server network are unaffected.',
             keywords: [
               'material',
               'blind box',
@@ -1571,6 +1655,19 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               'line badge combination',
               'outside Shenyang',
               'OpenMap city',
+            ],
+          },
+          'material-operator-wordmark': {
+            question: 'Are all operator wordmarks on wayfinding signs official assets?',
+            answer:
+              'Not all. Lindong Metro and Shenyang Metro use official wordmarks provided by the operators. CGo OpenMap city operators have no official wordmark field yet, so local styles use approximate wordmarks traced from public materials (for example Beijing and Shanghai); they are for preview and approximate restoration only, may lose fidelity, do not represent official operator files, and must not be presented as official assets. Unregistered companies still get an automatic text wordmark in the standard layout instead of an empty field. If official operator assets arrive later, or CGo OpenMap adds an official company logo field, these approximate wordmarks will be replaced over time.',
+            keywords: [
+              'wordmark',
+              'operator',
+              'official asset',
+              'approximate',
+              'local style',
+              'OpenMap',
             ],
           },
           'material-workspace-actions': {
