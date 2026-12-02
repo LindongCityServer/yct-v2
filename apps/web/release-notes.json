@@ -3,6 +3,45 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.30.3",
+      "releasedAt": "2026-12-02T03:38:54.338Z",
+      "sourceFingerprint": "a28b6687ce8f05c3940a3172ffae10961c6863aea4e7e36c1ef50e01483e2e57",
+      "themes": ["assistant", "materials", "qqbot", "faq"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "网页版问一问的大模型回答改为需要先登录临东通（聊天 / AI 推荐项 / 语音识别）；未登录仍可使用站内搜索、地图、班次和常见问题，QQ 机器人经服务端签名不受影响"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "城市本地样式准备度升级：福州升为「完善中」并纳入机器人随机物料，沈阳新增「标准基线」；运营单位字标补齐中英文名并默认取报站线网名"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "运营单位字标图形优先 CGoUI、缺失时用 CGo OpenMap 城市注册表 svglogo 兜底（呼和浩特补上官方图形）；字标编辑入口明确标注为自动拼版 / 手填的近似效果"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人新增「铁路介绍」「漫游介绍」总览，车站大屏支持出发 / 到达 / 全部视图，同城车站改为站名 + 电报码 chip 卡片并支持城市封面"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "车站卡 / 同城卡显示求闻百科更新时间并增加消歧义过滤；车站快照改以 12306 为主表、按同城多数票补路局 / 省份，支持手工补丁"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "常见问题补充问一问登录要求、随机物料城市口径、铁路漫游与运营单位字标说明"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.30.2",
       "releasedAt": "2026-12-01T09:54:38.149Z",
       "sourceFingerprint": "15966d64f41b913403fee39a78c02eaae949f34636c2bb86656d8fd5b4ad16e8",
