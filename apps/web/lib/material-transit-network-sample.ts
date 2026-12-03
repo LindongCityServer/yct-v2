@@ -118,7 +118,12 @@ export function createMaterialTransitNetworkSample(
 }
 
 /** 加载默认示例线网：CGo OpenMap 官方源 · 沈阳（服务端缓存 1 小时）。 */
-export async function loadDefaultMaterialTransitNetworkSample(): Promise<MaterialTransitNetworkSample> {
-  const bundle = await loadOpenMapCityBundle('shenyang');
+export async function loadDefaultMaterialTransitNetworkSample(
+  options: { signal?: AbortSignal } = {},
+): Promise<MaterialTransitNetworkSample> {
+  const bundle = await loadOpenMapCityBundle(
+    'shenyang',
+    options.signal ? { signal: options.signal } : {},
+  );
   return createMaterialTransitNetworkSample(bundle);
 }

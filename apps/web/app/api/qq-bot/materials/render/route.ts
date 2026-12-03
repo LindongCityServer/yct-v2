@@ -4,6 +4,7 @@ import { createMaterialShareLink } from '../../../../../lib/material-share-link-
 import { resolvePublicSiteOrigin } from '../../../../../lib/request-site-url';
 import { readRuntimeConfig } from '../../../../../lib/runtime-config';
 import {
+  QQ_BOT_MATERIAL_RENDER_TIMEOUT_MS,
   QQ_BOT_MATERIAL_SIGNATURE_HEADER,
   QqBotMaterialError,
   consumeQqBotMaterialRateLimit,
@@ -90,11 +91,18 @@ export async function POST(request: NextRequest) {
   }
 
   const renderController = new AbortController();
-  const renderTimeoutMs = 25_000;
+  // 必须小于机器人侧 QQ_BOT_MATERIAL_TIMEOUT_MS（默认 20 s）：服务端先超时，
+  // 机器人才能拿到可读的 504 render_timeout，而不是统一显示「物料生成超时了」。
+  const renderTimeoutMs = QQ_BOT_MATERIAL_RENDER_TIMEOUT_MS;
   let renderTimedOut = false;
+  let rejectRenderDeadline: ((error: unknown) => void) | undefined;
+  const renderDeadline = new Promise<never>((_resolve, reject) => {
+    rejectRenderDeadline = reject;
+  });
   const renderTimeout = setTimeout(() => {
     renderTimedOut = true;
     renderController.abort();
+    rejectRenderDeadline?.(new QqBotMaterialError('render_timeout', '物料生成超时，请稍后重试。'));
   }, renderTimeoutMs);
   const abortOnClientClose = () => renderController.abort();
   request.signal.addEventListener('abort', abortOnClientClose, { once: true });
@@ -110,29 +118,41 @@ export async function POST(request: NextRequest) {
       return jsonError(400, 'invalid_request', '请求体必须是 JSON 对象。');
     }
     try {
-      const result = await renderQqBotMaterial(payload as QqBotMaterialRenderRequest, {
+      const renderPromise = renderQqBotMaterial(payload as QqBotMaterialRenderRequest, {
         signal: renderController.signal,
       });
-      const share = await createMaterialShareLink({
-        kind: result.kind,
-        code: result.code,
-        seed: result.seed,
-        templateId: result.templateId,
-        templateVersion: result.templateVersion,
-        templateTitle: result.templateTitle,
-        values: result.input,
-        canvas: result.canvas,
-        dataSource: result.source.kind,
-        origin: 'bot',
-        shareImageWatermark: false,
-        networkName: result.source.name,
-        licenseName: result.source.licenseName,
-        licenseUrl: result.source.licenseUrl,
-      });
-      const shareUrl = new URL(
-        appPath(`/m/${encodeURIComponent(result.slug)}/${share.link.id}`),
-        resolvePublicSiteOrigin(request, readRuntimeConfig().siteUrl),
-      ).toString();
+      // 双保险：即使某个底层调用没有及时响应 abort，也保证在软超时内返回 504，
+      // 不让机器人先超时、网页却还在占着渲染并发槽。
+      const result = await Promise.race([renderPromise, renderDeadline]);
+      // 分享短链落盘失败（Windows 上偶发 EPERM/文件占用）不应让一次已出图的请求失败：
+      // 没有短链时机器人仍可发图，只是少一个二维码；重试逻辑在 share store 内部。
+      let share: Awaited<ReturnType<typeof createMaterialShareLink>> | undefined;
+      try {
+        share = await createMaterialShareLink({
+          kind: result.kind,
+          code: result.code,
+          seed: result.seed,
+          templateId: result.templateId,
+          templateVersion: result.templateVersion,
+          templateTitle: result.templateTitle,
+          values: result.input,
+          canvas: result.canvas,
+          dataSource: result.source.kind,
+          origin: 'bot',
+          shareImageWatermark: false,
+          networkName: result.source.name,
+          licenseName: result.source.licenseName,
+          licenseUrl: result.source.licenseUrl,
+        });
+      } catch (error) {
+        console.warn('[qq-bot-material] 分享短链落盘失败，本次仍返回图片与卡片。', error);
+      }
+      const shareUrl = share
+        ? new URL(
+            appPath(`/m/${encodeURIComponent(result.slug)}/${share.link.id}`),
+            resolvePublicSiteOrigin(request, readRuntimeConfig().siteUrl),
+          ).toString()
+        : undefined;
       const elapsedMs = Date.now() - startedAt;
       logRenderResult({
         ok: true,
@@ -149,7 +169,7 @@ export async function POST(request: NextRequest) {
           ok: true,
           seed: result.seed,
           code: result.code,
-          shareId: share.link.id,
+          shareId: share?.link.id,
           shareUrl,
           source: result.source,
           pngBase64: result.png.toString('base64'),

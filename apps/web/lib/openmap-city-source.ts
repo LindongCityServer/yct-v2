@@ -136,6 +136,12 @@ export interface LoadOpenMapCityBundleOptions {
   baseUrl?: string;
   /** 注入「当前时刻」以便离线测试开通时刻口径；提供时跳过缓存。 */
   now?: Date;
+  /**
+   * 可选中止信号：物料渲染超时 / 机器人断开时，用它停掉正在进行的城市数据请求，
+   * 避免请求被放弃后仍在后台等 15 s×回退源的网络超时。
+   * 缓存写入仍以「本次加载是否成功完成」为准，不因调用方中止而写入半成品。
+   */
+  signal?: AbortSignal;
 }
 
 /** 一个城市目录下会被读取的原始文件文本。 */
@@ -191,6 +197,7 @@ export function normalizeOpenMapCityId(value: string): string | undefined {
 /** 列出官方源注册的全部城市项目。 */
 export async function listOpenMapCities(options?: {
   baseUrl?: string;
+  signal?: AbortSignal;
 }): Promise<OpenMapCitySummary[]> {
   const entries = await loadOpenMapCityRegistry(options);
   return entries.map((entry) => ({
@@ -208,12 +215,13 @@ export async function listOpenMapCities(options?: {
 /** 读取官方城市注册表（服务端缓存 1 小时，按数据源根地址分开缓存）。 */
 export async function loadOpenMapCityRegistry(options?: {
   baseUrl?: string;
+  signal?: AbortSignal;
 }): Promise<OpenMapCityRegistryEntry[]> {
   const baseUrl = normalizeBaseUrl(options?.baseUrl);
   const cacheKey = baseUrl ?? 'official';
   const cached = readCache(registryCache, cacheKey);
   if (cached) return cached;
-  const file = await fetchRequiredOpenMapFile('city/data.js', baseUrl);
+  const file = await fetchRequiredOpenMapFile('city/data.js', baseUrl, options?.signal);
   const entries = parseOpenMapCityRegistry(file.text);
   writeCache(registryCache, cacheKey, entries);
   return entries;
@@ -240,7 +248,9 @@ export async function loadOpenMapCityBundle(
     const cached = readCache(cityCache, cacheKey);
     if (cached) return cached;
   }
-  const registry = await loadOpenMapCityRegistry(baseUrl ? { baseUrl } : undefined);
+  const registry = await loadOpenMapCityRegistry(
+    baseUrl ? { baseUrl, signal: options.signal } : { signal: options.signal },
+  );
   const city = registry.find((entry) => entry.id === cityId);
   if (!city) {
     throw new Error(`CGo OpenMap 数据源里没有城市「${cityIdInput}」。`);
@@ -249,18 +259,18 @@ export async function loadOpenMapCityBundle(
   let linesFile: FetchedOpenMapFile;
   try {
     [stationsFile, linesFile] = await Promise.all([
-      fetchRequiredOpenMapFile(`city/${cityId}/data_stations.js`, baseUrl),
-      fetchRequiredOpenMapFile(`city/${cityId}/data_lines.js`, baseUrl),
+      fetchRequiredOpenMapFile(`city/${cityId}/data_stations.js`, baseUrl, options.signal),
+      fetchRequiredOpenMapFile(`city/${cityId}/data_lines.js`, baseUrl, options.signal),
     ]);
   } catch (error) {
     throw new Error(`无法读取 CGo OpenMap 城市「${city.name}」的数据文件：${describeError(error)}`);
   }
   const optionalFiles = await Promise.all([
-    fetchOptionalOpenMapFile(`city/${cityId}/data_exits.js`, baseUrl),
-    fetchOptionalOpenMapFile(`city/${cityId}/data_facilities.js`, baseUrl),
-    fetchOptionalOpenMapFile(`city/${cityId}/data_opening.js`, baseUrl),
-    fetchOptionalOpenMapFile(`city/${cityId}/data_notopen.js`, baseUrl),
-    fetchOptionalOpenMapFile(`city/${cityId}/data_opening_history.js`, baseUrl),
+    fetchOptionalOpenMapFile(`city/${cityId}/data_exits.js`, baseUrl, options.signal),
+    fetchOptionalOpenMapFile(`city/${cityId}/data_facilities.js`, baseUrl, options.signal),
+    fetchOptionalOpenMapFile(`city/${cityId}/data_opening.js`, baseUrl, options.signal),
+    fetchOptionalOpenMapFile(`city/${cityId}/data_notopen.js`, baseUrl, options.signal),
+    fetchOptionalOpenMapFile(`city/${cityId}/data_opening_history.js`, baseUrl, options.signal),
   ]);
   const optionalFileNames = [
     'data_exits.js',
@@ -447,24 +457,38 @@ function resolveBaseUrlList(baseUrlOverride: string | undefined): string[] {
  */
 export async function fetchOpenMapFile(
   relativePath: string,
-  options: { baseUrl?: string } = {},
+  options: { baseUrl?: string; signal?: AbortSignal } = {},
 ): Promise<FetchOpenMapFileResult> {
   const path = relativePath.trim().replace(/^\/+/u, '');
   if (!path) throw new Error('OpenMap 文件路径不能为空。');
   const baseUrl = normalizeBaseUrl(options.baseUrl);
-  return fetchOpenMapFileResult(path, baseUrl);
+  return fetchOpenMapFileResult(path, baseUrl, options.signal);
+}
+
+/**
+ * 把「单文件 15 秒超时」和调用方传入的中止信号合并成一个信号。
+ * 任一触发都立即中断 fetch；用于物料渲染超时 / 机器人断开时及时释放连接。
+ */
+function resolveOpenMapFetchSignal(signal: AbortSignal | undefined): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(OPENMAP_SOURCE_TIMEOUT_MS);
+  if (!signal) return timeoutSignal;
+  return AbortSignal.any([signal, timeoutSignal]);
 }
 
 async function fetchOpenMapFileResult(
   relativePath: string,
   baseUrlOverride?: string,
+  signal?: AbortSignal,
 ): Promise<FetchOpenMapFileResult> {
   const errors: string[] = [];
   for (const baseUrl of resolveBaseUrlList(baseUrlOverride)) {
+    if (signal?.aborted) {
+      throw createOpenMapAbortError();
+    }
     const url = `${baseUrl}/${relativePath}`;
     try {
       const response = await fetch(url, {
-        signal: AbortSignal.timeout(OPENMAP_SOURCE_TIMEOUT_MS),
+        signal: resolveOpenMapFetchSignal(signal),
         // 管理员本地联调源（显式 baseUrl）不写 Next data cache：本地数据随时会改，
         // 也不能让本地响应进入官方源可复用的缓存入口；官方源仍保持 1 小时 revalidate。
         ...(baseUrlOverride ? { cache: 'no-store' as const } : { next: { revalidate: 60 * 60 } }),
@@ -482,6 +506,10 @@ async function fetchOpenMapFileResult(
       if (!baseUrlOverride) preferredBaseUrl = baseUrl;
       return { file: { text, baseUrl, url }, missing: false, errors };
     } catch (error) {
+      // 调用方中止时不再尝试回退源，直接把中止语义抛给上层（物料侧会映射成超时）。
+      if (signal?.aborted) {
+        throw createOpenMapAbortError();
+      }
       errors.push(`${url} → ${describeError(error)}`);
     }
   }
@@ -489,12 +517,20 @@ async function fetchOpenMapFileResult(
   return { missing, errors };
 }
 
+/** 调用方中止时的稳定错误：名称保持 AbortError，便于物料侧统一识别。 */
+function createOpenMapAbortError(): Error {
+  const error = new Error('CGo OpenMap 请求已被调用方中止。');
+  error.name = 'AbortError';
+  return error;
+}
+
 /** 拉取必需文件（车站/线路/注册表）；缺失或不可达抛出可读错误。 */
 async function fetchRequiredOpenMapFile(
   relativePath: string,
   baseUrlOverride?: string,
+  signal?: AbortSignal,
 ): Promise<FetchedOpenMapFile> {
-  const result = await fetchOpenMapFileResult(relativePath, baseUrlOverride);
+  const result = await fetchOpenMapFileResult(relativePath, baseUrlOverride, signal);
   if (result.file) return result.file;
   if (result.missing) {
     throw new Error(`CGo OpenMap 数据源里没有必需文件 ${relativePath}。`);
@@ -510,8 +546,9 @@ async function fetchRequiredOpenMapFile(
 async function fetchOptionalOpenMapFile(
   relativePath: string,
   baseUrlOverride?: string,
+  signal?: AbortSignal,
 ): Promise<FetchOpenMapFileResult> {
-  return fetchOpenMapFileResult(relativePath, baseUrlOverride);
+  return fetchOpenMapFileResult(relativePath, baseUrlOverride, signal);
 }
 
 function readCache<T>(map: Map<string, CacheEntry<T>>, key: string): T | undefined {

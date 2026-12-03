@@ -502,6 +502,29 @@ const qqBotMaterialMaximumAttempts = 4;
 /** 门牌候选最多逐条解析多少个地点（解析本身只做字符串处理，上限防极端数据拖慢）。 */
 const qqBotMaterialMaximumAddressCandidates = 500;
 
+/**
+ * 物料链路整体软超时（网页端）。
+ *
+ * 必须**小于**机器人侧 `QQ_BOT_MATERIAL_TIMEOUT_MS`（默认 20 s），这样服务端可以
+ * 先返回可读的 504 `render_timeout`，而不是让机器人统一显示「物料生成超时了」。
+ * 覆盖范围：数据源加载 + 候选池装配 + 出图 + 分享短链落盘。
+ */
+export const QQ_BOT_MATERIAL_RENDER_TIMEOUT_MS = 18_000;
+
+/** 单个 OpenMap 城市加载的软截止时间：超时只算该城市失败，其它城市照常出图。 */
+const qqBotMaterialOpenMapCityLoadTimeoutMs = 14_000;
+
+/** 示例线网（CGo 沈阳）冷加载的软截止时间。 */
+const qqBotMaterialSampleLoadTimeoutMs = 15_000;
+
+/** 候选池缓存：成功池 10 分钟；降级池 60 秒后重试，避免掩盖恢复。 */
+const qqBotMaterialCandidatePoolCacheTtlMs = 10 * 60 * 1000;
+const qqBotMaterialCandidatePoolDegradedTtlMs = 60 * 1000;
+const qqBotMaterialCandidatePoolCacheMaximum = 8;
+
+/** OpenMap 城市加载失败后的短负缓存：避免每次 /盲盒 都重新等网络超时。 */
+const qqBotMaterialOpenMapCityFailureTtlMs = 45_000;
+
 // ---------------------------------------------------------------------------
 // 模板注册与固定映射读取
 // ---------------------------------------------------------------------------
@@ -2170,14 +2193,25 @@ const qqBotMaterialSampleCache = createTimedCache<MaterialTransitNetworkSample>(
 /** 清空示例线网缓存（校验脚本 / 排查用）。 */
 export function clearQqBotMaterialSampleCache(): void {
   qqBotMaterialSampleCache.clear();
+  clearQqBotMaterialCandidatePoolCache();
 }
 
-async function loadQqBotMaterialSample(): Promise<MaterialTransitNetworkSample> {
+async function loadQqBotMaterialSample(
+  signal?: AbortSignal,
+): Promise<MaterialTransitNetworkSample> {
   try {
-    return await qqBotMaterialSampleCache.read('default', () =>
-      loadDefaultMaterialTransitNetworkSample(),
+    const promise = qqBotMaterialSampleCache.read('default', () =>
+      loadDefaultMaterialTransitNetworkSample({
+        signal: AbortSignal.timeout(qqBotMaterialSampleLoadTimeoutMs),
+      }),
     );
+    return await raceMaterialWait(promise, signal);
   } catch (error) {
+    // 只有「当前请求被中止」才映射成 504；CGo 自己的 15 秒超时仍按示例线网不可用处理，
+    // 这样群里会提示可以 /数据源 服务器，而不是让用户以为是服务端出图慢。
+    if (signal?.aborted) {
+      throw createMaterialTimeoutError();
+    }
     throw new QqBotMaterialError(
       'sample_unavailable',
       `示例线网暂时不可用：${describeError(error)}`,
@@ -2733,37 +2767,72 @@ const qqBotMaterialOpenMapCityCache = createTimedKeyedCache<OpenMapMaterialCityD
   40,
 );
 
+/**
+ * OpenMap 城市加载失败后的短负缓存。
+ * 冷加载一个城市要拉 7 个 CGo 文件，上游不可达时单次就会等十几秒；没有负缓存时
+ * 每次 /盲盒 都会重新等一遍。45 秒内直接失败，让请求快速走「部分城市失败」的降级分支。
+ */
+const qqBotMaterialOpenMapCityFailureCache = new Map<string, number>();
+
 /** 清空 OpenMap 城市候选池缓存（校验脚本 / 排查用）。 */
 export function clearQqBotMaterialOpenMapCache(): void {
   qqBotMaterialOpenMapCityCache.clear();
+  qqBotMaterialOpenMapCityFailureCache.clear();
+  clearQqBotMaterialCandidatePoolCache();
 }
 
 async function loadOpenMapMaterialCity(cityId: string): Promise<OpenMapMaterialCityData> {
-  return qqBotMaterialOpenMapCityCache.read(cityId, async () => {
-    const bundle = await loadOpenMapCityBundle(cityId);
-    return {
+  const now = Date.now();
+  const retryAt = qqBotMaterialOpenMapCityFailureCache.get(cityId);
+  if (retryAt !== undefined && retryAt > now) {
+    throw new Error(
+      `CGo OpenMap 城市 ${cityId} 最近一次加载失败，${Math.max(
+        1,
+        Math.ceil((retryAt - now) / 1000),
+      )} 秒内不重试。`,
+    );
+  }
+  try {
+    const value = await qqBotMaterialOpenMapCityCache.read(cityId, async () => {
+      // 单个城市有自己的软截止时间：一个城市超时只让它失败，其它城市/其它模板照常出图。
+      const timeoutSignal = AbortSignal.timeout(qqBotMaterialOpenMapCityLoadTimeoutMs);
+      const bundle = await loadOpenMapCityBundle(cityId, { signal: timeoutSignal });
+      return {
+        cityId,
+        cityName: bundle.city.name,
+        data: buildOpenMapMaterialDataSet(bundle, cityId),
+        localStyle: resolveOpenMapCityLocalStyle(cityId),
+        source: {
+          kind: 'openmap',
+          name: `CGo OpenMap · ${bundle.city.name}`,
+          licenseName: bundle.licenseName || OPENMAP_LICENSE_NAME,
+          licenseUrl: bundle.licenseUrl || OPENMAP_LICENSE_URL,
+        },
+      };
+    });
+    qqBotMaterialOpenMapCityFailureCache.delete(cityId);
+    return value;
+  } catch (error) {
+    qqBotMaterialOpenMapCityFailureCache.set(
       cityId,
-      cityName: bundle.city.name,
-      data: buildOpenMapMaterialDataSet(bundle, cityId),
-      localStyle: resolveOpenMapCityLocalStyle(cityId),
-      source: {
-        kind: 'openmap',
-        name: `CGo OpenMap · ${bundle.city.name}`,
-        licenseName: bundle.licenseName || OPENMAP_LICENSE_NAME,
-        licenseUrl: bundle.licenseUrl || OPENMAP_LICENSE_URL,
-      },
-    };
-  });
+      Date.now() + qqBotMaterialOpenMapCityFailureTtlMs,
+    );
+    throw error;
+  }
 }
 
 /**
  * 多城市候选池：每个城市单独构造候选，objectKey 加 `${cityId}:` 前缀。
  * 同一城市内「地铁站 → 50% 先抽导视牌」逻辑保持；不同城市的同名站不会被合并。
  */
-async function buildOpenMapMaterialCandidatePool(input: {
-  templateIds: readonly QqBotMaterialTemplateId[];
-  cities: readonly string[];
-}): Promise<QqBotMaterialCandidatePool> {
+async function buildOpenMapMaterialCandidatePool(
+  input: {
+    templateIds: readonly QqBotMaterialTemplateId[];
+    cities: readonly string[];
+  },
+  signal?: AbortSignal,
+): Promise<QqBotMaterialCandidatePool> {
+  throwIfMaterialAborted(signal);
   // 2026-12-01 用户要求：OpenMap 随机物料只从「已有本地样式（或已确认可直接复用其他城市样式）」的
   // 城市抽取。未登记城市直接不加载数据（省一次网络请求），并在全部不支持时给出可操作提示。
   const supportedCityIds: string[] = [];
@@ -2789,8 +2858,12 @@ async function buildOpenMapMaterialCandidatePool(input: {
     );
   }
   const settled = await Promise.allSettled(
-    supportedCityIds.map((cityId) => loadOpenMapMaterialCity(cityId)),
+    supportedCityIds.map((cityId) =>
+      // 请求超时/断开时不再等剩余城市；底层城市加载有自己的 14s 截止时间，不会永久悬挂。
+      raceMaterialWait(loadOpenMapMaterialCity(cityId), signal),
+    ),
   );
+  throwIfMaterialAborted(signal);
   const loaded: OpenMapMaterialCityData[] = [];
   const loadErrors: string[] = [];
   settled.forEach((result, index) => {
@@ -2820,6 +2893,7 @@ async function buildOpenMapMaterialCandidatePool(input: {
   const candidates: MaterialCandidate[] = [];
   const unavailableReasons: string[] = [];
   for (const templateId of input.templateIds) {
+    throwIfMaterialAborted(signal);
     const template = resolveQqBotMaterialTemplate(templateId);
     let templateCandidateCount = 0;
     let lastReason: string | undefined;
@@ -2860,7 +2934,119 @@ async function buildOpenMapMaterialCandidatePool(input: {
 // 候选池装配
 // ---------------------------------------------------------------------------
 
-async function buildQqBotMaterialCandidatePool(input: {
+interface QqBotMaterialCandidatePoolCacheEntry {
+  value?: QqBotMaterialCandidatePool;
+  expiresAt: number;
+  promise?: Promise<QqBotMaterialCandidatePool>;
+}
+
+/**
+ * 候选池缓存。
+ *
+ * 数据池（15 分钟 SWR / 1 小时）缓存的是「原始数据」，但每次 /盲盒 仍会为 22 个模板
+ * 重新装配候选对象；生产弱机上这一步要几秒，并且会和出图抢 CPU。候选池本身只由
+ * （数据源 + 城市列表 + 模板集合）决定，因此按同样的键缓存 10 分钟即可。
+ */
+const qqBotMaterialCandidatePoolCache = new Map<string, QqBotMaterialCandidatePoolCacheEntry>();
+
+/** 清空候选池缓存（校验脚本 / 排查用）。 */
+export function clearQqBotMaterialCandidatePoolCache(): void {
+  qqBotMaterialCandidatePoolCache.clear();
+}
+
+function qqBotMaterialCandidatePoolCacheKey(input: {
+  templateIds: readonly QqBotMaterialTemplateId[];
+  dataSource: QqBotMaterialDataSource;
+  cities?: readonly string[];
+}): string {
+  return [input.dataSource, (input.cities ?? []).join(','), input.templateIds.join('|')].join('::');
+}
+
+function trimQqBotMaterialCandidatePoolCache(): void {
+  while (qqBotMaterialCandidatePoolCache.size > qqBotMaterialCandidatePoolCacheMaximum) {
+    const oldestKey = qqBotMaterialCandidatePoolCache.keys().next().value as string | undefined;
+    if (oldestKey === undefined) return;
+    qqBotMaterialCandidatePoolCache.delete(oldestKey);
+  }
+}
+
+function refreshQqBotMaterialCandidatePool(
+  input: {
+    templateIds: readonly QqBotMaterialTemplateId[];
+    dataSource: QqBotMaterialDataSource;
+    cities?: readonly string[];
+  },
+  cacheKey: string,
+  staleValue?: QqBotMaterialCandidatePool,
+): Promise<QqBotMaterialCandidatePool> {
+  const promise = buildQqBotMaterialCandidatePoolUncached(input)
+    .then((value) => {
+      // 降级池（部分 OpenMap 城市失败）只缓存 60 秒，避免恢复后仍长时间缺城市。
+      const ttlMs = value.loadErrors.length
+        ? qqBotMaterialCandidatePoolDegradedTtlMs
+        : qqBotMaterialCandidatePoolCacheTtlMs;
+      qqBotMaterialCandidatePoolCache.set(cacheKey, {
+        value,
+        expiresAt: Date.now() + ttlMs,
+      });
+      trimQqBotMaterialCandidatePoolCache();
+      return value;
+    })
+    .catch((error: unknown) => {
+      if (staleValue) {
+        // 后台刷新失败时继续用过期候选池，避免把下一次请求也拖进冷启动。
+        qqBotMaterialCandidatePoolCache.set(cacheKey, {
+          value: staleValue,
+          expiresAt: Date.now() + qqBotMaterialCandidatePoolDegradedTtlMs,
+        });
+        console.warn('[qq-bot-material] 候选池刷新失败，继续使用旧缓存。', error);
+        return staleValue;
+      }
+      qqBotMaterialCandidatePoolCache.delete(cacheKey);
+      throw error;
+    });
+  qqBotMaterialCandidatePoolCache.set(cacheKey, {
+    value: staleValue,
+    expiresAt: staleValue ? Date.now() + qqBotMaterialCandidatePoolDegradedTtlMs : 0,
+    promise,
+  });
+  return promise;
+}
+
+/**
+ * 候选池入口：带缓存 + stale-while-revalidate + single-flight。
+ *
+ * `signal` 只影响「当前请求还等不等」：超时/机器人断开只结束等待，后台继续装配并
+ * 写入缓存，不会让已经付过的冷启动白费，也不会中止其它群共用的加载。
+ */
+async function buildQqBotMaterialCandidatePool(
+  input: {
+    templateIds: readonly QqBotMaterialTemplateId[];
+    dataSource: QqBotMaterialDataSource;
+    /** 仅 openmap 使用：已归一化的 1..12 个城市 id。 */
+    cities?: readonly string[];
+  },
+  signal?: AbortSignal,
+): Promise<QqBotMaterialCandidatePool> {
+  throwIfMaterialAborted(signal);
+  const cacheKey = qqBotMaterialCandidatePoolCacheKey(input);
+  const now = Date.now();
+  const cached = qqBotMaterialCandidatePoolCache.get(cacheKey);
+  if (cached?.value && cached.expiresAt > now) {
+    return cached.value;
+  }
+  if (cached?.promise) {
+    return raceMaterialWait(cached.value ? Promise.resolve(cached.value) : cached.promise, signal);
+  }
+  if (cached?.value) {
+    // 过期：先返回旧值，后台刷新；下一次请求拿新值。
+    void refreshQqBotMaterialCandidatePool(input, cacheKey, cached.value);
+    return cached.value;
+  }
+  return raceMaterialWait(refreshQqBotMaterialCandidatePool(input, cacheKey), signal);
+}
+
+async function buildQqBotMaterialCandidatePoolUncached(input: {
   templateIds: readonly QqBotMaterialTemplateId[];
   dataSource: QqBotMaterialDataSource;
   /** 仅 openmap 使用：已归一化的 1..12 个城市 id。 */
@@ -3220,7 +3406,8 @@ export async function previewQqBotMaterialSampling(
     dataSource: input.dataSource ?? 'server',
     ...(input.cities ? { cities: input.cities } : {}),
   });
-  const pool = await buildQqBotMaterialCandidatePool({
+  // 预览/校验需要观察当前真实装配结果，跳过候选池缓存，避免看到上一次的旧池。
+  const pool = await buildQqBotMaterialCandidatePoolUncached({
     templateIds: normalized.templateIds,
     dataSource: normalized.dataSource,
     cities: normalized.cities,
@@ -3330,14 +3517,18 @@ export async function previewQqBotMaterialSampling(
 }
 
 /**
- * Web 启动时预热物料候选池：避免机器人重启后的第一个 /盲盒 撞上
- * 地图 + 地址 + 线网 + 字体的完整冷启动。
+ * 生产环境预热物料候选池：避免网页/机器人重启后的第一个 /盲盒 撞上
+ * 地图 + 地址 + 线网 + CGo OpenMap + 字体的完整冷启动。
+ *
+ * 由 `/api/health` 在部署冒烟检查首次打点时后台触发（见 qq-bot-material-warmup.ts），
+ * 不放进 instrumentation.ts：2026-11-25 的 eb76ae5 已确认在 instrumentation 里
+ * 导入物料链路会被 Next dev 的 Edge/browser instrumentation 再编译一次并报原生模块错误。
  */
 export async function warmQqBotMaterialData(): Promise<void> {
   for (const dataSource of ['server', 'sample'] as const) {
     const startedAt = Date.now();
     try {
-      await buildQqBotMaterialCandidatePool({
+      const pool = await buildQqBotMaterialCandidatePool({
         templateIds: qqBotMaterialTemplateIds,
         dataSource,
       });
@@ -3346,12 +3537,31 @@ export async function warmQqBotMaterialData(): Promise<void> {
         JSON.stringify({
           event: 'material.warm',
           dataSource,
+          candidates: pool.candidates.length,
           ms: Date.now() - startedAt,
         }),
       );
     } catch (error) {
       console.warn('[qq-bot-material] 物料预热失败，等待首次请求时再加载。', dataSource, error);
     }
+  }
+  // 常用 OpenMap 城市一并预热：走物料侧的城市数据集缓存，首次 /盲盒 不用再解析站点/站序。
+  // 失败静默：预热不是启动必要条件，首次请求仍会按需加载并写负缓存。
+  const openMapStartedAt = Date.now();
+  try {
+    const settled = await Promise.allSettled(
+      ['shenyang', 'beijing'].map((cityId) => loadOpenMapMaterialCity(cityId)),
+    );
+    console.info(
+      '[qq-bot-material]',
+      JSON.stringify({
+        event: 'material.warm_openmap',
+        failed: settled.filter((item) => item.status === 'rejected').length,
+        ms: Date.now() - openMapStartedAt,
+      }),
+    );
+  } catch (error) {
+    console.warn('[qq-bot-material] OpenMap 动态城市预热失败，等待首次请求时再加载。', error);
   }
 }
 
@@ -3379,11 +3589,14 @@ export async function renderQqBotMaterial(
   const seed = normalized.seed ?? normalizeQqBotMaterialSeed();
   const rng = createQqBotMaterialRandom(seed, normalized.kind);
   const poolStartedAt = Date.now();
-  const pool = await buildQqBotMaterialCandidatePool({
-    templateIds: normalized.templateIds,
-    dataSource: normalized.dataSource,
-    cities: normalized.cities,
-  });
+  const pool = await buildQqBotMaterialCandidatePool(
+    {
+      templateIds: normalized.templateIds,
+      dataSource: normalized.dataSource,
+      cities: normalized.cities,
+    },
+    signal,
+  );
   throwIfMaterialAborted(signal);
   const dataLoadMs = Date.now() - poolStartedAt;
   if (dataLoadMs >= 3_000) {
@@ -3422,8 +3635,13 @@ export async function renderQqBotMaterial(
     const candidate = orderedCandidates[attempt]!;
     let prepared: PreparedMaterial;
     try {
-      prepared = await candidate.prepare(rng);
+      // prepare 里可能含同步网络请求（例如港铁站台号）；请求超时/断开时不再等它，
+      // 但 prepare 本身不会被中止（结果可能被其它候选复用，风险低）。
+      prepared = await raceMaterialWait(candidate.prepare(rng), signal);
     } catch (error) {
+      if (error instanceof QqBotMaterialError && error.code === 'render_timeout') {
+        throw error;
+      }
       if (isSourceUnavailableError(error)) {
         throw new QqBotMaterialError('source_unavailable', describeError(error));
       }
@@ -3632,6 +3850,48 @@ function describeError(error: unknown): string {
 
 function isMaterialAbortError(error: unknown): boolean {
   return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
+}
+
+/** 统一的「物料渲染超时」错误：路由映射成 504，机器人侧按 render_timeout 提示。 */
+function createMaterialTimeoutError(message = '物料生成超时，请稍后重试。'): QqBotMaterialError {
+  return new QqBotMaterialError('render_timeout', message);
+}
+
+/**
+ * 等待一个可能被多个请求共享的缓存/加载 Promise，但允许当前请求用自己的 signal
+ * 提前放弃等待。
+ *
+ * 关键：超时/机器人断开只结束「当前请求的等待」，底层共享加载继续跑并写缓存，
+ * 不会因为没有群在等就丢掉已经付出的冷启动；也不会把中止传染给其它群。
+ */
+function raceMaterialWait<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    void promise.catch(() => {});
+    return Promise.reject(createMaterialTimeoutError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(createMaterialTimeoutError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 /**

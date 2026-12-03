@@ -35,7 +35,13 @@ export async function GET(
   }
   if (decision.type === 'material') {
     // 命中有效记录才计扫码次数；停用 / 过期 / stub 不计数。
-    await touchMaterialShareLinkOpen(shareId);
+    // 计数是附加信息：Windows 上文件短暂被占用（EPERM/EBUSY）时不能因此 500，
+    // 否则扫码打开工作台会失败；这里只记日志，跳转照常。
+    try {
+      await touchMaterialShareLinkOpen(shareId);
+    } catch (error) {
+      console.warn('[material-share-link] 记录扫码次数失败，跳转照常。', error);
+    }
   }
   return NextResponse.redirect(new URL(appPath(decision.path), publicSiteOrigin), 302);
 }

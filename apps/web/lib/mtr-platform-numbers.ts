@@ -7,14 +7,23 @@
  * 现取现用：
  * - 入参：线路代码（TWL / KTL / ISL …）+ 车站代码（MOK / CEN …）；
  * - 返回：`终点站代码 → 站台编号`（如 `{ CEN: '2', TSW: '1' }`），拿不到时返回空对象；
- * - 缓存 10 分钟：站台编号是物理属性，短时间内不会变，避免模板库反复请求；
+ * - 成功缓存 10 分钟：站台编号是物理属性，短时间内不会变，避免模板库反复请求；
+ * - **失败也缓存 60 秒**（空对象）：否则上游不可达时，每次抽到香港双向牌都要重新等 6 秒，
+ *   叠加到物料渲染预算里就是必然超时；
  * - **不把失败当错误**：网络不可用时返回空对象，样式层会留空圆形占位。
  */
 const MTR_SCHEDULE_API = 'https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php';
 const MTR_PLATFORM_CACHE_TTL_MS = 10 * 60 * 1000;
+const MTR_PLATFORM_FAILURE_TTL_MS = 60 * 1000;
 const MTR_PLATFORM_FETCH_TIMEOUT_MS = 6 * 1000;
 
-const platformCache = new Map<string, { at: number; value: Record<string, string> }>();
+interface PlatformCacheEntry {
+  at: number;
+  ttlMs: number;
+  value: Record<string, string>;
+}
+
+const platformCache = new Map<string, PlatformCacheEntry>();
 
 export function clearMtrPlatformNumberCache(): void {
   platformCache.clear();
@@ -49,6 +58,15 @@ export function parseMtrSchedulePlatformNumbers(
   return result;
 }
 
+function writePlatformCache(
+  key: string,
+  now: number,
+  value: Record<string, string>,
+  ttlMs: number,
+): void {
+  platformCache.set(key, { at: now, ttlMs, value });
+}
+
 /**
  * 拉取某站某线的「终点站 → 站台编号」。失败 / 超时返回空对象（不影响样式留空）。
  */
@@ -64,7 +82,7 @@ export async function fetchMtrPlatformNumbers(input: {
   const key = `${lineCode}|${stationCode}`;
   const now = input.now?.() ?? Date.now();
   const cached = platformCache.get(key);
-  if (cached && now - cached.at < MTR_PLATFORM_CACHE_TTL_MS) {
+  if (cached && now - cached.at < cached.ttlMs) {
     return cached.value;
   }
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -77,11 +95,21 @@ export async function fetchMtrPlatformNumbers(input: {
       )}&lang=TC`,
       { cache: 'no-store', signal: controller.signal },
     );
-    if (!response.ok) return {};
+    if (!response.ok) {
+      writePlatformCache(key, now, {}, MTR_PLATFORM_FAILURE_TTL_MS);
+      return {};
+    }
     const value = parseMtrSchedulePlatformNumbers(await response.json(), lineCode, stationCode);
-    platformCache.set(key, { at: now, value });
+    // 上游返回了数据但没解析出站台号（例如首页无车）也按短缓存处理，避免连续请求。
+    writePlatformCache(
+      key,
+      now,
+      value,
+      Object.keys(value).length ? MTR_PLATFORM_CACHE_TTL_MS : MTR_PLATFORM_FAILURE_TTL_MS,
+    );
     return value;
   } catch {
+    writePlatformCache(key, now, {}, MTR_PLATFORM_FAILURE_TTL_MS);
     return {};
   } finally {
     clearTimeout(timer);

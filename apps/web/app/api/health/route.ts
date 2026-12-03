@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import { appBasePath } from '../../../lib/app-paths';
+import { scheduleQqBotMaterialWarmup } from '../../../lib/qq-bot-material-warmup';
 import { readRuntimeConfig } from '../../../lib/runtime-config';
 
 export function GET() {
+  // 部署冒烟检查与监控都会先打健康接口：借这里在后台预热物料候选池，
+  // 避免网页/机器人重启后的第一个 /盲盒 撞上完整冷启动。
+  scheduleQqBotMaterialWarmup('health');
   const config = readRuntimeConfig();
   return NextResponse.json({
     ok: true,

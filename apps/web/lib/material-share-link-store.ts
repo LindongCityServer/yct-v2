@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { MaterialShareLink, MaterialShareLinkRecord } from '@yct/contracts';
 import { readRuntimeConfig } from './runtime-config';
@@ -167,7 +167,40 @@ async function writeSnapshot(snapshot: MaterialShareLinkStoreSnapshot): Promise<
   await mkdir(path.dirname(storePath), { recursive: true });
   const temporaryPath = `${storePath}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temporaryPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
-  await rename(temporaryPath, storePath);
+  try {
+    await renameWithRetry(temporaryPath, storePath);
+  } catch (error) {
+    // 重试仍失败：清掉临时文件，避免在 .yct-data 里留下 .tmp 垃圾。
+    await rm(temporaryPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * Windows 上偶发 `EPERM/EBUSY/EACCES`（杀毒软件、索引器或另一个进程短暂打开目标文件）；
+ * 原子 rename 等几十毫秒通常就能成功，简单退避重试即可，不必让整次物料请求失败。
+ */
+const renameTransientCodes = new Set(['EPERM', 'EBUSY', 'EACCES', 'EAGAIN']);
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  const delaysMs = [0, 50, 150, 400];
+  for (let attempt = 0; attempt < delaysMs.length; attempt += 1) {
+    if (delaysMs[attempt]! > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]));
+    }
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const code =
+        error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string'
+          ? (error as NodeJS.ErrnoException).code
+          : '';
+      if (attempt === delaysMs.length - 1 || !renameTransientCodes.has(code ?? '')) {
+        throw error;
+      }
+    }
+  }
 }
 
 async function withWriteLock<T>(task: () => Promise<T>): Promise<T> {
