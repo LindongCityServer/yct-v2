@@ -29,6 +29,8 @@ const travelWordPattern =
 const genericTravelPattern = /班次|客车|发车|出发|到达|时刻表/u;
 const cityLinePattern = /(?:[A-Za-z]?\d{1,4}|[一二三四五六七八九十百两]+)\s*(?:路|号线|线)/u;
 const timetableWordPattern = /首班|末班|发车|时刻|几点|多久一班/u;
+const scheduleFollowUpPattern =
+  /班次|船|航班|客运|大巴|票|首班|末班|时刻|几点|发车|明天|今天|后天|昨天|周[日天一二三四五六]|还有|下一班|呢$/u;
 const realRailwayPattern = /高铁|动车|火车|12306|铁路|车次号|[GDCZK]\d{1,4}/iu;
 
 /**
@@ -40,11 +42,14 @@ export function detectScheduleIntent(
   rawQuery: string,
   options: DetectScheduleIntentOptions = {},
 ): ScheduleIntent | undefined {
-  const previousText = (options.previousReferences ?? [])
-    .filter((reference) => reference.source === '班次' || reference.source === '时刻')
-    .map((reference) => `${reference.title} ${reference.snippet ?? ''}`)
-    .join(' ');
   const query = rawQuery.trim();
+  const canUsePreviousSchedule = scheduleFollowUpPattern.test(query);
+  const previousText = canUsePreviousSchedule
+    ? (options.previousReferences ?? [])
+        .filter((reference) => reference.source === '班次' || reference.source === '时刻')
+        .map((reference) => `${reference.title} ${reference.snippet ?? ''}`)
+        .join(' ')
+    : '';
   const date = parseServiceDate(query, options.now);
   const explicitTravel = travelWordPattern.test(query) || travelWordPattern.test(previousText);
   const hasCityLine = cityLinePattern.test(query) || cityLinePattern.test(previousText);

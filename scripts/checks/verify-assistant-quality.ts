@@ -116,6 +116,19 @@ await test('市内线路班次不被误判为跨城客运', () => {
   assert.equal(intent?.preferredTool, 'line_timetable');
 });
 
+await test('周边追问不会被上一轮船班引用误强制为班次查询', () => {
+  const intent = detectScheduleIntent('它周边有什么', {
+    previousReferences: [{ source: '班次', title: '临东港 → 猴市', snippet: '明天 08:00 船班' }],
+  });
+  assert.equal(intent, undefined);
+  const followUp = detectScheduleIntent('明天还有吗', {
+    now: beijingMidnight,
+    previousReferences: [{ source: '班次', title: '临东港 船班', snippet: '08:00' }],
+  });
+  assert.equal(followUp?.preferredTool, 'query_travel_schedules');
+  assert.equal(followUp?.serviceDate, '2026-11-05');
+});
+
 await test('上一轮引用清洗限制长度与字段', () => {
   const references = normalizePreviousReferences([
     {
