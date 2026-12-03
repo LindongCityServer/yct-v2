@@ -37,6 +37,7 @@ import {
   buildNetworkHealthReference,
   buildPoiOperationReferences,
   buildServiceNoticeReferences,
+  hasExplicitJourneyIntent,
 } from './extra-retrieval';
 import { readPoiCategories } from '../poi-categories';
 import { listAdministrativeAreas } from '../administrative-area-store';
@@ -53,6 +54,10 @@ import { readTransitStationDetails } from '../transit-station-details';
 import { readTransitOverview } from '../transit-data';
 import { readTravelScheduleQuery } from '../travel-schedules';
 import { searchWikiWithStatus, type WikiSearchOutcome } from '../wiki-search';
+import { withDeadline, isRetrievalTimeoutReason } from './retrieval-deadline';
+import { matchEntityNames, normalizeLineName } from './entity-normalize';
+import { parseServiceDate } from './service-date';
+import type { ScheduleIntent } from './schedule-intent';
 
 export interface AssistantReference {
   id: number;
@@ -105,11 +110,14 @@ export interface AssistantRetrievalOptions {
   currentLocationIntent?: boolean;
   /** 调用方已确认这是“我附近/离我最近”类问题，即使问句里没有“附近”也按周边检索。 */
   nearbyIntent?: boolean;
+  /** 确定性班次槽位；存在时预检索使用结构化 OD/日期，而不是整句 includes。 */
+  scheduleIntent?: ScheduleIntent;
 }
 
 const maximumReferences = 10;
 const maximumSnippetLength = 320;
 const minimumMatchScore = 8;
+const retrievalBudgetMs = 4_000;
 /** 关键词兜底：站内搜索按整串包含匹配，长问句会漏掉“尚瑞超市”这类条目，这里允许单个关键词命中。 */
 const minimumLooseMatchScore = 5;
 
@@ -180,14 +188,48 @@ export async function buildAssistantRetrieval(
     });
   };
 
+  const scheduleIntent = options.scheduleIntent;
+  const explicitJourney = hasExplicitJourneyIntent(query);
   const wantsSchedule =
-    /班次|船|航班|车次|列车|大巴|客运|出发|到达|时刻|快线|夜线|直达|特快|ferry|flight|train|schedule|departure|arrival/i.test(
-      query,
-    );
+    !explicitJourney &&
+    (scheduleIntent?.domain === 'travel' ||
+      (scheduleIntent?.domain !== 'transit' &&
+        /班次|船|航班|车次|列车|大巴|客运|出发|到达|时刻|快线|夜线|直达|特快|ferry|flight|train|schedule|departure|arrival/i.test(
+          query,
+        )));
+  const scheduleQuery =
+    scheduleIntent?.domain === 'travel'
+      ? {
+          originStationName: scheduleIntent.origin,
+          destinationStationName: scheduleIntent.destination,
+          query: scheduleIntent.tripCode,
+          serviceKind: scheduleIntent.serviceKind,
+          serviceDate: scheduleIntent.serviceDate,
+          timeScope: scheduleIntent.timeScope ?? 'all',
+        }
+      : { query, timeScope: 'all' as const };
   const schedulePromise = wantsSchedule
-    ? readTravelScheduleQuery({ query, timeScope: 'all' })
+    ? readTravelScheduleQuery(scheduleQuery, {
+        // 未明确日期时，问一问按今天判定运营日；不影响票务/订单的通用查询。
+        defaultServiceDate: scheduleIntent?.serviceDate ?? parseServiceDate('今天').serviceDate,
+      })
     : Promise.resolve(null);
   const wikiQuery = buildWikiQuery(query);
+  const sourceTimeoutNames: string[] = [];
+  // 这是整轮预检索的总 deadline，不是每个串行阶段各自 4 秒。
+  const retrievalDeadlineAt = Date.now() + retrievalBudgetMs;
+  const remainingBudget = () => Math.max(0, retrievalDeadlineAt - Date.now());
+  // 独立补充检索与主数据源同时启动，避免慢 Wiki 先耗尽预算、换乘方案却还没开始。
+  const journeyOutcomePromise = withDeadline(buildJourneyReferences(query), remainingBudget());
+  const playerOutcomePromise = withDeadline(
+    buildPlayerLocationReferences(query),
+    remainingBudget(),
+  );
+  const serviceNoticeOutcomePromise = withDeadline(
+    buildServiceNoticeReferences(query),
+    remainingBudget(),
+  );
+  const healthOutcomePromise = withDeadline(buildNetworkHealthReference(query), remainingBudget());
 
   const [
     operationsResult,
@@ -200,19 +242,38 @@ export async function buildAssistantRetrieval(
     wikiResult,
     socialPostsResult,
     administrativeAreasResult,
-  ] = await Promise.allSettled([
-    readOperationsFeed(),
-    readServiceEntryGroups(),
-    readTransitOverview(),
-    readTransitStationDetails(),
-    readPublicMapMarkerSnapshot(),
-    schedulePromise,
-    readPoiCategories(),
-    searchWikiWithStatus(wikiQuery, 3),
-    readSocialPosts(),
+  ] = await Promise.all([
+    withDeadline(readOperationsFeed(), remainingBudget()),
+    withDeadline(readServiceEntryGroups(), remainingBudget()),
+    withDeadline(readTransitOverview(), remainingBudget()),
+    withDeadline(readTransitStationDetails(), remainingBudget()),
+    withDeadline(readPublicMapMarkerSnapshot(), remainingBudget()),
+    wantsSchedule
+      ? withDeadline(schedulePromise, remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: null }),
+    withDeadline(readPoiCategories(), remainingBudget()),
+    withDeadline(searchWikiWithStatus(wikiQuery, 3), remainingBudget()),
+    withDeadline(readSocialPosts(), remainingBudget()),
     // 行政区名以后台已挂的数据为准，内置列表只兜底旧名。
-    listAdministrativeAreas(),
+    withDeadline(listAdministrativeAreas(), remainingBudget()),
   ]);
+  const retrievalResults = {
+    运营内容: operationsResult,
+    服务入口: servicesResult,
+    线路: transitResult,
+    站点: stationsResult,
+    地图地点: markersResult,
+    班次: scheduleResult,
+    地点分类: categoriesResult,
+    Wiki: wikiResult,
+    社交: socialPostsResult,
+    行政区: administrativeAreasResult,
+  } as const;
+  for (const [name, result] of Object.entries(retrievalResults)) {
+    if (result.status === 'rejected' && isRetrievalTimeoutReason(result.reason)) {
+      sourceTimeoutNames.push(name);
+    }
+  }
 
   const administrativeAreaNames =
     administrativeAreasResult.status === 'fulfilled'
@@ -309,14 +370,25 @@ export async function buildAssistantRetrieval(
     };
   }
 
-  // 起终点换乘方案：有明确起终点时优先给出行程。
-  for (const reference of await buildJourneyReferences(query)) {
-    addReference(reference);
+  // 起终点换乘与玩家查询也受同一 deadline 约束；超时只丢弃该补充结果。
+  const [journeyOutcome, playerOutcome] = await Promise.all([
+    journeyOutcomePromise,
+    playerOutcomePromise,
+  ]);
+  if (journeyOutcome.status === 'fulfilled') {
+    // 起终点方案是强意图结果，必须先于公告/FAQ 占用引用名额。
+    for (const reference of journeyOutcome.value) {
+      addReference(reference);
+    }
+  } else if (isRetrievalTimeoutReason(journeyOutcome.reason)) {
+    sourceTimeoutNames.push('换乘方案');
   }
-
-  // 玩家位置：只有用户点名某个玩家时才返回，避免把在线列表暴露给随意提问。
-  for (const reference of await buildPlayerLocationReferences(query)) {
-    addReference(reference);
+  if (playerOutcome.status === 'fulfilled') {
+    for (const reference of playerOutcome.value) {
+      addReference(reference);
+    }
+  } else if (isRetrievalTimeoutReason(playerOutcome.reason)) {
+    sourceTimeoutNames.push('玩家位置');
   }
 
   // 起终点明确时，直接把起终点带进地图已有的路线规划，不再重复算一套方案。
@@ -740,17 +812,37 @@ export async function buildAssistantRetrieval(
   }
 
   if (focusPlace) {
-    for (const reference of await buildPoiOperationReferences(focusPlace.id, focusPlace.label)) {
-      addReference(reference);
+    const poiOperations = await withDeadline(
+      buildPoiOperationReferences(focusPlace.id, focusPlace.label),
+      remainingBudget(),
+    );
+    if (poiOperations.status === 'fulfilled') {
+      for (const reference of poiOperations.value) {
+        addReference(reference);
+      }
+    } else if (isRetrievalTimeoutReason(poiOperations.reason)) {
+      sourceTimeoutNames.push('地点公告');
     }
   }
 
-  const [serviceNoticeReferences, healthReferences] = await Promise.all([
-    buildServiceNoticeReferences(query),
-    buildNetworkHealthReference(query),
+  const [serviceNoticeOutcome, healthOutcome] = await Promise.all([
+    serviceNoticeOutcomePromise,
+    healthOutcomePromise,
   ]);
-  for (const reference of [...serviceNoticeReferences, ...healthReferences]) {
-    addReference(reference);
+  if (serviceNoticeOutcome.status === 'fulfilled' && healthOutcome.status === 'fulfilled') {
+    for (const reference of [...serviceNoticeOutcome.value, ...healthOutcome.value]) {
+      addReference(reference);
+    }
+  } else {
+    if (
+      serviceNoticeOutcome.status === 'rejected' &&
+      isRetrievalTimeoutReason(serviceNoticeOutcome.reason)
+    ) {
+      sourceTimeoutNames.push('停运公告');
+    }
+    if (healthOutcome.status === 'rejected' && isRetrievalTimeoutReason(healthOutcome.reason)) {
+      sourceTimeoutNames.push('线网健康');
+    }
   }
 
   if (scheduleResult.status === 'fulfilled' && scheduleResult.value) {
@@ -764,6 +856,7 @@ export async function buildAssistantRetrieval(
         asOf: trip.publishedAt,
         tone: 'schedule',
         snippet: [
+          `运营日 ${scheduleResult.value.item?.serviceDate ?? scheduleIntent?.serviceDate ?? '今天'}`,
           trip.serviceLabel,
           trip.serviceNature,
           [
@@ -1023,26 +1116,57 @@ export async function buildAssistantRetrieval(
     });
   }
 
+  const unavailable = statuses.includes('unavailable');
   const sourceStatus: DataSourceStatus =
     references.length > 0
       ? 'ready'
-      : statuses.includes('unavailable')
+      : unavailable || sourceTimeoutNames.length > 0
         ? 'unavailable'
         : 'not_configured';
   const asOf = references
     .map((reference) => reference.asOf)
     .filter((value): value is string => Boolean(value))
     .sort((left, right) => right.localeCompare(left))[0];
+  const failureGuidance = buildEmptyRetrievalGuidance({
+    timedOut: sourceTimeoutNames.length > 0,
+    unavailable,
+    sourceNames: sourceTimeoutNames,
+  });
 
   return {
     references,
-    contextText: [buildContextText(references), easterEggContext, describeWikiStatus(wikiResult)]
+    contextText: [
+      buildContextText(references, {
+        timedOut: sourceTimeoutNames.length > 0,
+        unavailable,
+      }),
+      sourceTimeoutNames.length > 0
+        ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
+        : '',
+      references.length === 0 ? failureGuidance : '',
+      easterEggContext,
+      describeWikiStatus(wikiResult),
+    ]
       .filter(Boolean)
       .join('\n\n'),
     sourceStatus,
     asOf,
     generatedAt: new Date().toISOString(),
   };
+}
+
+/** 空结果时区分“正常检索后没有匹配”和“数据源超时/不可用”。 */
+export function buildEmptyRetrievalGuidance(input: {
+  timedOut: boolean;
+  unavailable: boolean;
+  sourceNames?: string[];
+}): string {
+  if (input.timedOut || input.unavailable) {
+    return `部分数据源${input.timedOut ? '检索超时' : '暂时不可用'}${
+      input.sourceNames?.length ? `（${input.sourceNames.join('、')}）` : ''
+    }：不能据此判断站内没有收录，也不能说“站内没有收录”。请明确告诉用户“数据源暂时不可用或检索超时”，建议稍后重试；只有已完成且正常返回的来源才能说没有匹配。`;
+  }
+  return '检索已完成，但本轮没有找到匹配的站内资料：只有这种情况下才能说“站内暂未收录/没有匹配”，并可建议用户换用更完整的线路名、站名或稍后再来。';
 }
 
 /** 把 Wiki 的检索状态告诉模型，避免把超时或服务不可用说成“站内没有收录”。 */
@@ -1272,12 +1396,26 @@ export function rankSearchMatches<T>(
     : [];
   const synonymCandidates = options.extraCandidates ?? [];
   const sourceItems = options.filter ? items.filter(options.filter) : items;
-  const scored = sourceItems.map((item) => {
+  const titleCandidates = sourceItems.flatMap((item, index) => {
+    const title = getValues(item)[0];
+    return title ? [{ index, name: title }] : [];
+  });
+  const entityMatches = matchEntityNames(scopedQuery, titleCandidates);
+  const matchedEntityIndexes = new Set(entityMatches.map((match) => match.index));
+  const normalizedEntityCandidates = entityMatches.flatMap((match) => [
+    match.normalizedName,
+    normalizeLineName(match.name),
+  ]);
+  const scored = sourceItems.map((item, itemIndex) => {
     const values = getValues(item);
     const haystack = buildSearchHaystack(values);
     // 约定第一个字段是标题：标题命中单独加权，避免“简介里提到一次”压过真正的实体。
     const titleHaystack = buildSearchHaystack(values.slice(0, 1));
-    const titleDirectScore = matchScore(titleHaystack, candidates, 200);
+    const matchedEntity = matchedEntityIndexes.has(itemIndex);
+    const titleDirectScore = Math.max(
+      matchedEntity ? 260 : 0,
+      matchScore(titleHaystack, [...candidates, ...normalizedEntityCandidates], 200),
+    );
     const titleScore = Math.max(
       titleDirectScore,
       scoreSearchMatch(titleHaystack, keywordQuery) * 2,
@@ -1514,9 +1652,14 @@ function buildFeedbackIssueUrl(query: string, locale: LocaleCode): string {
   return `${feedbackIssueBaseUrl}?${new URLSearchParams({ title, body }).toString()}`;
 }
 
-function buildContextText(references: AssistantReference[]): string {
+function buildContextText(
+  references: AssistantReference[],
+  status: { timedOut?: boolean; unavailable?: boolean } = {},
+): string {
   if (references.length === 0) {
-    return '（站内没有检索到相关资料）';
+    return status.timedOut || status.unavailable
+      ? '（部分数据源超时或暂时不可用，本轮没有取得可引用资料；不能据此判定站内没有收录）'
+      : '（已完成检索，站内没有匹配资料）';
   }
 
   return references

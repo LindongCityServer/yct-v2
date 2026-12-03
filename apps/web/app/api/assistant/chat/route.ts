@@ -43,6 +43,12 @@ import {
   createEmptyAssistantRetrieval,
   type AssistantReference,
 } from '../../../../lib/assistant/retrieval';
+import {
+  buildGroundedRetrievalQuery,
+  normalizeMessages,
+  normalizePreviousReferences,
+} from '../../../../lib/assistant/conversation';
+import { detectScheduleIntent } from '../../../../lib/assistant/schedule-intent';
 import { createAssistantTextFilter } from '../../../../lib/assistant/tool-syntax-filter';
 import {
   buildAssistantToolPrompt,
@@ -61,9 +67,6 @@ import {
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-const maximumMessages = 8;
-const maximumMessageLength = 2000;
-const maximumTotalLength = 8000;
 const maximumKeyLength = 512;
 const maximumToolRounds = 2;
 // 引用 chip 过多会挤占回答区域，也会放大模型引用编号出错的概率。
@@ -90,6 +93,8 @@ interface ChatRequestBody {
   channel?: unknown;
   /** 按群范围；网页端不传，表示所有范围都开启。 */
   capabilities?: unknown;
+  /** 上一轮回答使用的引用，仅用于“它/这条/刚才那个”的实体接地。 */
+  previousReferences?: unknown;
 }
 
 export async function POST(request: NextRequest) {
@@ -170,6 +175,7 @@ export async function POST(request: NextRequest) {
 
   const locale = normalizeLocale(body.locale);
   const messages = normalizeMessages(body.messages);
+  const previousReferences = normalizePreviousReferences(body.previousReferences);
   const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
   if (!latestUserMessage) {
     return errorResponse(400, 'invalid_request', '请先输入问题。');
@@ -225,11 +231,8 @@ export async function POST(request: NextRequest) {
   }
 
   // 页面标题只用于提示词，不参与检索，避免“这个页面怎么用”召回同名的无关地点。
-  const retrievalQuery = messages
-    .filter((message) => message.role === 'user')
-    .slice(-2)
-    .map((message) => message.content)
-    .join(' ');
+  const retrievalQuery = buildGroundedRetrievalQuery(messages, previousReferences);
+  const scheduleIntent = detectScheduleIntent(latestUserMessage.content, { previousReferences });
   const includeCurrentLocation = shouldInjectCurrentLocation(intent, channel);
   const includePageContext = shouldInjectPageContext(intent);
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
@@ -242,6 +245,7 @@ export async function POST(request: NextRequest) {
         currentLocation: includeCurrentLocation ? currentLocation : undefined,
         currentLocationIntent: includeCurrentLocation,
         nearbyIntent: isNearbyIntent(intent),
+        scheduleIntent,
       })
     : createEmptyAssistantRetrieval();
   const baseSystemPrompt = buildAssistantSystemPrompt(locale);
@@ -280,6 +284,8 @@ export async function POST(request: NextRequest) {
     retrieval,
     page: includePageContext ? page : undefined,
     viewerPrompt: [viewerPrompt, currentLocationPrompt].filter(Boolean).join('\n'),
+    previousReferences,
+    scheduleIntent,
   });
   const encoder = new TextEncoder();
   const abortController = new AbortController();
@@ -377,6 +383,7 @@ export async function POST(request: NextRequest) {
       let toolsEnabled = shouldEnableTools(intent);
       let round = 0;
       let finalFollowUps: string[] = [];
+      let forcedScheduleToolPending = scheduleIntent !== undefined;
 
       try {
         while (true) {
@@ -384,6 +391,37 @@ export async function POST(request: NextRequest) {
           let visibleText = '';
           let toolCalls: AssistantToolCall[] = [];
           const useTools = toolsEnabled && round < maximumToolRounds;
+          if (forcedScheduleToolPending && useTools) {
+            const toolName = scheduleIntent!.preferredTool;
+            const outcome = await runAssistantTool(toolName, scheduleIntent!.toolInput, {
+              locale,
+              pathname: page?.pathname,
+              allowedScopes,
+              authenticated,
+            });
+            const addedReferences = addToolReferences(outcome.result.references);
+            addToolCards(outcome.result.cards);
+            providerMessages.push({
+              role: 'user',
+              content: [
+                `已按确定性槽位强制调用 ${toolName}，不要再用自然语言日期猜测或重复整句检索。`,
+                outcome.result.summary,
+                addedReferences ? `可直接引用的条目：\n${addedReferences}` : '',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            });
+            if (mergedReferences.length > 0) {
+              send('references', { references: mergedReferences });
+            }
+            if (mergedCards.length > 0) {
+              send('cards', { cards: mergedCards });
+            }
+            forcedScheduleToolPending = false;
+            round += 1;
+            // 工具结果已经写入 providerMessages；再让模型基于结果直接组织最终回答。
+            continue;
+          }
           const textFilter = createAssistantTextFilter();
           const followUpSplitter = createFollowUpSplitter();
           let roundFollowUps: string[] = [];
@@ -492,11 +530,11 @@ export async function POST(request: NextRequest) {
         }
         send('done', { ok: true });
       } catch (error) {
-        const message =
-          error instanceof AssistantProviderError
-            ? error.message
-            : '问一问暂时不可用，请稍后再试。';
+        const providerError = error instanceof AssistantProviderError ? error : undefined;
+        const message = providerError?.message ?? '问一问暂时不可用，请稍后再试。';
         send('error', {
+          code: providerError?.kind ?? 'unknown',
+          status: providerError?.status ?? 500,
           message,
           references: mergedReferences,
         });
@@ -654,40 +692,6 @@ function sanitizeString(value: unknown, maximumLength: number): string {
         .trim()
         .slice(0, maximumLength)
     : '';
-}
-
-function normalizeMessages(value: unknown): AssistantChatMessage[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const messages: AssistantChatMessage[] = [];
-  let totalLength = 0;
-  for (const item of value.slice(-maximumMessages)) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-
-    const role = (item as { role?: unknown }).role;
-    const content = (item as { content?: unknown }).content;
-    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') {
-      continue;
-    }
-
-    const normalizedContent = content.trim().slice(0, maximumMessageLength);
-    if (!normalizedContent) {
-      continue;
-    }
-
-    if (totalLength + normalizedContent.length > maximumTotalLength) {
-      break;
-    }
-
-    totalLength += normalizedContent.length;
-    messages.push({ role, content: normalizedContent });
-  }
-
-  return messages;
 }
 
 function parseToolArguments(value: string): unknown {

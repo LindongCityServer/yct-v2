@@ -1959,6 +1959,8 @@ export function GlobalSearchPanel({
           model: runtime.model,
           locale,
           messages: nextHistory.slice(-8).map(({ role, content }) => ({ role, content })),
+          previousReferences:
+            historyOverride?.at(-1)?.references ?? assistantHistory.at(-1)?.references ?? [],
           page: { ...pageContext, highlights: pageHighlights },
         }),
         signal: abortController.signal,

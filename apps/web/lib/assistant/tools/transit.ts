@@ -7,6 +7,7 @@ import {
 } from '../extra-retrieval';
 import { buildStationSnippet, rankSearchMatches } from '../retrieval';
 import { emptyToolResult, type AssistantTool, type AssistantToolResult } from './types';
+import { normalizeToolServiceDate, parseServiceDate } from '../service-date';
 
 interface SearchTransitInput {
   query: string;
@@ -124,6 +125,7 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
 
 interface LineTimetableInput {
   line: string;
+  serviceDate?: string;
 }
 
 export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
@@ -136,6 +138,10 @@ export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
     type: 'object',
     properties: {
       line: { type: 'string', description: '线路名称，例如“3 路”。' },
+      serviceDate: {
+        type: 'string',
+        description: '运营日：今天/明天/后天/周X/YYYY-MM-DD；留空表示今天。',
+      },
     },
     required: ['line'],
     additionalProperties: false,
@@ -163,7 +169,11 @@ export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
     // 但用户明确写“181路”时，精确匹配会优先，不会混入支线。
     const bestScore = matches[0]!.score;
     const bestMatches = matches.filter((entry) => entry.score === bestScore).slice(0, 4);
-    const references = bestMatches.map((entry) => buildLineTimetableReference(entry.line));
+    const today = parseServiceDate('今天').serviceDate;
+    const serviceDate = normalizeToolServiceDate(input.serviceDate) ?? today;
+    const references = bestMatches.map((entry) =>
+      buildLineTimetableReference(entry.line, undefined, { serviceDate, today }),
+    );
     return {
       summary: [
         bestMatches.length > 1
@@ -225,7 +235,7 @@ export const journeyPlanTool: AssistantTool<JourneyPlanInput> = {
   },
   async run(input): Promise<AssistantToolResult> {
     const references = await buildJourneyPlanReferences(input.origin, input.destination, {
-      serviceDate: input.serviceDate,
+      serviceDate: normalizeToolServiceDate(input.serviceDate),
     });
     if (references.length === 0) {
       return emptyToolResult(

@@ -2,6 +2,8 @@ import type { LocaleCode } from '@yct/contracts';
 import { formatReferenceDate, type AssistantRetrieval } from './retrieval';
 import { resolveMaterialWorkspace } from './material-workspaces';
 import type { AssistantProvider } from './providers';
+import type { AssistantPreviousReference } from './conversation';
+import type { ScheduleIntent } from './schedule-intent';
 
 export interface AssistantChatMessage {
   role: 'user' | 'assistant';
@@ -44,14 +46,38 @@ export interface AssistantPageContext {
   highlights?: AssistantPageHighlight[];
 }
 
+export type AssistantProviderErrorKind =
+  'timeout' | 'rate_limit' | 'auth' | 'invalid_request' | 'server' | 'unknown';
+
 export class AssistantProviderError extends Error {
   status: number;
+  kind: AssistantProviderErrorKind;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, kind?: AssistantProviderErrorKind) {
     super(message);
     this.name = 'AssistantProviderError';
     this.status = status;
+    this.kind = kind ?? classifyProviderErrorStatus(status);
   }
+}
+
+export function classifyProviderErrorStatus(status: number): AssistantProviderErrorKind {
+  if (status === 408 || status === 504) {
+    return 'timeout';
+  }
+  if (status === 429) {
+    return 'rate_limit';
+  }
+  if (status === 401 || status === 403) {
+    return 'auth';
+  }
+  if (status === 400 || status === 404 || status === 422) {
+    return 'invalid_request';
+  }
+  if (status >= 500) {
+    return 'server';
+  }
+  return 'unknown';
 }
 
 /**
@@ -62,7 +88,7 @@ export function buildAssistantSystemPrompt(locale: LocaleCode): string {
   return [
     '你是雨城通（Yuchengtong）的站内助理。你的任务是帮助用户使用雨城通，并优先给出可以直接执行的下一步。',
     '规则：',
-    '1. 只能依据本条用户消息里给出的“站内资料”回答；资料不足时明确说“站内资料暂时没有”，不要编造线路、站点、班次、时间、价格或链接。',
+    '1. 只能依据本条用户消息里给出的“站内资料”、上一轮指代和对话历史回答；上一轮指代只用于确定“它/这条/刚才那个”指的是哪个实体，不能把上一轮的旧时刻当成当前答案。本轮资料不足且数据源正常时明确说“站内资料暂时没有匹配”，不要编造线路、站点、班次、时间、价格或链接；资料块标注超时/不可用时按故障话术回答，不能说“站内没有收录”。',
     '2. 时间敏感信息必须引用资料中的时间和状态；没有时间或状态就当不知道。Wiki 条目给出的时间是最后编辑时间，公告给出的是发布时间。',
     `3. 回答使用用户当前语言：${locale}。`,
     '4. 引用格式使用 [1]、[2]，编号必须对应资料编号。',
@@ -117,8 +143,10 @@ export function buildAssistantContextBlock(input: {
   retrieval: AssistantRetrieval;
   page?: AssistantPageContext;
   viewerPrompt?: string;
+  previousReferences?: AssistantPreviousReference[];
+  scheduleIntent?: ScheduleIntent;
 }): string {
-  const { retrieval, page, viewerPrompt } = input;
+  const { retrieval, page, viewerPrompt, previousReferences = [], scheduleIntent } = input;
   const pageBlock = page
     ? [
         '当前页面：',
@@ -144,10 +172,39 @@ export function buildAssistantContextBlock(input: {
         .join('\n')
     : '当前页面：未知。';
 
+  const previousReferenceBlock =
+    previousReferences.length > 0
+      ? [
+          '上一轮指代（只用于确定用户追问的实体；不得复用其中的旧日期、旧班次或旧引用编号）：',
+          ...previousReferences.map(
+            (reference, index) =>
+              `- 旧引用 ${index + 1}：[${reference.source}] ${reference.title}${
+                reference.snippet ? ` · ${reference.snippet}` : ''
+              }`,
+          ),
+          '本轮回答的引用编号只能使用下方“站内资料”的新编号；本轮没有资料编号时不要输出引用标记。',
+        ].join('\n')
+      : '';
+  const scheduleBlock = scheduleIntent
+    ? [
+        '班次槽位解析（已按北京时间归一化，优先于原句中的相对日期）：',
+        `- 类型：${scheduleIntent.domain === 'travel' ? '临东客运/船班/航班' : '市内公交线路时刻'}`,
+        `- 运营日：${scheduleIntent.date.label}`,
+        scheduleIntent.origin ? `- 起点：${scheduleIntent.origin}` : '',
+        scheduleIntent.destination ? `- 终点：${scheduleIntent.destination}` : '',
+        scheduleIntent.line ? `- 线路：${scheduleIntent.line}` : '',
+        `需要精确班次或时刻时必须调用 ${scheduleIntent.preferredTool}；参数使用已解析槽位，不要把“明天/有哪些/船班”等整句塞进 query。`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
+
   return [
     `当前时间是 ${formatBeijingNow()}（北京时间）。`,
     viewerPrompt,
     pageBlock,
+    previousReferenceBlock,
+    scheduleBlock,
     [
       `资料生成时间：${formatReferenceDate(retrieval.generatedAt)}`,
       `资料来源状态：${retrieval.sourceStatus}`,
@@ -189,24 +246,39 @@ export async function* streamAssistantReply(input: {
       headers['api-key'] = input.apiKey;
     }
 
-    const response = await fetch(`${input.provider.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: input.model,
-        messages: [{ role: 'system', content: input.systemPrompt }, ...input.messages],
-        stream: true,
-        temperature: 0.7,
-        [input.provider.maxTokensField]: 1400,
-        ...(input.tools && input.tools.length > 0
-          ? { tools: input.tools, tool_choice: 'auto' }
-          : {}),
-      }),
-      signal: controller.signal,
+    const requestBody = JSON.stringify({
+      model: input.model,
+      messages: [{ role: 'system', content: input.systemPrompt }, ...input.messages],
+      stream: true,
+      // 问一问以事实检索为主，降低随机性，减少同一问题在“有资料/没资料”之间漂移。
+      temperature: 0.25,
+      [input.provider.maxTokensField]: 1400,
+      ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: 'auto' } : {}),
     });
 
-    if (!response.ok) {
-      throw new AssistantProviderError(response.status, friendlyProviderError(response.status));
+    let response: Response | undefined;
+    // 只对 429 做两次短退避；鉴权、400、5xx 不重复放大模型压力。
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      response = await fetch(`${input.provider.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: requestBody,
+        signal: controller.signal,
+      });
+      if (response.status !== 429 || attempt === 2 || input.signal?.aborted) {
+        break;
+      }
+      const retryAfterSeconds = Number(response.headers.get('retry-after'));
+      const delayMs =
+        Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+          ? Math.min(2000, retryAfterSeconds * 1000)
+          : 500 * 2 ** attempt;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+
+    if (!response?.ok) {
+      const status = response?.status ?? 502;
+      throw new AssistantProviderError(status, friendlyProviderError(status));
     }
 
     const reader = response.body?.getReader();
