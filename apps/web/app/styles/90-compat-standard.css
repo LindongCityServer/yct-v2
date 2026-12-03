@@ -1946,7 +1946,7 @@
 }
 
 .assistant-train-stop-delay {
-  color: var(--yct-color-accent-red, #d64545);
+  color: var(--yct-color-accent-red, #c93a3a);
   font-weight: 600;
 }
 

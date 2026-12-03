@@ -216,6 +216,14 @@ export async function buildAssistantRetrieval(
     : Promise.resolve(null);
   const wikiQuery = buildWikiQuery(query);
   const sourceTimeoutNames: string[] = [];
+  const sourceFailureNames: string[] = [];
+  const recordSourceFailure = (name: string, reason: unknown) => {
+    if (isRetrievalTimeoutReason(reason)) {
+      sourceTimeoutNames.push(name);
+    } else {
+      sourceFailureNames.push(name);
+    }
+  };
   // 这是整轮预检索的总 deadline，不是每个串行阶段各自 4 秒。
   const retrievalDeadlineAt = Date.now() + retrievalBudgetMs;
   const remainingBudget = () => Math.max(0, retrievalDeadlineAt - Date.now());
@@ -270,8 +278,13 @@ export async function buildAssistantRetrieval(
     行政区: administrativeAreasResult,
   } as const;
   for (const [name, result] of Object.entries(retrievalResults)) {
-    if (result.status === 'rejected' && isRetrievalTimeoutReason(result.reason)) {
+    if (result.status !== 'rejected') {
+      continue;
+    }
+    if (isRetrievalTimeoutReason(result.reason)) {
       sourceTimeoutNames.push(name);
+    } else {
+      sourceFailureNames.push(name);
     }
   }
 
@@ -380,15 +393,15 @@ export async function buildAssistantRetrieval(
     for (const reference of journeyOutcome.value) {
       addReference(reference);
     }
-  } else if (isRetrievalTimeoutReason(journeyOutcome.reason)) {
-    sourceTimeoutNames.push('换乘方案');
+  } else if (journeyOutcome.status === 'rejected') {
+    recordSourceFailure('换乘方案', journeyOutcome.reason);
   }
   if (playerOutcome.status === 'fulfilled') {
     for (const reference of playerOutcome.value) {
       addReference(reference);
     }
-  } else if (isRetrievalTimeoutReason(playerOutcome.reason)) {
-    sourceTimeoutNames.push('玩家位置');
+  } else if (playerOutcome.status === 'rejected') {
+    recordSourceFailure('玩家位置', playerOutcome.reason);
   }
 
   // 起终点明确时，直接把起终点带进地图已有的路线规划，不再重复算一套方案。
@@ -820,8 +833,8 @@ export async function buildAssistantRetrieval(
       for (const reference of poiOperations.value) {
         addReference(reference);
       }
-    } else if (isRetrievalTimeoutReason(poiOperations.reason)) {
-      sourceTimeoutNames.push('地点公告');
+    } else if (poiOperations.status === 'rejected') {
+      recordSourceFailure('地点公告', poiOperations.reason);
     }
   }
 
@@ -834,14 +847,11 @@ export async function buildAssistantRetrieval(
       addReference(reference);
     }
   } else {
-    if (
-      serviceNoticeOutcome.status === 'rejected' &&
-      isRetrievalTimeoutReason(serviceNoticeOutcome.reason)
-    ) {
-      sourceTimeoutNames.push('停运公告');
+    if (serviceNoticeOutcome.status === 'rejected') {
+      recordSourceFailure('停运公告', serviceNoticeOutcome.reason);
     }
-    if (healthOutcome.status === 'rejected' && isRetrievalTimeoutReason(healthOutcome.reason)) {
-      sourceTimeoutNames.push('线网健康');
+    if (healthOutcome.status === 'rejected') {
+      recordSourceFailure('线网健康', healthOutcome.reason);
     }
   }
 
@@ -1116,32 +1126,30 @@ export async function buildAssistantRetrieval(
     });
   }
 
-  const unavailable = statuses.includes('unavailable');
+  const unavailable = statuses.includes('unavailable') || sourceFailureNames.length > 0;
+  const timedOut = sourceTimeoutNames.length > 0;
   const sourceStatus: DataSourceStatus =
-    references.length > 0
-      ? 'ready'
-      : unavailable || sourceTimeoutNames.length > 0
-        ? 'unavailable'
-        : 'not_configured';
+    references.length > 0 ? 'ready' : unavailable || timedOut ? 'unavailable' : 'not_configured';
   const asOf = references
     .map((reference) => reference.asOf)
     .filter((value): value is string => Boolean(value))
     .sort((left, right) => right.localeCompare(left))[0];
+  const failureSourceNames = [...new Set([...sourceTimeoutNames, ...sourceFailureNames])];
   const failureGuidance = buildEmptyRetrievalGuidance({
-    timedOut: sourceTimeoutNames.length > 0,
+    timedOut,
     unavailable,
-    sourceNames: sourceTimeoutNames,
+    sourceNames: failureSourceNames,
   });
 
   return {
     references,
     contextText: [
-      buildContextText(references, {
-        timedOut: sourceTimeoutNames.length > 0,
-        unavailable,
-      }),
+      buildContextText(references, { timedOut, unavailable }),
       sourceTimeoutNames.length > 0
         ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
+        : '',
+      sourceFailureNames.length > 0
+        ? `以下数据源返回错误或暂时不可用：${sourceFailureNames.join('、')}。不能把这些来源当作“没有收录”。`
         : '',
       references.length === 0 ? failureGuidance : '',
       easterEggContext,
