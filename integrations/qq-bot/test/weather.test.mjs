@@ -325,6 +325,97 @@ test('天气报告带日出日落、昼夜阶段和预警信息', async () => {
   assert.match(report.text, /预警：上海市气象台发布大风蓝色预警信号（2026\/11\/24 10:00 发布）/);
 });
 
+test('天气报告补上昨日天气，历史接口失败时静默省略', async () => {
+  clearWeatherCache();
+  const now = () => Date.parse('2026-11-24T12:00:00+08:00');
+  const calls = [];
+  const weatherPayload = {
+    current_condition: [
+      {
+        temp_C: '15',
+        FeelsLikeC: '13',
+        humidity: '68',
+        windspeedKmph: '11',
+        weatherCode: '113',
+      },
+    ],
+    nearest_area: [
+      {
+        areaName: [{ value: 'Pudong' }],
+        region: [{ value: 'Shanghai' }],
+        country: [{ value: 'China' }],
+        latitude: '31.2304',
+        longitude: '121.4737',
+      },
+    ],
+    weather: [
+      {
+        date: '2026-11-24',
+        mintempC: '13',
+        maxtempC: '18',
+        astronomy: [{ sunrise: '06:30 AM', sunset: '04:58 PM' }],
+        hourly: hourly(10, 113),
+      },
+    ],
+  };
+  let historyAvailable = true;
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    if (url.startsWith('https://wttr.in/')) {
+      return jsonResponse(weatherPayload);
+    }
+    if (url.startsWith('https://api.open-meteo.com/v1/forecast')) {
+      if (!historyAvailable) {
+        throw new Error('history down');
+      }
+      return jsonResponse({
+        daily: {
+          time: ['2026-11-23', '2026-11-24'],
+          weather_code: [71, 2],
+          temperature_2m_max: ['8.2', '18.4'],
+          temperature_2m_min: ['-4.4', '13.1'],
+        },
+      });
+    }
+    throw new Error(`unexpected ${url}`);
+  };
+
+  const report = await fetchWeatherReport({
+    city: '上海',
+    fetchImpl,
+    now,
+    includeAlerts: false,
+  });
+  assert.deepEqual(report.yesterday, {
+    label: '昨天',
+    low: '-4',
+    high: '8',
+    condition: '小雪',
+  });
+  assert.match(report.text, /昨天 -4~8℃、小雪。/u);
+  // wttr 的 nearest_area 是纬度 / 经度顺序，报告里的坐标要还原成经度 / 纬度。
+  assert.deepEqual(report.coordinates, { longitude: 121.4737, latitude: 31.2304 });
+  const historyUrl = calls.find((url) => url.startsWith('https://api.open-meteo.com/'));
+  assert.match(historyUrl ?? '', /past_days=1/u);
+  assert.match(historyUrl ?? '', /timezone=Asia%2FShanghai/u);
+  // 命中天气缓存与历史缓存时不会重复请求。
+  const before = calls.length;
+  await fetchWeatherReport({ city: '上海', fetchImpl, now, includeAlerts: false });
+  assert.equal(calls.length, before);
+
+  // 历史接口失败：天气主流程不受影响，只是不显示昨天。
+  clearWeatherCache();
+  historyAvailable = false;
+  const fallback = await fetchWeatherReport({
+    city: '上海',
+    fetchImpl,
+    now,
+    includeAlerts: false,
+  });
+  assert.equal(fallback.yesterday, undefined);
+  assert.equal(fallback.days.length, 1);
+});
+
 test('高德报告按经纬度计算日出日落', async () => {
   clearWeatherCache();
   const fetchImpl = async (url) => {

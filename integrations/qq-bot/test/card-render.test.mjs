@@ -93,6 +93,148 @@ test('天气卡片标题不带省名，副标题带省市并支持多天和全�
   assert.ok(height > 900, `5 天预报加 3 条预警应继续加高（实际 ${height}）`);
 });
 
+test('天气卡片未来天气按横向列排布，并画出高低温折线', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'weather',
+    place: '沈阳',
+    date: '2026-12-03',
+    current: { temp: '-8', condition: '多云' },
+    days: [
+      { label: '今天', low: '-8', high: '0', condition: '多云' },
+      { label: '明天', low: '-8', high: '9', condition: '多云' },
+      { label: '12-05', low: '-8', high: '-1', condition: '阵雪' },
+      { label: '12-06', low: '-8', high: '-1', condition: '多云' },
+      { label: '12-07', low: '-9', high: '2', condition: '晴' },
+    ],
+    footer: '数据来自公开天气服务',
+  });
+  // 日期标签同一基线，横向排列。
+  const labelYs = ['今天', '明天', '12-05', '12-06', '12-07'].map((label) => {
+    const match = new RegExp(`<text x="[\\d.]+" y="(\\d+)"[^>]*>${label}</text>`, 'u').exec(svg);
+    assert.ok(match, `${label} 应出现在横向预报里`);
+    return Number(match[1]);
+  });
+  assert.equal(new Set(labelYs).size, 1, '多日预报应排在同一行');
+  // 高低温两条曲线共用按温度取色的竖向渐变。
+  assert.match(svg, /<linearGradient id="temperature-scale" gradientUnits="userSpaceOnUse"/u);
+  assert.equal((svg.match(/stroke="url\(#temperature-scale\)"/gu) ?? []).length, 2);
+  const dotFills = [
+    ...svg.matchAll(
+      /<circle cx="[\d.]+" cy="[\d.]+" r="3\.6" fill="(#[0-9a-f]{6})" stroke="#FFFFFF"/gu,
+    ),
+  ].map((match) => match[1]);
+  assert.equal(dotFills.length, 10);
+  assert.ok(new Set(dotFills).size >= 3, `圆点应按温度取不同颜色（实际 ${dotFills.join(',')}）`);
+  // 首日（今天）列有浅色高亮。
+  assert.match(
+    svg,
+    /<rect x="44\.0" y="468" width="120\.0" height="248" rx="20" fill="#[0-9a-f]{6}" fill-opacity="0.06"\/>/u,
+  );
+  // 折线数据点上下直接标温度，不再用「低温° ~ 高温°」的长文本。
+  assert.match(svg, />0°</u);
+  assert.match(svg, />9°</u);
+  assert.match(svg, />-8°</u);
+  assert.doesNotMatch(svg, /~ /u);
+});
+
+test('天气卡片把昨天排进横向预报并弱化显示', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'weather',
+    place: '沈阳',
+    date: '2026-12-03',
+    current: { temp: '-8', condition: '多云' },
+    yesterday: { label: '昨天', low: '-4', high: '8', condition: '雨夹雪' },
+    days: [
+      { label: '今天', low: '-8', high: '0', condition: '多云' },
+      { label: '明天', low: '-8', high: '9', condition: '多云' },
+      { label: '12-05', low: '-8', high: '-1', condition: '阵雪' },
+      { label: '12-06', low: '-8', high: '-1', condition: '多云' },
+    ],
+  });
+  // 昨天 + 今天起 4 天 = 5 列，日期标签同一基线。
+  const labelYs = ['昨天', '今天', '明天', '12-05', '12-06'].map((label) => {
+    const match = new RegExp(`<text x="[\\d.]+" y="(\\d+)"[^>]*>${label}</text>`, 'u').exec(svg);
+    assert.ok(match, `${label} 应出现在横向预报里`);
+    return Number(match[1]);
+  });
+  assert.equal(new Set(labelYs).size, 1, '昨天和未来几天应排在同一行');
+  // 昨天整列用弱化色：标签、图标和高低温数字都不抢今天的位置。
+  assert.match(
+    svg,
+    /<text x="104\.0" y="488" text-anchor="middle" font-size="14" font-weight="700" fill="#7A8684">昨天<\/text>/u,
+  );
+  assert.match(svg, /fill="#7A8684">8°<\/text>/u);
+  assert.match(svg, /fill="#7A8684">-4°<\/text>/u);
+  // 高亮落在第二列「今天」，仍然只有 120 宽。
+  assert.match(
+    svg,
+    /<rect x="172\.0" y="468" width="120\.0" height="248" rx="20" fill="#[0-9a-f]{6}" fill-opacity="0.06"\/>/u,
+  );
+});
+
+test('天气卡片只有一天预报时用单行横条，不画折线', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'weather',
+    place: '上海',
+    date: '2026-12-03',
+    current: { temp: '8', condition: '晴' },
+    days: [{ label: '今天', low: '3', high: '12', condition: '晴' }],
+  });
+  assert.match(svg, />3° ~ 12°</u);
+  assert.doesNotMatch(svg, /temperature-scale/u);
+});
+
+test('车组卡标题图标与车次卡共用涂装色块', () => {
+  const normalized = normalizeCard({
+    type: 'action',
+    icon: 'restart_alt',
+    title: 'CR400BF-A-5057 运用',
+    eyebrow: '车组运用 · 2026-12-03',
+    color: '#ac710a',
+    iconTile: {
+      tile: '#f4f4f4',
+      band: '#ac710a',
+      glyph: '#000000',
+      icon: 'directions_railway_2',
+    },
+    rows: [{ label: '12-02', value: 'G1' }],
+  });
+  assert.ok(normalized);
+  assert.deepEqual(normalized.iconTile, {
+    tile: '#f4f4f4',
+    band: '#ac710a',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  });
+  const svg = buildQqBotCardSvg(normalized);
+  // 白底 + 8px 金色裙边 + 黑色车头，圆角半径 16。
+  assert.match(svg, /<rect x="40" y="40" width="88" height="88" rx="16" fill="#f4f4f4"\/>/u);
+  assert.match(
+    svg,
+    /<rect x="40" y="120" width="88" height="8" fill="#ac710a" clip-path="url\(#livery-tile-clip\)"\/>/u,
+  );
+  assert.match(svg, /<path d="[^"]+" fill="#000000"\/>/u);
+});
+
+test('智能动车组金色车头用浅金到深金的竖向光泽', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'train',
+    title: 'G1 北京南 → 上海虹桥',
+    color: '#d21f2e',
+    tile: '#d6d9dc',
+    band: '#d21f2e',
+    glyph: '#d4af37',
+    icon: 'directions_railway_2',
+    meta: [],
+    rows: [],
+  });
+  assert.match(svg, /<linearGradient id="livery-gold" x1="0" y1="0" x2="0" y2="1">/u);
+  assert.match(svg, /stop-color="#F0D77E"/u);
+  assert.match(svg, /stop-color="#D4AF37"/u);
+  assert.match(svg, /stop-color="#B3861C"/u);
+  assert.match(svg, /fill="url\(#livery-gold\)"/u);
+});
+
 test('预警列表带有左右和上下内边距', () => {
   const svg = buildQqBotCardSvg({
     type: 'weather',
@@ -592,4 +734,38 @@ test('到发大屏：全部方向靠始发/终到列区分，不再加方向徽�
   assert.match(svg, />南京南</u);
   assert.doesNotMatch(svg, />发</u);
   assert.doesNotMatch(svg, />到</u);
+});
+
+test('车次卡 / 行程卡支持车型百科封面，缺封面时保持原样', () => {
+  const imageDataUri =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const withCover = buildQqBotCardSvg({
+    type: 'train',
+    title: 'G1 北京南 → 上海虹桥',
+    color: '#d21f2e',
+    tile: '#d6d9dc',
+    band: '#d21f2e',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+    imageDataUri,
+    imageCredit: '图 N509FZ（CC BY-SA 4.0）',
+    imageCaption: '复兴号CR400BF型电力动车组',
+    rows: [],
+  });
+  assert.match(withCover, /train-cover-clip/u);
+  assert.match(withCover, /<image x="40" y="\d+" width="640" height="200"/u);
+  assert.match(withCover, /图 N509FZ/u);
+  assert.match(withCover, /车型示意图：复兴号CR400BF型电力动车组（非本趟实拍）/u);
+
+  const withoutCover = buildQqBotCardSvg({
+    type: 'train',
+    title: 'G1 北京南 → 上海虹桥',
+    color: '#d21f2e',
+    tile: '#d6d9dc',
+    band: '#d21f2e',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+    rows: [],
+  });
+  assert.doesNotMatch(withoutCover, /train-cover-clip/u);
 });

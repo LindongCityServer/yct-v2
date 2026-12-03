@@ -264,6 +264,82 @@ test('上车卡保留车站封面图，并标注求闻百科图片更新时间',
   assert.match(result.card.imageCredit ?? '', /图片更新 2025-12-22/u);
 });
 
+test('行程卡：显示车型百科封面（按车型匹配，不按车组号）', async () => {
+  const { fetchImpl: baseFetch } = makeFetch();
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const imageResponse = {
+    ok: true,
+    status: 200,
+    headers: {
+      get: (name) => (String(name).toLowerCase() === 'content-type' ? 'image/jpeg' : null),
+    },
+    async arrayBuffer() {
+      return jpeg.buffer.slice(jpeg.byteOffset, jpeg.byteOffset + jpeg.byteLength);
+    },
+  };
+  const config = {
+    weather: { city: '北京' },
+    railway: { enabled: true, stationMedia: true, trainMedia: true },
+    journey: { statePath },
+  };
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('qiuwenbaike.cn/api.php')) {
+      if (url.includes('list=search')) {
+        return response({ query: { search: [{ title: '复兴号CR400BF型电力动车组' }] } });
+      }
+      if (url.includes('iiprop=')) {
+        return response({
+          query: {
+            pages: [
+              {
+                imageinfo: [
+                  {
+                    timestamp: '2025-12-22T08:00:00Z',
+                    extmetadata: {
+                      Artist: { value: 'N509FZ' },
+                      LicenseShortName: { value: 'CC BY-SA 4.0' },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      const title = new URL(url).searchParams.get('titles') || '复兴号CR400BF型电力动车组';
+      return response({
+        query: {
+          pages: [
+            {
+              title,
+              pageimage: 'demo.jpg',
+              thumbnail: { source: 'https://tu.zhongwen.wiki/demo.jpg' },
+              fullurl: `https://www.qiuwenbaike.cn/wiki/${encodeURIComponent(title)}`,
+              touched: '2026-05-30T00:00:00Z',
+            },
+          ],
+        },
+      });
+    }
+    if (url.includes('tu.zhongwen.wiki')) {
+      return imageResponse;
+    }
+    return baseFetch(input, options);
+  };
+  await run('journeyStart', { fetchImpl, config });
+  const result = await run('journeyStatus', {
+    fetchImpl,
+    config,
+    now: Date.parse('2026-12-01T03:10:00Z'),
+  });
+  assert.equal(result.card?.type, 'train');
+  assert.match(result.card.imageDataUri ?? '', /^data:image\/jpeg;base64,/u);
+  assert.match(result.card.imageCredit ?? '', /N509FZ/u);
+  assert.match(result.card.imageCredit ?? '', /CC BY-SA 4\.0/u);
+  assert.match(result.card.imageCaption ?? '', /复兴号CR400BF型电力动车组/u);
+});
+
 test('漫游介绍：解释玩法、指令和计分公式', async () => {
   const result = await run('journeyGuide');
   assert.equal(result.handled, true);
@@ -337,6 +413,89 @@ test('返航：从济南西坐回北京南，在基地城市完赛并计分', as
   assert.ok(journey.score >= 100);
   const board2 = await run('journeyBoard', { fetchImpl });
   assert.match(board2.reply, /铁路漫游榜/);
+});
+
+test('等待后再上车：可从同城其它站挑更早的随机班次，并标记同城换站', async () => {
+  const base = makeFetch();
+  await run('journeyStart', { fetchImpl: base.fetchImpl });
+  // 12:15 已在济南西终点自动下车，进入等待。
+  await run('journeyStatus', {
+    fetchImpl: base.fetchImpl,
+    now: Date.parse('2026-12-01T04:15:00Z'),
+  });
+  let journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'waiting');
+  assert.equal(journey.waiting.station.name, '济南西');
+
+  const g70Timetable = timetable('CR400BF', [
+    ['济南', 'JNK', '12:40', '12:40', 0],
+    ['南京南', 'NKH', '17:00', '17:00', 0],
+  ]);
+  const calls = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    calls.push({ url, body: options.body ?? '' });
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      const code = /train_station_code=([^&]+)/u.exec(String(options.body ?? ''))?.[1] ?? '';
+      if (code === 'JGK') return boardRows([departure('G60', '13:20', '上海虹桥', '济南西')]);
+      if (code === 'JNK') return boardRows([departure('G70', '12:40', '南京南', '济南')]);
+      return boardRows([]);
+    }
+    if (url.includes('getTrainMain')) {
+      if (url.includes('G70')) return response(g70Timetable);
+      return response({ success: false, msg: 'not found' });
+    }
+    if (url.includes('api/query?keyword=')) return response({ data: [] });
+    throw new Error(`未预期：${url}`);
+  };
+  const board = await run('journeyStart', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T04:15:00Z'),
+  });
+  assert.match(board.reply, /G70/u);
+  assert.match(board.reply, /同城换站/u);
+  journey = readState().groups[GROUP_ID];
+  assert.equal(journey.status, 'riding');
+  assert.equal(journey.current.trainCode, 'G70');
+  assert.equal(journey.current.boardStation.name, '济南');
+  // 确实同时查了当前站和同城候选站，而不是只查当前站。
+  const queriedCodes = new Set(
+    calls
+      .filter((call) => call.url.includes('bigScreen/queryTrainByStation'))
+      .map((call) => /train_station_code=([^&]+)/u.exec(call.body)?.[1] ?? ''),
+  );
+  assert.ok(queriedCodes.has('JGK'));
+  assert.ok(queriedCodes.has('JNK'));
+});
+
+test('换乘保持限定同站：只查当前站，不会去同城其它站找车', async () => {
+  const base = makeFetch();
+  const boardCodes = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      boardCodes.push(/train_station_code=([^&]+)/u.exec(String(options.body ?? ''))?.[1] ?? '');
+    }
+    return base.fetchImpl(input, options);
+  };
+  await run('journeyStart', { fetchImpl });
+  // 11:10 下「换乘」，动作在下一个停靠站济南西（12:10 到）执行。
+  await run('journeyTransfer', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T03:10:00Z'),
+  });
+  boardCodes.length = 0;
+  const result = await run('journeyStatus', {
+    fetchImpl,
+    now: Date.parse('2026-12-01T04:15:00Z'),
+  });
+  assert.match(result.reply, /G50/u);
+  assert.ok(boardCodes.length > 0);
+  // 只允许查当前站（济南西 JGK）；同城的济南 / 济南东等站不应出现。
+  assert.deepEqual([...new Set(boardCodes)], ['JGK']);
+  const journey = readState().groups[GROUP_ID];
+  assert.equal(journey.current.trainCode, 'G50');
+  assert.equal(journey.current.boardStation.name, '济南西');
 });
 
 test('下车：进入等待，24 小时后懒结算为超时', async () => {

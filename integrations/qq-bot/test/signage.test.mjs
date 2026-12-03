@@ -541,6 +541,16 @@ test('500 提示出图失败', async () => {
   assert.match(result.reply, /出图失败/);
 });
 
+test('504 render_timeout 给出服务端出图超时提示', async () => {
+  const result = await renderWithResponse({
+    status: 504,
+    payload: { ok: false, error: 'render_timeout', message: '物料生成超时，请稍后重试。' },
+  });
+  assert.match(result.reply, /物料生成超时/);
+  // 不能再落到「出图失败」的兜底文案，否则用户分不清是超时还是渲染异常。
+  assert.doesNotMatch(result.reply, /出图失败/);
+});
+
 test('超时与连不上服务给可读提示', async () => {
   const timeout = new Error('aborted');
   timeout.name = 'TimeoutError';

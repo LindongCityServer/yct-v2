@@ -143,6 +143,7 @@ test('天气指令使用配置中的城市', async () => {
       place: '上海市',
       updated: '',
       current: { temp: '8', condition: '晴', humidity: '76', wind: '西北风 3级' },
+      yesterday: { label: '昨天', low: '3', high: '11', condition: '多云' },
       days: [{ label: '今天', low: '6', high: '12', condition: '晴' }],
       alerts: [
         { title: '上海市气象台发布大风蓝色预警信号', level: '蓝色', issuedAt: '11-24 10:00' },
@@ -153,6 +154,12 @@ test('天气指令使用配置中的城市', async () => {
   assert.equal(report.card?.alerts?.[0]?.level, '蓝色');
   assert.equal(report.card?.sun?.phase, 'night');
   assert.equal(report.card?.sun?.sunrise, '06:32');
+  assert.deepEqual(report.card?.yesterday, {
+    label: '昨天',
+    low: '3',
+    high: '11',
+    condition: '多云',
+  });
   assert.equal(fullWidthMinus.card?.current.humidity, '76');
   assert.equal(fullWidthMinus.card?.current.wind, '风 4 km/h');
 });

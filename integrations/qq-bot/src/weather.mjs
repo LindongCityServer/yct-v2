@@ -55,6 +55,37 @@ const weatherDescriptions = {
   395: '强雷阵雪',
 };
 
+const wmoWeatherDescriptions = {
+  0: '晴',
+  1: '晴间多云',
+  2: '多云',
+  3: '阴',
+  45: '雾',
+  48: '雾凇',
+  51: '毛毛雨',
+  53: '毛毛雨',
+  55: '毛毛雨',
+  56: '冻毛毛雨',
+  57: '冻毛毛雨',
+  61: '小雨',
+  63: '中雨',
+  65: '大雨',
+  66: '冻雨',
+  67: '冻雨',
+  71: '小雪',
+  73: '中雪',
+  75: '大雪',
+  77: '雪粒',
+  80: '阵雨',
+  81: '阵雨',
+  82: '强阵雨',
+  85: '阵雪',
+  86: '阵雪',
+  95: '雷阵雨',
+  96: '雷阵雨伴冰雹',
+  99: '雷阵雨伴冰雹',
+};
+
 const cache = new Map();
 const cacheTtlMs = 10 * 60 * 1000;
 // 高德每月 5000 次，天气按小时缓存即可，避免多问几次就把额度用掉。
@@ -62,6 +93,9 @@ const amapCacheTtlMs = 60 * 60 * 1000;
 const adcodeCache = new Map();
 const alertCache = new Map();
 const alertCacheTtlMs = 10 * 60 * 1000;
+// 昨日天气来自 Open-Meteo 历史日数据：同地点同日期缓存 6 小时，跨天自动失效。
+const yesterdayCache = new Map();
+const yesterdayCacheTtlMs = 6 * 60 * 60 * 1000;
 
 const regionNames = {
   Anhui: '安徽',
@@ -204,7 +238,20 @@ export async function fetchWeatherReport({
     });
   }
 
-  const alertItems = includeAlerts ? await alertItemsPromise : [];
+  // 昨日天气不阻塞主流程：拿不到坐标或 Open-Meteo 失败时静默省略，卡片仍只显示今天起。
+  const reportDate = /^\d{4}-\d{2}-\d{2}$/u.test(String(report.date ?? ''))
+    ? String(report.date)
+    : localDateKey(timestamp);
+  const [alertItems, yesterday] = await Promise.all([
+    includeAlerts ? alertItemsPromise : Promise.resolve([]),
+    loadYesterdayWeather({
+      coordinates: report.coordinates,
+      dateText: reportDate,
+      timeoutMs,
+      fetchImpl,
+      now,
+    }),
+  ]);
   const alerts = includeAlerts ? pickWeatherAlerts(alertItems, report.alertLocation ?? {}) : [];
   // 天气本身缓存 10–60 分钟，但昼夜阶段必须按当前时刻重算，否则傍晚会继续用白天的主题色。
   // minutes 用于卡片在天空色矩阵之间做连续取色（日出/日落之间的渐变）。
@@ -217,10 +264,23 @@ export async function fetchWeatherReport({
     : undefined;
   return {
     ...report,
+    yesterday,
     sun,
     alerts,
-    text: appendWeatherAlertText(report.text, alerts),
+    text: appendWeatherAlertText(
+      yesterday ? insertYesterdayWeatherText(report.text, yesterday) : report.text,
+      alerts,
+    ),
   };
+}
+
+/** 文字回复也在「今天」之前补一行昨天，和卡片保持一致。 */
+function insertYesterdayWeatherText(text, yesterday) {
+  const lines = String(text ?? '').split('\n');
+  const todayIndex = lines.findIndex((line) => /^今天/u.test(line));
+  const line = `昨天 ${yesterday.low}~${yesterday.high}℃、${yesterday.condition}。`;
+  lines.splice(todayIndex >= 0 ? todayIndex : 1, 0, line);
+  return lines.join('\n');
 }
 
 /** 预警插在标题行之后，保持原有“现在 / 今天 / 明天”行不变。 */
@@ -428,6 +488,7 @@ async function requestAmapWeather(city, amapKey, { timeoutMs, fetchImpl, now = D
     location: labels.location,
     alertLocation: labels.location,
     updated: report ? `${report}更新` : '',
+    date,
     current,
     days,
     sun,
@@ -580,8 +641,8 @@ async function requestWttrWeather(city, { timeoutMs, fetchImpl, now = Date.now }
   const windSpeed = roundOrEmpty(current.windspeedKmph);
   const coordinates = parseCoordinates(
     [
-      nestedValue(payload?.nearest_area?.[0]?.latitude),
       nestedValue(payload?.nearest_area?.[0]?.longitude),
+      nestedValue(payload?.nearest_area?.[0]?.latitude),
     ].join(','),
   );
   return {
@@ -592,6 +653,7 @@ async function requestWttrWeather(city, { timeoutMs, fetchImpl, now = Date.now }
     location: labels.location,
     alertLocation: labels.location,
     updated: '',
+    date: textValue(weatherDays[0]?.date) || localDateKey(now()),
     current: {
       temp: String(round(current.temp_C)),
       condition: describeWeather(current.weatherCode),
@@ -605,6 +667,78 @@ async function requestWttrWeather(city, { timeoutMs, fetchImpl, now = Date.now }
     alertKeywords: buildAlertKeywords(regionLabel, areaLabel, '', city),
     source: 'wttr',
   };
+}
+
+/**
+ * 昨日天气：用 Open-Meteo 的 past_days=1 日数据补「昨天」列。
+ * 不依赖高德 Key；拿不到坐标、请求失败或日期对不上时静默返回 undefined，卡片只显示今天起。
+ */
+async function loadYesterdayWeather({
+  coordinates,
+  dateText,
+  timeoutMs = 12_000,
+  fetchImpl = fetch,
+  now = Date.now,
+} = {}) {
+  if (!coordinates) {
+    return undefined;
+  }
+  const yesterdayKey = addDaysToDateKey(dateText, -1);
+  if (!yesterdayKey) {
+    return undefined;
+  }
+  const latitude = Number(coordinates.latitude);
+  const longitude = Number(coordinates.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return undefined;
+  }
+  const timestamp = now();
+  const cacheKey = `${latitude.toFixed(3)},${longitude.toFixed(3)}:${yesterdayKey}`;
+  const cached = yesterdayCache.get(cacheKey);
+  if (cached && cached.expiresAt > timestamp) {
+    return cached.value;
+  }
+  const url = new URL('https://api.open-meteo.com/v1/forecast');
+  url.searchParams.set('latitude', String(latitude));
+  url.searchParams.set('longitude', String(longitude));
+  url.searchParams.set('daily', 'weather_code,temperature_2m_max,temperature_2m_min');
+  url.searchParams.set('timezone', 'Asia/Shanghai');
+  url.searchParams.set('past_days', '1');
+  url.searchParams.set('forecast_days', '1');
+  try {
+    const response = await fetchImpl(url.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(Math.min(Math.max(Number(timeoutMs) || 0, 1_000), 5_000)),
+    });
+    if (!response.ok) {
+      return undefined;
+    }
+    const payload = await response.json();
+    const daily = payload?.daily;
+    const times = Array.isArray(daily?.time) ? daily.time : [];
+    const index = times.indexOf(yesterdayKey);
+    if (index < 0) {
+      return undefined;
+    }
+    const high = Number(daily?.temperature_2m_max?.[index]);
+    const low = Number(daily?.temperature_2m_min?.[index]);
+    if (!Number.isFinite(high) || !Number.isFinite(low)) {
+      return undefined;
+    }
+    const value = {
+      label: '昨天',
+      low: String(Math.round(low)),
+      high: String(Math.round(high)),
+      condition: describeWmoWeather(daily?.weather_code?.[index]),
+    };
+    yesterdayCache.set(cacheKey, {
+      expiresAt: timestamp + yesterdayCacheTtlMs,
+      value,
+    });
+    return value;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -745,7 +879,11 @@ function parseCoordinates(value) {
   if (!text) {
     return undefined;
   }
-  const [longitudeText, latitudeText] = text.split(',');
+  const [longitudeText = '', latitudeText = ''] = text.split(',');
+  // 缺经纬度时 wttr 会传空串；Number('') 是 0，必须先把空值挡掉，避免拿 (0,0) 当坐标。
+  if (!longitudeText.trim() || !latitudeText.trim()) {
+    return undefined;
+  }
   const longitude = Number(longitudeText);
   const latitude = Number(latitudeText);
   if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
@@ -777,6 +915,16 @@ function convertTo24Hour(value) {
 /** 主要城市都在 UTC+8；这里用固定偏移算当地日期 / 分钟，避免依赖运行机器时区。 */
 function localDateKey(nowMs) {
   const date = new Date(nowMs + 8 * 60 * 60 * 1000);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** 在 YYYY-MM-DD 上加减天数；格式不合法时返回空串。 */
+function addDaysToDateKey(dateText, delta) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(textValue(dateText));
+  if (!match) {
+    return '';
+  }
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + delta));
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 }
 
@@ -878,6 +1026,10 @@ function describeWeather(code) {
   return weatherDescriptions[Number(code)] ?? '天气状况未知';
 }
 
+function describeWmoWeather(code) {
+  return wmoWeatherDescriptions[Number(code)] ?? '天气状况未知';
+}
+
 /**
  * 高德返回省/市/区；直接把查询词当标题会把“浦东”写成“浦东天气”，
  * 但真实数据可能是“上海市浦东新区”，所以按行政区拼出实际位置。
@@ -976,4 +1128,5 @@ export function clearWeatherCache() {
   cache.clear();
   adcodeCache.clear();
   alertCache.clear();
+  yesterdayCache.clear();
 }

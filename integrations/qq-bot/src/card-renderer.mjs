@@ -255,6 +255,7 @@ function normalizeCard(input) {
         title: cleanText(card.title, 30) || "\u672C\u5730\u6307\u4EE4",
         eyebrow: cleanText(card.eyebrow, 40),
         color: normalizeColor(card.color),
+        iconTile: normalizeLiveryIconTile(card.iconTile),
         meta: normalizeTextArray(card.meta, 4, 32),
         description: normalizeTextArray(card.description, 40, 180),
         rows: normalizeActionRows(card.rows),
@@ -447,6 +448,10 @@ function normalizeCard(input) {
         band: normalizeColor(card.band ?? card.tile ?? card.color),
         glyph: normalizeColor(card.glyph ?? "#FFFFFF"),
         icon: liveryIconPaths24[iconName] ? iconName : "directions_railway",
+        imageDataUri: normalizeInlineImage(card.imageDataUri),
+        imageCredit: cleanText(card.imageCredit, 60),
+        imageCaption: cleanText(card.imageCaption, 60),
+        imageSourceUrl: cleanText(card.imageSourceUrl, 200),
         meta: normalizeTextArray(card.meta, 4, 32),
         schedule: cleanText(card.schedule, 60),
         rows: rows ?? [],
@@ -480,6 +485,16 @@ function normalizeCard(input) {
         }),
         5
       );
+      const yesterdayRow = normalizeRows(
+        card.yesterday && typeof card.yesterday === "object" ? [card.yesterday] : [],
+        (row) => ({
+          label: cleanText(row.label, 8) || "\u6628\u5929",
+          low: cleanText(row.low, 8),
+          high: cleanText(row.high, 8),
+          condition: cleanText(row.condition, 16)
+        }),
+        1
+      )?.[0];
       const alerts = normalizeRows(
         card.alerts,
         (row) => ({
@@ -508,6 +523,7 @@ function normalizeCard(input) {
           humidity: cleanText(current.humidity, 8),
           wind: cleanText(current.wind, 24)
         },
+        ...yesterdayRow ? { yesterday: yesterdayRow } : {},
         days: days ?? [],
         alerts: alerts ?? [],
         sun,
@@ -678,6 +694,7 @@ function buildGenericCard(card) {
     height,
     color: view.color,
     icon: view.icon,
+    iconTile: view.iconTile,
     title: view.title,
     eyebrow: view.eyebrow,
     footer: view.footer,
@@ -1108,7 +1125,18 @@ function buildTrainCard(card) {
   const glyph = normalizeColor(card.glyph ?? "#FFFFFF");
   const icon = card.icon && liveryIconPaths24[card.icon] ? card.icon : "directions_railway";
   const meta = layoutMeta(card.meta ?? []);
-  const scheduleStart = meta.height > 0 ? meta.endY + 26 : 168;
+  const coverImage = card.imageDataUri || "";
+  const hasCover = Boolean(coverImage);
+  const coverTop = meta.height > 0 ? meta.endY + 16 : 166;
+  const coverHeight = 200;
+  const coverCredit = hasCover && card.imageCredit ? `<text x="680" y="${coverTop + coverHeight + 18}" text-anchor="end" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+    shortText(card.imageCredit, 60)
+  )}</text>` : "";
+  const coverCaption = hasCover && card.imageCaption ? `<text x="40" y="${coverTop + coverHeight + 18}" font-size="10.5" fill="${colors.textMuted}">\u8F66\u578B\u793A\u610F\u56FE\uFF1A${escapeXml(
+    shortText(card.imageCaption, 34)
+  )}\uFF08\u975E\u672C\u8D9F\u5B9E\u62CD\uFF09</text>` : "";
+  const coverBlock = hasCover ? coverHeight + (coverCredit || coverCaption ? 34 : 22) : 0;
+  const scheduleStart = (meta.height > 0 ? meta.endY + 26 : 168) + coverBlock;
   const schedule = card.schedule ? `<text x="40" y="${scheduleStart}" font-size="17" font-weight="600" fill="${colors.textSecondary}">${escapeXml(
     shortText(card.schedule, 40)
   )}</text>` : "";
@@ -1228,9 +1256,16 @@ function buildTrainCard(card) {
     recentHeight = 30 + Math.ceil(recent.length / recentColumns) * cellHeight + 12;
   }
   const height = Math.max(420, timelineBottom + recentHeight + 120);
+  const coverSvg = hasCover ? [
+    `<defs><clipPath id="train-cover-clip"><rect x="40" y="${coverTop}" width="640" height="${coverHeight}" rx="20"/></clipPath></defs>`,
+    `<image x="40" y="${coverTop}" width="640" height="${coverHeight}" href="${coverImage}" preserveAspectRatio="xMidYMid slice" clip-path="url(#train-cover-clip)"/>`
+  ].join("") : "";
   const body = [
     `<rect x="40" y="142" width="640" height="4" rx="2" fill="${band}"/>`,
     meta.svg,
+    coverSvg,
+    coverCaption,
+    coverCredit,
     schedule,
     timeline.join(""),
     recentSvg
@@ -1286,28 +1321,107 @@ function buildWeatherCard(card) {
   const alertBlockHeight = alerts.length > 0 ? alerts.length * 52 + 16 : 0;
   const alertStartX = 48;
   const alertStartY = 440;
-  const forecastDays = card.days.slice(0, 5);
+  const yesterday = card.yesterday;
+  const futureDays = card.days.slice(0, 5);
+  const forecastDays = yesterday ? [yesterday, ...futureDays] : futureDays;
+  const todayIndex = yesterday ? 1 : 0;
+  const hasTodayColumn = futureDays.length > 0;
   const forecastLabelY = 438 + alertBlockHeight;
-  const daysStartY = 466 + alertBlockHeight;
-  const days = forecastDays.map((day, index) => {
-    const y = daysStartY + index * 70;
+  const forecastTop = 466 + alertBlockHeight;
+  const forecastColumns = Math.max(forecastDays.length, 1);
+  const columnWidth = 640 / forecastColumns;
+  const columnCenters = forecastDays.map((_, index) => 40 + columnWidth * (index + 0.5));
+  const temperatures = forecastDays.flatMap((day) => [parseForecastTemperature(day.high), parseForecastTemperature(day.low)]).filter((value) => value !== null);
+  let minTemperature = temperatures.length > 0 ? Math.min(...temperatures) : -5;
+  let maxTemperature = temperatures.length > 0 ? Math.max(...temperatures) : 35;
+  if (maxTemperature - minTemperature < 8) {
+    const middle = (maxTemperature + minTemperature) / 2;
+    minTemperature = middle - 4;
+    maxTemperature = middle + 4;
+  }
+  minTemperature -= 1;
+  maxTemperature += 1;
+  const plotTop = forecastTop + 96;
+  const plotHeight = 108;
+  const plotY = (value) => plotTop + (maxTemperature - value) / (maxTemperature - minTemperature) * plotHeight;
+  const highSeries = forecastDays.flatMap((day, index) => {
+    const value = parseForecastTemperature(day.high);
+    return value === null ? [] : [{ x: columnCenters[index], y: plotY(value), value }];
+  });
+  const lowSeries = forecastDays.flatMap((day, index) => {
+    const value = parseForecastTemperature(day.low);
+    return value === null ? [] : [{ x: columnCenters[index], y: plotY(value), value }];
+  });
+  const temperatureGradient = forecastDays.length > 1 ? `<defs><linearGradient id="temperature-scale" gradientUnits="userSpaceOnUse" x1="0" y1="${plotTop}" x2="0" y2="${plotTop + plotHeight}">${temperatureGradientStops(
+    minTemperature,
+    maxTemperature
+  ).map(
+    (stop) => `<stop offset="${(stop.offset * 100).toFixed(2)}%" stop-color="${stop.color}"/>`
+  ).join("")}</linearGradient></defs>` : "";
+  const highlightWidth = Math.min(columnWidth - 8, 128);
+  const todayHighlight = hasTodayColumn && forecastDays.length > 1 ? `<rect x="${(columnCenters[todayIndex] - highlightWidth / 2).toFixed(1)}" y="${forecastTop + 2}" width="${highlightWidth.toFixed(1)}" height="248" rx="20" fill="${color}" fill-opacity="0.06"/>` : "";
+  const dayLabels = forecastDays.map(
+    (day, index) => `<text x="${columnCenters[index].toFixed(1)}" y="${forecastTop + 22}" text-anchor="middle" font-size="14" font-weight="700" fill="${index === todayIndex && hasTodayColumn ? colors.text : yesterday && index === 0 ? colors.textMuted : colors.textSecondary}">${escapeXml(shortText(day.label, 8))}</text>`
+  ).join("");
+  const dayIcons = forecastDays.map(
+    (day, index) => renderMaterialIconPath(
+      weatherIconName(day.condition),
+      columnCenters[index] - 17,
+      forecastTop + 34,
+      34,
+      yesterday && index === 0 ? colors.textMuted : weatherSkyColor(day.condition, "day")
+    )
+  ).join("");
+  const seriesList = [highSeries, lowSeries];
+  const seriesCasing = seriesList.filter((points) => points.length > 1).map(
+    (points) => `<path d="${smoothSeriesPath(points)}" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>`
+  ).join("");
+  const seriesPaths = seriesList.filter((points) => points.length > 1).map(
+    (points) => `<path d="${smoothSeriesPath(points)}" fill="none" stroke="url(#temperature-scale)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`
+  ).join("");
+  const seriesDots = seriesList.flatMap(
+    (points) => points.map(
+      (point) => `<circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="3.6" fill="${temperatureScaleColor(point.value)}" stroke="#FFFFFF" stroke-width="2"/>`
+    )
+  ).join("");
+  const temperatureLabels = forecastDays.map((day, index) => {
+    const high = parseForecastTemperature(day.high);
+    const low = parseForecastTemperature(day.low);
+    const x = columnCenters[index].toFixed(1);
+    const historical = Boolean(yesterday && index === 0);
     return [
-      `<g transform="translate(40,${y})">`,
-      `<text x="0" y="28" font-size="22" font-weight="700" fill="${colors.text}">${escapeXml(day.label)}</text>`,
-      renderMaterialIconPath(
-        weatherIconName(day.condition),
-        94,
-        0,
-        38,
-        weatherSkyColor(day.condition, "day")
-      ),
-      `<text x="146" y="28" font-size="24" font-weight="700" fill="${colors.text}">${escapeXml(day.low || "--")}\xB0 ~ ${escapeXml(day.high || "--")}\xB0</text>`,
-      `<text x="300" y="28" font-size="18" fill="${colors.textSecondary}">${escapeXml(shortText(day.condition || "\u5929\u6C14\u672A\u77E5", 12))}</text>`,
-      `<line x1="0" y1="48" x2="640" y2="48" stroke="${colors.borderSubtle}"/>`,
-      "</g>"
+      high === null ? "" : `<text x="${x}" y="${(plotY(high) - 10).toFixed(1)}" text-anchor="middle" font-size="21" font-weight="700" fill="${historical ? colors.textMuted : colors.text}">${escapeXml(formatForecastTemperature(day.high))}</text>`,
+      low === null ? "" : `<text x="${x}" y="${(plotY(low) + 21).toFixed(1)}" text-anchor="middle" font-size="18" font-weight="600" fill="${historical ? colors.textMuted : colors.textSecondary}">${escapeXml(formatForecastTemperature(day.low))}</text>`
     ].join("");
   }).join("");
-  const forecast = days || `<text x="40" y="${daysStartY}" font-size="16" fill="${colors.textMuted}">\u6682\u65E0\u9884\u62A5\u6570\u636E</text>`;
+  const forecastConditions = forecastDays.map(
+    (day, index) => `<text x="${columnCenters[index].toFixed(1)}" y="${forecastTop + 240}" text-anchor="middle" font-size="12.5" fill="${colors.textMuted}">${escapeXml(shortText(day.condition || "\u5929\u6C14\u672A\u77E5", 8))}</text>`
+  ).join("");
+  const singleDay = forecastDays.length === 1 ? forecastDays[0] : null;
+  const forecast = singleDay ? [
+    `<rect x="40" y="${forecastTop}" width="640" height="96" rx="20" fill="${color}" fill-opacity="0.06"/>`,
+    `<text x="64" y="${forecastTop + 56}" font-size="22" font-weight="700" fill="${colors.text}">${escapeXml(shortText(singleDay.label, 8))}</text>`,
+    renderMaterialIconPath(
+      weatherIconName(singleDay.condition),
+      152,
+      forecastTop + 26,
+      44,
+      weatherSkyColor(singleDay.condition, "day")
+    ),
+    `<text x="216" y="${forecastTop + 60}" font-size="26" font-weight="700" fill="${colors.text}">${escapeXml(formatForecastTemperature(singleDay.low))} ~ ${escapeXml(formatForecastTemperature(singleDay.high))}</text>`,
+    `<text x="640" y="${forecastTop + 58}" text-anchor="end" font-size="18" fill="${colors.textSecondary}">${escapeXml(shortText(singleDay.condition || "\u5929\u6C14\u672A\u77E5", 10))}</text>`
+  ].join("") : forecastDays.length > 1 ? [
+    temperatureGradient,
+    todayHighlight,
+    dayLabels,
+    dayIcons,
+    seriesCasing,
+    seriesPaths,
+    seriesDots,
+    temperatureLabels,
+    forecastConditions
+  ].join("") : `<text x="40" y="${forecastTop + 26}" font-size="16" fill="${colors.textMuted}">\u6682\u65E0\u9884\u62A5\u6570\u636E</text>`;
+  const forecastBlockHeight = singleDay ? 112 : forecastDays.length > 1 ? 256 : 48;
   const sunText = card.sun?.sunrise && card.sun?.sunset ? `\u65E5\u51FA ${card.sun.sunrise} \xB7 \u65E5\u843D ${card.sun.sunset}` : "";
   const alertSvg = alerts.map((alert, index) => {
     const levelColor = weatherAlertColor(alert.level);
@@ -1347,7 +1461,7 @@ function buildWeatherCard(card) {
     forecast
   ].join("");
   return buildFrame({
-    height: 700 + alertBlockHeight + Math.max(0, forecastDays.length - 2) * 70,
+    height: forecastTop + forecastBlockHeight + 96,
     color,
     icon: card.sun?.phase === "night" ? "partly_cloudy_night" : "partly_cloudy_day",
     title: `${card.place}\u5929\u6C14`,
@@ -1355,6 +1469,94 @@ function buildWeatherCard(card) {
     footer: card.footer || "\u6570\u636E\u6765\u81EA\u516C\u5F00\u5929\u6C14\u670D\u52A1",
     body
   });
+}
+function parseForecastTemperature(value) {
+  const normalized = String(value ?? "").replace(/[−－]/gu, "-");
+  const match = /-?\d+(?:\.\d+)?/u.exec(normalized);
+  if (!match) {
+    return null;
+  }
+  const number = Number(match[0]);
+  return Number.isFinite(number) ? number : null;
+}
+function formatForecastTemperature(value) {
+  const text = String(value ?? "").trim();
+  if (!text) {
+    return "--";
+  }
+  return /°$/u.test(text) ? text : `${text}\xB0`;
+}
+var temperatureScale = [
+  { value: -30, color: "#3F4D9E" },
+  { value: -20, color: "#3F6FC4" },
+  { value: -10, color: "#3B8FD6" },
+  { value: 0, color: "#4FB3C4" },
+  { value: 10, color: "#8FC46A" },
+  { value: 20, color: "#E8B53A" },
+  { value: 30, color: "#E37B2E" },
+  { value: 40, color: "#D64545" }
+];
+function temperatureScaleColor(value) {
+  if (value <= temperatureScale[0].value) {
+    return temperatureScale[0].color;
+  }
+  for (let index = 1; index < temperatureScale.length; index += 1) {
+    const previous = temperatureScale[index - 1];
+    const next = temperatureScale[index];
+    if (value <= next.value) {
+      const ratio = (value - previous.value) / (next.value - previous.value);
+      return mixHexColors(previous.color, next.color, ratio);
+    }
+  }
+  return temperatureScale[temperatureScale.length - 1].color;
+}
+function temperatureGradientStops(minValue, maxValue) {
+  const stops = [
+    { offset: 0, color: temperatureScaleColor(maxValue) },
+    { offset: 1, color: temperatureScaleColor(minValue) }
+  ];
+  for (const stop of temperatureScale) {
+    if (stop.value > minValue && stop.value < maxValue) {
+      stops.push({
+        offset: (maxValue - stop.value) / (maxValue - minValue),
+        color: stop.color
+      });
+    }
+  }
+  return stops.sort((left, right) => left.offset - right.offset);
+}
+function mixHexColors(from, to, ratio) {
+  const [fromRed, fromGreen, fromBlue] = parseHexColor(from);
+  const [toRed, toGreen, toBlue] = parseHexColor(to);
+  const channels = [
+    fromRed + (toRed - fromRed) * ratio,
+    fromGreen + (toGreen - fromGreen) * ratio,
+    fromBlue + (toBlue - fromBlue) * ratio
+  ];
+  return `#${channels.map((channel) => clampChannel(channel).toString(16).padStart(2, "0")).join("")}`;
+}
+function smoothSeriesPath(points) {
+  if (points.length < 2) {
+    return "";
+  }
+  const format = (value) => value.toFixed(1);
+  let path = `M${format(points[0].x)} ${format(points[0].y)}`;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const previous = points[index - 1] ?? points[index];
+    const current = points[index];
+    const next = points[index + 1];
+    const following = points[index + 2] ?? next;
+    const minY = Math.min(current.y, next.y);
+    const maxY = Math.max(current.y, next.y);
+    const clampY = (value) => Math.min(maxY, Math.max(minY, value));
+    const clampX = (value) => Math.min(next.x, Math.max(current.x, value));
+    const control1X = clampX(current.x + (next.x - previous.x) / 6);
+    const control2X = clampX(next.x - (following.x - current.x) / 6);
+    const control1Y = clampY(current.y + (next.y - previous.y) / 6);
+    const control2Y = clampY(next.y - (following.y - current.y) / 6);
+    path += ` C${format(control1X)} ${format(control1Y)},${format(control2X)} ${format(control2Y)},${format(next.x)} ${format(next.y)}`;
+  }
+  return path;
 }
 function buildStatsCard(card) {
   const period = card.days === 1 ? "\u4ECA\u5929" : `\u6700\u8FD1 ${card.days} \u5929`;
@@ -1981,6 +2183,7 @@ function toView(card) {
         title: card.title,
         eyebrow: card.eyebrow || "\u672C\u5730\u6307\u4EE4",
         color: normalizeColor(card.color),
+        iconTile: card.iconTile,
         meta: card.meta ?? [],
         description: card.description ?? [],
         rows: card.rows ?? [],
@@ -2012,18 +2215,20 @@ function renderHeader(header) {
   ].join("");
 }
 function renderLiveryIconTile(input) {
-  const bandHeight = Math.max(8, Math.round(input.size * 0.13));
-  const radius = Math.round(input.size * 0.16);
+  const bandHeight = Math.max(7, Math.round(input.size * 0.09));
+  const radius = Math.round(input.size * 0.18);
   const iconSize = Math.round(input.size * 0.54);
   const iconX = input.x + (input.size - iconSize) / 2;
   const iconY = input.y + (input.size - bandHeight - iconSize) / 2 + 2;
   const path = liveryIconPaths24[input.icon] ?? liveryIconPaths24.directions_railway;
   const scale = iconSize / 24;
+  const goldSheen = input.glyph.toLowerCase() === "#d4af37";
+  const glyphFill = goldSheen ? "url(#livery-gold)" : input.glyph;
   return [
-    `<defs><clipPath id="livery-tile-clip"><rect x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" rx="${radius}"/></clipPath></defs>`,
+    `<defs><clipPath id="livery-tile-clip"><rect x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" rx="${radius}"/></clipPath>${goldSheen ? '<linearGradient id="livery-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F0D77E"/><stop offset="55%" stop-color="#D4AF37"/><stop offset="100%" stop-color="#B3861C"/></linearGradient>' : ""}</defs>`,
     `<rect x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" rx="${radius}" fill="${input.tile}"/>`,
     `<rect x="${input.x}" y="${input.y + input.size - bandHeight}" width="${input.size}" height="${bandHeight}" fill="${input.band}" clip-path="url(#livery-tile-clip)"/>`,
-    `<g transform="translate(${iconX.toFixed(1)},${iconY.toFixed(1)}) scale(${scale.toFixed(4)})"><path d="${path}" fill="${input.glyph}"/></g>`
+    `<g transform="translate(${iconX.toFixed(1)},${iconY.toFixed(1)}) scale(${scale.toFixed(4)})"><path d="${path}" fill="${glyphFill}"/></g>`
   ].join("");
 }
 function renderMaterialIcon(name, tileX, tileY, tileSize) {
@@ -2665,6 +2870,19 @@ function normalizeInlineImage(value) {
 function normalizeColor(value) {
   const text = String(value ?? "");
   return /^#[0-9a-f]{6}$/i.test(text) ? text : colors.primary;
+}
+function normalizeLiveryIconTile(value) {
+  if (!value || typeof value !== "object") {
+    return void 0;
+  }
+  const tile = value;
+  const icon = cleanText(tile.icon, 32);
+  return {
+    tile: normalizeColor(tile.tile),
+    band: normalizeColor(tile.band),
+    glyph: normalizeColor(tile.glyph),
+    icon: liveryIconPaths24[icon] ? icon : "directions_railway"
+  };
 }
 function normalizeOptionalImageUrl(value) {
   const text = cleanText(value, 500);

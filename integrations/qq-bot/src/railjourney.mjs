@@ -4,7 +4,7 @@
  * 规则摘要：
  * - 基地城市 = 群默认天气城市；任何人可从基地城市候选站找最近一班车（≥10 分钟）；
  * - 所有人可抢操作，到站前最后一条指令生效；动作默认在下一停靠站执行，也可指定前方下车站，发「留在车上」可撤单；
- * - 下车在站内等待（≥10 分钟可再上车），在站等待超过 24 小时旅程结束；
+ * - 下车在站内等待（≥10 分钟可再上车；再上车时从当前站和同城候选站里挑随机班次）；
  * - 换乘 = 同站 ≥5 分钟后最近一班；返航 = 同站往基地城市或铁路枢纽方向的最近一班；
  * - 在基地城市下车、坐到重复车次、管理员结束、等待超时都会结算；
  * - 机器人不能主动发消息，所有推进都在收到指令时按当前时间懒结算。
@@ -13,7 +13,11 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { loadStationCoverForName, resolveTrainLiveryForCard } from './railway.mjs';
+import {
+  loadStationCoverForName,
+  loadTrainModelCoverForCarType,
+  resolveTrainLiveryForCard,
+} from './railway.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -240,6 +244,32 @@ function candidateStationsForCity(city) {
   const preferred = stations.filter((station) => station.name.startsWith(city));
   const rest = stations.filter((station) => !station.name.startsWith(city));
   return [...preferred, ...rest].slice(0, MAX_CANDIDATE_STATIONS);
+}
+
+/**
+ * 下车等待后再次「上车」的候选站：当前站 + 当前站所在城市的候选站。
+ *
+ * 用户要求（2026-12-03）：等待后可以上同城多站的随机班次；换乘 / 返航仍保持「同站」，
+ * 不经过这里（见 applyAlightAction）。上限比首次上车多 1 个，保证当前站即使被
+ * MAX_CANDIDATE_STATIONS 截断也不会丢；候选站太多会放大 12306 大屏请求，因此不放开全城。
+ */
+function waitingBoardStations(station) {
+  const city = textValue(station?.city);
+  const candidates = city ? candidateStationsForCity(city) : [];
+  const merged = [];
+  const seen = new Set();
+  for (const item of [station, ...candidates]) {
+    if (!item?.name) {
+      continue;
+    }
+    const key = `${item.code || ''}|${item.name}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged.slice(0, MAX_CANDIDATE_STATIONS + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1108,6 +1138,26 @@ async function loadCoverFast({ fetchImpl, config, logger, stationName }) {
   }
 }
 
+/** 限时加载车型百科封面：慢或失败都返回 null，不阻塞行程卡。 */
+async function loadTrainMediaFast({ fetchImpl, config, logger, carType, unit }) {
+  if (!textValue(carType) && !textValue(unit)) {
+    return null;
+  }
+  try {
+    const result = await Promise.race([
+      loadTrainModelCoverForCarType({ config, fetchImpl, logger, carType, unit }),
+      new Promise((resolve) => {
+        // 车型封面是锦上添花：给 1.8 秒，超时就先出卡（下次命中缓存）。
+        const timer = setTimeout(() => resolve(null), 1800);
+        timer.unref?.();
+      }),
+    ]);
+    return result?.imageDataUri ? result : null;
+  } catch {
+    return null;
+  }
+}
+
 function buildNoticeCard({
   icon,
   title,
@@ -1427,7 +1477,7 @@ function buildStatusReply(journey, nowMs) {
   return lines.join('\n');
 }
 
-function buildStatusCard(journey, nowMs) {
+async function buildStatusCard(journey, nowMs, mediaOptions = {}) {
   if (journey.status === 'riding' && journey.current && journey.currentView) {
     const view = journey.currentView;
     const rows = [];
@@ -1469,6 +1519,14 @@ function buildStatusCard(journey, nowMs) {
       trainCode: journey.current.trainCode,
       unit: journey.current.unit,
     });
+    // 行程卡也展示当前车次的车型百科封面（按车型匹配；车组号只用于明确的覆盖/同车组照片）。
+    const trainMedia = await loadTrainMediaFast({
+      fetchImpl: mediaOptions.fetchImpl,
+      config: mediaOptions.config,
+      logger: mediaOptions.logger,
+      carType: journey.current.carType,
+      unit: journey.current.unit,
+    });
     const viewStops = view.stops;
     const nextStop = viewStops[view.nextIndex] ?? null;
     const endStop = viewStops[view.endIndex] ?? null;
@@ -1486,6 +1544,14 @@ function buildStatusCard(journey, nowMs) {
       band: livery.band,
       glyph: livery.glyph,
       icon: livery.icon,
+      ...(trainMedia?.imageDataUri
+        ? {
+            imageDataUri: trainMedia.imageDataUri,
+            imageCredit: trainMedia.imageCredit,
+            imageCaption: trainMedia.imageCaption,
+            imageSourceUrl: trainMedia.imageSourceUrl,
+          }
+        : {}),
       meta: [
         journey.current.carType,
         journey.current.unit ? `车组 ${journey.current.unit}` : '',
@@ -1584,7 +1650,7 @@ function buildSettlementText(journey) {
 
 const JOURNEY_GUIDE_TEXT = [
   '铁路漫游是全群共享一条旅程的小游戏，默认关闭：群主或管理员发送 /模块 开 铁路漫游 开启，依赖「铁路查询」模块。',
-  '玩法：上车从本群默认城市（基地城市）挑 10 分钟后最近的一班，并在最近班次起 30 分钟内随机一班；换乘同样随机，返航取最近一班。在基地城市下车、坐到重复车次、在站等待超过 24 小时或管理员结束旅行时结算。',
+  '玩法：上车从本群默认城市（基地城市）挑 10 分钟后最近的一班，并在最近班次起 30 分钟内随机一班；换乘同样随机，返航取最近一班。下车等待后再次上车，会从当前站和同城其它候选站里一起挑（仍在 30 分钟内随机）；换乘/返航仍严格限定当前站。在基地城市下车、坐到重复车次、在站等待超过 24 小时或管理员结束旅行时结算。',
   '指令：上车、行程、下车 [站名]、换乘 [站名]、返航 [站名]、留在车上、旅行榜、结束旅行（群主/管理员）。下车/换乘/返航默认在下一停靠站执行，也可以指定前方车站；发「留在车上」可撤单。',
   '计分：完赛 +100；独特到访车站 ×10、城市 ×20、到达铁路枢纽 ×25、乘车次数 ×15、经过停靠站 ×2、换乘 ×5；超时 −20（最低 0 分）。到访车站/城市按上下车站去重，排行榜每群保留历史最好成绩。',
   '上车卡会列出本车经停站和时刻；如果上段旅程已经自动结算但还没出结算卡，发「上车」会先结算再立刻开始新旅程。',
@@ -1604,7 +1670,7 @@ function buildJourneyGuideCard(ctx) {
       '机器人不能主动发消息，所有到站/超时都在下一条指令时懒结算；上车卡会列出经停站与时刻。',
     ],
     rows: [
-      { label: '上车', detail: '从基地城市或当前等待站找车', value: '开始' },
+      { label: '上车', detail: '从基地城市或等待站（含同城候选站）找车', value: '开始' },
       { label: '行程', detail: '当前车次、下一站、待定动作与历史', value: '查看' },
       { label: '下车 / 换乘 / 返航', detail: '可带站名，如 下车 济南西', value: '到站执行' },
       { label: '留在车上', detail: '撤销待定的下车/换乘/返航', value: '撤单' },
@@ -1805,19 +1871,24 @@ async function handleWaitingBoard({
   nowMs,
   logger,
 }) {
-  const station = journey.waiting?.station;
-  if (!station) {
+  const waitingStation = journey.waiting?.station;
+  if (!waitingStation) {
     return { reply: '当前没有可上车的车站，发送「行程」查看状态。' };
   }
+  // 等待后再上车：从「当前站 + 同城候选站」里挑班次，30 分钟窗口内随机；
+  // 换乘/返航仍由 applyAlightAction 固定在当前站，不经过这条分支。
+  const stations = waitingBoardStations(waitingStation);
   const found = await findTrackableDeparture({
     fetchImpl,
     config,
-    stations: [station],
+    stations,
     afterMs: nowMs + LEAD_BOARD_MS,
     randomWindowMs: 30 * 60 * 1000,
   });
   if (!found) {
-    return { reply: `${station.name} 今明两天暂时没有能取到时刻的车次，稍后再试。` };
+    return {
+      reply: `${waitingStation.name} 及同城车站今明两天暂时没有能取到时刻的车次，稍后再试。`,
+    };
   }
   if (journey.trainCodes.includes(found.departure.trainCode.toUpperCase())) {
     settleJourney(state, journey, 'repeat', nowMs);
@@ -1827,32 +1898,41 @@ async function handleWaitingBoard({
       card: buildSettlementCard(journey, nowMs),
     };
   }
+  const boardStation = {
+    name: found.station.name,
+    code: found.station.code,
+    city: found.station.city,
+  };
+  const switchedStation = boardStation.name !== waitingStation.name;
   const actor = actorFromContext(context);
   const [unit, cover] = await Promise.all([
     loadTrainUnit({ fetchImpl, config, trainCode: found.departure.trainCode }),
-    loadCoverFast({ fetchImpl, config, logger, stationName: station.name }),
+    loadCoverFast({ fetchImpl, config, logger, stationName: boardStation.name }),
   ]);
   beginLeg(journey, {
     trainCode: found.departure.trainCode,
     originDateKey: found.departure.originDateKey,
     carType: found.departure.carType,
     unit,
-    station,
+    station: boardStation,
     boardEpoch: found.departureEpoch,
     endStation: found.departure.endStation,
   });
   noteActor(journey, actor);
+  const switchedText = switchedStation
+    ? `（同城换站：从 ${waitingStation.name} 到 ${boardStation.name} 上车）`
+    : '';
   return {
-    reply: `已上车：${found.departure.trainCode} ${station.name} ${beijingDateTime(
+    reply: `已上车：${found.departure.trainCode} ${boardStation.name} ${beijingDateTime(
       found.departureEpoch,
       nowMs,
-    )} 开。`,
+    )} 开。${switchedText}`,
     card: await buildBoardNotice({
       fetchImpl,
       config,
       logger,
       baseCity: journey.baseCity,
-      station,
+      station: boardStation,
       trainCode: found.departure.trainCode,
       carType: found.departure.carType,
       unit,
@@ -1886,6 +1966,7 @@ export async function handleJourneyCommand({
       clock: () => nowMs,
       context: context && typeof context === 'object' ? context : {},
     };
+    const mediaOptions = { fetchImpl, config, logger };
     if (command === 'journeyGuide') {
       return {
         handled: true,
@@ -1986,7 +2067,7 @@ export async function handleJourneyCommand({
               description: [autoNodeText(journey, nowMs)].filter(Boolean),
               nowMs,
             })
-          : buildStatusCard(journey, nowMs);
+          : await buildStatusCard(journey, nowMs, mediaOptions);
       return useTransfer({
         handled: true,
         reply: clipReply(buildStatusReply(journey, nowMs)),
@@ -2020,7 +2101,7 @@ export async function handleJourneyCommand({
         return useTransfer({
           handled: true,
           reply: `本群已经有一段进行中的旅程：${buildStatusReply(journey, nowMs)}`,
-          card: buildStatusCard(journey, nowMs),
+          card: await buildStatusCard(journey, nowMs, mediaOptions),
         });
       }
       const result = await handleStartJourney({
@@ -2067,7 +2148,7 @@ export async function handleJourneyCommand({
         return useTransfer({
           handled: true,
           reply: '当前没有待定的下车 / 换乘 / 返航指令，继续在车上即可。',
-          card: buildStatusCard(journey, nowMs),
+          card: await buildStatusCard(journey, nowMs, mediaOptions),
         });
       }
       const label = actionLabel(journey.pending.type);
@@ -2078,7 +2159,7 @@ export async function handleJourneyCommand({
       return {
         handled: true,
         reply: `已取消「${label}」，继续留在车上。`,
-        card: buildStatusCard(journey, nowMs),
+        card: await buildStatusCard(journey, nowMs, mediaOptions),
       };
     }
     const type = { journeyAlight: 'alight', journeyTransfer: 'transfer', journeyReturn: 'return' }[
@@ -2140,7 +2221,7 @@ export async function handleJourneyCommand({
     }
     state.groups[groupId] = journey;
     saveState(config, state);
-    let card = buildStatusCard(journey, nowMs);
+    let card = await buildStatusCard(journey, nowMs, mediaOptions);
     if (type === 'alight' && journey.currentView) {
       const view = journey.currentView;
       const alightStop = targetInfo

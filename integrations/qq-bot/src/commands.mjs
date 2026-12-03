@@ -2107,6 +2107,14 @@ function buildWeatherCardFromReport(report, date) {
       humidity: current.humidity ? String(current.humidity) : '',
       wind: current.wind ? String(current.wind) : '',
     },
+    yesterday: report?.yesterday
+      ? {
+          label: String(report.yesterday.label ?? '昨天'),
+          low: report.yesterday.low === undefined ? '' : String(report.yesterday.low),
+          high: report.yesterday.high === undefined ? '' : String(report.yesterday.high),
+          condition: String(report.yesterday.condition ?? ''),
+        }
+      : undefined,
     days: Array.isArray(report?.days)
       ? report.days.map((day) => ({
           label: String(day?.label ?? ''),
@@ -2134,7 +2142,9 @@ function buildWeatherCardFromReport(report, date) {
               : undefined,
         }
       : undefined,
-    footer: '数据来自公开天气服务',
+    footer: report?.yesterday
+      ? '数据来自公开天气服务 · 昨日 Open-Meteo'
+      : '数据来自公开天气服务',
   };
 }
 

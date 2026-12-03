@@ -133,7 +133,7 @@ QQ 是聊天窗口，长回答会刷屏、Markdown 符号会原样显示、引�
 | `QQ_BOT_FOLLOWUPS`            | `0`                         | 是否附上模型生成的追问建议                                                                                                             |
 | `QQ_BOT_ANSWER_TIMEOUT_MS`    | `120000`                    | 单次问一问请求超时                                                                                                                     |
 | `QQ_BOT_WEATHER_CITY`         | 空                          | `/天气` 兜底城市；默认地点优先按本群随机物料数据源推断（OpenMap 城市中文名 / 示例线网沈阳），推断不出时用这里的真实城市名，例如 `上海` |
-| `QQ_BOT_AMAP_KEY`             | 空                          | 高德 Web 服务 Key；配置后天气优先走高德，否则回退 wttr.in                                                                              |
+| `QQ_BOT_AMAP_KEY`             | 空                          | 高德 Web 服务 Key；配置后天气优先走高德，否则回退 wttr.in（两种来源的「昨天」都另外走 Open-Meteo 免费历史日数据，失败自动省略）                                            |
 | `QQ_BOT_STATE_PATH`           | `state/qq-bot-state.json`   | 签到、发言统计和运势的本地状态文件；更新时保留该目录                                                                                   |
 | `QQ_BOT_IMAGES`               | `1`                         | 是否把回答引用里的运营封面作为主动图片发送；需要 `YCT_PUBLIC_BASE_URL`                                                                 |
 | `QQ_BOT_CARDS`                | `1`                         | 是否在机器人本地渲染并发送指令结果卡片                                                                                                 |
@@ -186,6 +186,9 @@ QQ 是聊天窗口，长回答会刷屏、Markdown 符号会原样显示、引�
 | `QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN` | `8`                                 | 每个群每分钟铁路查询上限；离线车站档案不计入                        |
 | `QQ_BOT_RAIL_MAX_STOPS`              | `12`                                | 车次文字回复每段最多展示的经停站数（卡片始终是完整经停表）          |
 | `QQ_BOT_RAIL_STATION_MEDIA`          | `1`                                 | 是否加载求闻百科外观图/简介、更新时间与同城卡城市封面；`0` 关闭配图 |
+| `QQ_BOT_RAIL_TRAIN_MEDIA`            | `1`                                 | 车次卡 / 行程卡是否按车型加载求闻百科车型/客车封面；`0` 关闭（车组卡不适用） |
+| `QQ_BOT_RAIL_STATION_PHOTOS`         | `1`                                 | 车站卡是否从条目多张照片里按日期取一组并轮换；`0` 只用页面主图 |
+| `QQ_BOT_RAIL_STATION_PHOTO_DAILY_COUNT` | `3`                              | 每天每站最多缓存/轮换几张照片（1-6）；1 = 每日一图 |
 | `QQ_BOT_RAIL_CACHE_STATION_MEDIA_MS` | `604800000`                         | 车站配图/简介/城市封面缓存，默认 7 天                               |
 | `QQ_BOT_RAIL_QIUWEN_BASE`            | `https://www.qiuwenbaike.cn`        | 求闻百科 API 根地址（车站卡配图/简介、同城卡城市封面）              |
 | `QQ_BOT_RAIL_JOURNEY_STATE_PATH`     | `state/railway-journeys.json`       | 铁路漫游小游戏的旅程与排行榜状态文件（模块默认关闭）                |
@@ -523,7 +526,7 @@ Content-Type: application/json
 | `/天气` 报 INVALID_USER_KEY | 高德 Key 类型不对、额度用完或启用了域名白名单                                                          | 确认是高德「Web 服务」Key，并在控制台检查配额和域名限制                                                                       |
 | `/ip` 或 `/历史` 失败       | 服务器无法出站访问对应接口                                                                             | 检查出站 443；这两个功能失败不影响问一问和其他指令                                                                            |
 | 回答「连不上问一问服务」    | 网页进程没起、端口不对、`YCT_BASE_URL` 写错                                                            | 先在服务器上 `Invoke-WebRequest http://127.0.0.1:3300/api/health`                                                             |
-| `/盲盒` 等物料提示超时      | 网页端冷启动要拉地图标记、线网和字体，8 秒旧默认偏紧                                                   | 升级后默认 20 秒；日志里的「耗时 …ms，超时 …ms，目标 …」和网页 `material.bot_render` 的 `ms` 可定位是取数据还是渲染慢         |
+| `/盲盒` 等物料提示超时      | 网页端冷启动要拉地图标记、线网、CGo OpenMap 城市和字体；慢请求又会占满 2 个渲染并发槽 | 网页端 18 秒软超时 < 机器人 `QQ_BOT_MATERIAL_TIMEOUT_MS`（默认 20 秒），先返回可读 504；部署后先打一次 `/api/health` 会触发后台预热。日志里的「耗时 …ms，超时 …ms，目标 …」和网页 `material.bot_render` / `material.data_slow` 的 `ms` 可定位是取数据还是渲染慢 |
 | `/盲盒` 只出导视牌          | 本群 `/数据源` 选了沈阳以外的 OpenMap 城市：这些城市只出本地样式导视牌（且只从已有本地样式的城市抽取） | 属预期限制：多城混选时沈阳仍出全部模板；切 `/数据源 服务器` 或 `/数据源 示例` 恢复全部模板，成功回复和 `/数据源` 查看都有提示 |
 | 启动脚本或日志中文乱码      | 用 `powershell.exe` 5.1 运行，或旧日志是 UTF-16                                                        | 改用 `pwsh` 7；脚本已强制 UTF-8，旧日志会自动改名 `.utf16`                                                                    |
 | 计划任务启动后没日志        | `node.exe` 路径不对、工作目录不对                                                                      | 用绝对路径；先在计划任务里手动「运行」一次看 `logs`                                                                           |

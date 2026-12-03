@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach } from 'node:test';
 import { commandHelpText, handleCommand, parseIncomingCommand } from '../src/commands.mjs';
-import { clearRailwayCache, handleRailwayCommand } from '../src/railway.mjs';
+import {
+  clearRailwayCache,
+  filterQiuwenPhotos,
+  handleRailwayCommand,
+  normalizeCoachTypeKey,
+  resolveTrainCoverTarget,
+  selectQiuwenPhoto,
+  selectQiuwenPhotoPool,
+} from '../src/railway.mjs';
 
 beforeEach(() => {
   clearRailwayCache();
@@ -393,10 +401,313 @@ test('车站卡片：配图与简介来自求闻百科', async () => {
   assert.match(result.card.intro ?? '', /北京南站位于/);
   assert.match(result.card.mediaCredit ?? '', /N509FZ/);
   assert.match(result.card.mediaCredit ?? '', /CC BY-SA 4\.0/);
-  assert.match(result.card.mediaUpdated ?? '', /百科选段更新 2026-05-30/u);
+  assert.match(result.card.mediaUpdated ?? '', /百科页更新 2026-05-30/u);
   assert.match(result.card.mediaUpdated ?? '', /图片更新 2025-12-22/u);
   assert.match(result.reply, /求闻百科/);
-  assert.match(result.reply, /百科选段更新 2026-05-30/u);
+  assert.match(result.reply, /百科页更新 2026-05-30/u);
+});
+
+test('车站卡片：选段更新时间按连续未变的版本计算（渲染校验到更早版本）', async () => {
+  const intro = '北京南站位于北京市丰台区与东城区交界处，是北京铁路枢纽主要客运站之一。';
+  const page = {
+    query: {
+      pages: [
+        {
+          title: '北京南站',
+          pageid: 1,
+          missing: false,
+          lastrevid: 300,
+          revisions: [{ revid: 300, timestamp: '2026-07-21T08:25:43Z' }],
+          extract: intro,
+          pageimage: 'Beijing South Railway Station.jpg',
+          thumbnail: { source: 'https://tu.zhongwen.wiki/main.jpg' },
+          fullurl: 'https://www.qiuwenbaike.cn/wiki/%E5%8C%97%E4%BA%AC%E5%8D%97%E7%AB%99',
+          touched: '2026-11-23T13:09:56Z',
+        },
+      ],
+    },
+  };
+  const history = {
+    query: {
+      pages: [
+        {
+          title: '北京南站',
+          revisions: [
+            {
+              revid: 300,
+              timestamp: '2026-07-21T08:25:43Z',
+              slots: { main: { content: intro } },
+            },
+            {
+              revid: 200,
+              timestamp: '2023-09-16T08:06:00Z',
+              slots: { main: { content: intro } },
+            },
+            {
+              revid: 100,
+              timestamp: '2022-06-19T00:00:00Z',
+              slots: { main: { content: '北京南站，旧简介。' } },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const imageInfo = {
+    query: {
+      pages: [
+        {
+          imageinfo: [
+            {
+              timestamp: '2025-12-22T08:00:00Z',
+              extmetadata: {
+                Artist: { value: 'N509FZ' },
+                LicenseShortName: { value: 'CC BY-SA 4.0' },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const jpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+  ]);
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url.includes('generator=images')) return response({ query: { pages: [] } });
+    if (url.includes('action=parse')) {
+      return response({ parse: { revid: 100, text: `<p>${intro}</p>` } });
+    }
+    if (url.includes('rvsection=0')) return response(history);
+    if (url.includes('iiprop=')) return response(imageInfo);
+    if (url.includes('qiuwenbaike.cn/api.php')) return response(page);
+    if (url.includes('tu.zhongwen.wiki')) {
+      return response(jpeg, { headers: { 'content-type': 'image/jpeg' } });
+    }
+    throw new Error(`未预期的请求：${url}`);
+  };
+  const result = await runRailway('/车站 北京南', {
+    fetchImpl,
+    config: { railway: { enabled: true, stationMedia: true } },
+  });
+  assert.equal(result.card?.type, 'station');
+  // 首段源文本在 2023-09-16 的版本仍相同；2022-06-19 版本渲染后与当前选段逐字相同，
+  // 因此选段自 2022-06-19 起未变，而不是页面 touched 的 2026-11-23。
+  assert.match(result.card.mediaUpdated ?? '', /选段自 2022-06-19 起未变/u);
+  assert.match(result.card.mediaUpdated ?? '', /图片更新 2025-12-22/u);
+  assert.match(result.reply, /选段自 2022-06-19 起未变/u);
+  assert.match(result.card.mediaCredit ?? '', /N509FZ/u);
+});
+
+test('车站卡片：多图随机选图（过滤图标、按日期稳定选图）', async () => {
+  const intro = '北京南站位于北京市丰台区。';
+  const page = {
+    query: {
+      pages: [
+        {
+          title: '北京南站',
+          pageid: 1,
+          missing: false,
+          lastrevid: 10,
+          revisions: [{ revid: 10, timestamp: '2026-07-21T08:25:43Z' }],
+          extract: intro,
+          pageimage: 'Beijing South Railway Station.jpg',
+          thumbnail: { source: 'https://tu.zhongwen.wiki/main.jpg' },
+          fullurl: 'https://www.qiuwenbaike.cn/wiki/%E5%8C%97%E4%BA%AC%E5%8D%97%E7%AB%99',
+          touched: '2026-11-23T13:09:56Z',
+        },
+      ],
+    },
+  };
+  const photos = {
+    query: {
+      pages: [
+        {
+          title: 'File:Beijing South Station.jpg',
+          imageinfo: [
+            {
+              thumburl: 'https://tu.zhongwen.wiki/photo-station.jpg',
+              width: 1600,
+              height: 1067,
+              size: 300000,
+              mime: 'image/jpeg',
+              descriptionurl: 'https://www.qiuwenbaike.cn/wiki/File:Beijing_South_Station.jpg',
+            },
+          ],
+          categories: [{ title: 'Category:Beijing South Railway Station' }],
+        },
+        {
+          title: 'File:Beijing South Concourse.jpg',
+          imageinfo: [
+            {
+              thumburl: 'https://tu.zhongwen.wiki/photo-concourse.jpg',
+              width: 1200,
+              height: 800,
+              size: 200000,
+              mime: 'image/jpeg',
+              descriptionurl: 'https://www.qiuwenbaike.cn/wiki/File:Beijing_South_Concourse.jpg',
+            },
+          ],
+          categories: [{ title: 'Category:Railway station concourses' }],
+        },
+        {
+          title: 'File:Flag of China.svg',
+          imageinfo: [
+            {
+              thumburl: 'https://tu.zhongwen.wiki/flag.png',
+              width: 1200,
+              height: 800,
+              mime: 'image/png',
+            },
+          ],
+          categories: [{ title: 'Category:Flags' }],
+        },
+        {
+          title: 'File:Station icon small.jpg',
+          imageinfo: [
+            {
+              thumburl: 'https://tu.zhongwen.wiki/icon.jpg',
+              width: 20,
+              height: 20,
+              mime: 'image/jpeg',
+            },
+          ],
+          categories: [{ title: 'Category:Icons' }],
+        },
+      ],
+    },
+  };
+  const jpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+  ]);
+  const calls = [];
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes('generator=images')) return response(photos);
+    if (url.includes('rvsection=0')) return response({ query: { pages: [{ revisions: [] }] } });
+    if (url.includes('iiprop=')) {
+      const title = new URL(url).searchParams.get('titles') ?? '';
+      return response({
+        query: {
+          pages: [
+            {
+              imageinfo: [
+                {
+                  timestamp: '2025-12-22T08:00:00Z',
+                  extmetadata: {
+                    Artist: { value: title.includes('Station') ? 'Alice' : 'Bob' },
+                    LicenseShortName: { value: 'CC BY-SA 4.0' },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    if (url.includes('qiuwenbaike.cn/api.php')) return response(page);
+    if (url.includes('tu.zhongwen.wiki')) {
+      return response(jpeg, { headers: { 'content-type': 'image/jpeg' } });
+    }
+    throw new Error(`未预期的请求：${url}`);
+  };
+  const result = await runRailway('/车站 北京南', {
+    fetchImpl,
+    config: { railway: { enabled: true, stationMedia: true } },
+  });
+  assert.equal(result.card?.type, 'station');
+  assert.ok(result.card.imageDataUri?.startsWith('data:image/jpeg;base64,'));
+  // 只可能在两张真实车站照片里选；svg 国旗与小图标已被过滤。
+  assert.match(result.card.mediaCredit ?? '', /图 (Alice|Bob)（CC BY-SA 4\.0）/u);
+  assert.ok(calls.some((url) => url.includes('generator=images')));
+  assert.ok(result.reply.includes('图片页：'));
+
+  // 同一天再次查询会轮换到下一张（默认每天最多 3 张，池里只有 2 张时两张轮换）。
+  const second = await runRailway('/车站 北京南', {
+    fetchImpl,
+    config: { railway: { enabled: true, stationMedia: true } },
+  });
+  assert.equal(second.card?.type, 'station');
+  assert.ok(second.card.imageDataUri?.startsWith('data:image/jpeg;base64,'));
+  assert.notEqual(second.card.mediaCredit, result.card.mediaCredit);
+});
+
+test('求闻照片过滤：排除 svg/国旗/小图/地图，保留车站照片', () => {
+  const filtered = filterQiuwenPhotos([
+    {
+      fileName: 'Beijing South Station.jpg',
+      thumbUrl: 'https://tu.zhongwen.wiki/a.jpg',
+      descriptionUrl: '',
+      width: 1200,
+      height: 800,
+      size: 200000,
+      mime: 'image/jpeg',
+      categories: ['铁路车站'],
+    },
+    {
+      fileName: 'Flag of China.svg',
+      thumbUrl: 'https://tu.zhongwen.wiki/flag.png',
+      descriptionUrl: '',
+      width: 1200,
+      height: 800,
+      size: 2000,
+      mime: 'image/png',
+      categories: ['旗帜'],
+    },
+    {
+      fileName: 'Line map.png',
+      thumbUrl: 'https://tu.zhongwen.wiki/map.png',
+      descriptionUrl: '',
+      width: 1200,
+      height: 800,
+      size: 90000,
+      mime: 'image/png',
+      categories: ['地图'],
+    },
+    {
+      fileName: 'Tiny.jpg',
+      thumbUrl: 'https://tu.zhongwen.wiki/tiny.jpg',
+      descriptionUrl: '',
+      width: 100,
+      height: 100,
+      size: 1000,
+      mime: 'image/jpeg',
+      categories: [],
+    },
+  ]);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].fileName, 'Beijing South Station.jpg');
+  assert.equal(selectQiuwenPhoto(filtered, 'same-seed'), selectQiuwenPhoto(filtered, 'same-seed'));
+});
+
+test('求闻照片每日轮换池：同一天稳定取多张且不重复', () => {
+  const photos = ['A', 'B', 'C', 'D'].map((name) => ({
+    fileName: `${name}.jpg`,
+    thumbUrl: `https://tu.zhongwen.wiki/${name}.jpg`,
+    descriptionUrl: '',
+    width: 1200,
+    height: 800,
+    size: 200000,
+    mime: 'image/jpeg',
+    categories: ['铁路车站'],
+    stationName: '北京南',
+  }));
+  const first = selectQiuwenPhotoPool(photos, '北京南|2026-12-03', 3);
+  const again = selectQiuwenPhotoPool(photos, '北京南|2026-12-03', 3);
+  assert.equal(first.length, 3);
+  assert.equal(new Set(first.map((photo) => photo.fileName)).size, 3);
+  assert.deepEqual(
+    first.map((photo) => photo.fileName),
+    again.map((photo) => photo.fileName),
+  );
+  // 跨天 seed 会重新洗牌（同一天固定，不同天通常不同；只断言都能取满且不重复）。
+  const nextDay = selectQiuwenPhotoPool(photos, '北京南|2026-12-04', 3);
+  assert.equal(nextDay.length, 3);
+  assert.equal(new Set(nextDay.map((photo) => photo.fileName)).size, 3);
+  // 请求张数超过池子大小时按池子大小返回。
+  assert.equal(selectQiuwenPhotoPool(photos, 'x', 10).length, photos.length);
 });
 
 test('车站卡片：求闻百科不可用时静默降级', async () => {
@@ -747,7 +1058,7 @@ test('车次卡片涂装色板按车型系列优先、字头兜底', async () =>
       code: 'G342',
       tile: '#d6d9dc',
       band: '#d21f2e',
-      glyph: '#000000',
+      glyph: '#d4af37',
       icon: 'directions_railway_2',
       tint: '#d21f2e',
     },
@@ -756,7 +1067,7 @@ test('车次卡片涂装色板按车型系列优先、字头兜底', async () =>
       code: 'G1966',
       tile: '#d9dde0',
       band: '#b01c2e',
-      glyph: '#000000',
+      glyph: '#d4af37',
       icon: 'directions_railway_2',
       tint: '#b01c2e',
     },
@@ -1027,6 +1338,12 @@ test('车组卡片：冬奥 5162 使用瑞雪迎春涂装', async () => {
   assert.equal(result.handled, true);
   // 同型 5144/5145 仍是金凤凰，5162 用冬奥「瑞雪迎春」冰蓝色带。
   assert.equal(result.card?.color, '#4fa8d8');
+  assert.deepEqual(result.card?.iconTile, {
+    tile: '#f4f4f4',
+    band: '#4fa8d8',
+    glyph: '#1f6fa8',
+    icon: 'directions_railway',
+  });
 });
 
 test('车组卡片：亚运 0524 使用虹韵紫涂装', async () => {
@@ -1055,6 +1372,12 @@ test('车组卡片：亚运 0524 使用虹韵紫涂装', async () => {
   });
   assert.equal(result.handled, true);
   assert.equal(result.card?.color, '#5e3a8c');
+  assert.deepEqual(result.card?.iconTile, {
+    tile: '#7b4fa8',
+    band: '#5e3a8c',
+    glyph: '#ffffff',
+    icon: 'directions_railway_2',
+  });
 });
 
 test('车组卡片：动感号 0251 使用银色红橙涂装', async () => {
@@ -1083,6 +1406,48 @@ test('车组卡片：动感号 0251 使用银色红橙涂装', async () => {
   });
   assert.equal(result.handled, true);
   assert.equal(result.card?.color, '#e4572e');
+  assert.deepEqual(result.card?.iconTile, {
+    tile: '#d9dde0',
+    band: '#e4572e',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  });
+});
+
+test('车组卡片标题图标沿用车辆涂装色块', async () => {
+  const emuRows = {
+    data: [
+      {
+        coupling: false,
+        runDate: '2026-11-30',
+        trainCode: ['CR400BF-A-5057'],
+        trainNum: 'G1',
+      },
+    ],
+  };
+  const carQuery = {
+    count: 1,
+    data: [
+      { bureau: '上海局集团', depot: '上海南动车所', id: 'CR400BF-A-5057', model: 'CR400BF-A' },
+    ],
+    success: true,
+  };
+  const { fetchImpl } = makeFetch([
+    ['api/query?keyword=CR400BF-A-5057', emuRows],
+    ['api/car/query', carQuery],
+  ]);
+  const result = await runRailway('/车组 CR400BF-A-5057', {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.card?.type, 'action');
+  // 与 /车次 卡片一致：白底 + 金裙 + 黑色车头，而不是纯金色 Material 图标。
+  assert.deepEqual(result.card?.iconTile, {
+    tile: '#f4f4f4',
+    band: '#ac710a',
+    glyph: '#000000',
+    icon: 'directions_railway_2',
+  });
 });
 
 test('车次详情：上游全部失败时降级文案', async () => {
@@ -1580,4 +1945,45 @@ test('车站卡提示查大屏，车次卡提示查车站', async () => {
   });
   assert.match(train.reply, /查车站档案：\/车站 北京南/);
   assert.match(train.card.footer, /\/车站 北京南/);
+});
+
+test('车型封面目标：CJ1 车组覆盖、澜沧号/动感号页面与普速客车', () => {
+  const cj1 = resolveTrainCoverTarget('CRH3A', 'CRH3A-0302');
+  assert.equal(cj1.kind, 'page');
+  assert.equal(cj1.pageTitle, '和谐号CJ1型电力动车组');
+  assert.equal(cj1.unitNumber, '0302');
+  assert.equal(resolveTrainCoverTarget('CRH3A', 'CRH3A-0502').pageTitle, '和谐号CJ1型电力动车组');
+
+  const lc = resolveTrainCoverTarget('LCR200J3-B', '');
+  assert.equal(lc.pageTitle, '磨万铁路澜沧号电力动车组');
+  assert.equal(
+    resolveTrainCoverTarget('CR200J', 'LCR200J3-B-0001').pageTitle,
+    '磨万铁路澜沧号电力动车组',
+  );
+  const vibrant = resolveTrainCoverTarget('CRH380A', 'CRH380A-0253');
+  assert.equal(vibrant.pageTitle, '港鐵動感號高速電動列車');
+  assert.equal(vibrant.unitNumber, '0253');
+
+  const cr400 = resolveTrainCoverTarget('CR400BF-C', 'CR400BF-C-5162');
+  assert.equal(cr400.kind, 'emu');
+  assert.equal(cr400.modelKey, 'CR400BF');
+  assert.equal(cr400.unitNumber, '5162');
+
+  for (const [carType, key] of [
+    ['25T', '25T'],
+    ['25K', '25K'],
+    ['25G型', '25G'],
+    ['25B', '25B'],
+    ['22B', '22B'],
+    ['22', '22'],
+    ['19T', '19T'],
+    ['18', '18'],
+  ]) {
+    const coach = resolveTrainCoverTarget(carType, '');
+    assert.equal(coach?.kind, 'coach', `${carType} 应识别为客车型号`);
+    assert.equal(coach?.coachKey, key, `${carType} 归一化车型`);
+  }
+  assert.equal(normalizeCoachTypeKey('25G型'), '25G');
+  assert.equal(resolveTrainCoverTarget('', ''), null);
+  assert.equal(resolveTrainCoverTarget('CR400BF', 'CR400BF-5033').kind, 'emu');
 });

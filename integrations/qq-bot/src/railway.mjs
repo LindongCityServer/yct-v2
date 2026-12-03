@@ -171,6 +171,109 @@ const stationMediaCache = new Map();
 const stationMediaInflight = new Map();
 const cityMediaCache = new Map();
 const cityMediaInflight = new Map();
+// 求闻百科选段「自 X 起未变」计算缓存（按站名，lastrevid 不变时复用）。
+const stationExcerptCache = new Map();
+// 车站多图随机：照片列表按站缓存（7 天，只存元数据），选中图按「站名+北京日期」缓存（24 小时，存 data URI）。
+const stationPhotoListCache = new Map();
+const stationPhotoChoiceCache = new Map();
+// 每天每站的「下一张照片」游标：同一天连续查询按 0,1,2…轮换，跨天自动从头开始。
+const stationPhotoSlotCursor = new Map();
+// 车型百科封面缓存（按基础车型，如 CR400BF；7 天），以及「查不到」的负缓存（24 小时）。
+const trainModelMediaCache = new Map();
+const trainModelMediaInflight = new Map();
+// 同一车型条目里按车组号匹配到的「特殊涂装/车组照片」缓存（按文件页，7 天）。
+const trainModelUnitImageCache = new Map();
+const trainModelUnitImageInflight = new Map();
+const QIUWEN_TRAIN_MODEL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const QIUWEN_TRAIN_MODEL_NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
+const QIUWEN_TRAIN_UPSTREAM = 'qiuwen-train-media';
+/**
+ * 车组号 → 车型百科页面覆盖：车组号与车型条目对不上、但有明确对应关系时才加。
+ * - CRH3A-0302 / CRH3A-0502 是唯二 CJ1 车组（用户确认）；
+ * - 港铁动感号 0251–0259 基于 CRH380A，但有自己的条目；
+ * - 中老铁路澜沧号（LCR200J3-B）是 CR200J 平台的另一涂装，有独立条目。
+ */
+const TRAIN_COVER_UNIT_PAGE_OVERRIDES = [
+  { pattern: /^CRH3A-0(?:302|502)$/u, pageTitle: '和谐号CJ1型电力动车组' },
+  { pattern: /^CRH380A-025[1-9]$/u, pageTitle: '港鐵動感號高速電動列車' },
+  // 澜沧号车组号也可能带 L 前缀；车型栏缺失时仍能对到独立条目。
+  { pattern: /^L?CR200J3-B(?:-|$)/u, pageTitle: '磨万铁路澜沧号电力动车组' },
+];
+/** 车型字符串 → 页面覆盖（同平台不同涂装/子系列有独立条目时用）。 */
+const TRAIN_COVER_MODEL_PAGE_OVERRIDES = [
+  // 中老铁路澜沧号：白底 + 老挝国旗红蓝带，与国槐绿 CR200J 是两个条目。
+  { pattern: /^L?CR200J3-B/u, pageTitle: '磨万铁路澜沧号电力动车组' },
+];
+/** 普速客车车型：车次卡也能加车型封面（25T/25K/25G/25B/22/19T…）。 */
+const TRAIN_COVER_COACH_PATTERN = /^(25T|25K|25G|25B|22B|22|19T|18)(?:$|[^0-9A-Z])/u;
+/**
+ * 车型关键字 → 求闻百科页面里实际使用的车型关键字。
+ * 只放「页面标题确实不带子型号、但同属一个车型」的已知情况；其它对不上就不显示，绝不猜。
+ */
+const EMU_MODEL_WIKI_ALIASES = { CRH6A: ['CRH6'], CRH6F: ['CRH6'] };
+const QIUWEN_EXCERPT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const QIUWEN_PHOTO_LIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const QIUWEN_PHOTO_CHOICE_TTL_MS = 24 * 60 * 60 * 1000;
+const QIUWEN_PHOTO_CHOICE_LIMIT = 400;
+const QIUWEN_HISTORY_PAGE_LIMIT = 2;
+const QIUWEN_PARSE_CHECK_LIMIT = 3;
+const QIUWEN_PHOTO_MIN_WIDTH = 640;
+const QIUWEN_PHOTO_MIN_HEIGHT = 480;
+const QIUWEN_PHOTO_MIN_RATIO = 0.42;
+const QIUWEN_PHOTO_MAX_RATIO = 2.4;
+/** 照片过滤：标题/分类命中这些词的排除（svg 图标、国旗、路徽、地图、线路图等）。 */
+const QIUWEN_PHOTO_BLOCKED_KEYWORDS = [
+  'logo',
+  'icon',
+  'flag',
+  'emblem',
+  'coat',
+  'seal',
+  'map',
+  'locator',
+  'diagram',
+  'schematic',
+  'route',
+  'plan',
+  'screenshot',
+  'svg',
+  'badge',
+  'symbol',
+  'mark',
+  'disambig',
+  'conversion',
+  'nameboard',
+  'signage',
+  '地图',
+  '线路图',
+  '路线图',
+  '标志',
+  '图例',
+  '示意',
+  '平面图',
+  '站牌',
+  '截屏',
+  '图标',
+  '标识',
+  '徽',
+  '旗',
+  '转换',
+];
+const QIUWEN_PHOTO_BLOCKED_CATEGORIES = [
+  '文件重定向',
+  '不可索引页面',
+  '徽章',
+  '旗帜',
+  '地图',
+  '标志',
+  '图标',
+  '线路图',
+  '路线图',
+  '图像转换',
+  '繁简转换',
+  '模板图标',
+  '消歧义',
+];
 
 /** 铁路指令统一入口：始终返回 { handled: true, reply, card? }，不抛异常。 */
 export async function handleRailwayCommand({
@@ -274,7 +377,13 @@ export async function loadStationCoverForName({
     return null;
   }
   try {
-    const media = await loadStationMedia({ rail, fetchImpl, logger, clock: Date.now }, { name });
+    const media = await loadStationMedia(
+      { rail, fetchImpl, logger, clock: Date.now },
+      { name },
+      {
+        coverOnly: true,
+      },
+    );
     if (!media?.imageDataUri) {
       return null;
     }
@@ -302,6 +411,14 @@ export function clearRailwayCache() {
   stationMediaInflight.clear();
   cityMediaCache.clear();
   cityMediaInflight.clear();
+  stationExcerptCache.clear();
+  stationPhotoListCache.clear();
+  stationPhotoChoiceCache.clear();
+  stationPhotoSlotCursor.clear();
+  trainModelMediaCache.clear();
+  trainModelMediaInflight.clear();
+  trainModelUnitImageCache.clear();
+  trainModelUnitImageInflight.clear();
   stationStore.index = null;
   stationStore.retryAt = 0;
   stationStore.warned = false;
@@ -340,6 +457,10 @@ function resolveRailConfig(config) {
     railreBase: resolveBaseUrl(rail.railreBase, 'https://api.rail.re'),
     rail12306Base: resolveBaseUrl(rail.rail12306MobileBase, 'https://mobile.12306.cn'),
     stationMedia: rail.stationMedia === true,
+    stationPhotos: rail.stationPhotos !== false,
+    trainMedia: rail.trainMedia !== false,
+    // 每天每站最多缓存/轮换几张照片；1 = 旧版「每日一图」，默认 3。
+    stationPhotoDailyCount: clampNumber(rail.stationPhotoDailyCount, 1, 6, 3),
     qiuwenBase: resolveBaseUrl(rail.qiuwenBase, 'https://www.qiuwenbaike.cn'),
   };
 }
@@ -443,7 +564,7 @@ const TRAIN_LIVERY_BY_MODEL = [
     pattern: /^CR400AF-?B?Z/u,
     tile: '#d6d9dc',
     band: '#d21f2e',
-    glyph: '#000000',
+    glyph: '#d4af37',
     icon: 'directions_railway_2',
   },
   {
@@ -452,7 +573,7 @@ const TRAIN_LIVERY_BY_MODEL = [
     pattern: /^CR400BF-?B?Z/u,
     tile: '#d9dde0',
     band: '#b01c2e',
-    glyph: '#000000',
+    glyph: '#d4af37',
     icon: 'directions_railway_2',
   },
   {
@@ -661,6 +782,7 @@ function railwayCard({
   title,
   eyebrow,
   color = '#168F78',
+  iconTile,
   meta = [],
   description = [],
   rows = [],
@@ -684,6 +806,16 @@ function railwayCard({
   return {
     type: 'action',
     icon,
+    ...(iconTile
+      ? {
+          iconTile: {
+            tile: iconTile.tile,
+            band: iconTile.band,
+            glyph: iconTile.glyph,
+            icon: iconTile.icon,
+          },
+        }
+      : {}),
     title: clipText(title, 30),
     eyebrow: clipText(eyebrow, 40),
     color,
@@ -1096,7 +1228,10 @@ async function requestQiuwenPage(ctx, title) {
     url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
       action: 'query',
       titles: title,
-      prop: 'extracts|pageimages|info|categories|pageprops',
+      // revisions(rvlimit=1) 只用来拿「整页最后编辑时间」作选段日期的降级，响应约多 150B。
+      prop: 'extracts|pageimages|info|categories|pageprops|revisions',
+      rvprop: 'ids|timestamp',
+      rvlimit: '1',
       exintro: '1',
       explaintext: '1',
       piprop: 'thumbnail|name',
@@ -1311,6 +1446,978 @@ async function requestQiuwenImageInfo(ctx, fileName) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// 求闻百科：选段「自 X 起未变」与多图随机（2026-12-03）
+//
+// 现存问题：卡片上的「百科选段更新」用的是 page.touched（页面缓存刷新时间），
+// 页面任何位置编辑/刷新都会推进它，和用户看到的简介无关。这里改为：
+// - 拉首段历史（rvsection=0，一次最多 50 个修订）按「连续未变」找起点；
+// - 源文本相同的组边界再用 action=parse&oldid 渲染校验一次，处理繁简/模板导致的
+//   「源文本变了但显示没变」（上海虹桥站实测需要）；
+// - 拿不到历史时按「页面最后编辑 → touched」逐级降级，文案明确语义。
+// ---------------------------------------------------------------------------
+
+/** 解码 segment 0 HTML 里常见的字符实体（够用于比对简介，不追求完整 HTML5 实体表）。 */
+function decodeQiuwenHtmlEntities(source) {
+  return textValue(source)
+    .replace(/&#(\d+);/gu, (_match, code) => {
+      const value = Number(code);
+      return Number.isFinite(value) && value > 0 && value <= 0x10ffff
+        ? String.fromCodePoint(value)
+        : '';
+    })
+    .replace(/&#x([0-9a-f]+);/giu, (_match, code) => {
+      const value = Number.parseInt(code, 16);
+      return Number.isFinite(value) && value > 0 && value <= 0x10ffff
+        ? String.fromCodePoint(value)
+        : '';
+    })
+    .replace(/&nbsp;/gu, ' ')
+    .replace(/&amp;/gu, '&')
+    .replace(/&lt;/gu, '<')
+    .replace(/&gt;/gu, '>')
+    .replace(/&quot;/gu, '"')
+    .replace(/&apos;|&#39;/gu, "'");
+}
+
+/**
+ * 把某版本的首段 wikitext 归一化成可跨版本比较的纯文本。
+ * 只用于「版本之间是否相同」的判断，不要求和 TextExtracts 的输出逐字一致；
+ * 需要精确渲染口径时走 action=parse&oldid。
+ */
+function normalizeQiuwenLeadSource(content) {
+  let text = textValue(content);
+  if (!text) {
+    return '';
+  }
+  text = text.replace(/<!--[\s\S]*?-->/gu, ' ');
+  text = text.replace(/<ref\b[^>]*\/>/giu, ' ');
+  text = text.replace(/<ref\b[^>]*>[\s\S]*?<\/ref>/giu, ' ');
+  // 模板可能嵌套：有限次剥掉最内层占位，避免一次正则处理不干净。
+  for (let round = 0; round < 6; round += 1) {
+    const next = text.replace(/\{\{[^{}]*\}\}/gu, ' ');
+    if (next === text) {
+      break;
+    }
+    text = next;
+  }
+  text = text.replace(/\[\[(?:File|Image|文件|图像|圖片|档案):[^\]]*\]\]/giu, ' ');
+  text = text.replace(/\[\[[^\]|]*\|([^\]]*)\]\]/gu, '$1');
+  text = text.replace(/\[\[([^\]]*)\]\]/gu, '$1');
+  text = text.replace(/\[https?:\/\/[^\s\]]+\s*([^\]]*)\]/gu, '$1');
+  text = text.replace(/'''''?/gu, '');
+  text = text.replace(/<[^>]+>/gu, ' ');
+  text = text.replace(/^=+\s*|\s*=+$/gmu, ' ');
+  text = text.replace(/\[[^\]]*\]/gu, ' ');
+  text = text.replace(/\s+/gu, ' ').trim();
+  return text;
+}
+
+/** 从 action=parse&section=0 的 HTML 里拼出首段纯文本（只取 <p>，与 TextExtracts 口径一致）。 */
+function plainTextFromParsedIntro(html) {
+  // 首段章节里可能混入信息框/导航盒/注释样式；TextExtracts 的 extracts 不含这些，先剔掉。
+  const source = textValue(html)
+    .replace(/<table\b[\s\S]*?<\/table>/giu, ' ')
+    .replace(/<style\b[\s\S]*?<\/style>/giu, ' ')
+    .replace(/<script\b[\s\S]*?<\/script>/giu, ' ')
+    .replace(/<figure\b[\s\S]*?<\/figure>/giu, ' ')
+    .replace(/<div\b[^>]*(?:hatnote|ambox|metadata|navbox|mbox)[^>]*>[\s\S]*?<\/div>/giu, ' ');
+  const paragraphs = source.match(/<p\b[^>]*>[\s\S]*?<\/p>/giu) ?? [];
+  if (!paragraphs.length) {
+    return '';
+  }
+  return buildStationIntro(
+    decodeQiuwenHtmlEntities(
+      // 行内标签（链接/加粗/引用角标）直接去掉，不要留空格：TextExtracts 的 extracts
+      // 是「北京南站位于北京市」而不是「北京南站 位于 北京市」。
+      paragraphs
+        .map((block) => block.replace(/<br\s*\/?>/giu, ' ').replace(/<[^>]+>/gu, ''))
+        .join('\n')
+        .replace(/\s+/gu, ' ')
+        .trim(),
+    ),
+  );
+}
+
+/** 拉某页面的首段历史（rvsection=0），最多 QIUWEN_HISTORY_PAGE_LIMIT 页（每页 50 个修订）。 */
+async function requestQiuwenStationHistory(ctx, title) {
+  const revisions = [];
+  let continueToken = '';
+  for (let page = 0; page < QIUWEN_HISTORY_PAGE_LIMIT; page += 1) {
+    const payload = await fetchUpstreamJson({
+      url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+        action: 'query',
+        titles: title,
+        prop: 'revisions',
+        rvprop: 'ids|timestamp|size|content',
+        rvslots: 'main',
+        rvsection: '0',
+        rvlimit: '50',
+        rvdir: 'older',
+        ...(continueToken ? { rvcontinue: continueToken } : {}),
+        format: 'json',
+        formatversion: '2',
+      }),
+      timeoutMs: ctx.rail.timeoutMs,
+      fetchImpl: ctx.fetchImpl,
+    });
+    if (payload?.error) {
+      throw new Error(textValue(payload.error.info) || '求闻百科历史版本返回错误');
+    }
+    const pageData = payload?.query?.pages?.[0];
+    const batch = Array.isArray(pageData?.revisions) ? pageData.revisions : [];
+    for (const revision of batch) {
+      const revid = Number(revision?.revid);
+      if (!Number.isFinite(revid) || revid <= 0) {
+        continue;
+      }
+      revisions.push({
+        revid,
+        timestamp: textValue(revision?.timestamp),
+        content: textValue(revision?.slots?.main?.content ?? revision?.content),
+      });
+    }
+    continueToken = textValue(payload?.continue?.rvcontinue);
+    if (!continueToken || batch.length === 0) {
+      break;
+    }
+  }
+  return revisions;
+}
+
+/** 渲染某个历史版本的首段，返回与当前简介同口径的纯文本（用于边界校验）。 */
+async function requestQiuwenParsedIntro(ctx, revid) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+      action: 'parse',
+      oldid: String(revid),
+      prop: 'text|revid',
+      section: '0',
+      format: 'json',
+      formatversion: '2',
+    }),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.error) {
+    throw new Error(textValue(payload.error.info) || '求闻百科历史版本渲染返回错误');
+  }
+  return plainTextFromParsedIntro(payload?.parse?.text);
+}
+
+/**
+ * 计算「用户当前看到的选段自何时起未变」。
+ *
+ * 返回 { excerptSince, method, lastrevid, checkedAt }：
+ * - method='rendered'：用历史版本渲染校验过，最精确；
+ * - method='source'：只做了首段源文本连续比对（文案用「至少自」）；
+ * - method='lastrevid' / 'touched'：历史拿不到时的降级（页面最后编辑 / 页面刷新）。
+ */
+async function computeQiuwenExcerptSince(ctx, { page, currentIntro }) {
+  const checkedAt = new Date(ctx.clock()).toISOString();
+  const lastrevid = Number(page?.lastrevid) || 0;
+  const fallback = {
+    excerptSince: textValue(page?.revisions?.[0]?.timestamp),
+    method: 'lastrevid',
+    lastrevid,
+    checkedAt,
+  };
+  if (!currentIntro) {
+    return { ...fallback, method: 'touched' };
+  }
+  try {
+    const revisions = await requestQiuwenStationHistory(ctx, page.title);
+    if (!revisions.length) {
+      throw new Error('历史版本为空');
+    }
+    // 按首段源文本分组，新→旧；同组内显示选段视为相同。
+    // 每组记录 newest（组内最新版本）与 earliest（组内最早版本）：
+    // - 校验边界时 parse newest（这个版本开始进入这一组，能否代表「显示选段未变」）；
+    // - 校验通过后可以把 since 前推到 earliest。
+    const groups = [];
+    for (const revision of revisions) {
+      const normalized = normalizeQiuwenLeadSource(revision.content);
+      if (!normalized) {
+        continue;
+      }
+      const last = groups[groups.length - 1];
+      if (last && last.normalized === normalized) {
+        last.earliest = revision;
+      } else {
+        groups.push({ normalized, newest: revision, earliest: revision });
+      }
+    }
+    if (!groups.length) {
+      throw new Error('首段历史为空');
+    }
+    let since = groups[0].earliest;
+    let method = 'source';
+    let parsedCount = 0;
+    // 先验证「当前组最早版本」的渲染选段：相同则口径从 source 升级为 rendered。
+    try {
+      parsedCount += 1;
+      const rendered = await requestQiuwenParsedIntro(ctx, groups[0].earliest.revid);
+      if (rendered && rendered === currentIntro) {
+        method = 'rendered';
+      } else {
+        // 当前组最早版本渲染出来都不是同一段简介（模板漂移等）：保持保守的 source 口径，不再往前推。
+        return {
+          excerptSince: textValue(since.timestamp),
+          method,
+          lastrevid,
+          checkedAt,
+        };
+      }
+    } catch (error) {
+      ctx.logger?.warn?.('求闻选段历史渲染校验失败：', error?.message ?? error);
+      return {
+        excerptSince: textValue(since.timestamp),
+        method,
+        lastrevid,
+        checkedAt,
+      };
+    }
+    // 历史更早的组：parse 该组「最新版本」，和当前简介逐字比较；相同才把 since 前推到该组最早版本。
+    for (let index = 1; index < groups.length; index += 1) {
+      if (parsedCount >= QIUWEN_PARSE_CHECK_LIMIT) {
+        break;
+      }
+      const group = groups[index];
+      let rendered = '';
+      parsedCount += 1;
+      try {
+        rendered = await requestQiuwenParsedIntro(ctx, group.newest.revid);
+      } catch (error) {
+        ctx.logger?.warn?.('求闻选段历史渲染校验失败：', error?.message ?? error);
+        break;
+      }
+      if (!rendered || rendered !== currentIntro) {
+        break;
+      }
+      since = group.earliest;
+    }
+    return {
+      excerptSince: textValue(since.timestamp),
+      method,
+      lastrevid,
+      checkedAt,
+    };
+  } catch (error) {
+    ctx.logger?.warn?.('求闻选段历史获取失败，按页面编辑时间降级：', error?.message ?? error);
+    return fallback;
+  }
+}
+
+/** generator=images 的单张文件页 → 内部照片元数据；缺必要字段返回 null。 */
+function mapQiuwenPhotoEntry(entry) {
+  const title = textValue(entry?.title);
+  const info = Array.isArray(entry?.imageinfo) ? entry.imageinfo[0] : null;
+  if (!title || !info) {
+    return null;
+  }
+  const fileName = title.replace(/^File:/iu, '').trim();
+  const thumbUrl = textValue(info.thumburl || info.url);
+  if (!fileName || !thumbUrl) {
+    return null;
+  }
+  return {
+    fileName,
+    title,
+    thumbUrl,
+    descriptionUrl: textValue(info.descriptionurl),
+    width: Number(info.width) || 0,
+    height: Number(info.height) || 0,
+    mime: textValue(info.mime).toLowerCase(),
+    size: Number(info.size) || 0,
+    categories: (Array.isArray(entry?.categories) ? entry.categories : [])
+      .map((item) => textValue(item?.title))
+      .filter(Boolean),
+  };
+}
+
+/** 照片过滤：只要位图、够大、比例正常、标题/分类不含图标/地图/标志等关键词。 */
+export function filterQiuwenPhotos(photos) {
+  const seen = new Set();
+  const result = [];
+  for (const photo of Array.isArray(photos) ? photos : []) {
+    if (!photo?.fileName || !photo?.thumbUrl) {
+      continue;
+    }
+    const lowerName = photo.fileName.toLowerCase();
+    if (!/\.(?:jpe?g|png|webp)$/u.test(lowerName)) {
+      continue;
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.mime)) {
+      continue;
+    }
+    if (photo.width < QIUWEN_PHOTO_MIN_WIDTH || photo.height < QIUWEN_PHOTO_MIN_HEIGHT) {
+      continue;
+    }
+    const ratio = photo.height > 0 ? photo.width / photo.height : 0;
+    if (ratio < QIUWEN_PHOTO_MIN_RATIO || ratio > QIUWEN_PHOTO_MAX_RATIO) {
+      continue;
+    }
+    const categoryText = photo.categories.join(' ');
+    const haystack = `${lowerName} ${categoryText}`.toLowerCase();
+    if (QIUWEN_PHOTO_BLOCKED_KEYWORDS.some((keyword) => haystack.includes(keyword))) {
+      continue;
+    }
+    if (QIUWEN_PHOTO_BLOCKED_CATEGORIES.some((category) => categoryText.includes(category))) {
+      continue;
+    }
+    const dedupeKey = `${photo.thumbUrl}|${photo.width}x${photo.height}:${photo.size}`;
+    if (seen.has(dedupeKey)) {
+      continue;
+    }
+    seen.add(dedupeKey);
+    result.push(photo);
+  }
+  return result;
+}
+
+/** 照片相关度打分：分类含站名 +2、含站体/站台/大厅等 +1、含公交/地铁/车票等 -1。 */
+export function scoreQiuwenPhoto(photo) {
+  const categoryText = (Array.isArray(photo?.categories) ? photo.categories : []).join(' ');
+  let score = 0;
+  if (photo?.stationName && categoryText.includes(photo.stationName)) {
+    score += 2;
+  }
+  if (
+    /Platform|Concourse|Interior|Entrance|Square|Hall|Building|Station|站台|站房|大厅|广场|候车/iu.test(
+      categoryText,
+    )
+  ) {
+    score += 1;
+  }
+  if (/Bus|Coach|Metro|Route|Ticket|公交|地铁|车票|汽车站/iu.test(categoryText)) {
+    score -= 1;
+  }
+  return score;
+}
+
+/** FNV-1a 32 位，用于「站名 + 日期」的稳定随机。 */
+function qiuwenPhotoSeed(text) {
+  let hash = 0x811c9dc5;
+  for (const char of textValue(text)) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+/**
+ * 从过滤后的照片池里按 seed 稳定选一张：优先相关度 ≥1 的池子，池子为空时退回全部。
+ * 导出供测试直接验证「同 seed 同图 / 不同日期轮换」。
+ */
+export function selectQiuwenPhoto(photos, seedText) {
+  const list = Array.isArray(photos) ? photos.filter(Boolean) : [];
+  if (!list.length) {
+    return null;
+  }
+  const preferred = list.filter((photo) => scoreQiuwenPhoto(photo) >= 1);
+  const pool = preferred.length ? preferred : list;
+  const index = qiuwenPhotoSeed(seedText) % pool.length;
+  return pool[index] ?? null;
+}
+
+/**
+ * 同一天同站的照片轮换池：按 seed 从候选池里稳定取 count 张且不重复。
+ * 这样同一天多次查询会按 0→1→2…轮换，而不是永远同一张；跨天 seed 变化重新洗牌。
+ */
+export function selectQiuwenPhotoPool(photos, seedText, count) {
+  const list = Array.isArray(photos) ? photos.filter(Boolean) : [];
+  if (!list.length) {
+    return [];
+  }
+  const preferred = list.filter((photo) => scoreQiuwenPhoto(photo) >= 1);
+  const pool = preferred.length ? preferred : list;
+  const size = Math.min(pool.length, Math.max(1, Math.floor(Number(count) || 1)));
+  const start = qiuwenPhotoSeed(seedText) % pool.length;
+  const result = [];
+  for (let index = 0; index < size; index += 1) {
+    result.push(pool[(start + index) % pool.length]);
+  }
+  return result;
+}
+
+/** 取「站名+北京日期」当天的下一张照片序号；同一天多次调用按 0,1,2…循环。 */
+function takeNextStationPhotoSlot(name, dateKey, slotCount) {
+  const key = `${name}|${dateKey}`;
+  const current = stationPhotoSlotCursor.get(key) ?? 0;
+  stationPhotoSlotCursor.set(key, current + 1);
+  trimMediaCache(stationPhotoSlotCursor, 500);
+  return slotCount > 0 ? current % slotCount : 0;
+}
+
+/** 冷加载已经下载了当天第 0 张，把游标推到 1，下一次查询轮换到第 1 张。 */
+function markStationPhotoSlotLoaded(name, dateKey, loadedSlot) {
+  const key = `${name}|${dateKey}`;
+  const next = Math.max(0, Number(loadedSlot) + 1);
+  const current = stationPhotoSlotCursor.get(key) ?? 0;
+  stationPhotoSlotCursor.set(key, Math.max(current, next));
+}
+
+async function requestQiuwenPhotoList(ctx, title) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+      action: 'query',
+      titles: title,
+      generator: 'images',
+      gimlimit: '500',
+      prop: 'imageinfo|categories',
+      iiprop: 'url|size|mime',
+      iiurlwidth: '640',
+      cllimit: 'max',
+      format: 'json',
+      formatversion: '2',
+    }),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.error) {
+    throw new Error(textValue(payload.error.info) || '求闻百科图片列表返回错误');
+  }
+  const pages = Array.isArray(payload?.query?.pages) ? payload.query.pages : [];
+  const photos = pages
+    .map((entry) => mapQiuwenPhotoEntry(entry))
+    .filter(Boolean)
+    .map((photo) => ({ ...photo, stationName: '' }));
+  return filterQiuwenPhotos(photos);
+}
+
+/** 照片列表缓存（按条目名 7 天），失败不缓存，下一次再试。 */
+async function loadQiuwenPhotoList(ctx, title, stationName) {
+  const key = textValue(title);
+  if (!key) {
+    return [];
+  }
+  const now = ctx.clock();
+  const cached = stationPhotoListCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.photos.map((photo) => ({ ...photo, stationName }));
+  }
+  const photos = await requestQiuwenPhotoList(ctx, key);
+  stationPhotoListCache.set(key, {
+    expiresAt: now + QIUWEN_PHOTO_LIST_TTL_MS,
+    photos: photos.map((photo) => ({ ...photo, stationName: '' })),
+  });
+  return photos.map((photo) => ({ ...photo, stationName }));
+}
+
+/** 选中照片的 data URI + 署名缓存（按站名+北京日期+当天序号 24 小时），同一天重复查询不再下载。 */
+async function loadQiuwenPhotoChoice(ctx, stationName, photo, dateKey, slot = 0) {
+  if (!photo) {
+    return null;
+  }
+  const key = `${stationName}|${dateKey}|${slot}`;
+  const now = ctx.clock();
+  const cached = stationPhotoChoiceCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  let value = null;
+  try {
+    const meta = await requestQiuwenImageInfo(ctx, photo.fileName);
+    const image = await fetchUpstreamBytes({
+      url: photo.thumbUrl,
+      timeoutMs: ctx.rail.timeoutMs,
+      fetchImpl: ctx.fetchImpl,
+    });
+    value = {
+      imageDataUri: image.dataUri,
+      // 许可逐图取，找不到时不要默认写 CC BY-SA 4.0（求闻图片许可分布 2.5/3.0/4.0/GFDL/PD）。
+      imageCredit: `图 ${meta.artist || '求闻百科'}（${meta.license || '许可见文件页'}）`,
+      imageUpdatedAt: meta.timestamp,
+      imageSourceUrl: photo.descriptionUrl,
+      photoTitle: photo.fileName,
+    };
+  } catch (error) {
+    ctx.logger?.warn?.(`车站多图选图失败（${photo.fileName}）：`, error?.message ?? error);
+    return null;
+  }
+  stationPhotoChoiceCache.set(key, { expiresAt: now + QIUWEN_PHOTO_CHOICE_TTL_MS, value });
+  if (stationPhotoChoiceCache.size > QIUWEN_PHOTO_CHOICE_LIMIT) {
+    const oldest = stationPhotoChoiceCache.keys().next().value;
+    stationPhotoChoiceCache.delete(oldest);
+  }
+  return value;
+}
+
+/**
+ * 从车型字符串里提取「基础车型」：CR400BF-C → CR400BF、CRH6A-A → CRH6A。
+ * 车组号（CRH3A-0302）不在这里猜车型条目，由 `resolveTrainCoverTarget` 的少量车组覆盖表处理。
+ */
+export function normalizeEmuModelKey(carType) {
+  const text = textValue(carType).toUpperCase().replace(/\s+/gu, '');
+  if (!text) {
+    return '';
+  }
+  // CRH 系列有 1 位数字车型（CRH1/2/3/5/6、CRH380…），CR 系列是 3 位（CR400/CR300/CR200/CR220/CR450），
+  // 所以数字位宽用 1-4，不能写成 2-4，否则 CRH3A / CRH6A 这类常见车型会匹配不到。
+  const match = /(?:CRH|CR)\d{1,4}[A-Z]*(?:-[A-Z]+)?|CJ\d+[A-Z]?/u.exec(text);
+  if (!match) {
+    return '';
+  }
+  return match[0].replace(/-[A-Z]+$/u, '');
+}
+
+/** 普速客车车型：25T / 25K / 25G / 25B / 22B / 22 / 19T / 18。 */
+export function normalizeCoachTypeKey(carType) {
+  const text = textValue(carType).toUpperCase().replace(/\s+/gu, '');
+  const match = TRAIN_COVER_COACH_PATTERN.exec(text);
+  return match ? match[1] : '';
+}
+
+/** 车组号末尾数字（CR400BF-C-5162 → 5162、CRH380A-0253 → 0253），用于找同车组涂装照片。 */
+function resolveTrainCoverUnitNumber(unit) {
+  const match = /(\d{3,5})$/u.exec(textValue(unit).toUpperCase());
+  return match ? match[1] : '';
+}
+
+/**
+ * 解析车次 / 行程卡要用的百科封面匹配目标；返回 null 表示不加封面。
+ *
+ * 顺序：车组号覆盖（CJ1 的 0302/0502、动感号 0251–0259）→ 车型页面覆盖（澜沧号）→
+ * 动车组车型 → 普速客车车型。车组卡不调用这里。
+ */
+export function resolveTrainCoverTarget(carType, unit = '') {
+  const unitText = textValue(unit).toUpperCase();
+  for (const override of TRAIN_COVER_UNIT_PAGE_OVERRIDES) {
+    if (override.pattern.test(unitText)) {
+      return {
+        kind: 'page',
+        cacheKey: `page:${override.pageTitle}`,
+        pageTitle: override.pageTitle,
+        unitNumber: resolveTrainCoverUnitNumber(unit),
+      };
+    }
+  }
+  const typeText = textValue(carType).toUpperCase().replace(/\s+/gu, '');
+  for (const override of TRAIN_COVER_MODEL_PAGE_OVERRIDES) {
+    if (override.pattern.test(typeText)) {
+      return {
+        kind: 'page',
+        cacheKey: `page:${override.pageTitle}`,
+        pageTitle: override.pageTitle,
+        unitNumber: resolveTrainCoverUnitNumber(unit),
+      };
+    }
+  }
+  const modelKey = normalizeEmuModelKey(carType);
+  if (modelKey) {
+    return {
+      kind: 'emu',
+      cacheKey: `emu:${modelKey}`,
+      modelKey,
+      unitNumber: resolveTrainCoverUnitNumber(unit),
+    };
+  }
+  const coachKey = normalizeCoachTypeKey(carType);
+  if (coachKey) {
+    return { kind: 'coach', cacheKey: `coach:${coachKey}`, coachKey };
+  }
+  return null;
+}
+
+function emuModelWikiCandidates(modelKey) {
+  const candidates = [modelKey, ...(EMU_MODEL_WIKI_ALIASES[modelKey] ?? [])];
+  // 求闻百科的车型条目通常只到「系列」层级：CRH380AL/BL/BG → CRH380A/B；CRH2A/2G/6F/1E/5G → CRH2/6/1/5。
+  // 先精确匹配，命中不了再退系列条目；长编组/高寒等子型号用同系列条目是合理近似。
+  for (const pattern of [/^(CRH380[A-D])[A-Z]+$/u, /^(CRH[1-6])[A-Z]+$/u]) {
+    const match = pattern.exec(modelKey);
+    if (match) {
+      candidates.push(match[1]);
+    }
+  }
+  return [...new Set(candidates.filter(Boolean))];
+}
+
+function qiuwenTitleContainsModel(title, modelKey) {
+  const normalized = textValue(title).toUpperCase().replace(/\s+/gu, '');
+  const escaped = modelKey.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  return new RegExp(`(?:^|[^A-Z0-9])${escaped}(?![A-Z0-9])`, 'u').test(normalized);
+}
+
+/** 只接受明确的动车组车型条目：标题含车型关键字 + 「动车组」，排除消歧义/线路/车次。 */
+function looksLikeEmuModelPageTitle(title, modelKey) {
+  const text = textValue(title);
+  if (!text || !qiuwenTitleContainsModel(text, modelKey)) {
+    return false;
+  }
+  if (!/动车组|动车/u.test(text)) {
+    return false;
+  }
+  return !/消歧义|车次|线路/u.test(text);
+}
+
+/** 普速客车车型条目：标题含车型关键字 + 「客车」，排除消歧义/线路/车次。 */
+function looksLikeCoachModelPageTitle(title, coachKey) {
+  const text = textValue(title);
+  if (!text || !qiuwenTitleContainsModel(text, coachKey)) {
+    return false;
+  }
+  if (!/客车/u.test(text)) {
+    return false;
+  }
+  return !/消歧义|车次|线路/u.test(text);
+}
+
+function qiuwenModelTitlePriority(title) {
+  let score = 0;
+  if (/^(和谐号|复兴号|中国铁路)/u.test(title)) {
+    score += 3;
+  }
+  if (/型|系列/u.test(title)) {
+    score += 1;
+  }
+  return score;
+}
+
+async function searchQiuwenByKeyword(ctx, keyword) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+      action: 'query',
+      list: 'search',
+      srsearch: keyword,
+      srlimit: '8',
+      format: 'json',
+      formatversion: '2',
+    }),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.error) {
+    throw new Error(textValue(payload.error.info) || '求闻百科车型搜索失败');
+  }
+  return (Array.isArray(payload?.query?.search) ? payload.query.search : [])
+    .map((item) => textValue(item?.title))
+    .filter(Boolean);
+}
+
+/** 按「车型 + 动车组」搜索求闻百科，返回最可信的车型条目标题；搜不到返回空串。 */
+export async function searchQiuwenEmuModelTitle(ctx, modelKey) {
+  for (const candidate of emuModelWikiCandidates(modelKey)) {
+    const titles = await searchQiuwenByKeyword(ctx, `${candidate} 动车组`);
+    const matched = titles
+      .filter((title) => looksLikeEmuModelPageTitle(title, candidate))
+      .sort((left, right) => qiuwenModelTitlePriority(right) - qiuwenModelTitlePriority(left));
+    if (matched[0]) {
+      return matched[0];
+    }
+  }
+  return '';
+}
+
+/** 按「客车车型」搜索求闻百科（中国铁路25G型客车等）；搜不到返回空串。 */
+export async function searchQiuwenCoachModelTitle(ctx, coachKey) {
+  for (const keyword of [`${coachKey}型客车`, `${coachKey} 客车`]) {
+    const titles = await searchQiuwenByKeyword(ctx, keyword);
+    const matched = titles
+      .filter((title) => looksLikeCoachModelPageTitle(title, coachKey))
+      .sort((left, right) => qiuwenModelTitlePriority(right) - qiuwenModelTitlePriority(left));
+    if (matched[0]) {
+      return matched[0];
+    }
+  }
+  return '';
+}
+
+async function searchQiuwenModelPageTitle(ctx, target) {
+  if (target.kind === 'page') {
+    return target.pageTitle;
+  }
+  if (target.kind === 'coach') {
+    return searchQiuwenCoachModelTitle(ctx, target.coachKey);
+  }
+  return searchQiuwenEmuModelTitle(ctx, target.modelKey);
+}
+
+/** 车型/客车条目的页面元数据：主图、图片列表、条目链接（不含图片二进制）。 */
+async function fetchQiuwenModelPage(ctx, pageTitle) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+      action: 'query',
+      titles: pageTitle,
+      prop: 'pageimages|images|info|pageprops',
+      piprop: 'thumbnail|name',
+      pithumbsize: '640',
+      imlimit: '500',
+      inprop: 'url',
+      ppprop: 'disambiguation',
+      redirects: '1',
+      format: 'json',
+      formatversion: '2',
+    }),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  if (payload?.error) {
+    throw new Error(textValue(payload.error.info) || '求闻百科车型条目返回错误');
+  }
+  const page = payload?.query?.pages?.[0];
+  if (!page || page.missing || page.pageprops?.disambiguation !== undefined) {
+    return null;
+  }
+  const mainThumbUrl = textValue(page.thumbnail?.source);
+  if (!mainThumbUrl) {
+    return null;
+  }
+  return {
+    pageTitle: textValue(page.title) || pageTitle,
+    pageImage: textValue(page.pageimage),
+    mainThumbUrl,
+    images: (Array.isArray(page.images) ? page.images : [])
+      .map((item) => textValue(item?.title))
+      .filter(Boolean),
+    sourceUrl:
+      textValue(page.fullurl) || `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(pageTitle)}`,
+  };
+}
+
+function parseQiuwenImageMetadata(meta) {
+  const strip = (value) =>
+    textValue(value)
+      .replace(/<[^>]*>/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim();
+  return {
+    artist: clipText(strip(meta?.Artist?.value ?? meta?.Credit?.value), 40),
+    license: clipText(strip(meta?.LicenseShortName?.value ?? meta?.UsageTerms?.value), 24),
+  };
+}
+
+/** 指定文件页的缩略图 + 许可（用于车组号匹配到的特殊涂装照片）。 */
+async function fetchQiuwenModelUnitImage(ctx, fileName) {
+  const payload = await fetchUpstreamJson({
+    url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+      action: 'query',
+      titles: `File:${fileName}`,
+      prop: 'imageinfo',
+      iiprop: 'url|extmetadata|timestamp',
+      iiurlwidth: '640',
+      format: 'json',
+      formatversion: '2',
+    }),
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  const page = payload?.query?.pages?.[0];
+  const info = page?.imageinfo?.[0];
+  const thumbUrl = textValue(info?.thumburl || info?.url);
+  if (!thumbUrl || page?.missing) {
+    return null;
+  }
+  const meta = parseQiuwenImageMetadata(info?.extmetadata);
+  const image = await fetchUpstreamBytes({
+    url: thumbUrl,
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  return {
+    imageDataUri: image.dataUri,
+    imageCredit: `图 ${meta.artist || '求闻百科'}（${meta.license || '许可见文件页'}）`,
+    imageUpdatedAt: textValue(info?.timestamp),
+    imageSourceUrl: textValue(info?.descriptionurl),
+    photoTitle: fileName,
+  };
+}
+
+/** 主图（pageimages）+ 许可署名，缓存按页面。 */
+async function fetchQiuwenModelMainImage(ctx, pageData) {
+  let artist = '';
+  let license = '';
+  let imageUpdatedAt = '';
+  if (pageData.pageImage) {
+    try {
+      const meta = await requestQiuwenImageInfo(ctx, pageData.pageImage);
+      artist = meta.artist;
+      license = meta.license;
+      imageUpdatedAt = meta.timestamp;
+    } catch (error) {
+      ctx.logger?.warn?.('车型封面授权信息获取失败：', error?.message ?? error);
+    }
+  }
+  const image = await fetchUpstreamBytes({
+    url: pageData.mainThumbUrl,
+    timeoutMs: ctx.rail.timeoutMs,
+    fetchImpl: ctx.fetchImpl,
+  });
+  return {
+    imageDataUri: image.dataUri,
+    imageCredit: `图 ${artist || '求闻百科'}（${license || '许可见文件页'}）`,
+    imageUpdatedAt,
+    imageSourceUrl: '',
+    photoTitle: '',
+  };
+}
+
+/**
+ * 车型封面（车次卡 / 行程卡）：
+ * - 按 target 缓存页面元数据 7 天、查不到负缓存 24 小时；
+ * - 有车组号时，优先在该条目照片列表里找「同一车组号」的照片（冬奥 5162、动感号 0253 等），
+ *   找不到再退回条目主图；图片说明统一为「车型示意图：<条目名>（非本趟实拍）」。
+ */
+async function loadTrainModelMedia(ctx, carType, unit = '') {
+  if (!ctx.rail?.trainMedia) {
+    return null;
+  }
+  const target = resolveTrainCoverTarget(carType, unit);
+  if (!target) {
+    return null;
+  }
+  const now = ctx.clock();
+  const pageKey = target.cacheKey;
+  let pageData = trainModelMediaCache.get(pageKey);
+  if (!pageData || pageData.expiresAt <= now) {
+    if (isBreakerOpen(QIUWEN_TRAIN_UPSTREAM, now)) {
+      return null;
+    }
+    const inflight = trainModelMediaInflight.get(pageKey);
+    if (inflight) {
+      pageData = await inflight;
+    } else {
+      const task = (async () => {
+        try {
+          const pageTitle = await searchQiuwenModelPageTitle(ctx, target);
+          if (!pageTitle) {
+            return {
+              expiresAt: now + QIUWEN_TRAIN_MODEL_NEGATIVE_TTL_MS,
+              value: null,
+            };
+          }
+          const value = await fetchQiuwenModelPage(ctx, pageTitle);
+          if (!value) {
+            return {
+              expiresAt: now + QIUWEN_TRAIN_MODEL_NEGATIVE_TTL_MS,
+              value: null,
+            };
+          }
+          recordBreakerSuccess(QIUWEN_TRAIN_UPSTREAM);
+          return { expiresAt: now + QIUWEN_TRAIN_MODEL_TTL_MS, value };
+        } catch (error) {
+          recordBreakerFailure(QIUWEN_TRAIN_UPSTREAM, ctx.clock());
+          ctx.logger?.warn?.(
+            `车型百科条目获取失败（${target.cacheKey}）：`,
+            error?.message ?? error,
+          );
+          return { expiresAt: now + QIUWEN_TRAIN_MODEL_NEGATIVE_TTL_MS, value: null };
+        } finally {
+          trainModelMediaInflight.delete(pageKey);
+        }
+      })();
+      trainModelMediaInflight.set(pageKey, task);
+      pageData = await task;
+    }
+    trainModelMediaCache.set(pageKey, pageData);
+    trimMediaCache(trainModelMediaCache, 300);
+  }
+  const page = pageData?.value;
+  if (!page) {
+    return null;
+  }
+  // 同车组号照片优先（只对 4 位车组号/特殊涂装有意义）。
+  if (target.unitNumber) {
+    const matchedFile = page.images.find((fileTitle) =>
+      textValue(fileTitle).includes(target.unitNumber),
+    );
+    if (matchedFile) {
+      const fileName = matchedFile.replace(/^File:/iu, '').trim();
+      const unitKey = `${page.pageTitle}|${fileName}`;
+      let cached = trainModelUnitImageCache.get(unitKey);
+      if (!cached || cached.expiresAt <= ctx.clock()) {
+        const inflight = trainModelUnitImageInflight.get(unitKey);
+        const task =
+          inflight ??
+          (async () => {
+            try {
+              const value = await fetchQiuwenModelUnitImage(ctx, fileName);
+              return { expiresAt: ctx.clock() + QIUWEN_TRAIN_MODEL_TTL_MS, value };
+            } catch (error) {
+              ctx.logger?.warn?.(
+                `车组号封面照片获取失败（${fileName}）：`,
+                error?.message ?? error,
+              );
+              return { expiresAt: ctx.clock() + QIUWEN_TRAIN_MODEL_NEGATIVE_TTL_MS, value: null };
+            } finally {
+              trainModelUnitImageInflight.delete(unitKey);
+            }
+          })();
+        if (!inflight) {
+          trainModelUnitImageInflight.set(unitKey, task);
+        }
+        cached = await task;
+        trainModelUnitImageCache.set(unitKey, cached);
+        trimMediaCache(trainModelUnitImageCache, 300);
+      }
+      if (cached?.value?.imageDataUri) {
+        return {
+          ...cached.value,
+          imageCaption: page.pageTitle,
+          pageTitle: page.pageTitle,
+          imageSourceUrl: cached.value.imageSourceUrl || page.sourceUrl,
+        };
+      }
+    }
+  }
+  // 主图图片按页面缓存（避免每次车次查询都下载一次）。
+  const mainKey = `main:${page.pageTitle}`;
+  let cachedMain = trainModelUnitImageCache.get(mainKey);
+  if (!cachedMain || cachedMain.expiresAt <= ctx.clock()) {
+    try {
+      const value = await fetchQiuwenModelMainImage(ctx, page);
+      cachedMain = { expiresAt: ctx.clock() + QIUWEN_TRAIN_MODEL_TTL_MS, value };
+    } catch (error) {
+      ctx.logger?.warn?.(`车型主图下载失败（${page.pageTitle}）：`, error?.message ?? error);
+      return null;
+    }
+    trainModelUnitImageCache.set(mainKey, cachedMain);
+    trimMediaCache(trainModelUnitImageCache, 300);
+  }
+  if (!cachedMain?.value?.imageDataUri) {
+    return null;
+  }
+  return {
+    ...cachedMain.value,
+    imageCaption: page.pageTitle,
+    pageTitle: page.pageTitle,
+    imageSourceUrl: page.sourceUrl,
+  };
+}
+
+/** 给铁路漫游等外部模块用的车型封面（车次 / 行程卡），失败返回 null。 */
+export async function loadTrainModelCoverForCarType({
+  config,
+  fetchImpl = fetch,
+  logger,
+  carType,
+  unit = '',
+} = {}) {
+  const rail = resolveRailConfig(config);
+  if (!rail.trainMedia) {
+    return null;
+  }
+  try {
+    const media = await loadTrainModelMedia(
+      { rail, fetchImpl, logger, clock: Date.now },
+      carType,
+      unit,
+    );
+    if (!media?.imageDataUri) {
+      return null;
+    }
+    return {
+      imageDataUri: media.imageDataUri,
+      imageCredit: media.imageCredit,
+      imageCaption: media.imageCaption,
+      imageSourceUrl: media.imageSourceUrl || '',
+      pageTitle: media.pageTitle,
+      photoTitle: media.photoTitle || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** 求闻百科时间戳转北京时间日期；页面 touched 和图片 timestamp 都用这个格式。 */
 function formatQiuwenDate(value) {
   const stamp = Date.parse(textValue(value));
@@ -1323,10 +2430,20 @@ function formatQiuwenDate(value) {
 
 function buildMediaUpdatedText(media) {
   const parts = [];
+  const method = textValue(media?.excerptSinceMethod);
+  const excerptDate = formatQiuwenDate(media?.excerptSince);
   const pageDate = formatQiuwenDate(media?.pageUpdatedAt);
   const imageDate = formatQiuwenDate(media?.imageUpdatedAt);
-  if (pageDate) {
-    parts.push(`百科选段更新 ${pageDate}`);
+  if (excerptDate && (method === 'rendered' || method === 'source')) {
+    // rendered=已经用历史版本渲染校验过；source=只比了首段源文本，用「至少自」不误导。
+    parts.push(
+      method === 'rendered' ? `选段自 ${excerptDate} 起未变` : `选段至少自 ${excerptDate} 起未变`,
+    );
+  } else if (excerptDate && method === 'lastrevid') {
+    parts.push(`页面最后编辑 ${excerptDate}`);
+  } else if (pageDate) {
+    // touched 是页面缓存刷新时间，语义必须写清楚，不能写成「选段更新」。
+    parts.push(`百科页更新 ${pageDate}`);
   }
   if (imageDate) {
     parts.push(`图片更新 ${imageDate}`);
@@ -1359,7 +2476,7 @@ function buildStationIntro(extract) {
   return `${slice.replace(/[，、,；;：:]$/u, '')}…`;
 }
 
-async function fetchStationMedia(ctx, station) {
+async function fetchStationMedia(ctx, station, { coverOnly = false } = {}) {
   const name = textValue(station?.name);
   if (!name) {
     return null;
@@ -1413,60 +2530,192 @@ async function fetchStationMedia(ctx, station) {
     return null;
   }
   recordBreakerSuccess(QIUWEN_MEDIA_UPSTREAM);
+  const now = ctx.clock();
+  const dateKey = beijingDateKey(now);
   const intro = buildStationIntro(page.extract);
-  const pageImage = textValue(page.pageimage);
-  const thumbUrl = textValue(page.thumbnail?.source);
   const sourceUrl =
     textValue(page.fullurl) ||
     `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(pageTitle || name)}`;
-  let imageDataUri = '';
-  let artist = '';
-  let license = '';
-  let imageUpdatedAt = '';
-  if (pageImage) {
+  let image = {
+    imageDataUri: '',
+    imageCredit: '',
+    imageUpdatedAt: '',
+    imageSourceUrl: '',
+    photoTitle: '',
+    photoChoiceDate: '',
+    photoSlot: 0,
+  };
+  let photoPool = [];
+  // 1) 车站卡多图：每天每站按「站名+北京日期」稳定取一组照片（默认 3 张），
+  //    同一天多次查询按序号轮换，跨天重新洗牌；封面/漫游卡不走多图。
+  if (!coverOnly && ctx.rail.stationPhotos) {
     try {
-      const meta = await requestQiuwenImageInfo(ctx, pageImage);
-      artist = meta.artist;
-      license = meta.license;
-      imageUpdatedAt = meta.timestamp;
+      photoPool = await loadQiuwenPhotoList(ctx, pageTitle || name, name);
+      if (photoPool.length) {
+        const dailyPhotos = selectQiuwenPhotoPool(
+          photoPool,
+          `${name}|${dateKey}`,
+          ctx.rail.stationPhotoDailyCount,
+        );
+        const asset = await loadQiuwenPhotoChoice(ctx, name, dailyPhotos[0], dateKey, 0);
+        if (asset?.imageDataUri) {
+          image = { ...asset, photoChoiceDate: dateKey, photoSlot: 0 };
+          markStationPhotoSlotLoaded(name, dateKey, 0);
+        }
+      }
     } catch (error) {
-      ctx.logger?.warn?.('车站封面图片授权信息获取失败：', error?.message ?? error);
+      ctx.logger?.warn?.('车站多图列表获取失败，退回主图：', error?.message ?? error);
     }
   }
-  if (thumbUrl) {
-    try {
-      const image = await fetchUpstreamBytes({
-        url: thumbUrl,
-        timeoutMs: ctx.rail.timeoutMs,
-        fetchImpl: ctx.fetchImpl,
+  // 2) 回退页面主图（pageimages）：多图接口失败/被过滤/下载失败时保持原行为。
+  if (!image.imageDataUri) {
+    const pageImage = textValue(page.pageimage);
+    const thumbUrl = textValue(page.thumbnail?.source);
+    let artist = '';
+    let license = '';
+    let imageUpdatedAt = '';
+    if (pageImage) {
+      try {
+        const meta = await requestQiuwenImageInfo(ctx, pageImage);
+        artist = meta.artist;
+        license = meta.license;
+        imageUpdatedAt = meta.timestamp;
+      } catch (error) {
+        ctx.logger?.warn?.('车站封面图片授权信息获取失败：', error?.message ?? error);
+      }
+    }
+    let imageDataUri = '';
+    if (thumbUrl) {
+      try {
+        const downloaded = await fetchUpstreamBytes({
+          url: thumbUrl,
+          timeoutMs: ctx.rail.timeoutMs,
+          fetchImpl: ctx.fetchImpl,
+        });
+        imageDataUri = downloaded.dataUri;
+      } catch (error) {
+        ctx.logger?.warn?.('车站封面图片下载失败：', error?.message ?? error);
+      }
+    }
+    if (imageDataUri) {
+      image = {
+        imageDataUri,
+        // 许可逐图读取；缺失时写「许可见文件页」，不默认 CC BY-SA 4.0。
+        imageCredit: `图 ${artist || '求闻百科'}（${license || '许可见文件页'}）`,
+        imageUpdatedAt,
+        imageSourceUrl: '',
+        photoTitle: '',
+        photoChoiceDate: '',
+        photoSlot: 0,
+      };
+    }
+  }
+  // 3) 选段「自 X 起未变」：只在完整车站卡模式计算；封面模式跳过，避免增加漫游卡时延。
+  let excerpt = {
+    excerptSince: '',
+    excerptSinceMethod: 'touched',
+    lastrevid: Number(page?.lastrevid) || 0,
+    checkedAt: '',
+  };
+  if (!coverOnly && intro) {
+    const lastrevid = Number(page?.lastrevid) || 0;
+    const cached = stationExcerptCache.get(name);
+    if (cached && cached.lastrevid === lastrevid && cached.expiresAt > now) {
+      excerpt = cached;
+    } else {
+      const computed = await computeQiuwenExcerptSince(ctx, {
+        page: { ...page, title: textValue(page.title) || pageTitle || name },
+        currentIntro: intro,
       });
-      imageDataUri = image.dataUri;
-    } catch (error) {
-      ctx.logger?.warn?.('车站封面图片下载失败：', error?.message ?? error);
+      excerpt = { ...computed, expiresAt: now + QIUWEN_EXCERPT_CACHE_TTL_MS };
+      stationExcerptCache.set(name, excerpt);
+      trimMediaCache(stationExcerptCache, 500);
     }
   }
-  if (!intro && !imageDataUri) {
+  if (!intro && !image.imageDataUri) {
     return null;
   }
-  const creditParts = [];
-  if (imageDataUri) {
-    creditParts.push(`图 ${artist || '求闻百科'}（${license || 'CC BY-SA 4.0'}）`);
-  }
-  if (intro) {
-    creditParts.push('文 求闻百科（CC BY-SA 4.0）');
-  }
+  const textCredit = intro ? '文 求闻百科（CC BY-SA 4.0）' : '';
   return {
     intro,
-    imageDataUri,
-    credit: creditParts.join(' · '),
+    imageDataUri: image.imageDataUri,
+    imageCredit: image.imageCredit,
+    textCredit,
+    credit: [image.imageCredit, textCredit].filter(Boolean).join(' · '),
     sourceUrl,
+    imageSourceUrl: image.imageSourceUrl || '',
     pageUpdatedAt: textValue(page.touched),
-    imageUpdatedAt,
+    imageUpdatedAt: image.imageUpdatedAt || '',
+    excerptSince: textValue(excerpt.excerptSince),
+    excerptSinceMethod: textValue(excerpt.method ?? excerpt.excerptSinceMethod),
+    lastrevid: Number(excerpt.lastrevid) || 0,
+    excerptCheckedAt: textValue(excerpt.checkedAt),
+    photoPool,
+    photoChoiceDate: image.photoChoiceDate || '',
+    photoSlot: Number(image.photoSlot) || 0,
+    photoTitle: image.photoTitle || '',
   };
 }
 
+/** 简单 FIFO 裁剪：这些进程内缓存都不需要 LRU，超出上限删最旧的即可。 */
+function trimMediaCache(cache, limit) {
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) {
+      return;
+    }
+    cache.delete(oldest);
+  }
+}
+
+/**
+ * 站点多图轮换：命中 7 天媒体缓存后，同一天内每次查询依次取当天第 0/1/2…张照片
+ * （默认每天最多 3 张，可配 1–6），跨天重新洗牌；图片本身按「站名+日期+序号」缓存 24h，
+ * 循环回同一张时不再下载。网络失败时保留当前图，不影响指令。
+ */
+async function resolveStationDisplayPhoto(ctx, name, value) {
+  if (!ctx.rail.stationPhotos || !Array.isArray(value?.photoPool) || !value.photoPool.length) {
+    return value;
+  }
+  try {
+    const dateKey = beijingDateKey(ctx.clock());
+    const dailyPhotos = selectQiuwenPhotoPool(
+      value.photoPool,
+      `${name}|${dateKey}`,
+      ctx.rail.stationPhotoDailyCount,
+    );
+    if (!dailyPhotos.length) {
+      return value;
+    }
+    const slot = takeNextStationPhotoSlot(name, dateKey, dailyPhotos.length);
+    // 冷启动/循环回到当天第 0 张时，缓存里已经是同一张图，直接用。
+    if (value.photoChoiceDate === dateKey && value.photoSlot === slot && value.imageDataUri) {
+      return value;
+    }
+    const asset = await loadQiuwenPhotoChoice(ctx, name, dailyPhotos[slot], dateKey, slot);
+    if (!asset?.imageDataUri) {
+      return value;
+    }
+    const textCredit = textValue(value.textCredit);
+    return {
+      ...value,
+      imageDataUri: asset.imageDataUri,
+      imageCredit: asset.imageCredit,
+      imageUpdatedAt: asset.imageUpdatedAt,
+      imageSourceUrl: asset.imageSourceUrl,
+      photoTitle: asset.photoTitle,
+      photoChoiceDate: dateKey,
+      photoSlot: slot,
+      credit: [asset.imageCredit, textCredit].filter(Boolean).join(' · '),
+    };
+  } catch (error) {
+    ctx.logger?.warn?.('车站多图轮换失败，保留旧图：', error?.message ?? error);
+    return value;
+  }
+}
+
 /** 车站封面图 + 简介：求闻百科 API（文字 CC BY-SA 4.0），失败时静默降级为纯色车站牌。 */
-async function loadStationMedia(ctx, station) {
+async function loadStationMedia(ctx, station, { coverOnly = false } = {}) {
   if (!ctx.rail.stationMedia) {
     return null;
   }
@@ -1475,26 +2724,36 @@ async function loadStationMedia(ctx, station) {
     return null;
   }
   const now = ctx.clock();
-  const cached = stationMediaCache.get(name);
+  const fullKey = `${name}|full`;
+  const coverKey = `${name}|cover`;
+  const cacheKey = coverOnly ? coverKey : fullKey;
+  // 封面优先复用完整车站卡缓存（同一张图，避免同一站两套缓存各下载一次）。
+  if (coverOnly) {
+    const full = stationMediaCache.get(fullKey);
+    if (full && full.expiresAt > now) {
+      return full.value;
+    }
+  }
+  const cached = stationMediaCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
-    return cached.value;
+    return coverOnly ? cached.value : resolveStationDisplayPhoto(ctx, name, cached.value);
   }
   if (isBreakerOpen(QIUWEN_MEDIA_UPSTREAM, now)) {
     return null;
   }
-  const inflight = stationMediaInflight.get(name);
+  const inflight = stationMediaInflight.get(cacheKey);
   if (inflight) {
     return inflight;
   }
   const task = (async () => {
     try {
-      const value = await fetchStationMedia(ctx, station);
+      const value = await fetchStationMedia(ctx, station, { coverOnly });
       if (value) {
-        stationMediaCache.set(name, { expiresAt: now + ctx.rail.cacheTtl.stationMediaMs, value });
-        if (stationMediaCache.size > 500) {
-          const oldest = stationMediaCache.keys().next().value;
-          stationMediaCache.delete(oldest);
-        }
+        stationMediaCache.set(cacheKey, {
+          expiresAt: now + ctx.rail.cacheTtl.stationMediaMs,
+          value,
+        });
+        trimMediaCache(stationMediaCache, 500);
       }
       return value;
     } catch (error) {
@@ -1502,10 +2761,10 @@ async function loadStationMedia(ctx, station) {
       ctx.logger?.warn?.('车站配图/简介加载失败：', error?.message ?? error);
       return null;
     } finally {
-      stationMediaInflight.delete(name);
+      stationMediaInflight.delete(cacheKey);
     }
   })();
-  stationMediaInflight.set(name, task);
+  stationMediaInflight.set(cacheKey, task);
   return task;
 }
 
@@ -1539,6 +2798,9 @@ async function buildStationReply(ctx, index, station, { eyebrow, header }) {
   const media = await loadStationMedia(ctx, station);
   if (media?.sourceUrl) {
     lines.push(`图/文：求闻百科 · ${media.credit} · ${media.sourceUrl}`);
+    if (media.imageSourceUrl) {
+      lines.push(`图片页：${media.imageSourceUrl}`);
+    }
     const updated = buildMediaUpdatedText(media);
     if (updated) {
       lines.push(updated);
@@ -3060,7 +4322,7 @@ async function handleTrain(ctx) {
   return buildTrainReply(ctx, model, parsed.page);
 }
 
-function buildTrainReply(ctx, model, page) {
+async function buildTrainReply(ctx, model, page) {
   const stops = model.stops;
   const pageSize = Math.max(1, Math.min(ctx.rail.maxStops, 15));
   const totalPages = Math.max(1, Math.ceil(stops.length / pageSize));
@@ -3146,6 +4408,13 @@ function buildTrainReply(ctx, model, page) {
   // 涂装颜色优先按最新担当车组号匹配（可识别冬奥/亚运等特殊涂装），没有交路再按车型。
   const baseLivery = resolveTrainLivery({ carType: model.carType, trainCode: model.trainCode });
   const livery = model.latestUnit ? resolveUnitLivery(model.latestUnit, baseLivery) : baseLivery;
+  // 车型百科封面：按车型匹配求闻百科条目；车组号只用于「CJ1 0302/0502、动感号 0251–0259」
+  // 这类明确的覆盖和条目内同车组照片，不会把普通车组号当车型猜。车组卡不调用这里。
+  const trainModelMedia = await loadTrainModelMedia(
+    ctx,
+    model.carType || model.trainType,
+    model.latestUnit,
+  );
   const cardSchedule = [
     depart ? `${depart} 开` : '',
     arrive ? `${arrive} 到` : '',
@@ -3177,6 +4446,14 @@ function buildTrainReply(ctx, model, page) {
     band: livery.band,
     glyph: livery.glyph,
     icon: livery.icon,
+    ...(trainModelMedia?.imageDataUri
+      ? {
+          imageDataUri: trainModelMedia.imageDataUri,
+          imageCredit: trainModelMedia.imageCredit,
+          imageCaption: trainModelMedia.imageCaption,
+          imageSourceUrl: trainModelMedia.imageSourceUrl,
+        }
+      : {}),
     meta: [
       model.latestUnit ? `车底 ${model.latestUnit}` : '',
       model.carType,
@@ -3197,6 +4474,12 @@ function buildTrainReply(ctx, model, page) {
         ? `卡片仅显示前 120 站（共 ${stops.length} 站）· 数据：${sourceLabel} · ${beijingClock(ctx.clock())}`
         : `数据：${sourceLabel} · ${beijingClock(ctx.clock())} · /车站 ${firstStation}`,
   };
+  if (trainModelMedia?.imageDataUri) {
+    // 文字版也保留车型出处 + 「非本趟实拍」说明：QQ_BOT_CARDS=0 或客户端不显示卡片时仍能看到来源。
+    lines.push(
+      `车型资料：求闻百科 · 车型示意图：${trainModelMedia.imageCaption}（非本趟实拍） · ${trainModelMedia.imageCredit} · ${trainModelMedia.imageSourceUrl}`,
+    );
+  }
   return { reply: lines.join('\n').trimEnd(), card };
 }
 
@@ -3576,6 +4859,10 @@ function buildEmuReply(ctx, parsed, report) {
   const pageRows = rows.slice(startIndex, startIndex + NETWORK_PAGE_SIZE);
   const displayId = report.displayId || parsed.input;
   const sourceLabel = report.source === 'RailGo' ? 'RailGo' : 'rail.re';
+  const livery = resolveUnitLivery(
+    displayId,
+    resolveTrainLivery({ carType: report.car?.model || displayId }),
+  );
   const lines = [`${displayId} 运用（${sourceLabel}）`, ...buildEmuCarLines(report.car)];
   for (const row of pageRows) {
     lines.push(`${row.date}  ${row.trainNum}${row.coupling ? '（重联）' : ''}`);
@@ -3585,11 +4872,11 @@ function buildEmuReply(ctx, parsed, report) {
   }
   const card = railwayCard({
     icon: 'restart_alt',
+    // 与 /车次 卡片一致：标题图标用涂装色块（车身底色 + 底部色带 + 车头图标）。
+    iconTile: livery,
     title: `${displayId} 运用`,
     eyebrow: `车组运用 · ${contextDateLabel(ctx.context, ctx.clock())}`,
-    color: railCardTint(
-      resolveUnitLivery(displayId, resolveTrainLivery({ carType: report.car?.model || displayId })),
-    ),
+    color: railCardTint(livery),
     meta: [
       report.car?.bureau ? `配属 ${report.car.bureau}` : '',
       report.car?.depot,
@@ -3620,6 +4907,10 @@ async function handleEmu(ctx) {
   if (report.rows.length === 0) {
     if (report.car) {
       const displayId = report.displayId || parsed.input;
+      const livery = resolveUnitLivery(
+        displayId,
+        resolveTrainLivery({ carType: report.car.model || displayId }),
+      );
       const lines = [
         `${displayId} 运用（${report.source || 'RailGo'}）`,
         ...buildEmuCarLines(report.car),
@@ -3627,14 +4918,10 @@ async function handleEmu(ctx) {
       ];
       const card = railwayCard({
         icon: 'restart_alt',
+        iconTile: livery,
         title: `${displayId} 运用`,
         eyebrow: `车组运用 · ${contextDateLabel(ctx.context, ctx.clock())}`,
-        color: railCardTint(
-          resolveUnitLivery(
-            displayId,
-            resolveTrainLivery({ carType: report.car.model || displayId }),
-          ),
-        ),
+        color: railCardTint(livery),
         meta: [
           report.car.bureau ? `配属 ${report.car.bureau}` : '',
           report.car.depot,

@@ -40,6 +40,9 @@ const defaults = {
   QQ_BOT_RAIL_RATE_PER_GROUP_PER_MIN: '8',
   QQ_BOT_RAIL_MAX_STOPS: '12',
   QQ_BOT_RAIL_STATION_MEDIA: '1',
+  QQ_BOT_RAIL_STATION_PHOTOS: '1',
+  QQ_BOT_RAIL_STATION_PHOTO_DAILY_COUNT: '3',
+  QQ_BOT_RAIL_TRAIN_MEDIA: '1',
   QQ_BOT_RAIL_CACHE_STATION_MEDIA_MS: '604800000',
   QQ_BOT_RAIL_QIUWEN_BASE: 'https://www.qiuwenbaike.cn',
   QQ_BOT_RAIL_JOURNEY_STATE_PATH: 'state/railway-journeys.json',
@@ -429,6 +432,15 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
         max: 40,
       }),
       stationMedia: toBoolean(read, 'QQ_BOT_RAIL_STATION_MEDIA', true),
+      stationPhotos: toBoolean(read, 'QQ_BOT_RAIL_STATION_PHOTOS', true),
+      trainMedia: toBoolean(read, 'QQ_BOT_RAIL_TRAIN_MEDIA', true),
+      stationPhotoDailyCount: toInteger(
+        read,
+        'QQ_BOT_RAIL_STATION_PHOTO_DAILY_COUNT',
+        3,
+        problems,
+        { min: 1, max: 6 },
+      ),
       qiuwenBase: normalizeUrl(read, 'QQ_BOT_RAIL_QIUWEN_BASE', problems),
       railgoBase: normalizeUrl(read, 'QQ_BOT_RAIL_RAILGO_BASE', problems),
       railgoEmuBase: normalizeUrl(read, 'QQ_BOT_RAIL_RAILGO_EMU_BASE', problems),
@@ -621,7 +633,9 @@ export function describeConfig(config) {
         ? `开（${config.railway.provider === 'auto' ? 'RailGo 优先，12306 / rail.re 兜底' : `仅 ${config.railway.provider}`}）`
         : '关'
     }，限流 ${config.railway.ratePerGroupPerMin} 次/群/分钟，${
-      config.railway.stationMedia ? '车站卡配图/简介：求闻百科（CC BY-SA 4.0，可关），' : ''
+      config.railway.stationMedia
+        ? `车站卡配图/简介：求闻百科（可关${config.railway.stationPhotos ? '，多图每日一图' : ''}），`
+        : ''
     }车站快照：${join(botRoot, 'data', 'railway-stations.json')}`,
     `签到/统计状态：${config.statePath}`,
     `群功能开关：${config.modules.path}`,

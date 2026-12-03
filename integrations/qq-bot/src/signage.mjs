@@ -1217,6 +1217,11 @@ function describeRenderFailure({ status, payload, dataSource }) {
   if (code === 'invalid_request' || (!code && status === 400)) {
     return '物料请求没有通过校验，请稍后再试。';
   }
+  // 网页端有自己的软超时（小于机器人请求超时）：拿到 504 render_timeout 说明是服务端
+  // 出图慢，不是连接问题；给和机器人侧超时一致的文案，避免误导成「出图失败」。
+  if (code === 'render_timeout' || (!code && status === 504)) {
+    return '物料生成超时了，请稍后再试。';
+  }
   if (status >= 500) {
     return '出图失败，请稍后再试。';
   }
