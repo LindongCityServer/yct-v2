@@ -3,6 +3,50 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.30.4",
+      "releasedAt": "2026-12-03T03:42:05.098Z",
+      "sourceFingerprint": "2bcd65d5f772c60fb330d66d1c2f6e409d11ff838e1a10b93ad2eb6f61bc8618",
+      "themes": ["materials", "qqbot", "weather"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人物料出图更稳：网页端增加 18 秒全链路软超时、候选池缓存与部署后预热，慢请求不再长期占用并发，超时提示更明确"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "车站卡求闻百科日期改为「选段自 X 起未变」：按首段历史连续未变计算，不再把页面缓存刷新时间当作更新时间；车站卡支持多图每日轮换（默认 3 张，可配 1-6）"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "车次卡与铁路漫游行程卡新增车型百科封面（动车组与普速客车），标注「车型示意图（非本趟实拍）」；CJ1 的 CRH3A-0302/0502、澜沧号、动感号、冬奥 5162 等特殊车组/涂装优先匹配"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "铁路漫游：下车等待后「上车」支持从当前站和同城候选站随机挑选班次，换乘/返航仍严格限定同站"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "天气卡新增昨日天气列与横向多日预报：高低温折线、温度色标渐变；昨日数据来自 Open-Meteo，失败自动省略"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "车次卡与车组卡统一涂装色块和车头图标；复兴号智能动车组改为亮金色渐变车头"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "物料渲染超时提示改为「物料生成超时了，请稍后再试」，不再误报为出图失败"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.30.3",
       "releasedAt": "2026-12-02T03:38:54.338Z",
       "sourceFingerprint": "a28b6687ce8f05c3940a3172ffae10961c6863aea4e7e36c1ef50e01483e2e57",
