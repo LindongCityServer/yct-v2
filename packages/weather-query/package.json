@@ -1,0 +1,17 @@
+{
+  "name": "@yct/weather-query",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "雨城通天气查询共享层：高德天气 / wttr.in 回退 / 昨日天气 / 气象预警（QQ 机器人与网页问一问共用）",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

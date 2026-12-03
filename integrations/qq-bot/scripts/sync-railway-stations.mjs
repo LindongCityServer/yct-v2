@@ -9,7 +9,8 @@
  * 用法（在 integrations/qq-bot 目录下执行）：
  *   node scripts/sync-railway-stations.mjs
  *
- * 产物：data/railway-stations.json（单行压缩 JSON，UTF-8 无 BOM）。
+ * 产物：packages/railway-query/data/railway-stations.json（单行压缩 JSON，UTF-8 无 BOM），
+ * 由机器人共享查询包 @yct/railway-query 与网页问一问共用。
  * 只用 Node 内置模块和原生 fetch，不依赖第三方包。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,9 @@ import { fileURLToPath } from 'node:url';
 const SOURCE_12306 = 'https://kyfw.12306.cn/otn/resources/js/framework/station_name.js';
 const SOURCE_RAILRE = 'https://rail.re/station.js';
 const SOURCE_RAILRE_VERSION = 'https://rail.re/version.js';
-const OUTPUT_PATH = fileURLToPath(new URL('../data/railway-stations.json', import.meta.url));
+const PACKAGE_OUTPUT_PATH = fileURLToPath(
+  new URL('../../../packages/railway-query/data/railway-stations.json', import.meta.url),
+);
 const OVERRIDES_PATH = fileURLToPath(
   new URL('../data/railway-station-overrides.json', import.meta.url),
 );
@@ -417,8 +420,9 @@ async function main() {
 
   // 12306 成功即可落盘；rail.re 失败时缺失字段留空，避免留下半成品或旧数据覆盖。
   const json = JSON.stringify(snapshot);
-  mkdirSync(dirname(OUTPUT_PATH), { recursive: true });
-  writeFileSync(OUTPUT_PATH, json, 'utf8');
+  // 车站快照只有共享查询包一份，机器人、网页问一问和 MCP 共用。
+  mkdirSync(dirname(PACKAGE_OUTPUT_PATH), { recursive: true });
+  writeFileSync(PACKAGE_OUTPUT_PATH, json, 'utf8');
 
   console.log(
     `12306 车站 ${stations12306.length} 条，rail.re 车站 ${patches.length} 条${
@@ -430,7 +434,7 @@ async function main() {
   );
   console.log(`推导出路局 ${bureauCount} 条`);
   console.log(
-    `已写入 ${OUTPUT_PATH}（${Buffer.byteLength(json, 'utf8')} 字节，版本 ${snapshot.version}）`,
+    `已写入 ${PACKAGE_OUTPUT_PATH}（${Buffer.byteLength(json, 'utf8')} 字节，版本 ${snapshot.version}）`,
   );
 }
 

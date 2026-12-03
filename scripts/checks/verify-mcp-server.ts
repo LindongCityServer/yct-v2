@@ -123,12 +123,23 @@ async function main() {
       result?: { tools?: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> };
     };
     const tools = listedBody.result?.tools ?? [];
+    // MCP 默认匿名：需要登录的外部接口工具不出现在清单里，直接调用也会被拒绝。
+    const anonymousTools = assistantTools.filter((tool) => !tool.requiresAuth);
+    const protectedToolNames = assistantTools
+      .filter((tool) => tool.requiresAuth)
+      .map((tool) => tool.name);
     check('tools/list 返回 200', listed.status === 200, String(listed.status));
     check(
-      '工具清单与注册表一致',
-      tools.length === assistantTools.length &&
-        tools.every((tool) => assistantTools.some((entry) => entry.name === tool.name)),
-      `${tools.length}/${assistantTools.length}`,
+      '匿名工具清单与注册表一致（不含需要登录的工具）',
+      tools.length === anonymousTools.length &&
+        tools.every((tool) => anonymousTools.some((entry) => entry.name === tool.name)),
+      `${tools.length}/${anonymousTools.length}`,
+    );
+    check(
+      '匿名 tools/list 不暴露需要登录的工具',
+      protectedToolNames.length > 0 &&
+        protectedToolNames.every((name) => !tools.some((tool) => tool.name === name)),
+      protectedToolNames.join('、'),
     );
     check(
       '所有工具标记为只读',
@@ -193,6 +204,24 @@ async function main() {
     });
     const missingBody = (await missingArgument.json()) as { result?: { isError?: boolean } };
     check('缺少必填参数时返回 isError', missingBody.result?.isError === true);
+
+    const loginRequired = await post({
+      jsonrpc: '2.0',
+      id: 71,
+      method: 'tools/call',
+      params: { name: protectedToolNames[0], arguments: { city: '上海' } },
+    });
+    const loginRequiredBody = (await loginRequired.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text: string }> };
+    };
+    const loginRequiredText = loginRequiredBody.result?.content?.[0]?.text ?? '';
+    check(
+      '匿名调用需要登录的工具返回明确的仅登录提示',
+      loginRequiredBody.result?.isError === true &&
+        loginRequiredText.includes('登录') &&
+        loginRequiredText.includes('第三方'),
+      loginRequiredText,
+    );
 
     console.log('── 4. 传输与错误处理 ───────────────────────────');
 

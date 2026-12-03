@@ -490,6 +490,34 @@ curl.exe -I "https://yct.shangxiaoguan.top/api/auth/ldpass/start?check=$(Get-Dat
 
 如果页面 HTML 里出现 `/_next/static/...` 或 `/api/...` 这类没有 `/v2` 的同源链接，通常表示运行的不是按 `/v2` 构建的包，或云端进程仍指向旧构建。
 
+### 天气第三方接口与 MCP 登录限制
+
+网页问一问的天气工具（`weather_current`）会调用第三方接口，属于「登录用户专用」工具。服务端可选配置：
+
+| 变量                   | 说明                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `YCT_WEATHER_AMAP_KEY` | 网页问一问天气工具的高德 Web 服务 Key，优先读取；不配置时自动回退 wttr.in（无需 Key）。不要加 `NEXT_PUBLIC_` 前缀。 |
+| `WEATHER_AMAP_KEY`     | 兼容变量名；`YCT_WEATHER_AMAP_KEY` 未设置时读取。                                                                   |
+| `AMAP_KEY`             | 兼容变量名；前两者都未设置时读取。                                                                                  |
+
+- 高德天气有每月配额，共享包内按 1 小时缓存（wttr.in 10 分钟）；昨日天气（Open-Meteo）与气象预警（中央气象台）不依赖 Key；
+- QQ 机器人继续使用 `QQ_BOT_AMAP_KEY`，与网页 Key 可以相同也可以分开；
+- `weather_current` 标记了 `requiresAuth`：网页问一问登录后可用，QQ 单聊 / 群聊（请求带机器人 HMAC 签名）
+  同样可用；匿名 MCP 不暴露该工具（只有请求带本站登录 Cookie 时按登录用户处理）；
+- 通用机制在 `apps/web/lib/assistant/tools/types.ts`（`AssistantTool.requiresAuth` +
+  `AssistantToolRunContext.authenticated`），以后其他外部 API 工具加一行 `requiresAuth: true` 即可。
+
+`/api/mcp` 是无登录态的外部客户端：默认 `authenticated: false`，`tools/list` 只返回免登录工具，
+`requiresAuth` 工具不出现，直接 `tools/call` 返回明确的「仅登录可用」错误；只有请求带本站登录 Cookie
+（例如站内页面同源调用）时才按已登录用户处理。验收可用：
+
+```powershell
+$body = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+(Invoke-WebRequest -Uri 'http://127.0.0.1:3300/api/mcp' -Method POST -ContentType 'application/json' -Body $body).Content
+```
+
+匿名响应里不应出现 `weather_current`；相同请求带上浏览器 `Cookie: yct.account_snapshot=...` 时应包含。
+
 ### 新老用户看到版本不一致
 
 如果新访客更容易看到新版，而已经访问过的浏览器仍看到旧版，优先按下面顺序排查：

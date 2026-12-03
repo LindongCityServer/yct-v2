@@ -209,7 +209,7 @@ export const journeyPlanTool: AssistantTool<JourneyPlanInput> = {
   scope: 'transit',
   title: '换乘方案',
   description:
-    '按班次数据规划从起点站到终点站的乘车方案，返回出发/到达时间、耗时、换乘次数和购票状态。',
+    '按临东市班次数据规划从起点站到终点站的乘车方案，返回出发/到达时间、耗时、换乘次数和购票状态。这是服务器内（虚构）的临东客运班次，不是现实世界中国铁路的 12306 车次；查真实火车请用 railway_train。',
   inputSchema: {
     type: 'object',
     properties: {

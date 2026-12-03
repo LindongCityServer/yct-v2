@@ -1782,6 +1782,526 @@
   text-decoration: none;
 }
 
+/* 工具返回的确定性卡片（POC：铁路车站档案）。 */
+.assistant-tool-cards {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.assistant-station-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+}
+
+.assistant-station-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.assistant-station-name {
+  font-size: var(--yct-font-size-16);
+  font-weight: 700;
+}
+
+.assistant-station-code {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--yct-color-railway) 14%, transparent);
+  color: var(--yct-color-railway);
+  font-size: var(--yct-font-size-11);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.assistant-station-meta,
+.assistant-station-source {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-station-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 2px 0 0;
+}
+
+.assistant-station-grid div {
+  display: grid;
+  gap: 1px;
+}
+
+.assistant-station-grid dt {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+}
+
+.assistant-station-grid dd {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-13);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .assistant-station-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.assistant-train-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+}
+
+.assistant-train-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.assistant-train-code {
+  font-size: var(--yct-font-size-16);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.assistant-train-date,
+.assistant-train-meta {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-train-route {
+  margin: 0;
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-14);
+  font-weight: 600;
+}
+
+.assistant-train-time {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-13);
+}
+
+.assistant-train-details {
+  margin-top: 4px;
+}
+
+.assistant-train-details summary {
+  cursor: pointer;
+  color: var(--yct-color-primary);
+  font-size: var(--yct-font-size-12);
+  font-weight: 600;
+}
+
+.assistant-train-stops {
+  display: grid;
+  gap: 2px;
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.assistant-train-stops li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--yct-color-border);
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-train-stops li:last-child {
+  border-bottom: 0;
+}
+
+.assistant-train-stop-name {
+  color: var(--yct-color-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.assistant-train-stop-time {
+  color: var(--yct-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-train-stop-delay {
+  color: var(--yct-color-accent-red, #d64545);
+  font-weight: 600;
+}
+
+.assistant-board-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+}
+
+.assistant-board-date {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-board-table-wrapper {
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-sm);
+}
+
+.assistant-board-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-board-table th,
+.assistant-board-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--yct-color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.assistant-board-table th {
+  position: sticky;
+  top: 0;
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text);
+}
+
+.assistant-board-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.assistant-board-status.is-late {
+  color: #d64545;
+  font-weight: 700;
+}
+
+.assistant-board-status.is-early {
+  color: var(--yct-color-primary);
+  font-weight: 700;
+}
+
+.assistant-board-status.is-ontime {
+  color: var(--yct-color-text-secondary);
+}
+
+/* 天气卡：当前天气大字 + 多日温度区间条 + 预警条 + 昨日一行。 */
+.assistant-weather-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+}
+
+.assistant-weather-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.assistant-weather-place {
+  font-size: var(--yct-font-size-16);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.assistant-weather-updated {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-weather-now {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: var(--yct-radius-sm);
+  background: color-mix(in srgb, var(--yct-color-secondary) 10%, transparent);
+}
+
+.assistant-weather-temp {
+  display: inline-flex;
+  align-items: flex-start;
+  color: var(--yct-color-secondary);
+  font-size: var(--yct-font-size-32);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-weather-unit {
+  margin-top: 4px;
+  font-size: var(--yct-font-size-14);
+  font-weight: 600;
+}
+
+.assistant-weather-now-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.assistant-weather-condition {
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-14);
+  font-weight: 600;
+}
+
+.assistant-weather-detail {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  overflow-wrap: anywhere;
+}
+
+.assistant-weather-days {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-weather-days li {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr) minmax(72px, 1.5fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-weather-day-label {
+  color: var(--yct-color-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.assistant-weather-day-condition {
+  color: var(--yct-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.assistant-weather-day-bar {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-surface-muted);
+}
+
+.assistant-weather-day-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--yct-color-secondary), var(--yct-color-tertiary));
+}
+
+.assistant-weather-day-temp {
+  color: var(--yct-color-text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-weather-alerts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-weather-alert {
+  --assistant-weather-alert-color: var(--yct-color-warning);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--assistant-weather-alert-color) 42%, transparent);
+  border-radius: var(--yct-radius-sm);
+  background: color-mix(in srgb, var(--assistant-weather-alert-color) 10%, transparent);
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-weather-alert.is-blue {
+  --assistant-weather-alert-color: var(--yct-color-secondary);
+}
+
+.assistant-weather-alert.is-yellow {
+  --assistant-weather-alert-color: var(--yct-color-warning);
+}
+
+.assistant-weather-alert.is-orange {
+  --assistant-weather-alert-color: var(--yct-color-tertiary);
+}
+
+.assistant-weather-alert.is-red {
+  --assistant-weather-alert-color: var(--yct-color-danger);
+}
+
+.assistant-weather-alert.is-unknown {
+  --assistant-weather-alert-color: var(--yct-color-text-muted);
+}
+
+.assistant-weather-alert-level {
+  padding: 1px 6px;
+  border-radius: var(--yct-radius-pill);
+  color: var(--assistant-weather-alert-color);
+  background: color-mix(in srgb, var(--assistant-weather-alert-color) 14%, transparent);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.assistant-weather-alert-title {
+  color: var(--yct-color-text);
+  overflow-wrap: anywhere;
+}
+
+.assistant-weather-alert-time {
+  color: var(--yct-color-text-muted);
+  white-space: nowrap;
+}
+
+.assistant-weather-yesterday {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+@media (max-width: 520px) {
+  .assistant-weather-now {
+    gap: 10px;
+    padding: 8px 10px;
+  }
+
+  .assistant-weather-days li {
+    grid-template-columns: 3em minmax(0, 1fr) auto;
+  }
+
+  .assistant-weather-day-bar {
+    display: none;
+  }
+}
+
+/* 轻量列表卡（车组运用 / 车次字头）：日期 + 补充 + 车次号之类的一行一条。 */
+.assistant-list-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+}
+
+.assistant-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.assistant-list-title {
+  font-size: var(--yct-font-size-16);
+  font-weight: 700;
+}
+
+.assistant-list-eyebrow {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
+.assistant-list-rows {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-list-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--yct-radius-sm);
+  background: color-mix(in srgb, var(--yct-color-border) 18%, transparent);
+  font-size: var(--yct-font-size-13);
+}
+
+.assistant-list-row:nth-child(even) {
+  background: transparent;
+}
+
+.assistant-list-row-label {
+  min-width: 7em;
+  flex: none;
+  color: var(--yct-color-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-list-row-detail {
+  flex: 1;
+  min-width: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-list-row-value {
+  flex: none;
+  color: var(--yct-color-text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+  .assistant-list-row {
+    flex-wrap: wrap;
+  }
+
+  .assistant-list-row-label {
+    min-width: 0;
+  }
+
+  .assistant-list-row-detail {
+    white-space: normal;
+  }
+}
+
 .assistant-trip-times {
   display: flex;
   align-items: baseline;

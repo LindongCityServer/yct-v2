@@ -95,6 +95,8 @@ import { faqAnswerText } from '../lib/faq-content';
 import { getLocalizedFaqContent } from '../lib/faq-translations';
 import { MarkdownBlocks } from './markdown-blocks';
 import { AssistantUiBlocks } from './assistant-ui-blocks';
+import { AssistantToolCards } from './assistant-tool-cards';
+import type { AssistantToolCard } from '../lib/assistant/tools/types';
 import { MaterialSymbol } from './material-symbol';
 import { SmartQaGlyph } from './smart-qa-icon';
 import { TitleWithBreaks } from './title-with-breaks';
@@ -109,6 +111,7 @@ interface ChatHistoryMessage {
   role: 'user' | 'assistant';
   content: string;
   references?: AssistantReference[];
+  cards?: AssistantToolCard[];
 }
 
 /** 本次问一问实际使用的模型来源：访客自己的 Key，或站点默认 Key。 */
@@ -202,6 +205,7 @@ export function GlobalSearchPanel({
   const [assistantAnswer, setAssistantAnswer] = useState('');
   const [assistantError, setAssistantError] = useState('');
   const [assistantReferences, setAssistantReferences] = useState<AssistantReference[]>([]);
+  const [assistantCards, setAssistantCards] = useState<AssistantToolCard[]>([]);
   const [assistantHistory, setAssistantHistory] = useState<ChatHistoryMessage[]>([]);
   const [copiedAnswerKey, setCopiedAnswerKey] = useState('');
   const [followUps, setFollowUps] = useState<string[]>([]);
@@ -367,6 +371,7 @@ export function GlobalSearchPanel({
       setAssistantAnswer('');
       setAssistantError('');
       setAssistantReferences([]);
+      setAssistantCards([]);
       setFollowUps([]);
       setFollowUpError('');
       setFollowUpStatus('idle');
@@ -866,6 +871,7 @@ export function GlobalSearchPanel({
     setAssistantAnswer('');
     setAssistantError('');
     setAssistantReferences([]);
+    setAssistantCards([]);
     followUpAbortRef.current?.abort();
     setFollowUps([]);
     setFollowUpError('');
@@ -1375,6 +1381,7 @@ export function GlobalSearchPanel({
     setAssistantAnswer('');
     setAssistantError('');
     setAssistantReferences([]);
+    setAssistantCards([]);
     // 问答内容与追问保留在本地，重新打开面板时可以继续上次的对话。
     followUpAbortRef.current?.abort();
     setFollowUpError('');
@@ -1928,6 +1935,7 @@ export function GlobalSearchPanel({
     ];
     let accumulated = '';
     let receivedReferences: AssistantReference[] = [];
+    let receivedCards: AssistantToolCard[] = [];
 
     setSubmittedAskQuery(cleanQuery);
     setShowAll(true);
@@ -1936,6 +1944,7 @@ export function GlobalSearchPanel({
     setAssistantAnswer('');
     setAssistantError('');
     setAssistantReferences([]);
+    setAssistantCards([]);
 
     try {
       const response = await fetch(appPath('/api/assistant/chat'), {
@@ -1985,6 +1994,16 @@ export function GlobalSearchPanel({
           if (Array.isArray(payload.references)) {
             receivedReferences = payload.references;
             setAssistantReferences(receivedReferences);
+          }
+          return;
+        }
+
+        if (event === 'cards') {
+          // 工具返回的确定性卡片（POC：铁路车站档案）。
+          const payload = data as { cards?: AssistantToolCard[] };
+          if (Array.isArray(payload.cards)) {
+            receivedCards = payload.cards;
+            setAssistantCards(receivedCards);
           }
           return;
         }
@@ -2040,6 +2059,7 @@ export function GlobalSearchPanel({
           role: 'assistant',
           content: accumulated.trim(),
           references: receivedReferences,
+          ...(receivedCards.length > 0 ? { cards: receivedCards } : {}),
         },
       ]);
       setAssistantAnswer('');
@@ -2076,6 +2096,7 @@ export function GlobalSearchPanel({
     setAssistantAnswer('');
     setAssistantError('');
     setAssistantReferences([]);
+    setAssistantCards([]);
     setAssistantHistory([]);
     setFollowUps([]);
     setEasterEggSeen(false);
@@ -2492,6 +2513,7 @@ export function GlobalSearchPanel({
                                 />
                               )}
                             />
+                            <AssistantToolCards cards={message.cards ?? []} />
                           </div>
                           <div className="global-search-answer-actions">
                             <button
@@ -2559,6 +2581,7 @@ export function GlobalSearchPanel({
                             )}
                           />
                         ) : null}
+                        <AssistantToolCards cards={assistantCards} />
                         <span
                           className="global-search-typing"
                           aria-label={t('globalSearch.assistant.streaming')}
@@ -2571,6 +2594,7 @@ export function GlobalSearchPanel({
                     ) : assistantStatus === 'error' && assistantAnswer ? (
                       <div className="global-search-conversation-assistant">
                         <MarkdownBlocks markdown={assistantAnswer} />
+                        <AssistantToolCards cards={assistantCards} />
                       </div>
                     ) : null}
                     {assistantStatus === 'error' && submittedAskQuery ? (
@@ -3252,6 +3276,7 @@ export function GlobalSearchPanel({
                       setAssistantAnswer('');
                       setAssistantError('');
                       setAssistantReferences([]);
+                      setAssistantCards([]);
                       setAskPinned(true);
                       setAskRequested(false);
                       setActiveAskQuery('');

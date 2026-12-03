@@ -324,7 +324,7 @@ P1 的验收标准：上游任一失败时，命令在 8s 内返回明确降级�
 
 ### 4.1 车站快照字段与派生规则
 
-建议快照 JSON（`integrations/qq-bot/data/railway-stations.json`）：
+建议快照 JSON（`packages/railway-query/data/railway-stations.json`）：
 
 ```json
 {
@@ -468,7 +468,7 @@ if (railwayCommands.includes(command)) {
 | `src/commands.mjs`                                      | 别名 + 委派分支 + 帮助行                         | ~60 行      |
 | `src/modules.mjs`                                       | 模块定义 + 指令标签                              | ~30 行      |
 | `src/card-renderer.mjs`                                 | 新增 `train`、`board` 两种卡片与模板函数         | ~250–350 行 |
-| `integrations/qq-bot/data/railway-stations.json`        | 车站快照（构建产物，提交仓库）                   | ~380 KB     |
+| `packages/railway-query/data/railway-stations.json`     | 车站快照（构建产物，提交仓库）                   | ~380 KB     |
 | `integrations/qq-bot/scripts/sync-railway-stations.mjs` | 拉取 12306 + rail.re 并合并生成快照              | ~150 行     |
 | `integrations/qq-bot/src/config.mjs` / `.env.example`   | 新增铁路配置项与默认值                           | ~15 行      |
 | `docs/*`、`README.md`、`CHANGELOG.md`                   | 文档同步                                         | —           |
@@ -627,7 +627,7 @@ tmp/rail-research/
 
 拍板结论：走 P0 + P1，接受非官方接口，试点 RailGo，铁路模块默认开启，**大屏本轮不做**。实际落地：
 
-- **P0 全部落地**：`/车站`、`/电报码`、`/同城`、`/车次号`（`/字头`），数据来自 `integrations/qq-bot/data/railway-stations.json`（3,423 站，电报码 100%、路局 100%、TMIS 88%；由 `integrations/qq-bot/scripts/sync-railway-stations.mjs` 生成）。趣味问答（电报码挑战/站名接龙）暂缓，避免为一次性小游戏引入会话状态。
+- **P0 全部落地**：`/车站`、`/电报码`、`/同城`、`/车次号`（`/字头`），数据来自 `packages/railway-query/data/railway-stations.json`（3,423 站，电报码 100%、路局 100%、TMIS 88%；由 `integrations/qq-bot/scripts/sync-railway-stations.mjs` 生成）。趣味问答（电报码挑战/站名接龙）暂缓，避免为一次性小游戏引入会话状态。
 - **P1（不含大屏）落地**：`车次`（含车底交路）、`车组`；`/交路` 已并入车次，旧写法 `/交路 G1`、`/车底 G1` 等价于 `/车次 G1`。按试点结论，**RailGo 升为 P1 主源**（`getTrainMain` + `getTrainDelayAll` 出车次/车型/担当/配属/正晚点；`emu.railgo` 出车底交路与配属），12306 微信小程序作 `车次` 备用、rail.re 作交路/车组备用。
 - **与 §2/§3 的差异**：
   1. RailGo 车次主数据实测会返回「成对/直通」车次的完整运行图（如 V546/V547、G1956/G1957），实现里会把两个车次号一起展示并标注「直通运行，途中变更」，分页仍用用户输入的车次号；
@@ -649,4 +649,19 @@ tmp/rail-research/
   `时刻 / 车次 / 始发 / 终到 / 经停 / 状态`；除状态外文字统一白色，状态色只表达班次状态。
   经停列按需拉取 RailGo 时刻表（前 3 个中间站 + 等N站，单班缓存 30 分钟）；状态列由大屏
   `update_start_time` / `update_arrive_time` 与图定时刻推算（大屏本身没有状态字段），偏差过大时显示 `—`。
+- **共享查询包（2026-12-03）**：新建 pnpm workspace 包 `packages/railway-query`（`@yct/railway-query`），
+  把车站快照、车站解析、车次查询（`queryTrain`：RailGo 主数据 + 正晚点、12306 备用）和车站大屏
+  （`queryStationBoard`）收成唯一实现，QQ 机器人、网页问一问与 `/api/mcp` 共用。机器人 `railway.mjs`
+  的 `loadRailGoTrain` / `load12306Train` / `loadRailGoDelays` / `load12306Board` / 各 normalizer 已删除，
+  `/车次` 只保留交路（RailGo EMU / rail.re）、文案与卡片，`/大屏` 只保留「今天只看当前时刻之后 /
+  今天无后续看明天」、分页、经停摘要与卡片；车站快照唯一副本移到 `packages/railway-query/data/`。
+  上游根地址、超时与缓存 TTL 仍由机器人配置注入（共享包默认值与机器人默认值一致），熔断由机器人
+  用 fetch 适配器补在共享包外层；机器人全量 442 个测试通过。网页侧新增 `railway_station` /
+  `railway_train` / `railway_bigscreen` 三个问一问工具与 `station` / `train` / `board` 三种卡片。
+- **共享查询包：车组 / 字头（2026-12-03）**：`@yct/railway-query` 继续迁入 `queryEmu`（RailGo EMU
+  `api/query` + `api/car/query` 主源、rail.re `emu` 备用；返回配属、近期担当与重联标记）和车次字头表
+  （`data/railway-prefixes.json` + `loadPrefixBook` / `findPrefixEntry`；`integrations/qq-bot/data/railway-prefixes.json`
+  已删除，唯一副本在共享包）。机器人 `/车组`、`/字头` 只保留涂装色板、文案、分页与卡片；车次卡的
+  「交路」仍由机器人自己取（方向是「车次 → 车组」，且需要重联标记和 rail.re 兜底）。网页侧新增
+  `railway_emu`、`railway_prefix` 工具，机器人全量 442 个测试仍通过。
 - **待验证**：12306 小程序 `/车次` 备用路径的日期参数、RailGo 限速阈值下的长期表现（建议观察 1–2 周），以及 12 月下旬动车组车次变更后的展示。

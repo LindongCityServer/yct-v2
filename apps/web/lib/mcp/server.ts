@@ -35,14 +35,22 @@ export const mcpServerInfo = {
   version: '0.1.0',
 };
 
+/** MCP 是无登录态的外部客户端：不传 authenticated 一律按匿名处理（失败关闭）。 */
+export interface McpMessageContext {
+  locale: LocaleCode;
+  /** 调用方是否已登录雨城通（临东通）；只有带本站登录 Cookie 的请求才为 true。 */
+  authenticated?: boolean;
+}
+
 /**
  * 处理单条 JSON-RPC 消息。
  * 返回 undefined 表示这是 notification，不需要 HTTP 响应体。
  */
 export async function handleMcpMessage(
   message: unknown,
-  context: { locale: LocaleCode },
+  context: McpMessageContext,
 ): Promise<JsonRpcResponse | undefined> {
+  const authenticated = context.authenticated === true;
   if (!isJsonRpcRequest(message)) {
     return errorResponse(null, -32600, '无效的 JSON-RPC 请求。');
   }
@@ -62,18 +70,22 @@ export async function handleMcpMessage(
         serverInfo: mcpServerInfo,
         instructions: [
           '雨城通（Yuchengtong）只读数据服务，提供临东市地图地点、公交地铁线路、班次换乘、地图路线规划、运营公告与 Wiki 检索。',
+          '数据边界：雨城通的主体数据来自临东市服务器（虚构世界）；railway_* 工具返回中国铁路现实车次/车站数据，weather_current 返回现实城市天气，这两类属于现实世界信息，回答时要与临东站内数据区分开，不要混用。',
           `站点地址：${publicSiteUrl('/')}`,
           `MCP 端点：${publicSiteUrl('/api/mcp')}`,
-          '工具返回的引用链接均为可直接打开的绝对地址；所有工具只读且匿名可用，不要在这里提交或修改任何数据。',
-          buildAssistantToolPrompt(),
+          '工具返回的引用链接均为可直接打开的绝对地址；所有工具只读，不要在这里提交或修改任何数据。',
+          authenticated
+            ? '当前请求带有雨城通登录态，可以使用全部工具。'
+            : '当前请求没有雨城通登录态：大部分工具匿名可用；会调用第三方数据接口的工具（如城市天气）需要登录后才可用。',
+          buildAssistantToolPrompt(authenticated),
         ].join('\n'),
       });
     case 'ping':
       return resultResponse(id, {});
     case 'tools/list':
-      return resultResponse(id, { tools: buildMcpToolDefinitions() });
+      return resultResponse(id, { tools: buildMcpToolDefinitions(authenticated) });
     case 'tools/call':
-      return callTool(id, params, context);
+      return callTool(id, params, context, authenticated);
     default:
       return errorResponse(id, -32601, `不支持的方法：${method}`);
   }
@@ -82,7 +94,8 @@ export async function handleMcpMessage(
 async function callTool(
   id: JsonRpcId['id'],
   params: unknown,
-  context: { locale: LocaleCode },
+  context: McpMessageContext,
+  authenticated: boolean,
 ): Promise<JsonRpcResponse> {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
     return errorResponse(id, -32602, 'tools/call 需要 { name, arguments } 参数。');
@@ -95,6 +108,7 @@ async function callTool(
 
   const outcome = await runAssistantTool(input.name.trim(), input.arguments, {
     locale: context.locale,
+    authenticated,
   });
 
   // 站内工具给的是相对路径；MCP 客户端在站外，需要转成可直接打开的绝对地址。

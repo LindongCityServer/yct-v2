@@ -2,6 +2,13 @@ import { materialTemplatesTool, wikiSearchTool } from './content';
 import { poiNoticesTool, serviceNoticesTool } from './notices';
 import { alongLinePlacesTool, nearbyPlacesTool, searchPlacesTool } from './places';
 import { planRouteTool } from './routes';
+import {
+  railwayBigscreenTool,
+  railwayEmuTool,
+  railwayPrefixTool,
+  railwayStationTool,
+  railwayTrainTool,
+} from './railway';
 import { operationDetailTool, queryTravelSchedulesTool, searchSiteContentTool } from './site';
 import { serverStatusTool } from './server-status';
 import {
@@ -10,6 +17,7 @@ import {
   networkHealthTool,
   searchTransitTool,
 } from './transit';
+import { weatherCurrentTool } from './weather';
 import {
   AssistantToolInputError,
   emptyToolResult,
@@ -21,7 +29,9 @@ import {
 import type { AssistantScope } from '../scope';
 
 export type {
+  AssistantStationCard,
   AssistantTool,
+  AssistantToolCard,
   AssistantToolReference,
   AssistantToolResult,
   AssistantToolRunContext,
@@ -49,6 +59,12 @@ export const assistantTools: AssistantTool<never>[] = [
   operationDetailTool,
   queryTravelSchedulesTool,
   serverStatusTool,
+  railwayStationTool,
+  railwayTrainTool,
+  railwayBigscreenTool,
+  railwayEmuTool,
+  railwayPrefixTool,
+  weatherCurrentTool,
 ];
 
 const maximumSummaryLength = 4000;
@@ -63,6 +79,10 @@ export function getAssistantTool(name: string): AssistantTool<never> | undefined
   return assistantTools.find((tool) => tool.name === name);
 }
 
+/** 未登录用户调用外部接口工具时的固定提示；不透露上游接口与 Key 细节。 */
+const loginRequiredToolMessage =
+  '这个工具会调用第三方数据接口，仅登录雨城通（临东通）后可用；请先登录网页版问一问再试。';
+
 /** 统一的工具执行入口：校验参数、捕获异常，确保问一问的流不会被打断。 */
 export async function runAssistantTool(
   name: string,
@@ -74,6 +94,14 @@ export async function runAssistantTool(
     return {
       tool: unknownTool(name),
       result: emptyToolResult(`没有名为“${name}”的工具。可用工具：${listToolNames()}。`),
+      isError: true,
+    };
+  }
+  // 外部接口工具只对登录用户开放：即使模型绕过注册表直接发起调用，也在执行前拦截。
+  if (tool.requiresAuth && !context.authenticated) {
+    return {
+      tool,
+      result: emptyToolResult(loginRequiredToolMessage),
       isError: true,
     };
   }
@@ -93,6 +121,7 @@ export async function runAssistantTool(
       result: {
         summary: result.summary.slice(0, maximumSummaryLength),
         references: result.references.slice(0, 20),
+        ...(result.cards?.length ? { cards: result.cards.slice(0, 4) } : {}),
       },
       isError: false,
     };
@@ -114,16 +143,20 @@ export async function runAssistantTool(
 /**
  * OpenAI 兼容的 function calling 定义。
  * - preferredNames：意图层给出的工具优先排在前面；
- * - allowedScopes：按群范围过滤，不传表示不限制（网页与 MCP）。
+ * - allowedScopes：按群范围过滤，不传表示不限制（网页与 MCP）；
+ * - authenticated：是否已登录；未登录时过滤掉 `requiresAuth` 工具。
+ *   默认 true 只为兼容既有内部调用，运行时入口必须显式传值。
  */
 export function buildOpenAiToolDefinitions(
   preferredNames: string[] = [],
   allowedScopes?: AssistantScope[],
+  authenticated = true,
 ) {
   const preferred = new Set(preferredNames);
   const allowed = allowedScopes ? new Set(allowedScopes) : null;
   const ordered = [...assistantTools]
     .filter((tool) => !allowed || !tool.scope || allowed.has(tool.scope))
+    .filter((tool) => authenticated || !tool.requiresAuth)
     .sort((left, right) => Number(preferred.has(right.name)) - Number(preferred.has(left.name)));
   return ordered.map((tool) => ({
     type: 'function' as const,
@@ -136,30 +169,33 @@ export function buildOpenAiToolDefinitions(
 }
 
 /** MCP tools/list 的定义，标注只读，客户端可以据此跳过确认。 */
-export function buildMcpToolDefinitions() {
-  return assistantTools.map((tool) => ({
-    name: tool.name,
-    title: tool.title,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    annotations: {
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
-  }));
+export function buildMcpToolDefinitions(authenticated = true) {
+  return assistantTools
+    .filter((tool) => authenticated || !tool.requiresAuth)
+    .map((tool) => ({
+      name: tool.name,
+      title: tool.title,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    }));
 }
 
 /** 给系统提示词用的工具清单；模型不支持 function calling 时也能看懂有哪些能力。 */
-export function buildAssistantToolPrompt(): string {
-  if (assistantTools.length === 0) {
+export function buildAssistantToolPrompt(authenticated = true): string {
+  const visibleTools = assistantTools.filter((tool) => authenticated || !tool.requiresAuth);
+  if (visibleTools.length === 0) {
     return '';
   }
 
   return [
     '可用工具（站内只读数据）：',
-    ...assistantTools.map((tool) => `- ${tool.name}：${tool.description}`),
+    ...visibleTools.map((tool) => `- ${tool.name}：${tool.description}`),
   ].join('\n');
 }
 

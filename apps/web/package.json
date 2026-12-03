@@ -15,6 +15,8 @@
     "@yct/adapters": "workspace:*",
     "@yct/contracts": "workspace:*",
     "@yct/design-tokens": "workspace:*",
+    "@yct/railway-query": "workspace:*",
+    "@yct/weather-query": "workspace:*",
     "@yct/domain": "workspace:*",
     "@yct/event-bus": "workspace:*",
     "@yct/schemas": "workspace:*",

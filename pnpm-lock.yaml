@@ -47,9 +47,15 @@ importers:
       '@yct/event-bus':
         specifier: workspace:*
         version: link:../../packages/event-bus
+      '@yct/railway-query':
+        specifier: workspace:*
+        version: link:../../packages/railway-query
       '@yct/schemas':
         specifier: workspace:*
         version: link:../../packages/schemas
+      '@yct/weather-query':
+        specifier: workspace:*
+        version: link:../../packages/weather-query
       html-to-image:
         specifier: ^1.11.13
         version: 1.11.13
@@ -111,6 +117,12 @@ importers:
       '@resvg/resvg-js':
         specifier: 2.6.2
         version: 2.6.2
+      '@yct/railway-query':
+        specifier: workspace:*
+        version: link:../../packages/railway-query
+      '@yct/weather-query':
+        specifier: workspace:*
+        version: link:../../packages/weather-query
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -147,6 +159,8 @@ importers:
         specifier: ^22.20.0
         version: 22.20.0
 
+  packages/railway-query: {}
+
   packages/schemas:
     dependencies:
       '@yct/contracts':
@@ -155,6 +169,8 @@ importers:
       zod:
         specifier: ^4.4.3
         version: 4.4.3
+
+  packages/weather-query: {}
 
 packages:
 

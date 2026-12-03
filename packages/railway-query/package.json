@@ -1,0 +1,17 @@
+{
+  "name": "@yct/railway-query",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "雨城通铁路查询共享层：车站快照与解析、车次、车站大屏、车组、车次字头（QQ 机器人与网页问一问共用）",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

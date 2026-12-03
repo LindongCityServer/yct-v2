@@ -13,6 +13,7 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { clearStationIndexCache, loadStationIndex } from '@yct/railway-query';
 import {
   loadStationCoverForName,
   loadTrainModelCoverForCarType,
@@ -37,7 +38,6 @@ export const journeyHelpLine =
   '铁路漫游：发送「漫游介绍」看玩法与计分；上车 → 行程 → 下车 / 换乘 / 返航 [下车站] → 留在车上 / 旅行榜（群里 @我 发送，/模块 开 铁路漫游 后可用）';
 
 const BOT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const STATION_SNAPSHOT_PATH = join(BOT_ROOT, 'data', 'railway-stations.json');
 const DEFAULT_STATE_PATH = join(BOT_ROOT, 'state', 'railway-journeys.json');
 const UPSTREAM_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -72,7 +72,6 @@ const HUB_CITIES = new Set([
   '兰州',
 ]);
 
-let stationIndexCache = null;
 const boardCache = new Map();
 const trainCache = new Map();
 const emuCache = new Map();
@@ -181,45 +180,6 @@ function finishReasonText(reason) {
 // 车站快照
 // ---------------------------------------------------------------------------
 
-function loadStationIndex() {
-  if (stationIndexCache) {
-    return stationIndexCache;
-  }
-  try {
-    const payload = JSON.parse(readFileSync(STATION_SNAPSHOT_PATH, 'utf8'));
-    const rows = Array.isArray(payload?.stations) ? payload.stations : [];
-    const byName = new Map();
-    const byCode = new Map();
-    const byCity = new Map();
-    for (const row of rows) {
-      const [name, code, pinyin, short, cityCode, city, tmis, province, bureau] = row;
-      const station = {
-        name: textValue(name),
-        code: textValue(code),
-        pinyin: textValue(pinyin),
-        short: textValue(short),
-        cityCode: textValue(cityCode),
-        city: textValue(city),
-        tmis: textValue(tmis),
-        province: textValue(province),
-        bureau: textValue(bureau),
-      };
-      if (!station.name || !station.code) {
-        continue;
-      }
-      byName.set(station.name, station);
-      byCode.set(station.code, station);
-      const list = byCity.get(station.city) ?? [];
-      list.push(station);
-      byCity.set(station.city, list);
-    }
-    stationIndexCache = { byName, byCode, byCity };
-    return stationIndexCache;
-  } catch {
-    return null;
-  }
-}
-
 function findStationByName(name) {
   const index = loadStationIndex();
   if (!index) {
@@ -240,7 +200,7 @@ function candidateStationsForCity(city) {
   if (!index) {
     return [];
   }
-  const stations = index.byCity.get(city) ?? [];
+  const stations = index.byCityInsertion?.get(city) ?? index.byCity.get(city) ?? [];
   const preferred = stations.filter((station) => station.name.startsWith(city));
   const rest = stations.filter((station) => !station.name.startsWith(city));
   return [...preferred, ...rest].slice(0, MAX_CANDIDATE_STATIONS);
@@ -2267,7 +2227,7 @@ export async function handleJourneyCommand({
 }
 
 export function clearJourneyCaches() {
-  stationIndexCache = null;
+  clearStationIndexCache();
   boardCache.clear();
   trainCache.clear();
   emuCache.clear();

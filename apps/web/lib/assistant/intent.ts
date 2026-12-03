@@ -128,6 +128,14 @@ const mapPublicPattern = /地图|路线|导航|坐标|距离|方位/u;
 
 const operationPublicPattern = /公告|停运|调整|施工|绕行|限行|活动|通知/u;
 
+/**
+ * 天气类问法：命中后给 weather_current 工具提示（共享包 @yct/weather-query）。
+ * 分类时排在运营公告前面：台风 / 降雨这类问法常夹带“停运”“通知”，
+ * 但用户要的是天气本身；toolHints 仍会同时带出运营公告工具。
+ */
+const weatherPublicPattern =
+  /天气|气温|温度|下雨|降雨|降水|雨夹雪|下雪|降雪|预报|降温|升温|高温|寒潮|台风|大风|暴雨|暴雪|雾霾|空气质量|预警/u;
+
 /** 这些“地点”其实是用户身边的模糊指代，不能当成显式地名。 */
 const selfAnchorPattern =
   /^(?:我|我家|家|我公司|公司|单位|学校|宿舍|这边|这里|这儿|这|本地|附近|周围|周边)$/u;
@@ -487,6 +495,11 @@ function detectAccountDataKind(query: string): AssistantAccountDataKind | undefi
 
 function detectPublicInfo(query: string): AssistantIntentResult | undefined {
   const toolHints = buildPublicInfoToolHints(query);
+  // 天气优先于其他公开信息分类：台风 / 降雨这类问法常夹带“公告”“停运”等词，
+  // 但用户要的是天气本身；toolHints 里仍会同时带出运营公告工具。
+  if (weatherPublicPattern.test(query)) {
+    return createResult('public_info', 'medium', 'public_info.weather', { toolHints });
+  }
   // 公告/停运/调整这类运营信息优先归到 operations：
   // 它们和线路、站点共用一些词，但按群范围关闭时应该跟着「公告与运营」走。
   if (operationPublicPattern.test(query)) {
@@ -520,6 +533,24 @@ function buildPublicInfoToolHints(query: string): string[] {
   }
   if (/线路|公交|地铁|车站|站点|换乘|票价/u.test(query)) {
     hints.push('search_transit');
+  }
+  // 中国铁路车站档案 / 车次 / 大屏：站名、电报码、拼音、车次号与车站大屏。
+  if (/电报码|铁路|火车|高铁|动车|车次|普速|站名|车底|交路/u.test(query)) {
+    hints.push('railway_station', 'railway_train');
+  }
+  if (/大屏|到发屏|车站大屏|出发大屏|到达大屏/u.test(query)) {
+    hints.push('railway_bigscreen');
+  }
+  // 车组（动车组运用）与字头规则：分别对应共享包的 queryEmu 和车次字头表。
+  if (/车组|动车所|动车组/u.test(query)) {
+    hints.push('railway_emu');
+  }
+  if (/字头|车次号/u.test(query)) {
+    hints.push('railway_prefix');
+  }
+  // 天气：共享包 @yct/weather-query，网页 / MCP 的 weather_current 工具。
+  if (weatherPublicPattern.test(query)) {
+    hints.push('weather_current');
   }
   if (/地点|在哪|哪里|商场|超市|医院|学校|公园|餐厅|景点|工厂|好玩|好吃/u.test(query)) {
     hints.push('search_places');

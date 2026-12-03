@@ -18,6 +18,8 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@yct/railway-query": "workspace:*",
+    "@yct/weather-query": "workspace:*",
     "@resvg/resvg-js": "2.6.2",
     "qrcode": "^1.5.4"
   },

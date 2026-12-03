@@ -1170,3 +1170,27 @@ DESIGN.md
   「字标由已登记图形与中英文名自动拼版（或手动粘贴），属于近似还原，不是运营方官方文件。」
 - 校验：verify-metro-wayfinding-features 增加「两个编辑入口均有提示 + 三语齐全」断言（101 项通过）。
 - 后续：用户仿制 wordmark（`wordmarkSvg` + `wordmarkLogoBox`）在后续版本经其他会话入库，替换自动拼版。
+
+2026-12-03 铁路查询共享包化（P0/P1）+ 天气共享包 + 外部接口工具登录限制：
+
+- 新建 pnpm workspace 包 `packages/railway-query`（`@yct/railway-query`）：车站快照与解析（车站快照唯一副本）、
+  车次（`queryTrain`：RailGo 主数据 + 正晚点、12306 备用）、车站大屏（`queryStationBoard`）、车组
+  （`queryEmu`：RailGo EMU 主源 + rail.re 备用）、车次字头表（`data/railway-prefixes.json` +
+  `loadPrefixBook` / `findPrefixEntry`）。`integrations/qq-bot/src/railway.mjs` 删除重复实现
+  （P0 车次/大屏 -697 行，P1 再删车组/字头取数与归一化），机器人只保留交路、QQ 文案、卡片、限流；
+  上游根地址 / 超时 / 缓存 TTL 仍由 `QQ_BOT_RAIL_*` 配置注入，熔断由机器人用 fetch 适配器补在共享包外层。
+  `integrations/qq-bot/data/railway-stations.json`、`railway-prefixes.json` 已删除，唯一副本在共享包。
+- 新建 `packages/weather-query`（`@yct/weather-query`）：高德天气（Key 可选）/ wttr.in 回退 / Open-Meteo 昨日 /
+  中央气象台预警整体迁入；机器人 `weather.mjs` 改为 re-export，文本、字段与缓存 TTL 不变。
+- 网页问一问 / MCP：新增 `railway_emu`、`railway_prefix`、`weather_current` 工具与 `list` / `weather` 卡片；
+  新增通用登录限制机制 `AssistantTool.requiresAuth` + `AssistantToolRunContext.authenticated`：
+  会调用第三方接口的工具（当前为天气）在未登录渠道不暴露、直接调用返回登录提示；网页问一问通道强制登录，
+  QQ 单聊 / 群聊走机器人 HMAC 签名视为可信渠道、不受登录限制；`/api/mcp` 匿名 `tools/list` 不包含
+  `weather_current`，带本站登录 Cookie 时按登录用户处理。铁路 `railway_*` 暂未限制（产品待定）。
+- 校验：机器人 442/442、共享包 typecheck、web typecheck + build、assistant intent 28/28 / scope 34/34 /
+  scenario 103/103 / mcp 25/25、Prettier 全过；构建后 MCP 真实调用验证 `railway_station` / `railway_train` /
+  `railway_bigscreen` / `railway_emu` 正常，匿名 `weather_current` 被拒并给出登录提示。
+- 数据边界：站内资料（地图 / 线路 / 班次 / 公告 / Wiki）来自虚构的临东市服务器；`railway_*` 与
+  `weather_current` 返回现实世界数据，系统提示规则 25 与 MCP initialize 都要求模型说明来源、不混用。
+- 未做：网页 `/railway` 落地页（用户认为暂时没必要，若做建议挂 `/services/railway`）、车站卡求闻百科封面、
+  大屏卡片移动端细节。

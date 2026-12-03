@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { maskOpenId } from './log.mjs';
@@ -6,6 +7,18 @@ import { maskOpenId } from './log.mjs';
 /** 机器人目录下的 .env，既可以用编辑器填写，也可以由进程管理器注入同名环境变量。 */
 export const botRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const defaultEnvPath = join(botRoot, '.env');
+// 车站快照随共享查询包发布；机器人不再维护自己的 data 副本。
+const requireFromBot = createRequire(import.meta.url);
+let stationSnapshotPath = '';
+try {
+  stationSnapshotPath = join(
+    dirname(requireFromBot.resolve('@yct/railway-query/package.json')),
+    'data',
+    'railway-stations.json',
+  );
+} catch {
+  stationSnapshotPath = '';
+}
 
 export const knownProviders = ['deepseek', 'glm', 'mimo'];
 export const knownLocales = ['zh-CN', 'zh-Hant', 'en'];
@@ -555,9 +568,9 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
   if (config.ops.token && config.ops.token.length < 16) {
     warnings.push('QQ_BOT_OPS_TOKEN 太短，建议使用至少 16 位随机串。');
   }
-  if (config.railway.enabled && !existsSync(join(botRoot, 'data', 'railway-stations.json'))) {
+  if (config.railway.enabled && (!stationSnapshotPath || !existsSync(stationSnapshotPath))) {
     warnings.push(
-      '铁路查询已开启但缺少 data/railway-stations.json：/车站、/电报码、/同城 会提示先运行 scripts/sync-railway-stations.mjs。',
+      '铁路查询已开启但缺少共享车站快照（@yct/railway-query/data/railway-stations.json）：/车站、/电报码、/同城 会提示先运行 scripts/sync-railway-stations.mjs。',
     );
   }
 
@@ -636,7 +649,7 @@ export function describeConfig(config) {
       config.railway.stationMedia
         ? `车站卡配图/简介：求闻百科（可关${config.railway.stationPhotos ? '，多图每日一图' : ''}），`
         : ''
-    }车站快照：${join(botRoot, 'data', 'railway-stations.json')}`,
+    }车站快照：${stationSnapshotPath || '（@yct/railway-query 未安装）'}`,
     `签到/统计状态：${config.statePath}`,
     `群功能开关：${config.modules.path}`,
     `模块编辑权限：${config.modules.editors.join('、') || '（无）'}${

@@ -10,6 +10,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -44,6 +45,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -84,6 +86,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -120,6 +123,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -155,6 +159,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -190,6 +195,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/current-player-location-button.tsx",
@@ -244,6 +250,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/current-player-location-button.tsx",
@@ -296,6 +303,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/current-player-location-button.tsx",
@@ -348,6 +356,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/current-player-location-button.tsx",
@@ -399,6 +408,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -433,6 +443,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -472,6 +483,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -506,6 +518,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/content-cover-color-picker.tsx",
@@ -543,6 +556,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/content-cover-color-picker.tsx",
@@ -595,6 +609,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -631,6 +646,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/current-player-location-button.tsx",
@@ -675,6 +691,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/current-player-location-button.tsx",
@@ -729,6 +746,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/editor/editor-header-toolbar.tsx",
@@ -778,6 +796,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -809,6 +828,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -840,6 +860,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -882,6 +903,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -914,6 +936,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -946,6 +969,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -979,6 +1003,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1011,6 +1036,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1042,6 +1068,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/changelog-page-content.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
@@ -1073,6 +1100,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1105,6 +1133,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/editor/editor-header-toolbar.tsx",
@@ -1160,6 +1189,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1191,6 +1221,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/editor/editor-header-toolbar.tsx",
@@ -1246,6 +1277,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1279,6 +1311,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1313,6 +1346,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1346,6 +1380,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -1378,6 +1413,7 @@
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
         "apps/web/components/assistant-entry-button.tsx",
+        "apps/web/components/assistant-tool-cards.tsx",
         "apps/web/components/assistant-ui-blocks.tsx",
         "apps/web/components/client-dialog-bridge.tsx",
         "apps/web/components/embedded-auth-bridge.tsx",
@@ -18443,6 +18479,759 @@
       ]
     },
     {
+      "source": "apps/web/components/assistant-tool-cards.tsx",
+      "routes": [
+        "/",
+        "/account",
+        "/admin",
+        "/admin/audit-events",
+        "/admin/map-areas",
+        "/admin/map-areas/editor",
+        "/admin/map-poi",
+        "/admin/map-poi/editor",
+        "/admin/map-poi/intro-editor",
+        "/admin/map-settings",
+        "/admin/materials",
+        "/admin/memberships",
+        "/admin/operations",
+        "/admin/operations/editor",
+        "/admin/services",
+        "/admin/transit",
+        "/admin/transit/lines/[revisionId]/[lineSourceId]/edit",
+        "/admin/transit/lines/[revisionId]/[lineSourceId]/schedule",
+        "/admin/translations",
+        "/ask",
+        "/map",
+        "/map/lines/[id]",
+        "/offline",
+        "/operations/[id]",
+        "/search",
+        "/services",
+        "/services/changelog",
+        "/services/faq",
+        "/services/road-materials",
+        "/services/telegraph",
+        "/services/transit-materials",
+        "/services/transit-network-health",
+        "/travel",
+        "/travel/schedules",
+        "/travel/screen",
+        "/travel/ticketing/orders/[orderId]"
+      ],
+      "controls": [
+        {
+          "owner": "AssistantToolCards",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-tool-cards"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [13]
+        },
+        {
+          "owner": "AssistantToolCards",
+          "element": "StationCard",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [16]
+        },
+        {
+          "owner": "AssistantToolCards",
+          "element": "TrainCard",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [19]
+        },
+        {
+          "owner": "AssistantToolCards",
+          "element": "BoardCard",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [23]
+        },
+        {
+          "owner": "AssistantToolCards",
+          "element": "WeatherCard",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [31]
+        },
+        {
+          "owner": "AssistantToolCards",
+          "element": "ListCard",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [38]
+        },
+        {
+          "owner": "StationCard",
+          "element": "CardSection",
+          "kind": "component",
+          "classes": ["assistant-station-card"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [52]
+        },
+        {
+          "owner": "StationCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-station-head"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [53]
+        },
+        {
+          "owner": "StationCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-station-name"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [54]
+        },
+        {
+          "owner": "StationCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-station-code"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [55]
+        },
+        {
+          "owner": "StationCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-meta"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [57]
+        },
+        {
+          "owner": "StationCard",
+          "element": "dl",
+          "kind": "surface",
+          "classes": ["assistant-station-grid"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [60]
+        },
+        {
+          "owner": "StationCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-source"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [78]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "CardSection",
+          "kind": "component",
+          "classes": ["assistant-train-card"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [94]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-train-head"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [95]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-train-code"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [96]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-train-date"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [97]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-train-route"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [99]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-train-time"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [102]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-train-meta"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [103]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "details",
+          "kind": "control",
+          "classes": ["assistant-train-details"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [105]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "summary",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [106]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "ol",
+          "kind": "surface",
+          "classes": ["assistant-train-stops"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [109]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-train-stop-name"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [112]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-train-stop-time"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [113]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-train-stop-delay"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [118]
+        },
+        {
+          "owner": "TrainCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-source"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [125]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "CardSection",
+          "kind": "component",
+          "classes": ["assistant-board-card"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [134]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-station-head"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [135]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-station-name"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [136]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-station-code"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [137]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-board-date"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [138]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-meta"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [140]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-board-table-wrapper"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [144]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "table",
+          "kind": "surface",
+          "classes": ["assistant-board-table"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [145]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "td",
+          "kind": "surface",
+          "classes": ["assistant-board-status", "is-"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [164]
+        },
+        {
+          "owner": "BoardCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-source"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [170]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "CardSection",
+          "kind": "component",
+          "classes": ["assistant-weather-card"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [185]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-weather-head"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [186]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-place"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [187]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-updated"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [188]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-weather-now"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [190]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-temp"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [191]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-unit"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [194]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-weather-now-meta"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [197]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-condition"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [198]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-detail"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [201]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "ol",
+          "kind": "surface",
+          "classes": ["assistant-weather-days"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [207]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-day-label"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [212]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-day-condition"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [213]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-day-bar"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [214]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-day-range"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [215]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-day-temp"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [220]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "ul",
+          "kind": "surface",
+          "classes": ["assistant-weather-alerts"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [229]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "li",
+          "kind": "surface",
+          "classes": ["assistant-weather-alert"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [231]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-alert-level"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [235]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-alert-title"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [238]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-weather-alert-time"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [240]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-weather-yesterday"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [247]
+        },
+        {
+          "owner": "WeatherCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-source"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [251]
+        },
+        {
+          "owner": "ListCard",
+          "element": "CardSection",
+          "kind": "component",
+          "classes": ["assistant-list-card"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [259]
+        },
+        {
+          "owner": "ListCard",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["assistant-list-head"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [260]
+        },
+        {
+          "owner": "ListCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-list-title"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [261]
+        },
+        {
+          "owner": "ListCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-list-eyebrow"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [262]
+        },
+        {
+          "owner": "ListCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-meta"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [265]
+        },
+        {
+          "owner": "ListCard",
+          "element": "ul",
+          "kind": "surface",
+          "classes": ["assistant-list-rows"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [268]
+        },
+        {
+          "owner": "ListCard",
+          "element": "li",
+          "kind": "surface",
+          "classes": ["assistant-list-row"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [270]
+        },
+        {
+          "owner": "ListCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-list-row-label"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [271]
+        },
+        {
+          "owner": "ListCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-list-row-detail"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [272]
+        },
+        {
+          "owner": "ListCard",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["assistant-list-row-value"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [273]
+        },
+        {
+          "owner": "ListCard",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["assistant-station-source"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [278]
+        }
+      ]
+    },
+    {
       "source": "apps/web/components/assistant-ui-blocks.tsx",
       "routes": [
         "/",
@@ -20347,7 +21136,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2280]
+          "lines": [2301]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20357,7 +21146,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2281, 2410, 2413, 2418, 2450, 3174, 3188, 3196]
+          "lines": [2302, 2431, 2434, 2439, 2471, 3198, 3212, 3220]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20367,7 +21156,7 @@
           "roles": ["presentation"],
           "types": [],
           "states": [],
-          "lines": [2293]
+          "lines": [2314]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20377,7 +21166,7 @@
           "roles": ["region", "dialog"],
           "types": [],
           "states": [],
-          "lines": [2298]
+          "lines": [2319]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20387,7 +21176,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2305]
+          "lines": [2326]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20397,7 +21186,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2306]
+          "lines": [2327]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20407,7 +21196,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2307]
+          "lines": [2328]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20417,7 +21206,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2316]
+          "lines": [2337]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20427,7 +21216,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2318]
+          "lines": [2339]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20437,7 +21226,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2319]
+          "lines": [2340]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20447,7 +21236,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2328]
+          "lines": [2349]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20457,7 +21246,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2337, 2444, 2466, 2504, 2524, 2591, 2600, 2660, 2803, 2828, 2952, 3047]
+          "lines": [2358, 2465, 2487, 2526, 2546, 2615, 2624, 2684, 2827, 2852, 2976, 3071]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20467,7 +21256,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2341]
+          "lines": [2362]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20477,7 +21266,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2347, 2878, 3013, 3078, 3110, 3141, 3319, 3343, 3385, 3389, 3393]
+          "lines": [2368, 2902, 3037, 3102, 3134, 3165, 3344, 3368, 3410, 3414, 3418]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20487,7 +21276,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2354]
+          "lines": [2375]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20497,7 +21286,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2368]
+          "lines": [2389]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20507,7 +21296,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2370]
+          "lines": [2391]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20517,7 +21306,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2373, 2387, 2457, 2617, 2637]
+          "lines": [2394, 2408, 2478, 2641, 2661]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20527,7 +21316,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2374]
+          "lines": [2395]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20537,7 +21326,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2384, 2456]
+          "lines": [2405, 2477]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20547,7 +21336,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2385]
+          "lines": [2406]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20557,7 +21346,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2386, 2636]
+          "lines": [2407, 2660]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20567,7 +21356,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["disabled"],
-          "lines": [2391, 2641]
+          "lines": [2412, 2665]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20577,7 +21366,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2400]
+          "lines": [2421]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20587,7 +21376,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2420]
+          "lines": [2441]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20597,7 +21386,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2429, 2652]
+          "lines": [2450, 2676]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20607,7 +21396,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2431]
+          "lines": [2452]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20617,7 +21406,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2458]
+          "lines": [2479]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20627,7 +21416,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2460, 2798]
+          "lines": [2481, 2822]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20637,7 +21426,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2475]
+          "lines": [2496]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20647,7 +21436,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2478, 2545, 2577]
+          "lines": [2499, 2567, 2601]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20657,7 +21446,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2482]
+          "lines": [2503]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20667,7 +21456,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2483, 2572]
+          "lines": [2504, 2595]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20677,7 +21466,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2484, 2550, 2573]
+          "lines": [2505, 2572, 2596]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20687,7 +21476,17 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2487, 2553]
+          "lines": [2508, 2575]
+        },
+        {
+          "owner": "GlobalSearchPanel",
+          "element": "AssistantToolCards",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [2516, 2584, 2597]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20697,7 +21496,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2496, 2585]
+          "lines": [2518, 2609]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20707,7 +21506,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2497, 2519, 2586, 2595]
+          "lines": [2519, 2541, 2610, 2619]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20717,7 +21516,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2530, 2620]
+          "lines": [2552, 2644]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20727,7 +21526,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2532, 2622]
+          "lines": [2554, 2646]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20737,7 +21536,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2548]
+          "lines": [2570]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20747,7 +21546,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2562]
+          "lines": [2585]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20757,7 +21556,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2581]
+          "lines": [2605]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20767,7 +21566,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2616]
+          "lines": [2640]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20777,7 +21576,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2635]
+          "lines": [2659]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20787,7 +21586,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2654]
+          "lines": [2678]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20797,7 +21596,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2672, 2677]
+          "lines": [2696, 2701]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20807,7 +21606,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2682]
+          "lines": [2706]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20817,7 +21616,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2692]
+          "lines": [2716]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20827,7 +21626,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2700]
+          "lines": [2724]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20837,7 +21636,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2713]
+          "lines": [2737]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20847,7 +21646,7 @@
           "roles": [],
           "types": ["password"],
           "states": [],
-          "lines": [2728]
+          "lines": [2752]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20857,7 +21656,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2737]
+          "lines": [2761]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20867,7 +21666,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["disabled"],
-          "lines": [2738]
+          "lines": [2762]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20877,7 +21676,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2747]
+          "lines": [2771]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20887,7 +21686,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2762]
+          "lines": [2786]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20897,7 +21696,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2765, 2781]
+          "lines": [2789, 2805]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20907,7 +21706,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2767, 2783]
+          "lines": [2791, 2807]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20917,7 +21716,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2811]
+          "lines": [2835]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20927,7 +21726,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2812]
+          "lines": [2836]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20937,7 +21736,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2822]
+          "lines": [2846]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20947,7 +21746,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [2823]
+          "lines": [2847]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20957,7 +21756,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2836]
+          "lines": [2860]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20967,7 +21766,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [2841]
+          "lines": [2865]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20977,7 +21776,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2855]
+          "lines": [2879]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20987,7 +21786,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2858, 2914, 2994, 3028, 3065, 3095, 3126]
+          "lines": [2882, 2938, 3018, 3052, 3089, 3119, 3150]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -20997,7 +21796,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2865, 2919, 3001, 3035, 3070, 3100, 3131]
+          "lines": [2889, 2943, 3025, 3059, 3094, 3124, 3155]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21007,7 +21806,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2872, 2937]
+          "lines": [2896, 2961]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21017,7 +21816,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2886, 2963, 3050]
+          "lines": [2910, 2987, 3074]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21027,7 +21826,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2891, 2971, 3018, 3052, 3083, 3115, 3146]
+          "lines": [2915, 2995, 3042, 3076, 3107, 3139, 3170]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21037,7 +21836,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2897, 2976, 3157]
+          "lines": [2921, 3000, 3181]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21047,7 +21846,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [2944]
+          "lines": [2968]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21057,7 +21856,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3003, 3072]
+          "lines": [3027, 3096]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21067,7 +21866,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3039, 3102]
+          "lines": [3063, 3126]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21077,7 +21876,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3133]
+          "lines": [3157]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21087,7 +21886,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [3178]
+          "lines": [3202]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21097,7 +21896,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3190]
+          "lines": [3214]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21107,7 +21906,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3205]
+          "lines": [3229]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21117,7 +21916,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3206]
+          "lines": [3230]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21127,7 +21926,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3231]
+          "lines": [3255]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21137,7 +21936,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [3233, 3246]
+          "lines": [3257, 3270]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21147,7 +21946,7 @@
           "roles": ["status"],
           "types": [],
           "states": [],
-          "lines": [3267]
+          "lines": [3292]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21157,7 +21956,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3273]
+          "lines": [3298]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21167,7 +21966,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3280]
+          "lines": [3305]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21177,7 +21976,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3282]
+          "lines": [3307]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21187,7 +21986,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3288]
+          "lines": [3313]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21197,7 +21996,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3289]
+          "lines": [3314]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21207,7 +22006,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [3304]
+          "lines": [3329]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21217,7 +22016,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["aria-pressed", "disabled"],
-          "lines": [3324]
+          "lines": [3349]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21227,7 +22026,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["disabled"],
-          "lines": [3351]
+          "lines": [3376]
         },
         {
           "owner": "GlobalSearchPanel",
@@ -21237,7 +22036,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3398]
+          "lines": [3423]
         },
         {
           "owner": "AssistantReferenceItem",
@@ -21247,7 +22046,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3655]
+          "lines": [3680]
         },
         {
           "owner": "AssistantReferenceItem",
@@ -21257,7 +22056,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3656]
+          "lines": [3681]
         },
         {
           "owner": "AssistantReferenceItem",
@@ -21267,7 +22066,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3657]
+          "lines": [3682]
         },
         {
           "owner": "AssistantReferenceItem",
@@ -21277,7 +22076,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3663]
+          "lines": [3688]
         },
         {
           "owner": "AssistantReferenceItem",
@@ -21287,7 +22086,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3671]
+          "lines": [3696]
         },
         {
           "owner": "AssistantReferenceItem",
@@ -21297,7 +22096,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [3686]
+          "lines": [3711]
         }
       ]
     },

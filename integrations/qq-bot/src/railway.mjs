@@ -1,16 +1,28 @@
 /**
- * 铁路查询：车站档案、电报码、同城车站、车次字头、车次时刻（含交路车底）、车组。
+ * 铁路查询：车站档案、电报码、同城车站、车次字头、车次时刻（含交路车底）、车站大屏、车组。
  *
  * 数据来源：
- * - 本地快照：data/railway-stations.json（12306 站名表 + rail.re 补丁）、data/railway-prefixes.json；
- * - RailGo：V2 车次主数据 / 正晚点 / EMU query、car query（P1 主源）；
- * - 12306 微信小程序：非当日车次的时刻备用；
- * - rail.re：交路 / 车组备用。
+ * - 车站索引 / 车次 / 正晚点 / 车站大屏 / 车组查询 / 车次字头表：@yct/railway-query 共享包；
+ * - 交路（车次卡的车底）仍由机器人自己取：RailGo EMU query 主源、rail.re 备用。
  *
  * 所有外部请求都带超时、缓存、单飞、熔断和限流；任何失败只降级成文案，不向上抛异常。
  */
 
-import { readFileSync } from 'node:fs';
+import {
+  clearPrefixBookCache,
+  clearRailwayQueryCache,
+  clearStationIndexCache,
+  findPrefixEntry,
+  findStopDelay,
+  loadPrefixBook,
+  loadStationIndex,
+  normalizeStationQuery,
+  queryEmu,
+  queryStationBoard,
+  queryTrain,
+  resolveStations,
+  uniqueStations,
+} from '@yct/railway-query';
 
 export const railwayCommands = [
   'railwayguide',
@@ -29,7 +41,6 @@ export const railwayHelpLine =
 
 const MAX_REPLY_LENGTH = 700;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
-const SNAPSHOT_RETRY_MS = 60_000;
 const BREAKER_THRESHOLD = 3;
 const BREAKER_OPEN_MS = 300_000;
 const RATE_WINDOW_MS = 60_000;
@@ -45,21 +56,6 @@ const TRAIN_DATE_MIN_OFFSET = -1;
 const TRAIN_DATE_MAX_OFFSET = 14;
 const UPSTREAM_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36';
-
-const STATION_FIELDS = [
-  'name',
-  'code',
-  'pinyin',
-  'short',
-  'cityCode',
-  'city',
-  'tmis',
-  'province',
-  'bureau',
-];
-
-const STATION_SNAPSHOT_URL = new URL('../data/railway-stations.json', import.meta.url);
-const PREFIX_SNAPSHOT_URL = new URL('../data/railway-prefixes.json', import.meta.url);
 
 const STATION_MISSING_REPLY =
   '车站数据还没有生成，请管理员先运行 scripts/sync-railway-stations.mjs';
@@ -111,55 +107,6 @@ const relativeDayWords = new Map([
   ['明日', 1],
   ['后天', 2],
 ]);
-
-const trainTypeLabels = {
-  G: '高速',
-  D: '动车',
-  C: '城际',
-  S: '市域',
-  X: '高速',
-  Z: '直达',
-  N: '特快',
-  V: '快速',
-  Y: '旅游',
-  B: '货运',
-  K: '快速',
-  T: '特快',
-  L: '临时',
-};
-
-const fallbackPrefixEntries = [
-  { prefix: 'G', kind: '高速动车组', note: '高铁/城际高速，编号 1–9999' },
-  { prefix: 'D', kind: '动车组', note: '时速 160–250 km/h 的动车组' },
-  { prefix: 'C', kind: '城际动车组', note: '城际线路，京津/沪宁等' },
-  { prefix: 'S', kind: '市域列车', note: '市域/市郊铁路' },
-  { prefix: 'X', kind: '高速动车组（2026 新增）', note: '2026 年 12 月下旬起启用，更高速度等级' },
-  { prefix: 'Z', kind: '直达特快', note: '普速，2026-11-25 后保留 Z 字头' },
-  { prefix: 'N', kind: '特快', note: '2026-11-25 起替代原 T 字头' },
-  { prefix: 'V', kind: '快速', note: '2026-11-25 起替代原 K 字头及无字头普速' },
-  { prefix: 'Y', kind: '旅游列车', note: '普速旅游专列' },
-  { prefix: 'B', kind: '货运班列', note: '货运，不办理客运' },
-  { prefix: 'K', kind: '快速（旧字头）', note: '2026-11-25 前使用，现已并入 V' },
-  { prefix: 'T', kind: '特快（旧字头）', note: '2026-11-25 前使用，现已并入 N' },
-  { prefix: 'L', kind: '临时旅客列车', note: '节假日加开，历史常见' },
-];
-
-const fallbackPrefixNotes = [
-  '2026-11-25 0 时起普速旅客列车启用新字头：原 T→N，原 K 及无字头数字→V，Z 保留；普速旅游 Y；货运班列 B。',
-  '动车组车次暂时不变，计划 2026 年 12 月下旬变更（新增 X 等字头）。',
-  '车次号规则以中国铁路 12306 公告为准。',
-];
-
-const fallbackPrefixBook = {
-  prefixes: fallbackPrefixEntries
-    .slice()
-    .sort((left, right) => left.prefix.localeCompare(right.prefix, 'en')),
-  notes: fallbackPrefixNotes.slice(),
-};
-
-// 本地快照：进程内缓存，缺失时 60 秒后可重试（sync 脚本可能在机器人运行期间生成文件）。
-const stationStore = { index: null, retryAt: 0, warned: false };
-const prefixStore = { book: null, retryAt: 0, warned: false, fallback: false };
 
 // 网络请求缓存 / 单飞 / 熔断 / 限流，全部模块内自实现。
 const requestCache = new Map();
@@ -407,6 +354,7 @@ export function clearRailwayCache() {
   inflightRequests.clear();
   breakerStates.clear();
   rateBuckets.clear();
+  clearRailwayQueryCache();
   stationMediaCache.clear();
   stationMediaInflight.clear();
   cityMediaCache.clear();
@@ -419,13 +367,8 @@ export function clearRailwayCache() {
   trainModelMediaInflight.clear();
   trainModelUnitImageCache.clear();
   trainModelUnitImageInflight.clear();
-  stationStore.index = null;
-  stationStore.retryAt = 0;
-  stationStore.warned = false;
-  prefixStore.book = null;
-  prefixStore.retryAt = 0;
-  prefixStore.warned = false;
-  prefixStore.fallback = false;
+  clearStationIndexCache();
+  clearPrefixBookCache();
 }
 
 // ---------------------------------------------------------------------------
@@ -967,202 +910,6 @@ function formatDuration(totalMinutes, { compact = false } = {}) {
     return `${hours}${space}小时`;
   }
   return `${hours}${space}小时${space}${minutes}${space}分`;
-}
-
-function formatClock(value) {
-  const raw = textValue(value);
-  if (!raw) {
-    return '';
-  }
-  const colon = /^(\d{1,2}):(\d{2})$/u.exec(raw);
-  if (colon) {
-    return `${pad2(Number(colon[1]))}:${colon[2]}`;
-  }
-  const digits = raw.replace(/\D/gu, '');
-  if (digits.length === 3) {
-    return `${pad2(Number(digits.slice(0, 1)))}:${digits.slice(1)}`;
-  }
-  if (digits.length === 4 || digits.length === 6) {
-    return `${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
-  }
-  return '';
-}
-
-function nullableNumber(value) {
-  const raw = textValue(value);
-  if (!raw) {
-    return null;
-  }
-  const numeric = Number(raw);
-  return Number.isFinite(numeric) ? numeric : null;
-}
-
-// ---------------------------------------------------------------------------
-// 本地快照：车站
-// ---------------------------------------------------------------------------
-
-function loadStationIndex(logger) {
-  if (stationStore.index) {
-    return stationStore.index;
-  }
-  const stamp = Date.now();
-  if (stationStore.retryAt > stamp) {
-    return null;
-  }
-  try {
-    const raw = readFileSync(STATION_SNAPSHOT_URL, 'utf8');
-    const index = buildStationIndex(JSON.parse(raw));
-    if (index.stations.length === 0) {
-      throw new Error('车站快照为空');
-    }
-    stationStore.index = index;
-    return index;
-  } catch (error) {
-    stationStore.retryAt = stamp + SNAPSHOT_RETRY_MS;
-    if (!stationStore.warned) {
-      stationStore.warned = true;
-      logger?.warn?.('铁路车站快照读取失败：', error?.message ?? error);
-    }
-    return null;
-  }
-}
-
-function buildStationIndex(payload) {
-  const fields =
-    Array.isArray(payload?.fields) && payload.fields.length > 0
-      ? payload.fields.map(textValue).filter(Boolean)
-      : STATION_FIELDS;
-  const rows = Array.isArray(payload?.stations) ? payload.stations : [];
-  const stations = [];
-  for (const row of rows) {
-    let station = null;
-    if (Array.isArray(row)) {
-      station = {};
-      fields.forEach((field, index) => {
-        station[field] = textValue(row[index]);
-      });
-    } else if (row && typeof row === 'object') {
-      station = {};
-      for (const field of STATION_FIELDS) {
-        station[field] = textValue(row[field]);
-      }
-    }
-    if (!station?.name) {
-      continue;
-    }
-    station.code = station.code.toUpperCase();
-    station.pinyin = station.pinyin.toLowerCase();
-    station.short = station.short.toLowerCase();
-    stations.push(station);
-  }
-  const byName = new Map();
-  const byCode = new Map();
-  const byPinyin = new Map();
-  const byShort = new Map();
-  const byCity = new Map();
-  for (const station of stations) {
-    if (!byName.has(station.name)) {
-      byName.set(station.name, station);
-    }
-    if (station.code && !byCode.has(station.code)) {
-      byCode.set(station.code, station);
-    }
-    appendMapList(byPinyin, station.pinyin, station);
-    appendMapList(byShort, station.short, station);
-    appendMapList(byCity, station.city, station);
-  }
-  for (const list of byCity.values()) {
-    list.sort((left, right) => compareStationNames(left.name, right.name));
-  }
-  return {
-    stations,
-    byName,
-    byCode,
-    byPinyin,
-    byShort,
-    byCity,
-    version: textValue(payload?.version),
-    generatedAt: textValue(payload?.generatedAt),
-    sources: payload?.sources && typeof payload.sources === 'object' ? payload.sources : {},
-  };
-}
-
-function appendMapList(map, key, value) {
-  if (!key) {
-    return;
-  }
-  const list = map.get(key);
-  if (list) {
-    list.push(value);
-  } else {
-    map.set(key, [value]);
-  }
-}
-
-function compareStationNames(left, right) {
-  return String(left).localeCompare(String(right), 'zh-Hans-CN');
-}
-
-function normalizeStationQuery(query) {
-  let value = toHalfWidth(query).replace(/\s+/gu, '').trim();
-  if (value.length > 1 && value.endsWith('站')) {
-    value = value.slice(0, -1);
-  }
-  return value;
-}
-
-/** 依次按站名 / 电报码 / 拼音 / 站名前缀 / 城市名解析。 */
-function resolveStations(index, query, { limit = 5 } = {}) {
-  const normalized = normalizeStationQuery(query);
-  const empty = { list: [], kind: 'none', city: '' };
-  if (!index || !normalized) {
-    return empty;
-  }
-  const exact = index.byName.get(normalized);
-  if (exact) {
-    return { list: [exact], kind: 'name', city: exact.city };
-  }
-  if (/^[A-Za-z]{3}$/u.test(normalized)) {
-    const codeHit = index.byCode.get(normalized.toUpperCase());
-    if (codeHit) {
-      return { list: [codeHit], kind: 'code', city: codeHit.city };
-    }
-  }
-  const lower = normalized.toLowerCase();
-  const pinyinMatches = uniqueStations([
-    ...(index.byPinyin.get(lower) ?? []),
-    ...(index.byShort.get(lower) ?? []),
-  ]);
-  if (pinyinMatches.length > 0) {
-    return {
-      list: pinyinMatches.slice(0, limit),
-      kind: 'pinyin',
-      city: pinyinMatches[0]?.city ?? '',
-    };
-  }
-  const prefixMatches = index.stations
-    .filter((station) => station.name.startsWith(normalized))
-    .slice(0, 5);
-  if (prefixMatches.length > 0) {
-    return { list: prefixMatches, kind: 'prefix', city: prefixMatches[0]?.city ?? '' };
-  }
-  if (index.byCity.has(normalized)) {
-    return { list: [], kind: 'city', city: normalized };
-  }
-  return empty;
-}
-
-function uniqueStations(list) {
-  const seen = new Set();
-  const result = [];
-  for (const station of list) {
-    if (!station || seen.has(station.name)) {
-      continue;
-    }
-    seen.add(station.name);
-    result.push(station);
-  }
-  return result;
 }
 
 function formatStationCandidate(station) {
@@ -2850,62 +2597,6 @@ async function formatStationResolution(ctx, index, resolution, query, { eyebrow 
 }
 
 // ---------------------------------------------------------------------------
-// 本地快照：字头
-// ---------------------------------------------------------------------------
-
-function loadPrefixBook(logger) {
-  if (prefixStore.book && !prefixStore.fallback) {
-    return prefixStore.book;
-  }
-  const stamp = Date.now();
-  if (prefixStore.book && prefixStore.retryAt > stamp) {
-    return prefixStore.book;
-  }
-  try {
-    const book = normalizePrefixBook(JSON.parse(readFileSync(PREFIX_SNAPSHOT_URL, 'utf8')));
-    if (book.prefixes.length === 0) {
-      throw new Error('字头表为空');
-    }
-    prefixStore.book = book;
-    prefixStore.fallback = false;
-    prefixStore.retryAt = 0;
-    return book;
-  } catch (error) {
-    prefixStore.retryAt = stamp + SNAPSHOT_RETRY_MS;
-    prefixStore.fallback = true;
-    if (!prefixStore.warned) {
-      prefixStore.warned = true;
-      logger?.warn?.('铁路字头表读取失败，使用内置兜底：', error?.message ?? error);
-    }
-    prefixStore.book = {
-      prefixes: fallbackPrefixBook.prefixes.map((item) => ({ ...item })),
-      notes: fallbackPrefixBook.notes.slice(),
-    };
-    return prefixStore.book;
-  }
-}
-
-function normalizePrefixBook(payload) {
-  const seen = new Set();
-  const prefixes = [];
-  for (const item of Array.isArray(payload?.prefixes) ? payload.prefixes : []) {
-    const prefix = textValue(item?.prefix).toUpperCase();
-    if (!prefix || seen.has(prefix)) {
-      continue;
-    }
-    seen.add(prefix);
-    prefixes.push({
-      prefix,
-      kind: textValue(item?.kind),
-      note: textValue(item?.note),
-    });
-  }
-  prefixes.sort((left, right) => left.prefix.localeCompare(right.prefix, 'en'));
-  const notes = (Array.isArray(payload?.notes) ? payload.notes : []).map(textValue).filter(Boolean);
-  return { prefixes, notes };
-}
-
-// ---------------------------------------------------------------------------
 // 本地命令：/车站 /电报码 /同城 /车次号
 // ---------------------------------------------------------------------------
 
@@ -3177,11 +2868,7 @@ function buildPrefixDetail(ctx, book, prefix) {
 }
 
 function buildTrainCodeExplain(ctx, book, trainCode) {
-  const letters = /^[A-Z]+/u.exec(trainCode)?.[0] ?? '';
-  const entry =
-    book.prefixes.find((item) => item.prefix === letters) ??
-    book.prefixes.find((item) => item.prefix === letters.slice(0, 2)) ??
-    book.prefixes.find((item) => item.prefix === letters.slice(0, 1));
+  const entry = findPrefixEntry(book, trainCode);
   if (!entry) {
     return { reply: `${PREFIX_UNKNOWN_REPLY}\n查询实时数据仍可发送 /车次 ${trainCode}` };
   }
@@ -3351,6 +3038,42 @@ async function cachedUpstream({ cacheKey, ttlMs, upstream, clock, load }) {
   return promise;
 }
 
+/**
+ * 共享查询包（@yct/railway-query）负责请求、缓存与数据归一化，但没有机器人侧的熔断。
+ * 这里用 fetch 适配器按上游根地址补上熔断，和 cachedUpstream 共用同一份熔断状态。
+ */
+function createRailwayQueryFetch(ctx) {
+  const roots = [
+    { upstream: 'railgo', base: ctx.rail.railgoBase },
+    { upstream: 'railgo-emu', base: ctx.rail.railgoEmuBase },
+    { upstream: 'railre', base: ctx.rail.railreBase },
+    { upstream: '12306', base: ctx.rail.rail12306Base },
+  ];
+  return async (url, init) => {
+    const text = String(url ?? '');
+    const upstream = roots.find((item) => item.base && text.startsWith(item.base))?.upstream ?? '';
+    if (upstream && isBreakerOpen(upstream, ctx.clock())) {
+      throw new Error(`${upstream} 暂时不可用`);
+    }
+    try {
+      const response = await ctx.fetchImpl(url, init);
+      if (upstream) {
+        if (response && response.ok === false) {
+          recordBreakerFailure(upstream, ctx.clock());
+        } else {
+          recordBreakerSuccess(upstream);
+        }
+      }
+      return response;
+    } catch (error) {
+      if (upstream) {
+        recordBreakerFailure(upstream, ctx.clock());
+      }
+      throw error;
+    }
+  };
+}
+
 function pruneRequestCache() {
   if (requestCache.size <= 400) {
     return;
@@ -3415,6 +3138,8 @@ async function requestRailGoPayload(ctx, path, params) {
   return payload;
 }
 
+// 车次卡的「交路」（某车次最近由哪些车组担当）仍由机器人自己取：
+// 共享包 queryEmu 是「车组 → 担当车次」，方向相反，而且卡片还要重联标记与 rail.re 兜底。
 async function requestRailGoEmuPayload(ctx, path, params) {
   const payload = await fetchUpstreamJson({
     url: buildUpstreamUrl(ctx.rail.railgoEmuBase, path, params),
@@ -3427,65 +3152,6 @@ async function requestRailGoEmuPayload(ctx, path, params) {
   return payload;
 }
 
-async function request12306Train(ctx, trainCode, dateKey) {
-  const body = new URLSearchParams({
-    trainCode,
-    startDay: dateKey.replace(/-/gu, ''),
-    startTime: '',
-    endDay: '',
-    endTime: '',
-  });
-  const payload = await fetchUpstreamJson({
-    url: buildUpstreamUrl(
-      ctx.rail.rail12306Base,
-      '/wxxcx/wechat/main/travelServiceQrcodeTrainInfo',
-    ),
-    init: {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Referer: 'https://mobile.12306.cn/wxxcx/',
-        Origin: 'https://mobile.12306.cn',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: body.toString(),
-    },
-    timeoutMs: ctx.rail.timeoutMs,
-    fetchImpl: ctx.fetchImpl,
-  });
-  if (payload?.status === false) {
-    throw new Error(textValue(payload?.msg) || '12306 返回失败');
-  }
-  return payload;
-}
-
-/** 12306 车站大屏：按车站电报码 + 服务日期查当日到发班次。 */
-async function request12306Board(ctx, stationCode, dateKey) {
-  const body = new URLSearchParams({
-    train_start_date: dateKey.replace(/-/gu, ''),
-    train_station_code: stationCode,
-  });
-  const payload = await fetchUpstreamJson({
-    url: buildUpstreamUrl(ctx.rail.rail12306Base, '/wxxcx/wechat/bigScreen/queryTrainByStation'),
-    init: {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Referer: 'https://mobile.12306.cn/wxxcx/',
-        Origin: 'https://mobile.12306.cn',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: body.toString(),
-    },
-    timeoutMs: ctx.rail.timeoutMs,
-    fetchImpl: ctx.fetchImpl,
-  });
-  if (payload?.status === false) {
-    throw new Error(textValue(payload?.msg) || '12306 大屏返回失败');
-  }
-  return payload;
-}
-
 async function requestRailReRecords(ctx, kind, keyword) {
   return fetchUpstreamJson({
     url: `${ctx.rail.railreBase}/${kind}/${encodeURIComponent(keyword)}`,
@@ -3494,173 +3160,53 @@ async function requestRailReRecords(ctx, kind, keyword) {
   });
 }
 
-async function loadRailGoTrain(ctx, { trainCode, dateKey, isToday }) {
+/** 交路数据：RailGo EMU 的原始记录（按车次号或车组号查）。 */
+async function loadRailGoEmuRecords(ctx, { keyword, cachePrefix, ttlMs }) {
   const payload = await cachedUpstream({
-    cacheKey: `railgo:main:${trainCode}:${dateKey}`,
-    ttlMs: ctx.rail.cacheTtl.trainMs,
-    upstream: 'railgo',
+    cacheKey: `railgo-emu:${cachePrefix}:${keyword}`,
+    ttlMs,
+    upstream: 'railgo-emu',
     clock: ctx.clock,
-    load: () =>
-      requestRailGoPayload(ctx, '/api/v2/getTrainMain', {
-        trainNum: trainCode,
-        date: isToday ? '' : dateKey,
-      }),
+    load: async () => {
+      const response = await requestRailGoEmuPayload(ctx, '/api/query', { keyword });
+      return Array.isArray(response?.data) ? response.data : [];
+    },
   });
-  return normalizeRailGoTrain(payload, { trainCode, dateKey });
+  return Array.isArray(payload) ? payload : [];
 }
 
-async function loadRailGoDelays(ctx, trainCode) {
-  try {
-    const payload = await cachedUpstream({
-      cacheKey: `railgo:delay:${trainCode}`,
-      ttlMs: ctx.rail.cacheTtl.delayMs,
-      upstream: 'railgo',
-      clock: ctx.clock,
-      load: () =>
-        requestRailGoPayload(ctx, '/api/v2/getTrainDelayAll', {
-          trainNum: trainCode,
-        }),
-    });
-    return normalizeDelayEntries(payload?.data);
-  } catch (error) {
-    ctx.logger?.warn?.('铁路正晚点获取失败：', error?.message ?? error);
-    return null;
-  }
-}
-
-async function load12306Train(ctx, { trainCode, dateKey }) {
+/** 交路备用：rail.re 原始记录。 */
+async function loadRailReRecords(ctx, kind, keyword) {
+  const cacheKey = `railre:${kind}:${keyword}`;
   const payload = await cachedUpstream({
-    cacheKey: `12306:train:${trainCode}:${dateKey}`,
-    ttlMs: ctx.rail.cacheTtl.trainMs,
-    upstream: '12306',
+    cacheKey,
+    ttlMs: ctx.rail.cacheTtl.emuMs,
+    upstream: 'railre',
     clock: ctx.clock,
-    load: () => request12306Train(ctx, trainCode, dateKey),
+    load: async () => {
+      const response = await requestRailReRecords(ctx, kind, keyword);
+      return Array.isArray(response) ? response : [];
+    },
   });
-  return normalize12306Train(payload, { trainCode, dateKey });
+  return Array.isArray(payload) ? payload : [];
 }
 
-/** 大屏时间：支持 "16:03" 或 "1603" 或 "----"。 */
-function boardMinute(value) {
-  const match = /(\d{1,2}):?(\d{2})/u.exec(textValue(value));
-  return match ? `${match[1].padStart(2, '0')}:${match[2]}` : '';
-}
-
-function normalizeBoardRows(payload) {
-  const rows = Array.isArray(payload?.data) ? payload.data : [];
-  const departures = [];
-  const arrivals = [];
-  for (const row of rows) {
-    const trainCode = textValue(row?.station_train_code);
-    if (!trainCode) {
-      continue;
-    }
-    const arrival = boardMinute(row?.arrive_time);
-    const departure = boardMinute(row?.start_time);
-    const item = {
-      trainCode,
-      startStation: textValue(row?.start_station_name),
-      endStation: textValue(row?.end_station_name),
-      arrivalTime: arrival,
-      departureTime: departure,
-      updateArrivalTime: boardMinute(row?.update_arrive_time),
-      updateDepartureTime: boardMinute(row?.update_start_time),
-      carType: textValue(row?.train_style) || textValue(row?.jiaolu_train_style),
-      platform: textValue(row?.platform_no),
-    };
-    if (departure) {
-      departures.push(item);
-    }
-    if (arrival) {
-      arrivals.push(item);
-    }
-  }
-  return { departures, arrivals };
-}
-
-async function load12306Board(ctx, station, dateKey) {
-  const payload = await cachedUpstream({
-    cacheKey: `12306:board:${station.code}:${dateKey}`,
+/** 车站大屏：共享查询包统一请求、缓存和到发行整理；今天只看当前时刻之后由调用方过滤。 */
+function loadBoard(ctx, station, dateKey, direction) {
+  return queryStationBoard({
+    station,
+    dateKey,
+    direction,
+    fetchImpl: createRailwayQueryFetch(ctx),
+    timeoutMs: ctx.rail.timeoutMs,
+    rail12306Base: ctx.rail.rail12306Base,
     ttlMs: ctx.rail.cacheTtl.boardMs,
-    upstream: '12306',
-    clock: ctx.clock,
-    load: () => request12306Board(ctx, station.code, dateKey),
   });
-  return normalizeBoardRows(payload);
 }
 
-/** 从大屏行里挑出发/到达事件；出发列表排除「终到本站」的到达行。 */
-function buildBoardEntries(board, direction, stationName, afterClock = '') {
-  const events = [];
-  const push = (item, kind, time, otherStation) => {
-    if (!time) {
-      return;
-    }
-    if (afterClock && time < afterClock) {
-      return;
-    }
-    const status = boardStatus(item, kind, time);
-    events.push({
-      time,
-      trainCode: item.trainCode,
-      carType: item.carType,
-      platform: item.platform,
-      kind,
-      otherStation,
-      startStation: item.startStation,
-      endStation: item.endStation,
-      status,
-    });
-  };
-  if (direction === 'departure' || direction === 'all') {
-    for (const item of board.departures) {
-      // 终到本站的到达行 start_time 与 arrive_time 相同，不能算作出行。
-      if (item.arrivalTime && item.arrivalTime === item.departureTime) {
-        continue;
-      }
-      if (item.endStation && item.endStation === stationName) {
-        continue;
-      }
-      push(item, 'departure', item.departureTime, item.endStation);
-    }
-  }
-  if (direction === 'arrival' || direction === 'all') {
-    for (const item of board.arrivals) {
-      // 始发站就是本站的行不存在到达；12306 里始发行的到达时间通常是空。
-      if (item.startStation === stationName && item.arrivalTime === item.departureTime) {
-        continue;
-      }
-      push(item, 'arrival', item.arrivalTime, item.startStation);
-    }
-  }
-  events.sort((left, right) => left.time.localeCompare(right.time, 'en'));
-  return events;
-}
-
-/** 由大屏实际到发时间与图定时刻推导状态；大屏没有直接的状态字段。 */
-function boardStatus(item, kind, scheduledTime) {
-  const update =
-    kind === 'departure'
-      ? item.updateDepartureTime || item.updateArrivalTime
-      : item.updateArrivalTime || item.updateDepartureTime;
-  if (!update || !/^\d{2}:\d{2}$/u.test(update) || !/^\d{2}:\d{2}$/u.test(scheduledTime)) {
-    return { text: '—', tone: 'unknown' };
-  }
-  const toMinutes = (value) => {
-    const [hour, minute] = value.split(':').map(Number);
-    return hour * 60 + minute;
-  };
-  const diff = toMinutes(update) - toMinutes(scheduledTime);
-  // 大屏实际时间偶有跨日/脏数据，偏差过大时宁可不显示状态。
-  if (Math.abs(diff) > 180) {
-    return { text: '—', tone: 'unknown' };
-  }
-  if (diff === 0) {
-    return { text: '正点', tone: 'ontime' };
-  }
-  if (diff > 0) {
-    return { text: `晚点${diff}分`, tone: 'late' };
-  }
-  return { text: `早点${-diff}分`, tone: 'early' };
+/** 大屏行按当前时刻过滤：同一天只保留当前时刻之后的班次。 */
+function boardEntriesAfter(rows, afterClock) {
+  return afterClock ? rows.filter((row) => row.time >= afterClock) : rows;
 }
 
 /** 经停站摘要：首3个中间站 + 「等N站」。 */
@@ -3822,22 +3368,20 @@ async function handleBigScreen(ctx) {
   let dateKey = parsed.dateKey || todayKey;
   let board;
   try {
-    board = await load12306Board(ctx, station, dateKey);
+    board = await loadBoard(ctx, station, dateKey, parsed.direction);
   } catch (error) {
     ctx.logger?.warn?.('车站大屏获取失败：', error?.message ?? error);
     return { reply: BOARD_FAILURE_REPLY };
   }
-  let afterClock = dateKey === todayKey ? beijingClock(nowMs) : '';
-  let entries = buildBoardEntries(board, parsed.direction, station.name, afterClock);
+  // 今天只看当前时刻之后的班次；今天没有后续车次时自动看明天（和网页问一问同一套规则）。
+  let entries = boardEntriesAfter(board.rows, dateKey === todayKey ? beijingClock(nowMs) : '');
   let fallbackTomorrow = false;
   if (entries.length === 0 && !parsed.dateKey) {
-    // 今天没有后续车次时自动看明天。
     const tomorrowKey = beijingDateKey(nowMs + 86_400_000);
     try {
-      board = await load12306Board(ctx, station, tomorrowKey);
+      board = await loadBoard(ctx, station, tomorrowKey, parsed.direction);
       dateKey = tomorrowKey;
-      afterClock = '';
-      entries = buildBoardEntries(board, parsed.direction, station.name, '');
+      entries = board.rows;
       fallbackTomorrow = entries.length > 0;
     } catch {
       // 明天失败就按今天无车处理。
@@ -3900,51 +3444,8 @@ async function handleBigScreen(ctx) {
   return { reply: lines.join('\n'), card };
 }
 
-async function loadRailGoEmuRecords(ctx, { keyword, cachePrefix, ttlMs }) {
-  const payload = await cachedUpstream({
-    cacheKey: `railgo-emu:${cachePrefix}:${keyword}`,
-    ttlMs,
-    upstream: 'railgo-emu',
-    clock: ctx.clock,
-    load: async () => {
-      const response = await requestRailGoEmuPayload(ctx, '/api/query', { keyword });
-      return Array.isArray(response?.data) ? response.data : [];
-    },
-  });
-  return Array.isArray(payload) ? payload : [];
-}
-
-async function loadRailGoEmuCars(ctx, keyword) {
-  const payload = await cachedUpstream({
-    cacheKey: `railgo-emu:car:${keyword}`,
-    ttlMs: ctx.rail.cacheTtl.unitMs,
-    upstream: 'railgo-emu',
-    clock: ctx.clock,
-    load: async () => {
-      const response = await requestRailGoEmuPayload(ctx, '/api/car/query', { keyword });
-      return Array.isArray(response?.data) ? response.data : [];
-    },
-  });
-  return Array.isArray(payload) ? payload : [];
-}
-
-async function loadRailReRecords(ctx, kind, keyword) {
-  const cacheKey = `railre:${kind}:${keyword}`;
-  const payload = await cachedUpstream({
-    cacheKey,
-    ttlMs: ctx.rail.cacheTtl.emuMs,
-    upstream: 'railre',
-    clock: ctx.clock,
-    load: async () => {
-      const response = await requestRailReRecords(ctx, kind, keyword);
-      return Array.isArray(response) ? response : [];
-    },
-  });
-  return Array.isArray(payload) ? payload : [];
-}
-
 // ---------------------------------------------------------------------------
-// 车次数据归一化
+// 车次数据归一化（车次 / 正晚点 / 大屏已迁入 @yct/railway-query，这里只保留交路与车组）
 // ---------------------------------------------------------------------------
 
 function splitTrainNumbers(value) {
@@ -3953,205 +3454,6 @@ function splitTrainNumbers(value) {
     .flatMap((item) => textValue(item).split('/'))
     .map((item) => item.trim().toUpperCase())
     .filter(Boolean);
-}
-
-/** 车次号归一化：去「次」、全角转半角、去空格并转大写。 */
-function normalizeTrainCode(value) {
-  const text = normalizeArgs(value).replace(/次/gu, '').replace(/\s+/gu, '');
-  return /^[A-Z]{1,2}\d{1,4}$/u.test(text) ? text.toUpperCase() : '';
-}
-
-/** 从逐站车次号中按出现顺序收集不重复的车次号（直通/成对车次会有两个）。 */
-function collectTrainCodes(values) {
-  const codes = [];
-  for (const item of values) {
-    for (const code of splitTrainNumbers(item)) {
-      if (code && !codes.includes(code)) {
-        codes.push(code);
-      }
-    }
-  }
-  return codes;
-}
-
-function trainTypeFromCode(trainCode) {
-  const letters = /^[A-Z]+/u.exec(textValue(trainCode).toUpperCase())?.[0] ?? '';
-  for (const length of [2, 1]) {
-    const label = trainTypeLabels[letters.slice(0, length)];
-    if (label) {
-      return label;
-    }
-  }
-  return '';
-}
-
-function trainTypeFromNumberKind(numberKind) {
-  const value = textValue(numberKind);
-  if (!value) {
-    return '';
-  }
-  const letter = /^[A-Za-z]/u.exec(value)?.[0]?.toUpperCase() ?? '';
-  return trainTypeLabels[letter] || value;
-}
-
-function normalizeRailGoTrain(payload, { trainCode, dateKey }) {
-  const data = payload?.data;
-  const timetable = Array.isArray(data?.timetable) ? data.timetable : [];
-  if (!data || timetable.length === 0) {
-    return null;
-  }
-  const stops = timetable
-    .map((item) => ({
-      station: textValue(item?.station),
-      telecode: textValue(item?.stationTelecode).toUpperCase(),
-      arrive: formatClock(item?.arrive),
-      depart: formatClock(item?.depart),
-      day: nullableNumber(item?.day) ?? 0,
-      stopTime: nullableNumber(item?.stopTime),
-      runTime: nullableNumber(item?.runTime),
-      wicket: '',
-      waitingRoom: '',
-      trainCode: textValue(item?.trainCode).toUpperCase(),
-    }))
-    .filter((stop) => stop.station);
-  if (stops.length === 0) {
-    return null;
-  }
-  // 直通/成对车次（如 V546/V547）会在同一份运行图里出现两个车次号，标题要一起展示。
-  const trainCodes = collectTrainCodes(stops.map((stop) => stop.trainCode));
-  const resolvedCode = normalizeTrainCode(trainCode) || trainCodes[0] || '';
-  return {
-    source: 'railgo',
-    trainCode: resolvedCode,
-    trainCodes,
-    date: dateKey,
-    trainType: trainTypeFromNumberKind(data?.numberKind) || trainTypeFromCode(resolvedCode),
-    carType: textValue(data?.car),
-    runner: textValue(data?.runner),
-    carOwner: textValue(data?.carOwner),
-    stops,
-    delays: [],
-    delaysKnown: false,
-  };
-}
-
-function normalize12306Train(payload, { trainCode, dateKey }) {
-  const detail = payload?.data?.trainDetail;
-  const stopList = Array.isArray(detail?.stopTime) ? detail.stopTime : [];
-  if (!detail || stopList.length === 0) {
-    return null;
-  }
-  const stops = stopList
-    .map((item) => ({
-      station: textValue(item?.stationName),
-      telecode: textValue(item?.stationTelecode).toUpperCase(),
-      arrive: formatClock(item?.arriveTime),
-      depart: formatClock(item?.startTime),
-      day: nullableNumber(item?.dayDifference) ?? 0,
-      stopTime: nullableNumber(item?.stopover_time),
-      runTime: nullableNumber(item?.runningTime),
-      wicket: textValue(item?.wicket),
-      waitingRoom: textValue(item?.waitingRoom),
-      style: textValue(item?.train_style) || textValue(item?.jiaolu_train_style),
-      runner: textValue(item?.jiaolu_corporation_code),
-      owner: textValue(item?.jiaolu_dept_train),
-      delayRaw: textValue(item?.fact_arraive_difference),
-      trainCode:
-        textValue(item?.stationTrainCode).toUpperCase() ||
-        textValue(item?.dispTrainCode).toUpperCase(),
-    }))
-    .filter((stop) => stop.station);
-  if (stops.length === 0) {
-    return null;
-  }
-  const first = stops[0];
-  const trainCodes = collectTrainCodes([
-    ...stops.map((stop) => stop.trainCode),
-    ...splitTrainNumbers(detail?.stationTrainCodeAll),
-  ]);
-  const resolvedCode = normalizeTrainCode(trainCode) || trainCodes[0] || '';
-  const delays = [];
-  for (const stop of stops) {
-    const parsed = parseDelayText(stop.delayRaw);
-    if (parsed) {
-      delays.push({
-        station: stop.station,
-        telecode: stop.telecode,
-        status: parsed.status,
-        delayTime: parsed.delayTime,
-      });
-    }
-  }
-  return {
-    source: '12306',
-    trainCode: resolvedCode,
-    trainCodes,
-    date: dateKey,
-    trainType: trainTypeFromCode(resolvedCode),
-    carType: first?.style ?? '',
-    runner: first?.runner ?? '',
-    carOwner: first?.owner ?? '',
-    stops,
-    delays,
-    delaysKnown: delays.length > 0,
-  };
-}
-
-function resolveDelayStatus(status, code) {
-  const text = `${textValue(status)}${textValue(code)}`;
-  if (/早|EARLY/iu.test(text)) {
-    return '早点';
-  }
-  if (/晚|LATE/iu.test(text)) {
-    return '晚点';
-  }
-  if (/正点|准点|ONTIME|ON TIME/iu.test(text)) {
-    return '正点';
-  }
-  return textValue(status);
-}
-
-function normalizeDelayEntries(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((item) => ({
-      station: textValue(item?.stationName),
-      telecode: textValue(item?.stationTelecode).toUpperCase(),
-      status: resolveDelayStatus(item?.delayStatus, item?.delayStatusCode),
-      delayTime: nullableNumber(item?.delayTime) ?? 0,
-    }))
-    .filter((item) => item.station || item.telecode);
-}
-
-function parseDelayText(raw) {
-  const value = textValue(raw);
-  if (!value) {
-    return null;
-  }
-  if (/正点|准点/u.test(value)) {
-    return { status: '正点', delayTime: 0 };
-  }
-  const match = /(早|晚)\s*(?:点)?\s*(\d+)\s*分?/u.exec(value);
-  if (!match) {
-    return null;
-  }
-  return {
-    status: match[1] === '早' ? '早点' : '晚点',
-    delayTime: Number(match[2]),
-  };
-}
-
-function findStopDelay(stop, delays) {
-  if (!stop || !Array.isArray(delays) || delays.length === 0) {
-    return null;
-  }
-  return (
-    delays.find((item) => {
-      if (stop.telecode && item.telecode) {
-        return item.telecode === stop.telecode;
-      }
-      return Boolean(stop.station && item.station === stop.station);
-    }) ?? null
-  );
 }
 
 function delayLine(stop, delays) {
@@ -4247,34 +3549,15 @@ function parseTrainArgs(rawArgs, nowMs) {
   return { trainCode, dateKey, page };
 }
 
-async function fetchTrainModel(ctx, { trainCode, dateKey, isToday }) {
-  const pref = ctx.rail.providerPref;
-  const attempts = [];
-  if (pref === 'railgo') {
-    attempts.push('railgo');
-  } else if (pref === '12306') {
-    attempts.push('12306');
-  } else if (isToday) {
-    attempts.push('railgo', '12306');
-  } else {
-    attempts.push('12306');
+/**
+ * 共享查询包 provider 映射：railgo / 12306 单源；auto 与 railre（交路源）按日期自动选择。
+ * 非当天只查 12306（和迁移前一致：RailGo 主数据只用于当天车次）。
+ */
+function resolveTrainProvider(providerPref, isToday) {
+  if (providerPref === 'railgo' || providerPref === '12306') {
+    return providerPref;
   }
-  let sawEmpty = false;
-  for (const provider of attempts) {
-    try {
-      const model =
-        provider === 'railgo'
-          ? await loadRailGoTrain(ctx, { trainCode, dateKey, isToday })
-          : await load12306Train(ctx, { trainCode, dateKey });
-      if (model) {
-        return { model };
-      }
-      sawEmpty = true;
-    } catch (error) {
-      ctx.logger?.warn?.(`铁路车次数据获取失败（${provider}）：`, error?.message ?? error);
-    }
-  }
-  return { model: null, sawEmpty };
+  return isToday ? 'auto' : '12306';
 }
 
 async function handleTrain(ctx) {
@@ -4289,12 +3572,24 @@ async function handleTrain(ctx) {
   if (!limit.allowed) {
     return { reply: limit.reply };
   }
-  const isToday = parsed.dateKey === beijingDateKey(ctx.clock());
-  const { model, sawEmpty } = await fetchTrainModel(ctx, {
+  const nowMs = ctx.clock();
+  const isToday = parsed.dateKey === beijingDateKey(nowMs);
+  // 车次 / 经停 / 正晚点统一走共享查询包；provider 顺序和缓存 TTL 仍由机器人配置决定。
+  const { model, sawEmpty, errors } = await queryTrain({
     trainCode: parsed.trainCode,
     dateKey: parsed.dateKey,
-    isToday,
+    provider: resolveTrainProvider(ctx.rail.providerPref, isToday),
+    fetchImpl: createRailwayQueryFetch(ctx),
+    timeoutMs: ctx.rail.timeoutMs,
+    now: nowMs,
+    railgoBase: ctx.rail.railgoBase,
+    rail12306Base: ctx.rail.rail12306Base,
+    trainTtlMs: ctx.rail.cacheTtl.trainMs,
+    delayTtlMs: ctx.rail.cacheTtl.delayMs,
   });
+  for (const line of errors) {
+    ctx.logger?.warn?.(`铁路车次数据获取失败：${line}`);
+  }
   if (!model) {
     if (sawEmpty) {
       return {
@@ -4306,12 +3601,7 @@ async function handleTrain(ctx) {
     }
     return { reply: TRAIN_FAILURE_REPLY };
   }
-  if (model.source === 'railgo') {
-    const delays = await loadRailGoDelays(ctx, parsed.trainCode);
-    model.delays = delays ?? [];
-    model.delaysKnown = delays !== null;
-  }
-  // 交路并入车次：拿到最新担当车组号，用来匹配特殊涂装（冬奥 5162、亚运 0524 等）。
+  // 交路仍由机器人自己取（RailGo EMU / rail.re），用来匹配特殊涂装。
   const jiaolu = await fetchJiaoluRows(ctx, parsed.trainCode);
   if (jiaolu.rows.length > 0) {
     model.jiaolu = jiaolu;
@@ -4662,183 +3952,29 @@ function parseEmuArgs(rawArgs) {
   return { page, input, compact };
 }
 
-function normalizeCompactUnit(value) {
-  return textValue(value)
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/gu, '');
-}
-
-function buildEmuCarQueries(input, compact) {
-  const candidates = [];
-  const push = (value) => {
-    const keyword = textValue(value).toUpperCase();
-    if (keyword && !candidates.includes(keyword)) {
-      candidates.push(keyword);
-    }
-  };
-  push(input);
-  const serial = /^(.+?)(\d{4})$/u.exec(compact);
-  const body = serial ? serial[1] : compact;
-  push(body);
-  const base = /^([A-Z]{2,3}\d{1,4}[A-Z]{1,2})/u.exec(body)?.[1] ?? '';
-  if (base && base.length < body.length) {
-    push(`${base}-${body.slice(base.length)}`);
-  }
-  if (base) {
-    push(base);
-  }
-  return candidates.slice(0, 4);
-}
-
-async function loadEmuCarInfo(ctx, { input, compact }) {
-  for (const keyword of buildEmuCarQueries(input, compact)) {
-    let cars;
-    try {
-      cars = await loadRailGoEmuCars(ctx, keyword);
-    } catch (error) {
-      ctx.logger?.warn?.('铁路车组配属获取失败：', error?.message ?? error);
-      return null;
-    }
-    const match = cars.find((car) => normalizeCompactUnit(car?.id) === compact);
-    if (match) {
-      return {
-        id: textValue(match.id),
-        bureau: textValue(match.bureau),
-        depot: textValue(match.depot),
-        model: textValue(match.model),
-      };
-    }
-  }
-  return null;
-}
-
-async function safeEmuCarInfo(ctx, query) {
-  try {
-    return await loadEmuCarInfo(ctx, query);
-  } catch (error) {
-    ctx.logger?.warn?.('铁路车组配属获取失败：', error?.message ?? error);
-    return null;
-  }
-}
-
-function normalizeEmuRailGoRows(records, compact) {
-  const rows = [];
-  const seen = new Set();
-  let displayId = '';
-  for (const record of Array.isArray(records) ? records : []) {
-    const units = (Array.isArray(record?.trainCode) ? record.trainCode : [record?.trainCode])
-      .map((item) => textValue(item).toUpperCase())
-      .filter(Boolean);
-    const matched = units.find((unit) => normalizeCompactUnit(unit) === compact) ?? '';
-    if (!matched) {
-      continue;
-    }
-    if (!displayId) {
-      displayId = matched;
-    }
-    const date = formatMonthDay(record?.runDate);
-    const trainNum = splitTrainNumbers(record?.trainNum).join('/');
-    const key = `${date}|${trainNum}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    rows.push({
-      date,
-      sortKey: sortableDate(record?.runDate),
-      trainNum,
-      coupling: Boolean(record?.coupling),
-    });
-  }
-  return { displayId, rows: sortRowsByDateDesc(rows) };
-}
-
-function normalizeEmuRailReRows(records) {
-  const rows = [];
-  const seen = new Set();
-  for (const record of Array.isArray(records) ? records : []) {
-    const trainNum = splitTrainNumbers(record?.train_no).join('/');
-    if (!trainNum) {
-      continue;
-    }
-    const date = formatMonthDay(record?.date);
-    const key = `${date}|${trainNum}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    rows.push({ date, sortKey: sortableDate(record?.date), trainNum, coupling: false });
-  }
-  return sortRowsByDateDesc(rows);
-}
-
-async function fetchEmuReport(ctx, { input, compact }) {
+/** 车组查询：共享包 queryEmu 负责 RailGo EMU / rail.re 的取数与归一化，这里只转成 QQ 文案要的字段。 */
+async function fetchEmuReport(ctx, parsed) {
   const { rail } = ctx;
-  const pref = rail.providerPref;
-  let sawEmpty = false;
-  let carInfo = null;
-  let displayId = '';
-  if (pref !== 'railre') {
-    try {
-      const directRecords = await loadRailGoEmuRecords(ctx, {
-        keyword: input,
-        cachePrefix: 'query',
-        ttlMs: rail.cacheTtl.emuMs,
-      });
-      const direct = normalizeEmuRailGoRows(directRecords, compact);
-      if (direct.rows.length > 0) {
-        carInfo = await safeEmuCarInfo(ctx, { input, compact });
-        return {
-          source: 'RailGo',
-          displayId: direct.displayId || input,
-          rows: direct.rows,
-          car: carInfo,
-          sawEmpty,
-        };
-      }
-      sawEmpty = true;
-      carInfo = await safeEmuCarInfo(ctx, { input, compact });
-      if (carInfo?.id) {
-        displayId = carInfo.id;
-        const records = await loadRailGoEmuRecords(ctx, {
-          keyword: carInfo.id,
-          cachePrefix: 'query',
-          ttlMs: rail.cacheTtl.emuMs,
-        });
-        const report = normalizeEmuRailGoRows(records, compact);
-        if (report.rows.length > 0) {
-          return {
-            source: 'RailGo',
-            displayId: carInfo.id,
-            rows: report.rows,
-            car: carInfo,
-            sawEmpty,
-          };
-        }
-      }
-    } catch (error) {
-      ctx.logger?.warn?.('铁路车组数据获取失败（railgo-emu）：', error?.message ?? error);
-    }
+  const result = await queryEmu({
+    unit: parsed.input,
+    provider: rail.providerPref,
+    fetchImpl: createRailwayQueryFetch(ctx),
+    timeoutMs: rail.timeoutMs,
+    railgoEmuBase: rail.railgoEmuBase,
+    railreBase: rail.railreBase,
+    emuTtlMs: rail.cacheTtl.emuMs,
+    unitTtlMs: rail.cacheTtl.unitMs,
+  });
+  for (const line of result.errors) {
+    ctx.logger?.warn?.(`铁路车组数据获取失败：${line}`);
   }
-  if (pref !== 'railgo') {
-    try {
-      const records = await loadRailReRecords(ctx, 'emu', compact);
-      const rows = normalizeEmuRailReRows(records);
-      if (rows.length > 0) {
-        return {
-          source: 'rail.re',
-          displayId: carInfo?.id || input || compact,
-          rows,
-          car: carInfo,
-          sawEmpty,
-        };
-      }
-      sawEmpty = true;
-    } catch (error) {
-      ctx.logger?.warn?.('铁路车组数据获取失败（rail.re）：', error?.message ?? error);
-    }
-  }
-  return { source: '', displayId: carInfo?.id || displayId, rows: [], car: carInfo, sawEmpty };
+  return {
+    source: result.source === 'railgo' ? 'RailGo' : result.source === 'railre' ? 'rail.re' : '',
+    displayId: result.unit || parsed.input,
+    rows: result.rows,
+    car: result.car,
+    sawEmpty: result.sawEmpty,
+  };
 }
 
 function buildEmuCarLines(car) {

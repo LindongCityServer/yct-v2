@@ -48,6 +48,7 @@ import {
   buildAssistantToolPrompt,
   buildOpenAiToolDefinitions,
   runAssistantTool,
+  type AssistantToolCard,
   type AssistantToolReference,
 } from '../../../../lib/assistant/tools';
 import { readWebAssistantAccess } from '../../../../lib/assistant/web-access';
@@ -182,6 +183,10 @@ export async function POST(request: NextRequest) {
   const isGroupChannel = channel === 'qq-group';
   // 群聊请求当前不携带账号上下文；这里不读取网页登录态，也不解析账号位置。
   const accountContext = isGroupChannel ? undefined : readQqAccountContext(request);
+  // 本路由的两个入口都带身份：QQ 通道必须通过机器人 HMAC 签名，网页通道必须登录临东通。
+  // 因此外部接口工具（天气等第三方数据）在本路由始终可用；完全匿名的外部客户端只能走
+  // /api/mcp，那里没有登录态，会按未登录处理（隐藏 requiresAuth 工具）。
+  const authenticated = true;
   const [currentLocation, viewer] = isGroupChannel
     ? [undefined, { role: 'guest' as const }]
     : await Promise.all([
@@ -246,6 +251,10 @@ export async function POST(request: NextRequest) {
   const plainSystemPrompt = [baseSystemPrompt, channelPrompt, scopePrompt]
     .filter(Boolean)
     .join('\n\n');
+  // 未登录渠道拿不到外部接口工具：明确告诉模型不要编造天气等第三方数据。
+  const authPrompt = authenticated
+    ? ''
+    : '天气等需要调用第三方数据接口的工具仅对登录用户开放。当前渠道没有用户登录态，不要编造天气等第三方数据；如需查询，提示用户登录网页版问一问后再试。';
   const systemPromptWithTools = [
     baseSystemPrompt,
     '',
@@ -253,10 +262,12 @@ export async function POST(request: NextRequest) {
     '1. 站内资料不足以回答，或需要精确的距离、时刻、班次、公告原文时，调用工具获取，不要猜测。',
     '2. 资料已经能回答时不要调用工具；每轮最多调用 3 个工具。',
     '3. 工具结果会附带引用编号，回答时继续用 [编号] 引用；不要编造编号。',
-    buildAssistantToolPrompt(),
+    buildAssistantToolPrompt(authenticated),
+    authPrompt,
     channelPrompt,
     scopePrompt,
   ]
+    .filter(Boolean)
     .join('\n')
     .trimEnd();
   // 时间、身份、页面与检索资料都属于会变化的内容，只拼进最后一条用户消息，
@@ -285,9 +296,11 @@ export async function POST(request: NextRequest) {
         controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
       };
 
-      // 引用在工具调用过程中会继续增加，前端按事件里的完整列表替换即可。
+      // 引用与卡片在工具调用过程中会继续增加，前端按事件里的完整列表替换即可。
       const mergedReferences: AssistantReference[] = [];
+      const mergedCards: AssistantToolCard[] = [];
       const seenReferences = new Set<string>();
+      const seenCards = new Set<string>();
       const rememberReference = (reference: AssistantReference | AssistantToolReference) => {
         const key = `${reference.source}:${reference.href ?? reference.title}`;
         if (seenReferences.has(key) || mergedReferences.length >= maximumReferences) {
@@ -314,6 +327,16 @@ export async function POST(request: NextRequest) {
               }`,
           )
           .join('\n');
+      };
+      const addToolCards = (cards: AssistantToolCard[] | undefined) => {
+        for (const card of cards ?? []) {
+          const key = toolCardKey(card);
+          if (seenCards.has(key) || mergedCards.length >= 4) {
+            continue;
+          }
+          seenCards.add(key);
+          mergedCards.push(card);
+        }
       };
 
       send('meta', {
@@ -346,7 +369,11 @@ export async function POST(request: NextRequest) {
         };
         break;
       }
-      const toolDefinitions = buildOpenAiToolDefinitions(intent.toolHints, allowedScopes);
+      const toolDefinitions = buildOpenAiToolDefinitions(
+        intent.toolHints,
+        allowedScopes,
+        authenticated,
+      );
       let toolsEnabled = shouldEnableTools(intent);
       let round = 0;
       let finalFollowUps: string[] = [];
@@ -436,9 +463,10 @@ export async function POST(request: NextRequest) {
             const outcome = await runAssistantTool(
               call.function.name,
               parseToolArguments(call.function.arguments),
-              { locale, pathname: page?.pathname, allowedScopes },
+              { locale, pathname: page?.pathname, allowedScopes, authenticated },
             );
             const addedReferences = addToolReferences(outcome.result.references);
+            addToolCards(outcome.result.cards);
             providerMessages.push({
               role: 'tool',
               tool_call_id: call.id,
@@ -452,6 +480,9 @@ export async function POST(request: NextRequest) {
           }
           if (mergedReferences.length > 0) {
             send('references', { references: mergedReferences });
+          }
+          if (mergedCards.length > 0) {
+            send('cards', { cards: mergedCards });
           }
 
           round += 1;
@@ -536,6 +567,26 @@ function isMeaningfulAssistantText(value: string): boolean {
     return true;
   }
   return /[a-z]{2,}/i.test(trimmed) || /\d/.test(trimmed);
+}
+
+/**
+ * 卡片去重 key：模型多轮调用同一工具时只保留一张。
+ * 天气按地点 + 更新时间去重；wttr.in 没有更新时间时退回首日标签。
+ */
+function toolCardKey(card: AssistantToolCard): string {
+  switch (card.type) {
+    case 'station':
+      return `station:${card.name}`;
+    case 'train':
+      return `train:${card.trainCode}:${card.date}`;
+    case 'weather':
+      return `weather:${card.place}:${card.updatedAt || card.days[0]?.label || ''}`;
+    case 'list':
+      return `list:${card.title}:${card.eyebrow}`;
+    case 'board':
+    default:
+      return `board:${card.stationCode}:${card.date}:${card.direction}`;
+  }
 }
 
 /** 渠道是封闭枚举：只接受 QQ 群聊/单聊，避免被当成任意提示词注入。 */

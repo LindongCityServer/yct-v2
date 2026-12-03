@@ -1,6 +1,6 @@
 # 问一问（/ask）信息覆盖缺口
 
-更新时间：2026-11-17
+更新时间：2026-12-03
 
 本文只盘点“站内已经有、但问一问拿不到”的信息。问一问的检索和工具清单在
 `apps/web/lib/assistant/retrieval.ts` 与 `apps/web/lib/assistant/tools/`，MCP 复用同一份工具。
@@ -21,11 +21,43 @@
 | 地点公告、客运停运/调整公告              | `poi_notices` / `service_notices`                                |
 | 线网数据健康                             | `network_health`                                                 |
 | Wiki 检索                                | `search_wiki`                                                    |
+| 中国铁路车站档案（POC 已接）             | `railway_station`（共享查询包 `@yct/railway-query`）             |
+| 中国铁路车次（POC 已接）                 | `railway_train`（完整经停 / 正晚点 / 车型）                      |
+| 车站大屏（POC 已接）                     | `railway_bigscreen`（12306 出发 / 到达）                         |
+| 动车组车组运用（POC 已接）               | `railway_emu`（配属 + 近期担当，共享包）                         |
+| 车次字头规则（POC 已接）                 | `railway_prefix`（共享包字头表）                                 |
+| 城市天气（POC 已接，仅登录）             | `weather_current`（共享包 `@yct/weather-query`）                 |
 | 物料模板清单与工作台操作说明             | `list_material_templates` + 页面指南                             |
 | 页面功能说明、界面图例、路线/地图操作    | 页面指南与 UI 指南                                               |
 | 点名玩家的位置（不给在线状态、不列全量） | 预检索 + 玩家位置快照                                            |
 | 当前登录账号绑定的最后位置               | 预检索                                                           |
 | 问一问彩蛋资料                           | 彩蛋提示词                                                       |
+
+## POC：中国铁路（已接）
+
+- 共享查询包 `packages/railway-query` 提供本地车站快照、车站解析、车次查询（RailGo 主源 + 12306 备用）、
+  车站大屏、车组查询（`queryEmu`）和车次字头表；
+- 网页问一问工具：`railway_station`、`railway_train`、`railway_bigscreen`、`railway_emu`、`railway_prefix`，
+  返回摘要、引用和 `station` / `train` / `board` / `list` 卡片（问一问通过 SSE `cards` 事件渲染）；
+- 机器人 `railway.mjs` / `railjourney.mjs` 的车站索引、车次 / 正晚点、车站大屏、车组、字头表都已切到共享包
+  （`queryTrain` / `queryStationBoard` / `queryEmu` / `loadPrefixBook`），机器人只保留交路、QQ 文案、卡片和限流；
+  网页与 MCP 复用同一套查询实现；
+- 铁路工具当前仍匿名可用（是否像天气一样限制登录未定）；网页当前没有全国铁路详情页，卡片先自包含；
+  若后续做落地页，建议挂在 `/services/railway`（并入服务目录，而不是单开顶级 `/railway`）。
+- 数据边界：站内资料（地图 / 线路 / 班次 / 公告 / Wiki）来自虚构的临东市服务器；`railway_*` 与
+  `weather_current` 返回现实世界数据。工具描述、系统提示与 MCP initialize 都要求模型说明来源、
+  不要把临东班次和现实车次混用。
+
+## POC：城市天气（已接，仅登录）
+
+- 共享查询包 `packages/weather-query`（`@yct/weather-query`），与 QQ 机器人 `/天气` 共用查询层；
+- 工具：`weather_current`（`city` 必填，`days` 1-7 默认 3），返回摘要、1 条天气引用和 `weather` 卡片
+  （当前温度大字 + 体感 / 湿度 / 风、多日温度区间条、预警条、昨日一行、数据来源）；
+- 数据：高德（服务端配置 Key 时）/ wttr.in、Open-Meteo 昨日、中央气象台预警；上游失败静默降级；
+- 访问限制：工具标记 `requiresAuth`。网页问一问登录后可用；QQ 单聊 / 群聊（带机器人签名）可用；
+  匿名 MCP 不暴露该工具，直接调用返回「仅登录雨城通（临东通）后可用」；
+- 服务端环境变量：`YCT_WEATHER_AMAP_KEY`（优先）→ `WEATHER_AMAP_KEY` → `AMAP_KEY`，都为空则回退 wttr.in；
+- 通用机制：`AssistantTool.requiresAuth` + `AssistantToolRunContext.authenticated`，后续第三方接口工具一行开启。
 
 ## 没覆盖的公开信息
 

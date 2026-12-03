@@ -1,4 +1,5 @@
 import type { LocaleCode } from '@yct/contracts';
+import { readWebAssistantAccess } from '../../../lib/assistant/web-access';
 import { handleMcpMessage } from '../../../lib/mcp/server';
 import { consumeMcpRateLimit } from '../../../lib/mcp/rate-limit';
 
@@ -43,8 +44,12 @@ export async function POST(request: Request) {
     return jsonRpcError(400, -32600, '暂不支持 JSON-RPC 批量请求。');
   }
 
+  // MCP 是无登录态的外部客户端：默认匿名，会调用第三方接口的工具不暴露；
+  // 只有请求本身带本站登录 Cookie（例如站内页面同源调用）时才按已登录处理。
+  const access = await readWebAssistantAccess(request);
   const response = await handleMcpMessage(payload, {
     locale: resolveLocale(request),
+    authenticated: access.ok,
   });
 
   if (!response) {

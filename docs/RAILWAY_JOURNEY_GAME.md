@@ -130,7 +130,7 @@ score = 完赛回基地 ×100
 - **车站大屏**（新增）：12306 `bigScreen/queryTrainByStation`，按单站单日 POST，字段含车次/始发/终到/开点/车型/担当等。2026-12-01 实测北京南当日 **502 行 / 约 794 KB**，仍可用。需要按（车站、服务日期）缓存，避免重复拉取。
 - **车次时刻**：复用 RailGo `getTrainMain`（主）/ 12306 车次详情（备）。
 - **车组号**：RailGo EMU 交路，失败时只显示车型。
-- **车站快照**：本地 `data/railway-stations.json`（站名/电报码/城市/路局）。
+- **车站快照**：共享查询包 `packages/railway-query/data/railway-stations.json`（站名/电报码/城市/路局）。
 
 ### 8.2 关键约束与方案
 

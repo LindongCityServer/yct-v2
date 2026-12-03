@@ -686,11 +686,13 @@ console.log('── 10. 工具注册表与 MCP 一致性 ───────�
     listed && 'result' in listed
       ? (listed.result as { tools?: Array<{ name: string }> }).tools
       : [];
+  // 匿名的 MCP 客户端看不到 requiresAuth 工具（外部接口仅登录用户可用）。
+  const anonymousTools = assistantTools.filter((tool) => !tool.requiresAuth);
   check(
-    'MCP tools/list 与注册表一致',
+    'MCP tools/list 与注册表一致（匿名为免登录工具）',
     Array.isArray(listedTools) &&
-      listedTools.length === assistantTools.length &&
-      listedTools.every((tool) => assistantTools.some((entry) => entry.name === tool.name)),
+      listedTools.length === anonymousTools.length &&
+      listedTools.every((tool) => anonymousTools.some((entry) => entry.name === tool.name)),
   );
 
   const called = await handleMcpMessage(

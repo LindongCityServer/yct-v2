@@ -222,7 +222,7 @@ export const queryTravelSchedulesTool: AssistantTool<QueryTravelSchedulesInput> 
   scope: 'transit',
   title: '客运班次列表',
   description:
-    '按站点、起终点、日期或班次号查询客运/船班/航班班次列表，返回发车时间、票价、班次性质与备注。适合“明天有哪些船班”“某站有哪些班次”这类问题。',
+    '按站点、起终点、日期或班次号查询临东市（服务器内虚构世界）的客运/船班/航班班次列表，返回发车时间、票价、班次性质与备注。适合“明天有哪些船班”“某站有哪些班次”这类问题；不是现实世界中国铁路车次，查真实火车请用 railway_train。',
   inputSchema: {
     type: 'object',
     properties: {
