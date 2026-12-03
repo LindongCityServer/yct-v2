@@ -3,6 +3,40 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.30.5",
+      "releasedAt": "2026-12-03T08:17:31.723Z",
+      "sourceFingerprint": "b47e5fc54df956ec5e7181ccbd01b273f31278ab775e4f28aae087b00f8299d3",
+      "themes": ["assistant", "qqbot", "api"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问新增铁路查询工具，可查车站档案、车次时刻、车站大屏、车组运用和车次字头"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问新增天气查询工具，可查当前天气与未来几天预报"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问回答里可直接展示车站、车次、车组和天气卡片"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "QQ 单聊与群聊的问一问恢复使用天气等外部数据工具"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "匿名 MCP 客户端不再看到需要登录的外部接口工具"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.30.4",
       "releasedAt": "2026-12-03T03:42:05.098Z",
       "sourceFingerprint": "2bcd65d5f772c60fb330d66d1c2f6e409d11ff838e1a10b93ad2eb6f61bc8618",
