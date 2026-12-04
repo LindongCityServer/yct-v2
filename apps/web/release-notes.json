@@ -3,6 +3,40 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.31.0",
+      "releasedAt": "2026-12-04T01:24:23.494Z",
+      "sourceFingerprint": "dbb953ee53799322567834da6cedb1eab4eeea1af99de99340570baa16e7147e",
+      "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人支持 /模块 批量开关（多目标、全开/全关、临东服整组）与一条消息多条指令合并回复"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人新增 /地铁查询：用 CGo OpenMap 城市数据查现实地铁车站、线路与换乘，直通/共线给出提示"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问范围拆分为临东服、现实查询与通用问答，新群默认只开现实查询"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "问一问修复工具调用标记泄漏、线路编号误匹配、班次日期与追问接地等问题"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "常见问题等页面的机器人图标统一替换为问一问图标"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
       "version": "2.30.5",
       "releasedAt": "2026-12-03T08:17:31.723Z",
       "sourceFingerprint": "b47e5fc54df956ec5e7181ccbd01b273f31278ab775e4f28aae087b00f8299d3",
