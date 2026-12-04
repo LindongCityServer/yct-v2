@@ -78,6 +78,35 @@ export const METRO_QUERY_MAX_PARAM_LENGTH = 40;
 /** 候选列表最多返回条数（歧义/模糊搜索）。 */
 export const METRO_QUERY_MAX_CANDIDATES = 10;
 
+/** 跨城搜索最多返回的候选数。 */
+export const METRO_CROSS_CITY_MAX_CANDIDATES = 20;
+
+/** 跨城索引默认并发加载城市数（8–10 之间；轻量两文件加载，默认 10）。 */
+export const METRO_CROSS_CITY_CONCURRENCY = 10;
+
+/** 跨城搜索单次请求的总 deadline（毫秒）；超时返回已完成部分并标 `partial:true`。 */
+export const METRO_CROSS_CITY_DEADLINE_MS = 8000;
+
+/** 单个城市加载超时（毫秒）：慢/坏城市快速跳过，不拖住整批。 */
+export const METRO_CROSS_CITY_CITY_TIMEOUT_MS = 2500;
+
+/** 首次搜索 partial 后，后台继续补齐剩余城市的 deadline（毫秒，不阻塞响应）。 */
+export const METRO_CROSS_CITY_BACKGROUND_DEADLINE_MS = 30_000;
+
+/** 跨城索引缓存时长（10 分钟）。 */
+export const METRO_CROSS_CITY_CACHE_TTL_MS = 10 * 60 * 1000;
+
+/** 城市加载失败后的负缓存：60 秒内不重复尝试，避免每次跨城搜索都等同一个失败城市。 */
+const METRO_CROSS_CITY_FAILED_RETRY_MS = 60 * 1000;
+
+/** 跨城搜索跳过的城市状态（offline 含 `beijing_plan` 规划线网；demo/updating 保留并标注）。 */
+const METRO_CROSS_CITY_EXCLUDED_STATUSES = new Set([
+  'offline',
+  'beijing_plan',
+  'planned',
+  'planning',
+]);
+
 const METRO_DATASET_CACHE_TTL_MS = 60 * 60 * 1000;
 const STATION_WAY_KEY_PATTERN = /^stationIds-way([1-9]\d*)$/u;
 
@@ -1914,6 +1943,50 @@ export interface MetroCandidate {
   opened?: boolean;
 }
 
+/** 跨城搜索候选项里的线路（带颜色，便于机器人/前端直接展示）。 */
+export interface MetroCrossCityCandidateLine {
+  name: string;
+  color?: string;
+}
+
+/**
+ * 跨城搜索候选（`kind:'cross-city'`）：不带 city 时返回，同一名称在多个城市会出现多条。
+ * 同一城市的同名车站合并为一条 candidate，`lines` 列出经过该站的全部线路。
+ */
+export interface MetroCrossCityCandidate {
+  city: { id: string; name: string; status?: string };
+  type: 'station' | 'line';
+  id: string;
+  name: string;
+  /** 车站英文名（源数据有英文名时）。 */
+  enName?: string;
+  /** 车站所属线路（名称 + 颜色）；线路候选不返回本字段。 */
+  lines?: MetroCrossCityCandidateLine[];
+  /** 线路颜色（type=line 时）。 */
+  color?: string;
+  /** 是否已开通（车站/线路）。 */
+  opened?: boolean;
+  /** 匹配级别：完全匹配 > 前缀 > 包含。 */
+  match: 'exact' | 'prefix' | 'contains';
+}
+
+export interface MetroCrossCityResponse {
+  ok: true;
+  kind: 'cross-city';
+  query: string;
+  candidates: MetroCrossCityCandidate[];
+  /** 合并后的候选总数（可能大于 `candidates.length`，最多返回 20 条）。 */
+  total: number;
+  /** 本次搜索实际扫描（已建索引）的城市数。 */
+  scannedCityCount: number;
+  /** 是否有城市因 8 秒 deadline 尚未加载完成（此时结果只是部分城市）。 */
+  partial: boolean;
+  /** partial 时未完成加载的城市数（含失败后负缓存的城市）。 */
+  pendingCityCount?: number;
+  source: MetroSourceInfo;
+  disclaimer: string;
+}
+
 export interface MetroQueryErrorResponse {
   ok: false;
   error: MetroQueryErrorCode;
@@ -2115,7 +2188,8 @@ export type MetroQuerySuccessResponse =
   | MetroCityResponse
   | MetroStationResponse
   | MetroLineResponse
-  | MetroSearchResponse;
+  | MetroSearchResponse
+  | MetroCrossCityResponse;
 
 export type MetroQueryResponse = MetroQuerySuccessResponse | MetroQueryErrorResponse;
 
@@ -2632,6 +2706,629 @@ export function searchMetro(
 }
 
 // ---------------------------------------------------------------------------
+// 跨城搜索（不带 city）：轻量索引 + 并发上限 + 总 deadline + 10 分钟缓存
+//
+// 性能设计：
+// - 跨城索引**只拉 `city/<id>/data_stations.js` + `data_lines.js` 两个文件**（fetch cache 1 小时），
+//   用 `parseOpenMapCityStations` / `parseOpenMapMetroLineSource` 直接建轻量索引；
+//   **不再走 `loadMetroCityDataset`/`loadOpenMapCityBundle`**（那条链路会拉 exits/facilities/opening
+//   等可选文件并构建站内资料/首末班，单城就要几百毫秒到数秒）。
+// - 索引只保留跨城匹配需要的字段（城市 id/名称/状态、站名中英文、线路名/颜色/首末站、开通近似状态），
+//   不缓存出入口/首末班等重数据（详情查询仍走 `loadMetroCityDataset` 的 1 小时缓存）。
+// - 城市数据按需加载：并发上限 10、单城超时 2.5 秒快速跳过、总 deadline 8 秒；超时返回已完成部分
+//   并标 `partial:true`，随后后台继续补齐（不阻塞响应）。
+// - 索引结果按进程缓存 10 分钟（按数据源根隔离）；失败城市 60 秒内不重复尝试。
+// - 离线/规划城市（status=offline，含 `beijing_plan`）跳过；demo/updating 保留并在候选里带 status。
+// ---------------------------------------------------------------------------
+
+interface MetroCrossCityStationIndexEntry {
+  id: string;
+  name: string;
+  enName?: string;
+  normalizedNames: string[];
+  lines: MetroCrossCityCandidateLine[];
+  opened: boolean;
+}
+
+interface MetroCrossCityLineIndexEntry {
+  id: string;
+  name: string;
+  nameKey: string;
+  color?: string;
+  /** 首末站（索引内部字段，用于排查/后续展示；跨城候选契约 §5.5 暂不输出）。 */
+  firstStation?: string;
+  lastStation?: string;
+  opened: boolean;
+}
+
+/**
+ * 一个城市的轻量跨城索引。只含站名/线路名/颜色/开通近似状态，
+ * 不含出入口/首末班等重数据（详情查询仍走 `loadMetroCityDataset` 全量数据集）。
+ */
+export interface MetroCrossCityCityIndex {
+  city: { id: string; name: string; status?: string };
+  stations: MetroCrossCityStationIndexEntry[];
+  lines: MetroCrossCityLineIndexEntry[];
+}
+
+interface MetroCrossCityIndexState {
+  entries: Map<string, MetroCrossCityCityIndex>;
+  /** 城市 id → 失败时间（负缓存，避免每个请求都等同一个不可用城市）。 */
+  failedAt: Map<string, number>;
+  /** 城市 id → 正在进行的加载（同一城市被并发请求时复用）。 */
+  inFlight: Map<string, Promise<void>>;
+  /** 首次 partial 后的后台补齐任务（不阻塞响应；同一索引只跑一个）。 */
+  backgroundFill?: Promise<void>;
+  expiresAt: number;
+}
+
+const metroCrossCityIndexCache = new Map<string, MetroCrossCityIndexState>();
+
+/** 清空跨城搜索索引缓存（校验脚本 / 运维排查用）。 */
+export function clearMetroCrossCityIndexCache(): void {
+  metroCrossCityIndexCache.clear();
+}
+
+/** 城市是否纳入跨城搜索：跳过 offline/规划等非正常线网；demo/updating 保留并带 status。 */
+export function isMetroCrossCitySearchableCity(city: MetroCitySummary): boolean {
+  if (city.available === false) return false;
+  const status = city.status?.trim().toLowerCase();
+  if (status && METRO_CROSS_CITY_EXCLUDED_STATUSES.has(status)) return false;
+  // `beijing_plan` 这类规划线网 id 即使状态未标 offline 也不参与。
+  if (/_plan$/u.test(city.id)) return false;
+  return true;
+}
+
+/**
+ * 只从 `data_stations.js` + `data_lines.js` 两文件构建跨城轻量索引（不加载 bundle / 可选文件）。
+ *
+ * - 站名中英文、所属线路（含 `stationIds-wayN` 交路合并）、线路名/颜色/首末站；
+ * - `opened` 为近似值（源站型 `type !== "no"`），不应用 `data_opening` / `data_notopen` / 沿革排除；
+ * - 详情查询（带 city）仍走全量数据集，跨城候选只用于「城市/线路定位」，避免索引阶段拉重数据。
+ */
+export function buildMetroCrossCityCityIndexFromSources(input: {
+  city: MetroCitySummary;
+  stationsSource: string;
+  linesSource: string;
+}): MetroCrossCityCityIndex {
+  const rawStations = parseOpenMapCityStations(input.stationsSource);
+  const rawStationById = new Map<string, OpenMapStationRecord>();
+  for (const station of rawStations) {
+    const id = station.id.trim();
+    if (id) rawStationById.set(id, station);
+  }
+  const stationName = (stationId: string | undefined): string | undefined => {
+    if (!stationId) return undefined;
+    const station = rawStationById.get(stationId);
+    return station?.cn?.trim() || station?.en?.trim();
+  };
+  const sourceLines = parseOpenMapMetroLineSource(input.linesSource);
+  const stationLinesById = new Map<string, MetroCrossCityCandidateLine[]>();
+  const lines: MetroCrossCityLineIndexEntry[] = [];
+  for (const line of sourceLines) {
+    // 装饰线（国铁散点）与跨城示意线路不进入本城索引（与全量数据集口径一致）。
+    if (line.isPointOnly || line.foreign) continue;
+    const lineId = line.id.trim();
+    if (!lineId) continue;
+    const stationIds: string[] = [];
+    const seenStationIds = new Set<string>();
+    for (const way of line.ways) {
+      for (const rawId of way.stationIds) {
+        const stationId = rawId.trim();
+        if (!stationId || seenStationIds.has(stationId) || !rawStationById.has(stationId)) {
+          continue;
+        }
+        seenStationIds.add(stationId);
+        stationIds.push(stationId);
+      }
+    }
+    if (!stationIds.length) continue;
+    const name = line.name?.trim() || lineId;
+    const color = normalizeHexColor(line.color);
+    const firstStation = stationName(stationIds[0]);
+    const lastStation = stationName(stationIds[stationIds.length - 1]);
+    lines.push({
+      id: lineId,
+      name,
+      nameKey: normalizeMetroLineName(name),
+      ...(color ? { color } : {}),
+      ...(firstStation ? { firstStation } : {}),
+      ...(lastStation ? { lastStation } : {}),
+      opened: stationIds.some((stationId) => rawStationById.get(stationId)?.type !== 'no'),
+    });
+    const lineCandidate: MetroCrossCityCandidateLine = {
+      name,
+      ...(color ? { color } : {}),
+    };
+    for (const stationId of stationIds) {
+      const stationLines = stationLinesById.get(stationId) ?? [];
+      if (!stationLines.some((item) => item.name === name)) stationLines.push(lineCandidate);
+      stationLinesById.set(stationId, stationLines);
+    }
+  }
+  const stations: MetroCrossCityStationIndexEntry[] = [];
+  for (const station of rawStations) {
+    const stationId = station.id.trim();
+    if (!stationId) continue;
+    const linesOfStation = stationLinesById.get(stationId);
+    if (!linesOfStation?.length) continue;
+    const names = uniqueStrings([station.cn?.trim() ?? '', station.en?.trim() ?? '']);
+    if (!names.length) continue;
+    stations.push({
+      id: stationId,
+      name: names[0]!,
+      ...(names[1] ? { enName: names[1] } : {}),
+      normalizedNames: uniqueStrings(names.map(normalizeMetroStationName)),
+      lines: linesOfStation,
+      opened: station.type !== 'no',
+    });
+  }
+  return {
+    city: {
+      id: input.city.id,
+      name: input.city.name,
+      ...(input.city.status ? { status: input.city.status } : {}),
+    },
+    stations,
+    lines,
+  };
+}
+
+/** 轻量 loader：只拉 `data_stations.js` + `data_lines.js` 两文件（fetch cache 1 小时）。 */
+async function fetchMetroCrossCityCityIndex(
+  city: MetroCitySummary,
+  baseUrl?: string,
+): Promise<MetroCrossCityCityIndex> {
+  const fetchOptions = baseUrl ? { baseUrl } : {};
+  const [stationsFile, linesFile] = await Promise.all([
+    fetchOpenMapFile(`city/${city.id}/data_stations.js`, fetchOptions),
+    fetchOpenMapFile(`city/${city.id}/data_lines.js`, fetchOptions),
+  ]);
+  if (!stationsFile.file || !linesFile.file) {
+    throw new Error(`无法读取 CGo OpenMap 城市「${city.id}」的 data_stations/data_lines。`);
+  }
+  return buildMetroCrossCityCityIndexFromSources({
+    city,
+    stationsSource: stationsFile.file.text,
+    linesSource: linesFile.file.text,
+  });
+}
+
+function buildMetroCrossCityCityIndexFromDataset(dataset: MetroCityDataset): MetroCrossCityCityIndex {
+  const stationIndexEntries: MetroCrossCityStationIndexEntry[] = dataset.stations.map((station) => {
+    const lines: MetroCrossCityCandidateLine[] = [];
+    const seenLineNames = new Set<string>();
+    for (const lineId of station.lineIds) {
+      const line = dataset.lineById.get(lineId);
+      if (!line || seenLineNames.has(line.name)) continue;
+      seenLineNames.add(line.name);
+      lines.push({ name: line.name, ...(line.color ? { color: line.color } : {}) });
+    }
+    return {
+      id: station.id,
+      name: primaryStationName(station),
+      ...(station.en ? { enName: station.en } : {}),
+      normalizedNames: station.normalizedNames,
+      lines,
+      opened: station.opened,
+    };
+  });
+  return {
+    city: {
+      id: dataset.city.id,
+      name: dataset.city.name,
+      ...(dataset.city.status ? { status: dataset.city.status } : {}),
+    },
+    stations: stationIndexEntries,
+    lines: dataset.lines.map((line) => {
+      const firstStationId = line.stationIds[0];
+      const lastStationId = line.stationIds[line.stationIds.length - 1];
+      const firstStation = firstStationId
+        ? dataset.stationById.get(firstStationId)
+        : undefined;
+      const lastStation = lastStationId
+        ? dataset.stationById.get(lastStationId)
+        : undefined;
+      return {
+        id: line.id,
+        name: line.name,
+        nameKey: line.nameKey,
+        ...(line.color ? { color: line.color } : {}),
+        ...(firstStation ? { firstStation: primaryStationName(firstStation) } : {}),
+        ...(lastStation ? { lastStation: primaryStationName(lastStation) } : {}),
+        opened: line.status !== 'unopened',
+      };
+    }),
+  };
+}
+
+export interface BuildMetroCrossCityIndexOptions {
+  cities: MetroCitySummary[];
+  /** 轻量索引 loader（只拉 data_stations/data_lines）；默认实现见 defaultMetroQueryDependencies。 */
+  loadCityIndex: (city: MetroCitySummary) => Promise<MetroCrossCityCityIndex>;
+  /** 并发加载城市数（默认 10）。 */
+  concurrency?: number;
+  /** 总 deadline（默认 8 秒），超时返回已完成部分。 */
+  deadlineMs?: number;
+  /** 单城加载超时（默认 2.5 秒），慢/坏城市快速跳过。 */
+  cityTimeoutMs?: number;
+  /** 首次 partial 后是否后台补齐剩余城市（默认 false；runMetroQuery 线上默认开启）。 */
+  backgroundFill?: boolean;
+  /** 索引缓存时长（默认 10 分钟）。 */
+  cacheTtlMs?: number;
+  /** 缓存键（默认 official；按数据源根隔离）。 */
+  cacheKey?: string;
+  /** 注入「当前时间」（离线测试用）。 */
+  now?: () => number;
+}
+
+interface MetroCrossCityIndexStatus {
+  state: MetroCrossCityIndexState;
+  eligibleCityCount: number;
+  pendingCityCount: number;
+}
+
+function getMetroCrossCityIndexState(
+  cacheKey: string,
+  cacheTtlMs: number,
+  nowFn: () => number,
+): MetroCrossCityIndexState {
+  const existing = metroCrossCityIndexCache.get(cacheKey);
+  if (existing && existing.expiresAt > nowFn()) return existing;
+  const fresh: MetroCrossCityIndexState = {
+    entries: new Map(),
+    failedAt: new Map(),
+    inFlight: new Map(),
+    expiresAt: nowFn() + cacheTtlMs,
+  };
+  metroCrossCityIndexCache.set(cacheKey, fresh);
+  return fresh;
+}
+
+/** 加载单个城市：用轻量 loader（只拉 data_stations/data_lines），超时/失败都按「未完成」处理。 */
+async function loadMetroCrossCityCity(
+  city: MetroCitySummary,
+  state: MetroCrossCityIndexState,
+  options: BuildMetroCrossCityIndexOptions,
+  remainingMs: number,
+  nowFn: () => number,
+): Promise<void> {
+  const existing = state.inFlight.get(city.id);
+  if (existing) {
+    await existing;
+    return;
+  }
+  const timeoutMs = Math.max(
+    1,
+    Math.min(remainingMs, options.cityTimeoutMs ?? METRO_CROSS_CITY_CITY_TIMEOUT_MS),
+  );
+  const task = (async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<{ ok: false }>((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false }), timeoutMs);
+    });
+    try {
+      const loaded = await Promise.race([
+        options
+          .loadCityIndex(city)
+          .then((cityIndex) => ({ ok: true as const, cityIndex }))
+          .catch(() => ({ ok: false as const })),
+        timeout,
+      ]);
+      if (loaded.ok) {
+        state.entries.set(city.id, loaded.cityIndex);
+      } else {
+        state.failedAt.set(city.id, nowFn());
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      state.inFlight.delete(city.id);
+    }
+  })();
+  state.inFlight.set(city.id, task);
+  await task;
+}
+
+/** 用给定城市队列跑一轮并发加载（首次请求与后台补齐共用）。 */
+async function runMetroCrossCityLoadQueue(
+  state: MetroCrossCityIndexState,
+  cities: MetroCitySummary[],
+  options: BuildMetroCrossCityIndexOptions,
+  deadline: number,
+  nowFn: () => number,
+  retryFailed = false,
+): Promise<void> {
+  const queue = cities.filter((city) => {
+    if (state.entries.has(city.id)) return false;
+    // 后台补齐时忽略本轮/此前的负缓存：第一次请求超时的城市要能被补上，避免长期 partial。
+    if (retryFailed) return true;
+    const failedAt = state.failedAt.get(city.id);
+    return failedAt === undefined || nowFn() - failedAt >= METRO_CROSS_CITY_FAILED_RETRY_MS;
+  });
+  let cursor = 0;
+  const concurrency = Math.max(
+    1,
+    Math.min(options.concurrency ?? METRO_CROSS_CITY_CONCURRENCY, queue.length || 1),
+  );
+  const worker = async (): Promise<void> => {
+    while (cursor < queue.length) {
+      if (nowFn() >= deadline) return;
+      const city = queue[cursor];
+      cursor += 1;
+      if (!city) return;
+      const remaining = deadline - nowFn();
+      if (remaining <= 0) return;
+      await loadMetroCrossCityCity(city, state, options, remaining, nowFn);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+}
+
+/**
+ * 首次请求 partial 时在后台继续补齐剩余城市（不阻塞响应）。
+ * 失败只保留在索引里（下次请求按负缓存跳过或过期重建），不会抛到业务链路。
+ */
+function scheduleMetroCrossCityBackgroundFill(
+  state: MetroCrossCityIndexState,
+  cities: MetroCitySummary[],
+  options: BuildMetroCrossCityIndexOptions,
+  nowFn: () => number,
+): void {
+  if (state.backgroundFill) return;
+  const backgroundDeadline = nowFn() + METRO_CROSS_CITY_BACKGROUND_DEADLINE_MS;
+  // 后台补齐用默认单城超时（不继承调用方为测试/压测注入的过小 cityTimeoutMs）。
+  const backgroundOptions: BuildMetroCrossCityIndexOptions = {
+    ...options,
+    cityTimeoutMs: Math.max(
+      options.cityTimeoutMs ?? 0,
+      METRO_CROSS_CITY_CITY_TIMEOUT_MS,
+    ),
+  };
+  state.backgroundFill = runMetroCrossCityLoadQueue(
+    state,
+    cities,
+    backgroundOptions,
+    backgroundDeadline,
+    nowFn,
+    true,
+  )
+    .catch(() => undefined)
+    .finally(() => {
+      state.backgroundFill = undefined;
+    });
+}
+
+/** 等待当前索引的后台补齐任务完成（校验脚本用；没有任务时立即 resolve）。 */
+export async function waitForMetroCrossCityBackgroundFill(
+  cacheKey = 'official',
+): Promise<void> {
+  const state = metroCrossCityIndexCache.get(cacheKey);
+  if (!state?.backgroundFill) return;
+  await state.backgroundFill;
+}
+
+async function ensureMetroCrossCityIndex(
+  options: BuildMetroCrossCityIndexOptions,
+): Promise<MetroCrossCityIndexStatus> {
+  const nowFn = options.now ?? Date.now;
+  const cacheKey = options.cacheKey ?? 'official';
+  const state = getMetroCrossCityIndexState(
+    cacheKey,
+    options.cacheTtlMs ?? METRO_CROSS_CITY_CACHE_TTL_MS,
+    nowFn,
+  );
+  const eligibleCities = options.cities.filter(isMetroCrossCitySearchableCity);
+  const deadline = nowFn() + (options.deadlineMs ?? METRO_CROSS_CITY_DEADLINE_MS);
+  await runMetroCrossCityLoadQueue(state, eligibleCities, options, deadline, nowFn);
+  const pendingCityCount = eligibleCities.filter((city) => !state.entries.has(city.id)).length;
+  if (pendingCityCount > 0 && options.backgroundFill) {
+    scheduleMetroCrossCityBackgroundFill(state, eligibleCities, options, nowFn);
+  }
+  return { state, eligibleCityCount: eligibleCities.length, pendingCityCount };
+}
+
+type MetroCrossCityMatchStage = 'exact' | 'prefix' | 'contains';
+
+const METRO_CROSS_CITY_MATCH_RANK: Record<MetroCrossCityMatchStage, number> = {
+  exact: 0,
+  prefix: 1,
+  contains: 2,
+};
+
+function matchMetroCrossCityStationStage(
+  station: MetroCrossCityStationIndexEntry,
+  normalizedQuery: string,
+  withoutSuffix: string,
+): MetroCrossCityMatchStage | undefined {
+  const names = station.normalizedNames;
+  if (
+    names.includes(normalizedQuery) ||
+    (withoutSuffix.length > 0 && names.includes(withoutSuffix))
+  ) {
+    return 'exact';
+  }
+  if (names.some((name) => name.startsWith(normalizedQuery))) return 'prefix';
+  if (names.some((name) => name.includes(normalizedQuery))) return 'contains';
+  return undefined;
+}
+
+function matchMetroCrossCityLineStage(
+  line: MetroCrossCityLineIndexEntry,
+  rawLower: string,
+  normalizedKey: string,
+): MetroCrossCityMatchStage | undefined {
+  if (line.id.toLowerCase() === rawLower || line.nameKey === normalizedKey) return 'exact';
+  // 数字线路名（#1）只做精确匹配，避免「1号线」前缀命中「11号线」。
+  if (normalizedKey.startsWith('#') || normalizedKey.length < 2) return undefined;
+  if (line.nameKey.startsWith(normalizedKey)) return 'prefix';
+  if (line.nameKey.includes(normalizedKey)) return 'contains';
+  return undefined;
+}
+
+export interface SearchMetroAcrossCitiesInput {
+  query: string;
+  /** 城市目录（通常来自 listMetroCities / deps.listCities）。 */
+  cities: MetroCitySummary[];
+  /** 轻量索引 loader（生产路径：只拉 data_stations/data_lines 两文件）。 */
+  loadCityIndex?: (city: MetroCitySummary) => Promise<MetroCrossCityCityIndex>;
+  /** 兼容旧注入/离线 fixture：无轻量 loader 时按全量 dataset 建索引（生产不走这里）。 */
+  loadDataset?: (cityId: string) => Promise<MetroCityDataset>;
+  /** `station=` 只查车站，`line=` 只查线路，`q=`（默认）两者都查。 */
+  kind?: 'any' | 'station' | 'line';
+  /** 最多返回候选数（上限 20）。 */
+  limit?: number;
+  concurrency?: number;
+  deadlineMs?: number;
+  cityTimeoutMs?: number;
+  /** 首次 partial 后后台补齐（默认 false；runMetroQuery 默认开启）。 */
+  backgroundFill?: boolean;
+  cacheTtlMs?: number;
+  cacheKey?: string;
+  now?: () => number;
+  source?: MetroSourceInfo;
+}
+
+/**
+ * 跨城搜索：不带 city 时在 OpenMap 城市目录里按站名/线路名找候选。
+ * 返回 `kind:'cross-city'`；同城同名车站合并、跨城同名返回多条；最多 20 条候选。
+ */
+export async function searchMetroAcrossCities(
+  input: SearchMetroAcrossCitiesInput,
+): Promise<MetroCrossCityResponse> {
+  const query = input.query.trim();
+  const source = input.source ?? buildMetroSourceInfo();
+  const emptyResponse = (): MetroCrossCityResponse => ({
+    ok: true,
+    kind: 'cross-city',
+    query,
+    candidates: [],
+    total: 0,
+    scannedCityCount: 0,
+    partial: false,
+    source,
+    disclaimer: METRO_QUERY_DISCLAIMER,
+  });
+  if (!query) return emptyResponse();
+
+  const datasetLoader = input.loadDataset;
+  const loadCityIndex =
+    input.loadCityIndex ??
+    (datasetLoader
+      ? async (city: MetroCitySummary) =>
+          buildMetroCrossCityCityIndexFromDataset(await datasetLoader(city.id))
+      : undefined);
+  if (!loadCityIndex) {
+    throw new Error('跨城搜索缺少 loadCityIndex / loadDataset 依赖。');
+  }
+  const { state, pendingCityCount } = await ensureMetroCrossCityIndex({
+    cities: input.cities,
+    loadCityIndex,
+    ...(input.concurrency !== undefined ? { concurrency: input.concurrency } : {}),
+    ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}),
+    ...(input.cityTimeoutMs !== undefined ? { cityTimeoutMs: input.cityTimeoutMs } : {}),
+    ...(input.backgroundFill !== undefined ? { backgroundFill: input.backgroundFill } : {}),
+    ...(input.cacheTtlMs !== undefined ? { cacheTtlMs: input.cacheTtlMs } : {}),
+    ...(input.cacheKey !== undefined ? { cacheKey: input.cacheKey } : {}),
+    ...(input.now ? { now: input.now } : {}),
+  });
+
+  const wantStations = input.kind !== 'line';
+  const wantLines = input.kind !== 'station';
+  const normalizedQuery = normalizeMetroStationName(query);
+  const withoutSuffix = normalizedQuery.replace(/站$/u, '');
+  const lineKey = normalizeMetroLineName(query);
+  const rawLower = query.normalize('NFKC').trim().toLowerCase();
+  const candidates: MetroCrossCityCandidate[] = [];
+
+  for (const entry of state.entries.values()) {
+    if (wantStations) {
+      // 同城同名站合并：同一城市同名站只出一条 candidate，lines 并集。
+      const merged = new Map<string, MetroCrossCityCandidate>();
+      for (const station of entry.stations) {
+        const stage = matchMetroCrossCityStationStage(station, normalizedQuery, withoutSuffix);
+        if (!stage) continue;
+        const groupKey = station.normalizedNames[0] ?? normalizeMetroStationName(station.name);
+        const existing = merged.get(groupKey);
+        if (existing) {
+          for (const line of station.lines) {
+            if (!existing.lines?.some((item) => item.name === line.name)) {
+              existing.lines = [...(existing.lines ?? []), line];
+            }
+          }
+          existing.opened = existing.opened === true || station.opened;
+          if (!existing.enName && station.enName) existing.enName = station.enName;
+          if (METRO_CROSS_CITY_MATCH_RANK[stage] < METRO_CROSS_CITY_MATCH_RANK[existing.match]) {
+            existing.match = stage;
+          }
+          continue;
+        }
+        merged.set(groupKey, {
+          city: entry.city,
+          type: 'station',
+          id: station.id,
+          name: station.name,
+          ...(station.enName ? { enName: station.enName } : {}),
+          lines: station.lines.map((line) => ({ ...line })),
+          opened: station.opened,
+          match: stage,
+        });
+      }
+      candidates.push(...merged.values());
+    }
+    if (wantLines) {
+      for (const line of entry.lines) {
+        const stage = matchMetroCrossCityLineStage(line, rawLower, lineKey);
+        if (!stage) continue;
+        candidates.push({
+          city: entry.city,
+          type: 'line',
+          id: line.id,
+          name: line.name,
+          ...(line.color ? { color: line.color } : {}),
+          opened: line.opened,
+          match: stage,
+        });
+      }
+    }
+  }
+
+  const cityStatusRank = (status: string | undefined): number => {
+    if (!status || status === 'active') return 0;
+    if (status === 'updating') return 1;
+    if (status === 'demo') return 2;
+    return 3;
+  };
+  candidates.sort((left, right) => {
+    return (
+      METRO_CROSS_CITY_MATCH_RANK[left.match] - METRO_CROSS_CITY_MATCH_RANK[right.match] ||
+      (left.type === 'station' ? 0 : 1) - (right.type === 'station' ? 0 : 1) ||
+      Number(right.opened === true) - Number(left.opened === true) ||
+      cityStatusRank(left.city.status) - cityStatusRank(right.city.status) ||
+      left.city.name.localeCompare(right.city.name, 'zh-CN') ||
+      left.name.localeCompare(right.name, 'zh-CN') ||
+      left.id.localeCompare(right.id)
+    );
+  });
+
+  const limit = Math.max(
+    1,
+    Math.min(input.limit ?? METRO_CROSS_CITY_MAX_CANDIDATES, METRO_CROSS_CITY_MAX_CANDIDATES),
+  );
+  return {
+    ok: true,
+    kind: 'cross-city',
+    query,
+    candidates: candidates.slice(0, limit),
+    total: candidates.length,
+    scannedCityCount: state.entries.size,
+    partial: pendingCityCount > 0,
+    ...(pendingCityCount > 0 ? { pendingCityCount } : {}),
+    source,
+    disclaimer: METRO_QUERY_DISCLAIMER,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // 参数校验 + 城市解析 + 统一入口
 // ---------------------------------------------------------------------------
 
@@ -2650,6 +3347,7 @@ const METRO_QUERY_PARAM_NAMES = ['city', 'station', 'line', 'q'] as const;
 /**
  * 校验 `/api/metro/query` 的查询串：长度上限、控制字符、`station/line/q` 互斥。
  * 空 `city` 视为未提供（便于机器人占位）；空 `station/line/q` 视为非法请求。
+ * 不带 `city` 时保留 `station`/`line`/`q`（后续走跨城搜索）；四者都没有则是城市列表。
  */
 export function parseMetroQuerySearchParams(
   searchParams: URLSearchParams,
@@ -2709,6 +3407,31 @@ export function parseMetroQuerySearchParams(
 export interface MetroQueryDependencies {
   listCities: () => Promise<MetroCitySummary[]>;
   loadDataset: (cityId: string) => Promise<MetroCityDataset>;
+  /**
+   * 跨城轻量索引 loader：只拉 `data_stations.js` + `data_lines.js` 两文件。
+   * 缺省时跨城搜索退回全量 dataset（仅兼容旧注入/测试；生产默认走轻量 loader）。
+   */
+  loadCityIndex?: (city: MetroCitySummary) => Promise<MetroCrossCityCityIndex>;
+}
+
+/** 跨城搜索（无 city 参数）的可调参数；默认值面向线上，离线测试可注入小 deadline / now。 */
+export interface MetroCrossCityOptions {
+  /** 最多返回候选数（上限 20，默认 20）。 */
+  maxCandidates?: number;
+  /** 并发加载城市数（默认 10，可调 8–10）。 */
+  concurrency?: number;
+  /** 单次搜索总 deadline 毫秒（默认 8000）；超时返回已完成部分并标 partial。 */
+  deadlineMs?: number;
+  /** 单城加载超时毫秒（默认 2500），慢/坏城市快速跳过。 */
+  cityTimeoutMs?: number;
+  /** 首次 partial 后是否后台补齐剩余城市（默认 true，不阻塞响应）。 */
+  backgroundFill?: boolean;
+  /** 索引缓存时长毫秒（默认 10 分钟）。 */
+  cacheTtlMs?: number;
+  /** 缓存键覆盖（默认 official / base:<root>；离线测试用于隔离不同 fixture 的索引）。 */
+  cacheKey?: string;
+  /** 注入「当前时间」（离线测试用于缓存过期 / deadline 判定）。 */
+  now?: () => number;
 }
 
 export interface RunMetroQueryOptions {
@@ -2716,6 +3439,8 @@ export interface RunMetroQueryOptions {
   baseUrl?: string;
   /** 注入依赖（离线校验脚本用）。提供后忽略 `baseUrl`。 */
   deps?: MetroQueryDependencies;
+  /** 无 city 的跨城搜索参数（并发/deadline/缓存；默认 10/8s/10min）。 */
+  crossCity?: MetroCrossCityOptions;
 }
 
 /** 列出 OpenMap 城市目录（带 `available` 字段，保持与物料接口一致）。 */
@@ -2742,16 +3467,21 @@ function defaultMetroQueryDependencies(options: RunMetroQueryOptions): MetroQuer
   return {
     listCities: () => listMetroCities(baseUrl ? { baseUrl } : {}),
     loadDataset: (cityId) => loadMetroCityDataset(cityId, baseUrl ? { baseUrl } : {}),
+    // 跨城索引只拉两文件；不要走 loadMetroCityDataset（它会拉 exits/facilities/opening 等）。
+    loadCityIndex: (city) => fetchMetroCrossCityCityIndex(city, baseUrl),
   };
 }
 
 /**
- * 统一入口：城市列表 / 城市概览 / 车站 / 线路 / 模糊搜索。
+ * 统一入口：城市列表 / 城市概览 / 车站 / 线路 / 模糊搜索 / 跨城搜索。
  *
  * - 四个城市/查询参数都没有 → 返回可用城市列表；
  * - 只有 `city` → 城市概览（线路清单 + 站数）；
- * - `station` / `line` / `q` 三选一 → 对应查询；
- * - 未传 city 但目录里只有一个城市 → 自动使用；多个城市要求补 `city`。
+ * - 带 `city` 时：`station` / `line` / `q` 三选一 → 对应查询；
+ * - **不带 `city` 但带 `station`/`line`/`q` → 跨城搜索**（`kind:'cross-city'`）：只拉
+ *   data_stations/data_lines 建轻量索引、并发 10、总 deadline 8 秒、10 分钟缓存；
+ *   超时返回已完成部分并标 `partial:true`（后台继续补齐，不阻塞响应）；
+ *   同一城市同名站合并、跨城同名返回多条候选（最多 20 条），由机器人决定是否歧义。
  */
 export async function runMetroQuery(
   request: MetroQueryRequest,
@@ -2791,6 +3521,32 @@ export async function runMetroQuery(
     };
   }
 
+  // 不带 city 的查询 → 跨城搜索：唯一匹配由调用方直接选取，多城市同名时返回候选。
+  if (!request.city) {
+    const queryKind = request.station ? 'station' : request.line ? 'line' : 'any';
+    const query = request.station ?? request.line ?? request.q ?? '';
+    const crossCity = options.crossCity;
+    return searchMetroAcrossCities({
+      query,
+      cities,
+      ...(deps.loadCityIndex ? { loadCityIndex: deps.loadCityIndex } : {}),
+      loadDataset: deps.loadDataset,
+      kind: queryKind,
+      ...(crossCity?.maxCandidates !== undefined ? { limit: crossCity.maxCandidates } : {}),
+      ...(crossCity?.concurrency !== undefined ? { concurrency: crossCity.concurrency } : {}),
+      ...(crossCity?.deadlineMs !== undefined ? { deadlineMs: crossCity.deadlineMs } : {}),
+      ...(crossCity?.cityTimeoutMs !== undefined
+        ? { cityTimeoutMs: crossCity.cityTimeoutMs }
+        : {}),
+      ...(crossCity?.cacheTtlMs !== undefined ? { cacheTtlMs: crossCity.cacheTtlMs } : {}),
+      ...(crossCity?.now ? { now: crossCity.now } : {}),
+      // 线上默认 partial 后后台补齐，避免「每次只多扫几个城市」长期不完整。
+      backgroundFill: crossCity?.backgroundFill ?? true,
+      cacheKey: crossCity?.cacheKey ?? (options.baseUrl ? `base:${options.baseUrl}` : 'official'),
+      source: buildMetroSourceInfo(),
+    });
+  }
+
   const cityResolution = resolveMetroCityRequest(request.city, cities);
   if (!cityResolution.ok) return cityResolution.response;
   const city = cityResolution.city;
@@ -2818,24 +3574,7 @@ export async function runMetroQuery(
 type CityResolution =
   { ok: true; city: MetroCitySummary } | { ok: false; response: MetroQueryErrorResponse };
 
-function resolveMetroCityRequest(
-  rawCity: string | undefined,
-  cities: MetroCitySummary[],
-): CityResolution {
-  if (!rawCity) {
-    if (cities.length === 1) return { ok: true, city: cities[0]! };
-    const examples = cities.slice(0, 8).map((city) => `${city.name}（${city.id}）`);
-    return {
-      ok: false,
-      response: {
-        ok: false,
-        error: 'invalid_request',
-        message: `请用 city 参数指定城市，例如 city=shenyang（沈阳）。可用城市：${examples.join('、')}${cities.length > 8 ? ' 等' : ''}。`,
-        cities,
-        source: buildMetroSourceInfo(),
-      },
-    };
-  }
+function resolveMetroCityRequest(rawCity: string, cities: MetroCitySummary[]): CityResolution {
   const raw = rawCity.trim();
   const lowered = raw.toLowerCase();
   const normalized = normalizeMetroCityName(raw);

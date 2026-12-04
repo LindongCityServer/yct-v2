@@ -190,14 +190,18 @@ GET /api/metro/query?city=shenyang                     → 城市概览（线路
 GET /api/metro/query?city=shenyang&station=青年大街     → 车站：线路/换乘/出入口/无障碍/运营单位/开通状态/首末班*
 GET /api/metro/query?city=shenyang&line=1号线           → 线路：交路站序/换乘站/首末站/未开通区段/首末班*
 GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名模糊搜索（返回候选，不替用户猜）
+GET /api/metro/query?q=人民广场                         → 跨城搜索（不带 city；返回各城市候选，kind:'cross-city'）
+GET /api/metro/query?station=人民广场                    → 跨城搜索（只查车站）
+GET /api/metro/query?line=1号线                         → 跨城搜索（只查线路）
 ```
 
 （* 首末班只在部分城市收录：大连 / 长春 / 呼和浩特 / 沈阳等；其中沈阳来自车站卡片
 `stacard/data.js`，按夏季/冬季分列。哈尔滨等城市会返回 `timetableAvailable:false` + 稳定说明，
 详见 2.4「首末班数据」。）
 
-- `city` 支持 OpenMap 城市 id（`shenyang`）或中文名（`沈阳`/`沈阳市`）；省略且目录只有一个城市时自动使用，
-  多城市返回 400 并附城市列表；`station` / `line` / `q` **三选一**（同时传返回 400）；
+- `city` 支持 OpenMap 城市 id（`shenyang`）或中文名（`沈阳`/`沈阳市`），**不带 `city` 但带
+  `station`/`line`/`q` 时走跨城搜索**（见下文「跨城搜索」；唯一候选由机器人直接选取、多城同名返回候选）；
+  `station` / `line` / `q` **三选一**（同时传返回 400）；
 - 线路结果的站序字段：`ways[].stations` 是**每条交路**的完整站序，`stations` 是按交路顺序去重后的
   完整站序，`firstStation`/`lastStation` 取主交路（第一条 way）两端、`terminals` 列各交路端点；
   未开通车站 `opened: false`，未开通区段汇总在 `unopenedSections`（字符串数组，按交路连续未开通站合并）；
@@ -213,8 +217,8 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
 
 **响应契约（2026-12 定稿，机器人侧按此对接；类型见 `apps/web/lib/openmap-metro-query.ts`）**
 
-所有成功响应都带 `city`（城市列表除外）、`source`、`disclaimer`、`notes`（数据集说明 + 本站/本线提示，
-机器人可直接把第一条当「备注」展示）：
+所有成功响应都带 `source`、`disclaimer`，城市/车站/线路/模糊搜索还带 `city` 与 `notes`
+（数据集说明 + 本站/本线提示，机器人可直接把第一条当「备注」展示）；`cities` 与 `cross-city` 响应不带单一 `city`。
 
 ```jsonc
 // 城市列表：GET /api/metro/query
@@ -350,6 +354,52 @@ station.officialQueryUrl?: string; // 官网站点查询入口（沈阳按官网
 - 车站响应会过滤「往本站」的伪方向；线路响应方向与端点车站首末班保持一致（校验脚本断言）；
 - 无数据城市（哈尔滨等）**不推算、不编造**，只返回稳定说明；沈阳同时保留 `officialQueryUrl` 可打开官网查询；
 - 数据来源与时效必须随响应展示（`timetable.source`，大连接口另有 `retrievedAt`）。
+
+**跨城搜索（不带 `city`，2026-12 新增）**
+
+`?q=关键词`（或 `?station=关键词`、`?line=关键词`）不带 `city` 时，接口在 OpenMap 城市目录里做**跨城搜索**，
+返回 `kind:'cross-city'`：唯一匹配时机器人可直接用候选的 `city.id` 再查详情；多城市同名时列出候选让用户补城市。
+
+```jsonc
+// GET /api/metro/query?q=人民广场
+{
+  "ok": true,
+  "kind": "cross-city",
+  "query": "人民广场",
+  "candidates": [
+    {
+      "city": { "id": "shenyang", "name": "沈阳", "status": "active" },
+      "type": "station",
+      "id": "0103",
+      "name": "人民广场",
+      "enName": "RENMIN GUANGCHANG",
+      "lines": [{ "name": "1号线", "color": "#CF3517" }],
+      "opened": true,
+      "match": "exact",
+    },
+  ],
+  "total": 3,
+  "scannedCityCount": 40,
+  "partial": false,
+  "source": { "...": "同现有 source" },
+  "disclaimer": "…",
+}
+```
+
+- **范围**：OpenMap 注册表可加载城市（约 40 个）；跳过 `status=offline` 的城市（含 `beijing_plan` 等规划线网），
+  `demo`/`updating` 保留并在候选 `city.status` 标注；
+- **匹配**：站名去尾「站」后按中英文精确/前缀/包含匹配；线路名归一化（`1号线`/`一号线`/`地铁1号线`/`S2线`），
+  数字线路只精确匹配（避免「1号线」命中「11号线」）；排序为 **完全匹配 > 前缀 > 包含**，同档按车站优先、
+  已开通优先、城市状态（active→updating→demo）与城市名稳定排序；
+- **合并**：同一城市同名车站合并为一条 candidate（`lines` 合并并带颜色）；不同城市同名返回多条；
+- **上限**：`total` 是合并后全量，`candidates` 最多 20 条；
+- **性能设计**：进程内轻量跨城索引（只存城市/站名/英文名/线路名/颜色/开通状态，不缓存出入口/首末班等重数据），
+  城市数据按需加载、**并发上限 6**、单次请求**总 deadline 8 秒**；索引缓存 **10 分钟**（按数据源根隔离），
+  失败城市负缓存 60 秒；超时返回已完成部分并带 `partial:true` + `pendingCityCount`（首查冷启动可能 partial，
+  后续请求继续用同一索引补齐，机器人可提示「部分城市未加载完成」）；
+- `station=` 只查车站、`line=` 只查线路、`q=` 两者都查；合法空结果 `ok:true,total:0`；
+- 实现：`searchMetroAcrossCities` / `isMetroCrossCitySearchableCity` / `clearMetroCrossCityIndexCache`；
+  缓存键默认 `official`（本地管理员联调源按 baseUrl 隔离）。
 
 **关键实现：交路（`stationIds-wayN`）**
 
@@ -574,12 +624,15 @@ node_modules\.bin\tsc.CMD -p apps\web\tsconfig.json --noEmit
 只在本地存在 `tmp/openmap-data/` 时运行（CI 自动跳过）。
 
 `verify-metro-query.ts` 用同一批城市 fixture **外加脚本内联的「交路 / foreign / 同名站 / 已关闭站 /
-北京直通 / 四城首末班」样本**，离线覆盖：`stationIds-wayN` 多交路解析、投影丢失的交路线路被还原、
+北京直通 / 四城首末班 / 跨城多城市」样本**，离线覆盖：`stationIds-wayN` 多交路解析、投影丢失的交路线路被还原、
 装饰线与跨城线过滤、未开通/已关闭口径、站名中英文/前缀/歧义匹配、线路名归一化
 （`1号线`/`一号线`/`地铁1号线`/`1`/`M1`）、直通白名单与降级文案、`/api/metro/query` 参数校验与
 HTTP 状态、问一问 `metro_*` 工具注册/scope/格式化、**首末班**（大连逐站含 13↔3 支线贯通与工作日/休息日、
-长春 `ccLine` 不 eval 提取+辽宁路剔除+夏/冬季、呼和浩特 directions、沈阳官网入口但无逐站数据、哈尔滨空骨架；
-线路端点首末班与车站一致；无数据城市不出现空对象/不编造），以及本文档与 `tmp/feature-interface.md`
+长春 `ccLine` 不 eval 提取+辽宁路剔除+夏/冬季、呼和浩特 directions、沈阳 stacard 逐站夏/冬季 + 官网入口、
+哈尔滨空骨架；季节注入/边界、线路端点首末班与车站一致；无数据城市不出现空对象/不编造）、
+**跨城搜索**（多城同名冲突、同城同名站合并、exact>prefix>contains 排序、线路名归一化、
+offline/规划城市跳过、`station=`/`line=` 类型限定、合法空结果、partial deadline、
+并发上限、10 分钟缓存/TTL/clear、候选 20 条上限），以及本文档与 `tmp/feature-interface.md`
 的契约是否同步。**不联网。**
 
 同一脚本还覆盖**本地管理员 localhost:3000 联调**（不联网）：注入 fetch 断言 `baseUrl` 进入请求 URL、
@@ -631,6 +684,9 @@ node_modules\.bin\tsx.CMD -e "import('./apps/web/lib/openmap-city-source.ts').th
   没有卡片数据，线路响应会如实返回「未收录本线首末班」（车站级数据仍可查）。建议城市项目补齐各线全部车站卡片。
   新增城市/格式请按 `buildMetroCityTimetableDataset` 增加解析分支并同步本文件与
   `tmp/feature-interface.md` 第 5 节。
+- **跨城搜索冷启动**：跨城索引按需加载约 40 个城市，首查可能因 8 秒 deadline 只完成部分城市（`partial:true`）；
+  索引 10 分钟缓存后后续请求会更快。若线上经常 partial，可考虑背景预热（当前未做）或放宽 deadline，
+  同时注意并发 6 会占用 OpenMap 上游请求配额。
 
 ## 8. 暂未做 / 后续
 

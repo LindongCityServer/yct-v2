@@ -19,9 +19,12 @@
  *     （directions）、沈阳（官网查询入口 + 如实无数据）、哈尔滨（空骨架）；线路端点首末班
  *     与车站首末班一致；无数据城市 `timetableAvailable=false` 且不出现空对象/不编造；
  * 11. 文档同步：接口/许可/直通/首末班说明写在 docs/OPENMAP_DATA_SOURCE.md，契约写在
- *     tmp/feature-interface.md 第 5 节。
+ *     tmp/feature-interface.md 第 5 节；
+ * 12. **跨城搜索（不带 city）**：多城同名冲突、同城同名站合并、exact>prefix>contains 排序、
+ *     offline/规划城市跳过、`station=`/`line=` 类型限定、合法空结果、partial deadline、
+ *     并发上限、10 分钟缓存/TTL/clear、候选 20 条上限（全部用注入 loader，不联网）。
  *
- * 全程不联网：城市数据来自 `fixtures/openmap-city-fixtures.ts` + 本文件内联的精简交路/首末班样本。
+ * 全程不联网：城市数据来自 `fixtures/openmap-city-fixtures.ts` + 本文件内联的精简样本。
  * 运行：node_modules\.bin\tsx.CMD scripts\checks\verify-metro-query.ts
  */
 import fs from 'node:fs';
@@ -43,6 +46,11 @@ import {
   queryMetroStation,
   runMetroQuery,
   searchMetro,
+  clearMetroCrossCityIndexCache,
+  isMetroCrossCitySearchableCity,
+  searchMetroAcrossCities,
+  buildMetroCrossCityCityIndexFromSources,
+  waitForMetroCrossCityBackgroundFill,
   METRO_TIMETABLE_UNAVAILABLE_NOTE,
   detectMetroTimetableFormat,
   extractChangchunCcLineCalls,
@@ -648,6 +656,98 @@ const SHENYANG_STACARD_DATA = {
 };
 `;
 
+/** 跨城搜索样本：甲城（同城同名站合并）、乙城（demo）、丙城（updating）、离线城市与规划城市。 */
+const crossCityAlphaFixture: OpenMapCityFixture = {
+  city: { id: 'alpha', name: '甲城', status: 'active' },
+  files: {
+    stations: `
+const stationsData = {
+  "A1": { type: "tsf", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "A2": { type: "dot", x: 1, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "A3": { type: "dot", x: 2, y: 0, cn: "人民广场北", en: "RENMIN GUANGCHANG NORTH" },
+  "A4": { type: "dot", x: 3, y: 0, cn: "中山路", en: "ZHONGSHANLU" },
+  "A5": { type: "dot", x: 4, y: 0, cn: "解放路", en: "JIEFANGLU" },
+};
+`,
+    lines: `
+const linesData = [
+  { id: "AL1", name: "1号线", color: "#CF3517", company: "甲城地铁", stationIds: ["A1", "A3", "A4"] },
+  { id: "AL2", name: "2号线", color: "#EE782D", company: "甲城地铁", stationIds: ["A2", "A5"] },
+];
+`,
+  },
+};
+
+const crossCityBetaFixture: OpenMapCityFixture = {
+  city: { id: 'beta', name: '乙城', status: 'demo' },
+  files: {
+    stations: `
+const stationsData = {
+  "B1": { type: "tsf", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "B2": { type: "dot", x: 1, y: 0, cn: "广场东", en: "GUANGCHANG EAST" },
+};
+`,
+    lines: `
+const linesData = [
+  { id: "BL1", name: "1号线", color: "#006098", company: "乙城地铁", stationIds: ["B1", "B2"] },
+];
+`,
+  },
+};
+
+const crossCityGammaFixture: OpenMapCityFixture = {
+  city: { id: 'gamma', name: '丙城', status: 'updating' },
+  files: {
+    stations: `
+const stationsData = {
+  "G1": { type: "dot", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "G2": { type: "dot", x: 1, y: 0, cn: "人民路", en: "RENMINLU" },
+  "G3": { type: "dot", x: 2, y: 0, cn: "新人民广场", en: "NEW RENMIN GUANGCHANG" },
+};
+`,
+    lines: `
+const linesData = [
+  { id: "GL1", name: "3号线", color: "#E4007F", company: "丙城地铁", stationIds: ["G1", "G2", "G3"] },
+];
+`,
+  },
+};
+
+const crossCityOfflineFixture: OpenMapCityFixture = {
+  city: { id: 'omega', name: '欧城', status: 'offline' },
+  files: {
+    stations: `
+const stationsData = {
+  "O1": { type: "dot", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "O2": { type: "dot", x: 1, y: 0, cn: "人民广场东", en: "RENMIN GUANGCHANG EAST" },
+};
+`,
+    lines: `
+const linesData = [
+  { id: "OL1", name: "1号线", color: "#333333", company: "欧城地铁", stationIds: ["O1", "O2"] },
+];
+`,
+  },
+};
+
+/** id 以 `_plan` 结尾的规划线网城市：即使状态正常也不参与跨城搜索。 */
+const crossCityPlanFixture: OpenMapCityFixture = {
+  city: { id: 'beijing_plan', name: '北京规划', status: 'active' },
+  files: {
+    stations: `
+const stationsData = {
+  "P1": { type: "dot", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "P2": { type: "dot", x: 1, y: 0, cn: "人民广场北", en: "RENMIN GUANGCHANG NORTH" },
+};
+`,
+    lines: `
+const linesData = [
+  { id: "PL1", name: "1号线", color: "#999999", company: "规划", stationIds: ["P1", "P2"] },
+];
+`,
+  },
+};
+
 const shenyang = buildDataset(shenyangFixture);
 const changchun = buildDataset(changchunFixture);
 const dalian = buildDataset(dalianFixture);
@@ -684,6 +784,33 @@ const shenyangStacardWithOfficial = buildDataset(shenyangStacardFixture, {
   stacardSource: shenyangStacardSource,
   now: new Date('2026-07-15T08:00:00+08:00'),
 });
+// 跨城搜索数据集（含 offline / 规划城市：它们不在跨城搜索范围，loader 不应被调用）。
+const crossCityAlpha = buildDataset(crossCityAlphaFixture);
+const crossCityBeta = buildDataset(crossCityBetaFixture);
+const crossCityGamma = buildDataset(crossCityGammaFixture);
+const crossCityOmega = buildDataset(crossCityOfflineFixture);
+const crossCityPlan = buildDataset(crossCityPlanFixture);
+const crossCityDatasets = new Map<string, MetroCityDataset>([
+  ['alpha', crossCityAlpha],
+  ['beta', crossCityBeta],
+  ['gamma', crossCityGamma],
+  ['omega', crossCityOmega],
+  ['beijing_plan', crossCityPlan],
+]);
+const crossCityCities: MetroCitySummary[] = [
+  { id: 'alpha', name: '甲城', status: 'active', available: true },
+  { id: 'beta', name: '乙城', status: 'demo', available: true },
+  { id: 'gamma', name: '丙城', status: 'updating', available: true },
+  { id: 'omega', name: '欧城', status: 'offline', available: true },
+  { id: 'beijing_plan', name: '北京规划', status: 'active', available: true },
+];
+let crossCityLoadedCityIds: string[] = [];
+const crossCityLoader = async (cityId: string): Promise<MetroCityDataset> => {
+  crossCityLoadedCityIds.push(cityId);
+  const dataset = crossCityDatasets.get(cityId);
+  if (!dataset) throw new Error(`没有城市 ${cityId}`);
+  return dataset;
+};
 
 // ---------------------------------------------------------------------------
 console.log('── 1. 原始 data_lines.js 交路解析 ────────────────────');
@@ -1308,16 +1435,33 @@ console.log('\n── 7. 统一入口 / 城市解析 / HTTP 状态 ────�
     listCities: async () => [cities[0]!],
     loadDataset: deps.loadDataset,
   };
-  const autoCity = await runMetroQuery({ station: '青年大街' }, { deps: singleCityDeps });
-  check('只有一个城市时省略 city 自动使用', autoCity.ok && autoCity.kind === 'station');
-
-  const missingCity = await runMetroQuery({ station: '青年大街' }, { deps });
-  check(
-    '多城市省略 city → invalid_request',
-    !missingCity.ok && missingCity.error === 'invalid_request',
+  // 不带 city + 查询 → 跨城搜索（唯一匹配也返回候选，由机器人直接选取后带 city 取详情）。
+  clearMetroCrossCityIndexCache();
+  const autoCity = await runMetroQuery(
+    { station: '青年大街' },
+    { deps: singleCityDeps, crossCity: { cacheKey: 'test-single-city' } },
   );
-  checkEqual('invalid_request HTTP 400', metroQueryHttpStatus(missingCity), 400);
-  check('缺少城市时返回城市列表', !missingCity.ok && (missingCity.cities?.length ?? 0) === 3);
+  check('只有一个城市时省略 city → 跨城搜索', autoCity.ok && autoCity.kind === 'cross-city');
+  if (autoCity.ok && autoCity.kind === 'cross-city') {
+    checkEqual('单城市跨城搜索候选数', autoCity.candidates.length, 1);
+    checkEqual('单城市跨城搜索结果城市', autoCity.candidates[0]?.city.id, 'shenyang');
+    checkEqual('单城市跨城搜索 scannedCityCount', autoCity.scannedCityCount, 1);
+    check('单城市跨城搜索不 partial', autoCity.partial === false);
+    checkEqual('跨城搜索 HTTP 200', metroQueryHttpStatus(autoCity), 200);
+  }
+
+  clearMetroCrossCityIndexCache();
+  const missingCity = await runMetroQuery(
+    { station: '青年大街' },
+    { deps, crossCity: { cacheKey: 'test-multi-city' } },
+  );
+  check('多城市省略 city → 跨城搜索', missingCity.ok && missingCity.kind === 'cross-city');
+  if (missingCity.ok && missingCity.kind === 'cross-city') {
+    checkEqual('跨城搜索合并同名站后候选数', missingCity.total, 1);
+    checkEqual('跨城搜索扫描城市数', missingCity.scannedCityCount, 3);
+    check('跨城搜索非 partial', missingCity.partial === false);
+    checkEqual('跨城候选城市名', missingCity.candidates[0]?.city.name, '沈阳');
+  }
 
   const unknownCity = await runMetroQuery({ city: '火星', station: 'x' }, { deps });
   check('未知城市 → city_not_found', !unknownCity.ok && unknownCity.error === 'city_not_found');
@@ -2222,7 +2366,614 @@ console.log('\n── 12. 沈阳车站卡片（stacard/data.js）逐站首末班
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n── 13. 文档同步（接口/许可/直通/首末班）───────────');
+console.log('\n── 13. 跨城搜索（不带 city）────────────────────────');
+// ---------------------------------------------------------------------------
+{
+  clearMetroCrossCityIndexCache();
+  crossCityLoadedCityIds = [];
+
+  // 0) 城市范围：跳过 offline / 规划线网；demo/updating 保留并标注。
+  check(
+    '跨城搜索跳过 offline 城市',
+    isMetroCrossCitySearchableCity({
+      id: 'omega',
+      name: '欧城',
+      status: 'offline',
+      available: true,
+    }) === false,
+  );
+  check(
+    '跨城搜索跳过 _plan 规划城市',
+    isMetroCrossCitySearchableCity({
+      id: 'beijing_plan',
+      name: '北京规划',
+      status: 'active',
+      available: true,
+    }) === false,
+  );
+  check(
+    '跨城搜索保留 demo 城市（带 status）',
+    isMetroCrossCitySearchableCity({
+      id: 'beta',
+      name: '乙城',
+      status: 'demo',
+      available: true,
+    }) === true,
+  );
+  check(
+    '跨城搜索保留 updating 城市',
+    isMetroCrossCitySearchableCity({
+      id: 'gamma',
+      name: '丙城',
+      status: 'updating',
+      available: true,
+    }) === true,
+  );
+  check(
+    '跨城搜索跳过 available=false 城市',
+    isMetroCrossCitySearchableCity({ id: 'x', name: 'X', available: false }) === false,
+  );
+
+  const crossDeps: MetroQueryDependencies = {
+    listCities: async () => crossCityCities,
+    loadDataset: crossCityLoader,
+  };
+
+  // 1) 无 city + station= → 跨城搜索；同城同名站合并、跨城同名返回多条。
+  const exactResult = await runMetroQuery(
+    { station: '人民广场' },
+    { deps: crossDeps, crossCity: { cacheKey: 'test-cross-exact', deadlineMs: 5000 } },
+  );
+  check('无 city + station= → 跨城搜索', exactResult.ok && exactResult.kind === 'cross-city');
+  if (exactResult.ok && exactResult.kind === 'cross-city') {
+    checkEqual('跨城同名站候选数（含前缀/包含）', exactResult.total, 5);
+    checkEqual(
+      '跨城候选按匹配度/城市状态排序',
+      exactResult.candidates.map((candidate) => candidate.city.id),
+      ['alpha', 'gamma', 'beta', 'alpha', 'gamma'],
+    );
+    checkEqual(
+      '跨城候选 match 排序 exact > prefix > contains',
+      exactResult.candidates.map((candidate) => candidate.match),
+      ['exact', 'exact', 'exact', 'prefix', 'contains'],
+    );
+    checkEqual('跨城扫描城市数（跳过 offline/规划）', exactResult.scannedCityCount, 3);
+    check('跨城结果 non-partial', exactResult.partial === false);
+    check(
+      'offline/规划城市没有被加载',
+      !crossCityLoadedCityIds.includes('omega') && !crossCityLoadedCityIds.includes('beijing_plan'),
+      crossCityLoadedCityIds,
+    );
+    checkEqual(
+      'demo 城市候选带 status=demo',
+      exactResult.candidates.find((candidate) => candidate.city.id === 'beta')?.city.status,
+      'demo',
+    );
+    checkEqual(
+      'updating 城市候选带 status=updating',
+      exactResult.candidates.find((candidate) => candidate.city.id === 'gamma')?.city.status,
+      'updating',
+    );
+    const alphaCandidate = exactResult.candidates.find(
+      (candidate) => candidate.city.id === 'alpha' && candidate.name === '人民广场',
+    );
+    checkEqual('同城同名站合并为一条 candidate', alphaCandidate?.id, 'A1');
+    checkEqual(
+      '同城同名站 lines 合并两条线路',
+      (alphaCandidate?.lines ?? []).map((line) => line.name).sort(),
+      ['1号线', '2号线'].sort(),
+    );
+    check(
+      '合并候选项保留线路颜色',
+      alphaCandidate?.lines?.every((line) => typeof line.color === 'string') === true,
+    );
+    check('合并候选项 opened=true', alphaCandidate?.opened === true);
+    checkEqual('跨城候选保留英文名', alphaCandidate?.enName, 'RENMIN GUANGCHANG');
+    check(
+      '前缀候选（人民广场北）单独成条',
+      exactResult.candidates.some(
+        (candidate) => candidate.name === '人民广场北' && candidate.match === 'prefix',
+      ),
+    );
+    check(
+      '包含候选（新人民广场）stage=contains',
+      exactResult.candidates.some(
+        (candidate) => candidate.name === '新人民广场' && candidate.match === 'contains',
+      ),
+    );
+    check('响应带 source 与 disclaimer', typeof exactResult.source.license === 'string');
+  }
+
+  // 2) 前缀/包含排序：完全匹配 > 前缀 > 包含。
+  const prefixResult = await searchMetroAcrossCities({
+    query: '人民',
+    cities: crossCityCities,
+    loadDataset: crossCityLoader,
+    cacheKey: 'test-cross-prefix',
+  });
+  checkEqual('跨城「人民」候选数（前缀 5 + 包含 1）', prefixResult.total, 6);
+  checkEqual(
+    '跨城排序 prefix > contains',
+    prefixResult.candidates.map((candidate) => candidate.match),
+    ['prefix', 'prefix', 'prefix', 'prefix', 'prefix', 'contains'],
+  );
+  check(
+    '包含候选「新人民广场」排最后',
+    prefixResult.candidates.at(-1)?.name === '新人民广场',
+    prefixResult.candidates.at(-1),
+  );
+  const containsResult = await searchMetroAcrossCities({
+    query: '民广',
+    cities: crossCityCities,
+    loadDataset: crossCityLoader,
+    cacheKey: 'test-cross-contains',
+  });
+  checkEqual('跨城包含匹配候选数', containsResult.total, 5);
+  check(
+    '包含匹配全部 match=contains',
+    containsResult.candidates.every((candidate) => candidate.match === 'contains'),
+  );
+
+  // 3) 线路跨城冲突 + 线路名归一化；station= 限定只查车站。
+  const lineResult = await runMetroQuery(
+    { line: '一号线' },
+    { deps: crossDeps, crossCity: { cacheKey: 'test-cross-line', deadlineMs: 5000 } },
+  );
+  check('无 city + line= → 跨城线路搜索', lineResult.ok && lineResult.kind === 'cross-city');
+  if (lineResult.ok && lineResult.kind === 'cross-city') {
+    checkEqual('跨城同名线路候选数（甲/乙）', lineResult.total, 2);
+    check(
+      '跨城线路候选 type=line',
+      lineResult.candidates.every((candidate) => candidate.type === 'line'),
+    );
+    checkEqual(
+      '线路归一化 一号线 → 1号线',
+      lineResult.candidates.map((candidate) => candidate.name),
+      ['1号线', '1号线'],
+    );
+    check(
+      '线路候选带颜色',
+      lineResult.candidates.every((candidate) => typeof candidate.color === 'string'),
+    );
+    checkEqual(
+      '线路候选城市',
+      lineResult.candidates.map((candidate) => candidate.city.id),
+      ['alpha', 'beta'],
+    );
+  }
+  const lineQResult = await searchMetroAcrossCities({
+    query: '地铁1号线',
+    cities: crossCityCities,
+    loadDataset: crossCityLoader,
+    cacheKey: 'test-cross-line-q',
+  });
+  checkEqual('地铁1号线 归一化匹配线路', lineQResult.total, 2);
+  const stationOnlyResult = await runMetroQuery(
+    { station: '1号线' },
+    { deps: crossDeps, crossCity: { cacheKey: 'test-cross-station-only', deadlineMs: 5000 } },
+  );
+  if (stationOnlyResult.ok && stationOnlyResult.kind === 'cross-city') {
+    checkEqual('station= 只查车站，不返回线路候选', stationOnlyResult.total, 0);
+  } else {
+    check('station= 限定返回 cross-city', false);
+  }
+  const mixedResult = await runMetroQuery(
+    { q: '人民广场' },
+    { deps: crossDeps, crossCity: { cacheKey: 'test-cross-mixed', deadlineMs: 5000 } },
+  );
+  if (mixedResult.ok && mixedResult.kind === 'cross-city') {
+    checkEqual('q= 同城合并后候选数', mixedResult.total, 5);
+    check(
+      'q= 候选全部为车站（无同名线路）',
+      mixedResult.candidates.every((candidate) => candidate.type === 'station'),
+    );
+  } else {
+    check('q= 返回 cross-city', false);
+  }
+
+  // 4) 合法空结果：ok:true + total:0。
+  const emptyResult = await searchMetroAcrossCities({
+    query: '不存在',
+    cities: crossCityCities,
+    loadDataset: crossCityLoader,
+    cacheKey: 'test-cross-empty',
+  });
+  check(
+    '跨城合法空结果 ok:true,total:0',
+    emptyResult.ok === true &&
+      emptyResult.total === 0 &&
+      emptyResult.candidates.length === 0 &&
+      emptyResult.partial === false,
+  );
+
+  // 5) partial：慢城市超过 deadline（注入 30ms）时返回已完成部分。
+  const slowCities: MetroCitySummary[] = [
+    { id: 'alpha', name: '甲城', status: 'active', available: true },
+    ...Array.from({ length: 5 }, (_, index) => ({
+      id: `slow${index}`,
+      name: `慢城${index}`,
+      status: 'active' as const,
+      available: true,
+    })),
+  ];
+  const slowLoader = async (cityId: string): Promise<MetroCityDataset> => {
+    if (cityId === 'alpha') return crossCityAlpha;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return crossCityBeta;
+  };
+  const partialResult = await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: slowCities,
+    loadDataset: slowLoader,
+    concurrency: 1,
+    deadlineMs: 30,
+    cacheKey: 'test-cross-deadline',
+  });
+  check('跨城慢城市超 deadline 标 partial', partialResult.partial === true);
+  checkEqual('partial 时 scannedCityCount 只算已完成城市', partialResult.scannedCityCount, 1);
+  checkEqual('partial 时 pendingCityCount', partialResult.pendingCityCount, 5);
+  check(
+    'partial 时仍返回已完成城市候选',
+    partialResult.candidates.some((candidate) => candidate.city.id === 'alpha'),
+  );
+  checkEqual('partial 结果 total 只含已完成候选', partialResult.total, 2);
+
+  // 6) 并发上限（注入 2）。
+  let activeLoads = 0;
+  let maxActiveLoads = 0;
+  const concurrencyCities: MetroCitySummary[] = Array.from({ length: 6 }, (_, index) => ({
+    id: `conc${index}`,
+    name: `并发城${index}`,
+    status: 'active' as const,
+    available: true,
+  }));
+  const concurrencyLoader = async (): Promise<MetroCityDataset> => {
+    activeLoads += 1;
+    maxActiveLoads = Math.max(maxActiveLoads, activeLoads);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    activeLoads -= 1;
+    return crossCityAlpha;
+  };
+  const concurrencyResult = await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: concurrencyCities,
+    loadDataset: concurrencyLoader,
+    concurrency: 2,
+    deadlineMs: 5000,
+    cacheKey: 'test-cross-concurrency',
+  });
+  check('跨城并发上限生效（≤2）', maxActiveLoads <= 2, maxActiveLoads);
+  checkEqual('跨城并发加载全部完成', concurrencyResult.scannedCityCount, 6);
+  check('并发加载不 partial', concurrencyResult.partial === false);
+
+  // 7) 10 分钟缓存 + TTL + clear。
+  clearMetroCrossCityIndexCache();
+  let cachedLoads = 0;
+  const cacheCities: MetroCitySummary[] = [
+    { id: 'alpha', name: '甲城', status: 'active', available: true },
+  ];
+  const cacheLoader = async (): Promise<MetroCityDataset> => {
+    cachedLoads += 1;
+    return crossCityAlpha;
+  };
+  await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: cacheCities,
+    loadDataset: cacheLoader,
+    cacheKey: 'test-cross-cache',
+  });
+  await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: cacheCities,
+    loadDataset: cacheLoader,
+    cacheKey: 'test-cross-cache',
+  });
+  checkEqual('跨城索引 10 分钟内复用缓存', cachedLoads, 1);
+  clearMetroCrossCityIndexCache();
+  await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: cacheCities,
+    loadDataset: cacheLoader,
+    cacheKey: 'test-cross-cache',
+  });
+  checkEqual('clearMetroCrossCityIndexCache 后重新加载', cachedLoads, 2);
+  let fakeNow = 1_000_000;
+  let ttlLoads = 0;
+  const ttlLoader = async (): Promise<MetroCityDataset> => {
+    ttlLoads += 1;
+    return crossCityAlpha;
+  };
+  const ttlOptions = {
+    cities: cacheCities,
+    loadDataset: ttlLoader,
+    cacheKey: 'test-cross-ttl',
+    now: () => fakeNow,
+  };
+  await searchMetroAcrossCities({ query: '人民广场', ...ttlOptions });
+  await searchMetroAcrossCities({ query: '人民广场', ...ttlOptions });
+  checkEqual('跨城索引 TTL 内复用', ttlLoads, 1);
+  fakeNow += 11 * 60 * 1000;
+  await searchMetroAcrossCities({ query: '人民广场', ...ttlOptions });
+  checkEqual('超过 10 分钟 TTL 后重建索引', ttlLoads, 2);
+
+  // 8) 候选上限 20（total 保留全量）。
+  clearMetroCrossCityIndexCache();
+  const manyCities: MetroCitySummary[] = [];
+  const manyDatasets = new Map<string, MetroCityDataset>();
+  for (let index = 0; index < 25; index += 1) {
+    const id = `many${index}`;
+    manyCities.push({ id, name: `多城${index}`, status: 'active', available: true });
+    manyDatasets.set(
+      id,
+      buildDataset({
+        city: { id, name: `多城${index}`, status: 'active' },
+        files: {
+          stations: `
+const stationsData = {
+  "S1": { type: "dot", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "S2": { type: "dot", x: 1, y: 0, cn: "广场东", en: "GUANGCHANG EAST" },
+};
+`,
+          lines: `
+const linesData = [
+  { id: "L1", name: "1号线", color: "#123456", company: "多城地铁", stationIds: ["S1", "S2"] },
+];
+`,
+        },
+      }),
+    );
+  }
+  const manyResult = await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: manyCities,
+    loadDataset: async (cityId) => manyDatasets.get(cityId)!,
+    cacheKey: 'test-cross-limit',
+  });
+  checkEqual('跨城候选 total 为全量', manyResult.total, 25);
+  checkEqual('跨城候选最多返回 20 条', manyResult.candidates.length, 20);
+  checkEqual('跨城扫描 25 城', manyResult.scannedCityCount, 25);
+
+  // 9) 轻量索引：只从 data_stations/data_lines 两文件构建（不依赖 bundle/全量 dataset）。
+  const lightweightIndex = buildMetroCrossCityCityIndexFromSources({
+    city: { id: 'lite', name: '轻量城', status: 'active', available: true },
+    stationsSource: `
+const stationsData = {
+  "S1": { type: "dot", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "S2": { type: "dot", x: 1, y: 0, cn: "广场东", en: "GUANGCHANG EAST" },
+  "N1": { type: "no", x: 2, y: 0, cn: "未开站", en: "UNOPENED" },
+  "F1": { type: "dot", x: 3, y: 0, cn: "跨城站", en: "FOREIGN" },
+  "D1": { type: "rdot", x: 4, y: 0, cn: "装饰站", en: "DECORATION" },
+};
+`,
+    linesSource: `
+const linesData = [
+  { id: "L1", name: "1号线", color: "#CF3517", hasbranch: true,
+    wayNames: { way1: "人民广场—未开站", way2: "人民广场—广场东" },
+    "stationIds-way1": ["S1", "N1"], "stationIds-way2": ["S1", "S2"] },
+  { id: "Rwy", name: "中国铁路", color: "#BDCBD2", isPointOnly: true, stationIds: ["D1"] },
+  { id: "FOR", name: "跨城线", color: "#123456", foreign: "other", stationIds: ["F1"] },
+];
+`,
+  });
+  checkEqual('轻量索引城市信息', lightweightIndex.city.id, 'lite');
+  checkEqual('轻量索引线路数（过滤装饰线/跨城线）', lightweightIndex.lines.length, 1);
+  checkEqual('轻量索引线路含 way 交路站序', lightweightIndex.lines[0]?.id, 'L1');
+  checkEqual('轻量索引线路首站', lightweightIndex.lines[0]?.firstStation, '人民广场');
+  checkEqual(
+    '轻量索引线路末站（way 合并站序末站）',
+    lightweightIndex.lines[0]?.lastStation,
+    '广场东',
+  );
+  checkEqual('轻量索引线路颜色', lightweightIndex.lines[0]?.color, '#CF3517');
+  check('轻量索引线路 opened 近似', lightweightIndex.lines[0]?.opened === true);
+  checkEqual('轻量索引车站数（只含线路引用站）', lightweightIndex.stations.length, 3);
+  check(
+    '轻量索引站名中英文与所属线路',
+    lightweightIndex.stations.find((station) => station.id === 'S1')?.enName ===
+      'RENMIN GUANGCHANG' &&
+      lightweightIndex.stations
+        .find((station) => station.id === 'S1')
+        ?.lines.some((line) => line.name === '1号线') === true,
+  );
+  check(
+    '轻量索引 opened 近似（type=no → false）',
+    lightweightIndex.stations.find((station) => station.id === 'N1')?.opened === false,
+  );
+  check(
+    '轻量索引过滤装饰线/跨城线的独有站',
+    !lightweightIndex.stations.some((station) => ['D1', 'F1'].includes(station.id)),
+  );
+  // 依赖选择：只提供 loadCityIndex 时不得回退调用 loadDataset（轻量路径）。
+  clearMetroCrossCityIndexCache();
+  let datasetCalls = 0;
+  const lightweightDeps: MetroQueryDependencies = {
+    listCities: async () => [{ id: 'alpha', name: '甲城', status: 'active', available: true }],
+    loadDataset: async () => {
+      datasetCalls += 1;
+      throw new Error('不应调用全量 dataset');
+    },
+    loadCityIndex: async (city) =>
+      buildMetroCrossCityCityIndexFromSources({
+        city,
+        stationsSource: crossCityAlphaFixture.files.stations,
+        linesSource: crossCityAlphaFixture.files.lines,
+      }),
+  };
+  const lightweightResult = await runMetroQuery(
+    { q: '人民广场' },
+    { deps: lightweightDeps, crossCity: { cacheKey: 'test-cross-lightweight', deadlineMs: 5000 } },
+  );
+  check(
+    '跨城搜索走轻量 loadCityIndex（不调用 loadDataset）',
+    lightweightResult.ok && lightweightResult.kind === 'cross-city' && datasetCalls === 0,
+    datasetCalls,
+  );
+  checkEqual(
+    '轻量 loader 跨城结果候选数',
+    lightweightResult.ok && lightweightResult.kind === 'cross-city'
+      ? lightweightResult.total
+      : undefined,
+    2,
+  );
+
+  // 10) 40 城冷启动：注入 fake 轻量 loader，默认并发 10，应在 5 秒内扫完（不 partial）。
+  clearMetroCrossCityIndexCache();
+  const coldCities: MetroCitySummary[] = Array.from({ length: 40 }, (_, index) => ({
+    id: `cold${index}`,
+    name: `冷城${index}`,
+    status: 'active' as const,
+    available: true,
+  }));
+  const coldIndex = buildMetroCrossCityCityIndexFromSources({
+    city: { id: 'cold', name: '冷城', status: 'active', available: true },
+    stationsSource: `
+const stationsData = {
+  "C1": { type: "dot", x: 0, y: 0, cn: "人民广场", en: "RENMIN GUANGCHANG" },
+  "C2": { type: "dot", x: 1, y: 0, cn: "广场东", en: "GUANGCHANG EAST" },
+};
+`,
+    linesSource: `
+const linesData = [
+  { id: "CL1", name: "1号线", color: "#CF3517", stationIds: ["C1", "C2"] },
+];
+`,
+  });
+  let coldConcurrent = 0;
+  let coldMaxConcurrent = 0;
+  const coldStartAt = Date.now();
+  const coldResult = await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: coldCities,
+    loadCityIndex: async (city) => {
+      coldConcurrent += 1;
+      coldMaxConcurrent = Math.max(coldMaxConcurrent, coldConcurrent);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      coldConcurrent -= 1;
+      return { ...coldIndex, city: { id: city.id, name: city.name, status: city.status! } };
+    },
+    concurrency: 10,
+    deadlineMs: 8000,
+    cacheKey: 'test-cross-cold-40',
+  });
+  const coldElapsedMs = Date.now() - coldStartAt;
+  checkEqual('40 城冷启动全部扫描', coldResult.scannedCityCount, 40);
+  check('40 城冷启动不 partial', coldResult.partial === false);
+  check('40 城冷启动 ≤5 秒', coldElapsedMs <= 5000, `${coldElapsedMs}ms`);
+  check('40 城冷启动并发 ≤10', coldMaxConcurrent <= 10, coldMaxConcurrent);
+  checkEqual('40 城同名站候选 total', coldResult.total, 40);
+  checkEqual('40 城候选仍限 20 条', coldResult.candidates.length, 20);
+
+  // 11) 单城超时快速跳过（慢城市不拖住整批）。
+  clearMetroCrossCityIndexCache();
+  const timeoutCities: MetroCitySummary[] = [
+    { id: 'slow0', name: '慢城0', status: 'active', available: true },
+    ...Array.from({ length: 5 }, (_, index) => ({
+      id: `fast${index}`,
+      name: `快城${index}`,
+      status: 'active' as const,
+      available: true,
+    })),
+  ];
+  const timeoutStartAt = Date.now();
+  const timeoutResult = await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: timeoutCities,
+    loadCityIndex: async (city) => {
+      if (city.id === 'slow0') await new Promise((resolve) => setTimeout(resolve, 300));
+      return { ...coldIndex, city: { id: city.id, name: city.name, status: city.status! } };
+    },
+    concurrency: 6,
+    cityTimeoutMs: 30,
+    deadlineMs: 5000,
+    cacheKey: 'test-cross-city-timeout',
+  });
+  const timeoutElapsedMs = Date.now() - timeoutStartAt;
+  check('单城超时快速跳过（partial=true）', timeoutResult.partial === true);
+  checkEqual('超时城市计入 pendingCityCount', timeoutResult.pendingCityCount, 1);
+  checkEqual('其余城市仍完成扫描', timeoutResult.scannedCityCount, 5);
+  check('单城超时不影响整体耗时（<500ms）', timeoutElapsedMs < 500, `${timeoutElapsedMs}ms`);
+
+  // 12) 首次 partial 后后台补齐：等待后台任务后第二次搜索应完整。
+  clearMetroCrossCityIndexCache();
+  const backgroundCities: MetroCitySummary[] = Array.from({ length: 8 }, (_, index) => ({
+    id: `bg${index}`,
+    name: `后补城${index}`,
+    status: 'active' as const,
+    available: true,
+  }));
+  let backgroundLoads = 0;
+  const backgroundLoader = async (city: MetroCitySummary) => {
+    backgroundLoads += 1;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return { ...coldIndex, city: { id: city.id, name: city.name, status: city.status! } };
+  };
+  const backgroundDeps: MetroQueryDependencies = {
+    listCities: async () => backgroundCities,
+    loadDataset: async () => {
+      throw new Error('后台补齐不应使用全量 dataset');
+    },
+    loadCityIndex: backgroundLoader,
+  };
+  const firstPartial = await runMetroQuery(
+    { q: '人民广场' },
+    {
+      deps: backgroundDeps,
+      crossCity: {
+        cacheKey: 'test-cross-background',
+        concurrency: 1,
+        deadlineMs: 12,
+        cityTimeoutMs: 12,
+        backgroundFill: true,
+      },
+    },
+  );
+  check(
+    '首次请求 deadline 很小 → partial',
+    firstPartial.ok && firstPartial.kind === 'cross-city' && firstPartial.partial === true,
+  );
+  check(
+    '首次 partial 时 pendingCityCount=全部城市',
+    firstPartial.ok &&
+      firstPartial.kind === 'cross-city' &&
+      firstPartial.pendingCityCount === 8,
+    firstPartial.ok && firstPartial.kind === 'cross-city'
+      ? firstPartial.pendingCityCount
+      : undefined,
+  );
+  await waitForMetroCrossCityBackgroundFill('test-cross-background');
+  const secondSearch = await runMetroQuery(
+    { q: '人民广场' },
+    {
+      deps: backgroundDeps,
+      crossCity: {
+        cacheKey: 'test-cross-background',
+        concurrency: 10,
+        deadlineMs: 5000,
+        backgroundFill: false,
+      },
+    },
+  );
+  check(
+    '后台补齐后第二次搜索不 partial',
+    secondSearch.ok && secondSearch.kind === 'cross-city' && secondSearch.partial === false,
+  );
+  checkEqual(
+    '后台补齐后扫描城市数',
+    secondSearch.ok && secondSearch.kind === 'cross-city'
+      ? secondSearch.scannedCityCount
+      : undefined,
+    8,
+  );
+  checkEqual(
+    '后台补齐后候选数',
+    secondSearch.ok && secondSearch.kind === 'cross-city' ? secondSearch.total : undefined,
+    8,
+  );
+  check('后台补齐走轻量 loader（累计加载 ≥8）', backgroundLoads >= 8, backgroundLoads);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n── 14. 文档同步（接口/许可/直通/首末班/跨城）──────');
 // ---------------------------------------------------------------------------
 {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -2253,6 +3004,15 @@ console.log('\n── 13. 文档同步（接口/许可/直通/首末班）──
   check('文档写明哈尔滨等城市暂未收录首末班', doc.includes('哈尔滨') && doc.includes('暂未收录'));
   check('文档说明 timetableAvailable 契约', doc.includes('timetableAvailable'));
   check('文档写明不含班次/票价', doc.includes('班次') && doc.includes('票价'));
+  check(
+    '文档补充跨城搜索（范围/并发/deadline/缓存/partial）',
+    doc.includes('cross-city') &&
+      doc.includes('scannedCityCount') &&
+      doc.includes('partial') &&
+      doc.includes('并发上限 6') &&
+      doc.includes('8 秒') &&
+      doc.includes('10 分钟'),
+  );
   const interfacePath = path.join(repoRoot, 'tmp', 'feature-interface.md');
   check('tmp/feature-interface.md 存在', fs.existsSync(interfacePath));
   const interfaceDoc = fs.existsSync(interfacePath) ? fs.readFileSync(interfacePath, 'utf8') : '';
@@ -2266,6 +3026,13 @@ console.log('\n── 13. 文档同步（接口/许可/直通/首末班）──
   check(
     '契约文档更新大连/南京直通白名单',
     interfaceDoc.includes('大连') && interfaceDoc.includes('宁马线'),
+  );
+  check(
+    '契约文档包含跨城搜索契约',
+    interfaceDoc.includes('cross-city') &&
+      interfaceDoc.includes('scannedCityCount') &&
+      interfaceDoc.includes('pendingCityCount') &&
+      interfaceDoc.includes('partial'),
   );
 }
 

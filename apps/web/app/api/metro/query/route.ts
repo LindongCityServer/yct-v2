@@ -22,9 +22,14 @@ import {
  * GET /api/metro/query?city=shenyang&station=青年大街
  * GET /api/metro/query?city=shenyang&line=1号线
  * GET /api/metro/query?city=shenyang&q=青年
+ * GET /api/metro/query?q=人民广场               → 跨城搜索（不带 city，返回 kind:'cross-city' 候选）
+ * GET /api/metro/query?station=人民广场          → 跨城搜索（只查车站）
+ * GET /api/metro/query?line=1号线                → 跨城搜索（只查线路）
  * ```
  *
- * - `city` 支持城市中文名或 OpenMap 城市 id；省略时若目录只有一个城市会自动使用；
+ * - `city` 支持城市中文名或 OpenMap 城市 id；**不带 `city` 但带 station/line/q 时走跨城搜索**：
+ *   轻量索引按需加载城市（并发 6、总 deadline 8 秒、索引缓存 10 分钟），超时返回已完成部分并带
+ *   `partial:true`；同城同名站合并、跨城同名返回多条候选（最多 20 条）；
  * - `station` / `line` / `q` 三选一，同时传多个返回 400；
  * - 成功响应统一带 `source`（CGo OpenMap / AGPL-3.0 / ODbL / sourceUrl / fetchedAt）与
  *   `disclaimer`（不含班次/票价；首末班仅部分城市收录；直通/共线以官方为准）；
