@@ -145,9 +145,13 @@ const commandAliases = new Map([
   ['地铁站', 'metrostation'],
   ['地铁线路', 'metroline'],
   ['地铁线', 'metroline'],
+  ['随机地铁站', 'randometrostation'],
+  ['地铁随机站', 'randometrostation'],
+  ['抽地铁站', 'randometrostation'],
   ['metroquery', 'metroquery'],
   ['metrostation', 'metrostation'],
   ['metroline', 'metroline'],
+  ['randometrostation', 'randometrostation'],
   ['数据源', 'materialsource'],
   ['物料数据源', 'materialsource'],
   ['materialsource', 'materialsource'],
@@ -216,7 +220,7 @@ export const materialHelpLine =
   '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网（服务器 / 沈阳示例 / 官方城市：直接写城市名，如 /数据源 苏州）';
 
 export const metroHelpLine =
-  '地铁查询：/地铁 站 沈阳 青年大街、/地铁 线路 沈阳 1号线；带城市和站名可直接 /地铁 沈阳 青年大街（自动识别），/地铁站、/地铁线、/地铁查询 也可以。城市可省略（本群 /数据源 唯一 OpenMap 城市优先）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），部分城市有首末班，直通/共线以官方信息为准。';
+  '地铁查询：/地铁 站 沈阳 青年大街、/地铁 线路 沈阳 1号线、/地铁 出口 沈阳 青年大街 A；带城市和站名可直接 /地铁 沈阳 青年大街（自动识别），/地铁站、/地铁线、/地铁查询 也可以；/随机地铁站 随机抽一个站。城市可省略（本群 /数据源 唯一 OpenMap 城市优先）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），部分城市有首末班，直通/共线以官方信息为准。';
 
 export function commandHelpText() {
   const lines = helpText.split('\n');
@@ -296,7 +300,7 @@ export async function handleCommand({
     }
     // 地铁查询交给 metro.mjs：/地铁查询、/地铁站、/地铁线路（注意 /地铁 仍是物料盲盒）。
     if (metroCommands.includes(command)) {
-      return metro({
+      return await metro({
         text,
         args,
         command,
@@ -1492,8 +1496,8 @@ export function parseIncomingCommand(text) {
 
 /**
  * 一条消息多条指令：按换行或中英文分号拆分。
- * 只有每一段都是可解析的斜杠指令时才返回数组；任一段不是合法指令就返回 null，
- * 由调用方按原有逻辑整条处理，不半截执行。
+ * 至少一段以斜杠开头才视为批量输入；保留未知段，由事件层单独交给问答兜底。
+ * 普通多行聊天不拆分，已执行的指令不得随兜底文本再次执行。
  */
 export function splitMultiCommandText(text) {
   const segments = String(text ?? '')
@@ -1504,16 +1508,7 @@ export function splitMultiCommandText(text) {
   if (segments.length < 2) {
     return null;
   }
-  for (const segment of segments) {
-    if (!isSlashCommandText(segment)) {
-      return null;
-    }
-    const parsed = parseIncomingCommand(segment);
-    if (!parsed || parsed.unknown) {
-      return null;
-    }
-  }
-  return segments;
+  return segments.some(isSlashCommandText) ? segments : null;
 }
 
 /** 允许 `@机器人 /随机` 这样的前缀，只认以斜杠（含全角）开头的段。 */
@@ -1799,7 +1794,11 @@ function parseMetroNatural(input) {
   if (match) {
     const routed = routeMetroQueryArgs(match[1]);
     if (routed) {
-      return { command: routed.command, args: routed.args, label: routed.label.replace(/^\//u, '') };
+      return {
+        command: routed.command,
+        args: routed.args,
+        label: routed.label.replace(/^\//u, ''),
+      };
     }
   }
   return null;
@@ -1833,6 +1832,10 @@ function parseRailwayNatural(input) {
       args: [match[1], match[2]].filter(Boolean).join(' '),
       label: '同城车站',
     };
+  }
+  match = /^(?:随机地铁站|地铁随机站|抽(?:一)?个?地铁站)$/u.exec(input);
+  if (match) {
+    return { command: 'randometrostation', args: '', label: '随机地铁站' };
   }
   match = /^(?:随机车站|随机站|抽车站)(?:\s+([\u4e00-\u9fa5A-Za-z0-9]{1,20}))?$/u.exec(input);
   if (match) {
@@ -2252,9 +2255,7 @@ function buildWeatherCardFromReport(report, date) {
               : undefined,
         }
       : undefined,
-    footer: report?.yesterday
-      ? '数据来自公开天气服务 · 昨日 Open-Meteo'
-      : '数据来自公开天气服务',
+    footer: report?.yesterday ? '数据来自公开天气服务 · 昨日 Open-Meteo' : '数据来自公开天气服务',
   };
 }
 

@@ -61,6 +61,7 @@ export const commandLabels = {
   metroquery: '地铁查询',
   metrostation: '地铁站',
   metroline: '地铁线路',
+  randometrostation: '随机地铁站',
   materialsource: '数据源',
   railwayguide: '铁路介绍',
   station: '车站',
@@ -205,7 +206,7 @@ const commandModuleDefinitions = [
     defaultEnabled: true,
     description: '按城市查询 OpenMap 地铁车站和线路（站序、换乘、出入口、运营单位）',
     aliases: ['地铁查询', '地铁查询指令', 'metroquery', 'metro-query'],
-    commands: ['metroquery', 'metrostation', 'metroline'],
+    commands: ['metroquery', 'metrostation', 'metroline', 'randometrostation'],
   },
   {
     id: 'link',

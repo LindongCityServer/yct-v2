@@ -5,26 +5,27 @@
  * 这里不 import 网页端 TS，直接按接口契约用 fetch；网页侧接口未上线时由测试用 mock 覆盖，
  * 联调时只要 baseUrl 指向网页服务即可。
  */
+import { randomInt } from 'node:crypto';
+import { createQrDataUrl } from './card-render.mjs';
+import { getMaterialSourceConfig, MATERIAL_SOURCE_OPENMAP } from './material-sources.mjs';
 import {
-  getMaterialSourceConfig,
-  MATERIAL_SOURCE_OPENMAP,
-} from './material-sources.mjs';
-import { loadQiuwenMetroTrainMedia, loadQiuwenSubjectMedia } from './railway.mjs';
+  formatQiuwenDate,
+  formatQiuwenImageDate,
+  loadQiuwenMetroAlongLineMedia,
+  loadQiuwenMetroLinePageMedia,
+  loadQiuwenMetroTrainMedia,
+  loadQiuwenSubjectMedia,
+} from './railway.mjs';
 
 const METRO_QUERY_PATH = '/api/metro/query';
 const DEFAULT_TIMEOUT_MS = 15000;
 /** 线路站序最多展示 40 站，超出时省略中间区段并注明。 */
-const MAX_LINE_STATIONS = 40;
 /** 车站出入口最多展示 8 个，其余用数量说明。 */
 const MAX_EXITS = 8;
 const MAX_TRANSFER_STATIONS = 12;
 /** 首末班最多展示 6 条方向，超出提示“其余方向略”。 */
 const MAX_TIMETABLE_DIRECTIONS = 6;
 /** 首末班说明、数据质量备注的截断长度，避免 QQ 单条消息过长。 */
-const TIMETABLE_NOTE_MAX_CHARS = 110;
-const DATA_NOTE_MAX_CHARS = 70;
-const MAX_DATA_NOTES = 2;
-const MAX_THROUGH_SERVICES = 3;
 /** 贯通/共线覆盖：最多 3 条，相关线路查询结果按 1 小时缓存。 */
 const MAX_COVERAGE_ENTRIES = 3;
 const COVERAGE_LINE_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -34,7 +35,7 @@ const METRO_PENDING_TTL_MS = 10 * 60 * 1000;
 const METRO_PENDING_LIMIT = 200;
 const metroPendingChoices = new Map();
 
-export const metroCommands = ['metroquery', 'metrostation', 'metroline'];
+export const metroCommands = ['metroquery', 'metrostation', 'metroline', 'randometrostation'];
 
 /** 人工白名单里的直通/共线类型 → 用户可读标签，不从城市名硬编码。 */
 const THROUGH_SERVICE_LABELS = {
@@ -42,17 +43,17 @@ const THROUGH_SERVICE_LABELS = {
   'shared-track': '共线运行',
   'cross-city-transfer': '换乘对接（不是直通）',
 };
-const GENERIC_THROUGH_NOTE = '若列车为直通运行，线路归属以车内报站或官方信息为准。';
-const TIMETABLE_UNAVAILABLE_FALLBACK = '该城市暂未收录首末班数据，以车站现场/官网为准。';
 
 const USAGE = [
   '地铁查询用法（数据来自 CGo OpenMap，AGPL-3.0 / ODbL）：',
   '/地铁 站 沈阳 青年大街      查车站：所属线路、换乘、出入口、首末班',
-  '/地铁 线路 沈阳 1号线       查线路：站序、换乘站、首末站、首末班',
+  '/地铁 线路 沈阳 1号线       查线路：完整主支线站序、换乘、贯通、首末站',
+  '/地铁 出口 沈阳 青年大街 A   查指定出口：设施、地标与详细说明',
   '/地铁 沈阳 青年大街          带城市和站名时自动识别（出现 1号线/S2 等按线路查）',
   '/地铁查询 …、/地铁站 …、/地铁线 … 也可以',
+  '/随机地铁站                    从 OpenMap 可用城市随机抽一个地铁站',
   '城市可省略：本群「/数据源」只启用 1 个 OpenMap 城市时自动使用；否则跨城搜索，同名冲突时回编号选择。',
-  '首末班只在部分城市（大连、长春、呼和浩特等）收录；不含班次/票价，直通/共线以官方信息为准。',
+  '首末班只在部分城市（大连、长春、沈阳、呼和浩特等）收录；不含班次/票价，直通/共线以官方信息为准。',
 ].join('\n');
 
 /** 这些参数是物料盲盒的写法，`/地铁 <这些词>` 保持原物料行为。 */
@@ -85,6 +86,9 @@ export function routeMetroQueryArgs(rawArgs) {
   const rest = args.slice(headRaw.length).trim();
   if (METRO_MATERIAL_ARGS.has(head)) {
     return null;
+  }
+  if (head === '出口' || head === 'exit') {
+    return { command: 'metrostation', args: `出口 ${rest}`, label: '/地铁 出口' };
   }
   if (METRO_STATION_HEADS.has(head)) {
     return { command: 'metrostation', args: rest, label: '/地铁 站' };
@@ -185,6 +189,60 @@ async function runMetroQuery({
   fetchImpl,
   logger,
 }) {
+  if (command === 'randometrostation') {
+    return randomMetroStation({ client, config, fetchImpl, logger });
+  }
+  if (command === 'metrostation' && /^出口\s/u.test(args)) {
+    const tokens = args
+      .replace(/^出口\s+/u, '')
+      .trim()
+      .split(/\s+/u);
+    if (tokens.length < 3)
+      return {
+        handled: true,
+        reply: '出口查询：/地铁 出口 沈阳 青年大街 A（城市、车站、出口编号用空格分开）',
+      };
+    const code = tokens.pop();
+    const resolved = await runMetroQuery({
+      command: 'metrostation',
+      args: tokens.join(' '),
+      client,
+      context,
+      config,
+      materialSourceStore,
+      fetchImpl,
+      logger,
+    });
+    const stationCard = resolved.card;
+    if (stationCard?.type !== 'metro-station') return resolved;
+    const exits = stationCard.exits?.items ?? [];
+    const normalizedCode = (value) =>
+      String(value)
+        .replace(/出口|口/gu, '')
+        .trim()
+        .toUpperCase();
+    const exit = exits.find((item) => normalizedCode(item.code) === normalizedCode(code));
+    if (!exit)
+      return {
+        handled: true,
+        reply: `${stationCard.city} ${stationCard.name}未收录出口 ${code}。${exits.length ? `可查出口：${exits.map((item) => item.code).join('、')}` : '该站暂无出入口数据。'}`,
+      };
+    return {
+      handled: true,
+      reply: `${stationCard.city} · ${stationCard.name}站 · ${formatExit(exit)}\n${sourceLine(null)}`,
+      card: {
+        type: 'metro-exit',
+        city: stationCard.city,
+        name: stationCard.name,
+        ...exit,
+        dataSource: stationCard.dataSource,
+        updatedAt: stationCard.updatedAt,
+        qrDataUri: stationCard.qrDataUri,
+        qrCaption: stationCard.qrCaption,
+        footer: stationCard.footer,
+      },
+    };
+  }
   const parsed = parseMetroArgs(command, args);
   if (!parsed.name) {
     return { handled: true, reply: USAGE };
@@ -353,27 +411,21 @@ async function loadMetroLineMedia(data, { config, fetchImpl, logger, cityName })
   }
   const city = cityLabel(data.city) || cityName;
   const picked = pickLineStations(line);
+  const mediaBase = { config, fetchImpl, logger, city, lineName: line.name };
   try {
-    // 线路卡优先用“线路所用列车”的百科图；没有列车照片再回退线路/沿线车站图。
-    const trainMedia = await loadQiuwenMetroTrainMedia({
-      config,
-      fetchImpl,
-      logger,
-      city,
-      lineName: line.name,
-    });
-    if (trainMedia?.imageDataUri) {
-      return trainMedia;
+    // 用户指定顺序：线路页照片 → 沿线车站图片 → 线路/城市列车照片。
+    const linePageMedia = await loadQiuwenMetroLinePageMedia(mediaBase);
+    if (linePageMedia?.imageDataUri) {
+      return linePageMedia;
     }
-    return await loadQiuwenSubjectMedia({
-      config,
-      fetchImpl,
-      logger,
-      subjectKind: 'line',
-      name: line.name,
-      city,
+    const alongLineMedia = await loadQiuwenMetroAlongLineMedia({
+      ...mediaBase,
       stationCandidates: picked.stations.map((station) => station.name),
     });
+    if (alongLineMedia?.imageDataUri) {
+      return alongLineMedia;
+    }
+    return await loadQiuwenMetroTrainMedia(mediaBase);
   } catch {
     return null;
   }
@@ -388,6 +440,35 @@ function formatMediaText(media) {
   return `图/文：求闻百科${media.caption ? ` · ${media.caption}` : ''}${
     credit ? ` · ${credit}` : ''
   }`;
+}
+
+const openMapQrCache = new Map();
+const OPENMAP_DEFAULT_SITE = 'https://centralgo.site/dev/openmap/';
+
+/** 车站卡底部 CGo OpenMap 二维码（bot 侧预生成 data URI；卡片渲染不访问外网）。 */
+async function loadOpenMapQr(data) {
+  const source = data?.source && typeof data.source === 'object' ? data.source : {};
+  const url = String(source.site || source.sourceUrl || OPENMAP_DEFAULT_SITE).trim();
+  if (!/^https?:\/\//u.test(url)) {
+    return null;
+  }
+  const now = Date.now();
+  const cached = openMapQrCache.get(url);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  try {
+    // 复用随机物料/POI 卡片的二维码生成组件，保持二维码尺寸与配色一致。
+    const dataUri = await createQrDataUrl(url);
+    if (!dataUri) {
+      return null;
+    }
+    const value = { qrDataUri: dataUri, qrCaption: '扫码打开 CGo OpenMap' };
+    openMapQrCache.set(url, { expiresAt: now + 24 * 60 * 60 * 1000, value });
+    return value;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -473,6 +554,17 @@ async function buildLineCoverage(line, { client, cityId, cityName, logger }) {
       extensionStations.length > 0 && junction && terminal
         ? `；${resolved.name} 延伸 ${junction}—${terminal}`
         : '';
+    // 贯通线路本身不算换乘线路：延伸站只保留「换乘其他线路」信息（如开发区换乘 3 号线），
+    // 并排除本线与贯通相关线路，供卡片画线路标 chip。
+    const extensionTransfers = extensionStations
+      .map((stationName) => {
+        const detail = resolved.stationDetails?.find((station) => station.name === stationName);
+        const transfer = normalizeStringList(detail?.transfer).filter(
+          (name) => name !== resolved.name && name !== line.name,
+        );
+        return { name: stationName, transfer };
+      })
+      .filter((item) => item.transfer.length > 0);
     const junctionIndex = junction ? currentStations.indexOf(junction) : -1;
     const side =
       extensionStations.length > 0 && junctionIndex >= 0
@@ -485,7 +577,13 @@ async function buildLineCoverage(line, { client, cityId, cityName, logger }) {
       ...(color ? { color } : {}),
       stations: shared,
       ...(extensionStations.length > 0
-        ? { extensionStations, junction, terminal, ...(side ? { side } : {}) }
+        ? {
+            extensionStations,
+            junction,
+            terminal,
+            ...(side ? { side } : {}),
+            ...(extensionTransfers.length > 0 ? { extensionTransfers } : {}),
+          }
         : {}),
       note: `${range}（${line.name}↔${resolved.name}）${extensionNote}`,
     });
@@ -521,6 +619,10 @@ async function resolveRelatedLine({ client, cityId, cityName, relatedName, logge
           name: String(line.name ?? candidate),
           color: String(line.color ?? ''),
           stations: pickLineStations(line).stations.map((station) => station.name),
+          stationDetails: pickLineStations(line).stations.map((station) => ({
+            name: station.name,
+            transfer: station.transferLines,
+          })),
         };
       }
     } catch (error) {
@@ -578,22 +680,133 @@ function trimCoverageCache() {
   coverageLineCache.delete(oldest);
 }
 
-async function renderResolvedDetail(data, { client, cityId, cityName, config, fetchImpl, logger, queryName }) {
+const stationTransferCache = new Map();
+const STATION_TRANSFER_CACHE_TTL_MS = 60 * 60 * 1000;
+
+/** 线路响应里的站点只有 transfer:true/false，换乘线路名要查一次站点详情；结果按城市+站名缓存 1 小时。 */
+async function resolveStationTransferNames({ client, cityId, stationName, logger }) {
+  const key = `${cityId}|${stationName}`;
+  const now = Date.now();
+  const cached = stationTransferCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.names;
+  }
+  let names = [];
+  try {
+    const result = await client.query({ city: cityId, station: stationName });
+    if (result.ok && result.data?.station) {
+      names = normalizeStringList(result.data.station.transfer);
+    }
+  } catch (error) {
+    logger?.warn?.(`换乘线路查询失败（${stationName}）：`, error?.message ?? error);
+  }
+  stationTransferCache.set(key, { expiresAt: now + STATION_TRANSFER_CACHE_TTL_MS, names });
+  if (stationTransferCache.size > 500) {
+    const oldest = stationTransferCache.keys().next().value;
+    stationTransferCache.delete(oldest);
+  }
+  return names;
+}
+
+const cityLineColorCache = new Map();
+const CITY_LINE_COLOR_CACHE_TTL_MS = 60 * 60 * 1000;
+
+/** 城市线路名 → 颜色（换乘线路标 chip 用），按城市缓存 1 小时。 */
+async function loadCityLineColors({ client, cityId, logger }) {
+  const key = String(cityId);
+  const now = Date.now();
+  const cached = cityLineColorCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.colors;
+  }
+  const colors = new Map();
+  try {
+    const result = await client.query({ city: cityId });
+    const lines = Array.isArray(result.data?.lines) ? result.data.lines : [];
+    for (const line of lines) {
+      const name = String(line?.name ?? '').trim();
+      const color = normalizeCardColor(line?.color);
+      if (name && color) {
+        colors.set(name, color);
+      }
+    }
+  } catch (error) {
+    logger?.warn?.(`线路颜色查询失败（${cityId}）：`, error?.message ?? error);
+  }
+  cityLineColorCache.set(key, {
+    expiresAt: now + CITY_LINE_COLOR_CACHE_TTL_MS,
+    colors,
+  });
+  return colors;
+}
+
+/** 把换乘线路名转成卡片 chip 需要的 { name, color }。 */
+function normalizeTransferChips(names, colorMap) {
+  return normalizeStringList(names).map((name) => ({
+    name,
+    ...(colorMap?.get(name) ? { color: colorMap.get(name) } : {}),
+  }));
+}
+
+/** 预先拉取本线换乘站/贯通延伸站的换乘线路名，供卡片做线路标 chip。 */
+async function hydrateLineTransferNames({ client, cityId, line, coverage, logger }) {
+  const names = new Set();
+  for (const station of pickLineStations(line).stations) {
+    if (station.transfer || station.transferLines.length > 0) {
+      names.add(station.name);
+    }
+  }
+  for (const entry of Array.isArray(coverage) ? coverage : []) {
+    for (const stationName of entry.extensionStations ?? []) {
+      names.add(stationName);
+    }
+  }
+  const lookup = [...names];
+  const pairs = [];
+  let nextIndex = 0;
+  // 长线后段同样补全换乘信息，以有限并发控制上游负载。
+  await Promise.all(
+    Array.from({ length: Math.min(4, lookup.length) }, async () => {
+      while (nextIndex < lookup.length) {
+        const stationName = lookup[nextIndex++];
+        const transfer = await resolveStationTransferNames({ client, cityId, stationName, logger });
+        pairs.push([stationName, transfer]);
+      }
+    }),
+  );
+  return new Map(pairs.filter(([, transfer]) => transfer.length > 0));
+}
+
+async function renderResolvedDetail(
+  data,
+  { client, cityId, cityName, config, fetchImpl, logger, queryName },
+) {
   const mediaDeps = { config, fetchImpl, logger, cityName };
   if (data?.kind === 'search') {
     const candidates = normalizeCandidates(data);
     if (candidates.length === 1) {
       const detail = await loadCandidateDetail(client, cityId, candidates[0], queryName);
       if (detail && detail.station) {
-        const media = await loadMetroStationMedia(detail, mediaDeps);
-        return renderStation(detail, media);
+        const [media, qr] = await Promise.all([
+          loadMetroStationMedia(detail, mediaDeps),
+          loadOpenMapQr(detail),
+        ]);
+        return renderStation(detail, media, qr);
       }
       if (detail && detail.line) {
-        const [media, coverage] = await Promise.all([
+        const [media, coverage, lineColors] = await Promise.all([
           loadMetroLineMedia(detail, mediaDeps),
           buildLineCoverage(detail.line, { client, cityId, cityName, logger }),
+          loadCityLineColors({ client, cityId, logger }),
         ]);
-        return renderLine(detail, media, coverage);
+        const transferNames = await hydrateLineTransferNames({
+          client,
+          cityId,
+          line: detail.line,
+          coverage,
+          logger,
+        });
+        return renderLine(detail, media, coverage, transferNames, lineColors);
       }
     }
     return { reply: searchReply(queryName, data) };
@@ -602,15 +815,26 @@ async function renderResolvedDetail(data, { client, cityId, cityName, config, fe
     return { reply: ambiguousReply(queryName, data) };
   }
   if (data?.station && typeof data.station === 'object') {
-    const media = await loadMetroStationMedia(data, mediaDeps);
-    return renderStation(data, media);
+    const [media, qr] = await Promise.all([
+      loadMetroStationMedia(data, mediaDeps),
+      loadOpenMapQr(data),
+    ]);
+    return renderStation(data, media, qr);
   }
   if (data?.line && typeof data.line === 'object') {
-    const [media, coverage] = await Promise.all([
+    const [media, coverage, lineColors] = await Promise.all([
       loadMetroLineMedia(data, mediaDeps),
       buildLineCoverage(data.line, { client, cityId, cityName, logger }),
+      loadCityLineColors({ client, cityId, logger }),
     ]);
-    return renderLine(data, media, coverage);
+    const transferNames = await hydrateLineTransferNames({
+      client,
+      cityId,
+      line: data.line,
+      coverage,
+      logger,
+    });
+    return renderLine(data, media, coverage, transferNames, lineColors);
   }
   return {
     reply: '地铁查询没有返回可读结果，请换个写法再试（例如「/地铁查询 站 沈阳 青年大街」）。',
@@ -725,7 +949,7 @@ async function handleCrossCityResult(data, { parsed, client, context, config, fe
   if (omittedApproximate > 0) {
     lines.push(`（另有 ${omittedApproximate} 个名称相近的候选未列出，可补城市或写完整站名。）`);
   }
-  lines.push('回复「/地铁 1」或「/地铁 沈阳 人民广场」继续查询。');
+  lines.push('请补充城市查询，例如「/地铁 沈阳 人民广场」。');
   saveMetroPendingChoice(context, {
     query: parsed.name,
     candidates: effectiveCandidates.slice(0, 10),
@@ -853,6 +1077,95 @@ function saveMetroPendingChoice(context, { query, candidates }) {
     const oldest = metroPendingChoices.keys().next().value;
     metroPendingChoices.delete(oldest);
   }
+}
+
+/**
+ * /随机地铁站：从 OpenMap 可用城市里随机抽一条已开通线路和一个已开通车站，
+ * 复用站查询渲染（含卡片、首末班、求闻配图）；最多重试 6 次避免空城市/空线。
+ */
+async function randomMetroStation({ client, config, fetchImpl, logger }) {
+  const citiesResult = await loadCities(client);
+  if (!citiesResult.ok || citiesResult.list.length === 0) {
+    return { handled: true, reply: '随机地铁站暂时拿不到可用城市数据，请稍后再试。' };
+  }
+  // 先随机遍历城市，避免连续六次重抽同一个坏城市；城市用尽后才开始下一轮。
+  let remainingCities = [];
+  const isOpen = (item) =>
+    item?.name &&
+    item.opened !== false &&
+    !['unopened', 'closed', 'planned', 'construction', 'suspended'].includes(item.status);
+  // OpenMap 还收录 BRT/智轨；线路 API 尚不统一提供制式，用明确的线路标识补充过滤。
+  // 不按运营商过滤，公交公司也可能运营真正的有轨电车。
+  const isRailLine = (line) =>
+    !/^(?:bus|brt|srt|art|trolleybus)$/iu.test(
+      String(line?.transport ?? line?.mode ?? line?.type ?? ''),
+    ) &&
+    !/(?:快速公交|无轨电车|智轨|公交线)|(?:^|[^a-z])(?:brt|srt|art)(?=\d|[^a-z]|$)/iu.test(
+      `${line?.id ?? ''} ${line?.name ?? ''}`,
+    );
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    if (remainingCities.length === 0) remainingCities = [...citiesResult.list];
+    const [city] = remainingCities.splice(randomInt(remainingCities.length), 1);
+    try {
+      const cityResult = await client.query({ city: city.id });
+      if (!cityResult.ok) {
+        continue;
+      }
+      const lines = (Array.isArray(cityResult.data?.lines) ? cityResult.data.lines : []).filter(
+        (line) => isOpen(line) && isRailLine(line),
+      );
+      if (lines.length === 0) {
+        continue;
+      }
+      const line = lines[randomInt(lines.length)];
+      const lineResult = await client.query({ city: city.id, line: line.name });
+      if (!lineResult.ok) {
+        continue;
+      }
+      const lineDetail = lineResult.data?.line;
+      // 展示用的主交路不能充当抽样全集：支线独有站也必须有机会被抽到。
+      const stations = [
+        ...(Array.isArray(lineDetail?.stations) ? lineDetail.stations : []),
+        ...(Array.isArray(lineDetail?.ways) ? lineDetail.ways : []).flatMap((way) =>
+          Array.isArray(way?.stations) ? way.stations : [],
+        ),
+      ];
+      const openedStations = [
+        ...new Map(
+          stations.filter(isOpen).map((station) => [station.id || station.name, station]),
+        ).values(),
+      ];
+      if (openedStations.length === 0) {
+        continue;
+      }
+      const station = openedStations[randomInt(openedStations.length)];
+      const stationResult = await client.query({ city: city.id, station: station.name });
+      if (
+        !stationResult.ok ||
+        stationResult.data?.kind !== 'station' ||
+        !isOpen(stationResult.data?.station)
+      ) {
+        continue;
+      }
+      const rendered = await renderResolvedDetail(stationResult.data, {
+        client,
+        cityId: city.id,
+        cityName: city.name,
+        config,
+        fetchImpl,
+        logger,
+        queryName: station.name,
+      });
+      return {
+        handled: true,
+        reply: `随机地铁站：${city.name} · ${station.name}\n${rendered.reply}`,
+        ...(rendered.card ? { card: rendered.card } : {}),
+      };
+    } catch (error) {
+      logger?.warn?.(`随机地铁站尝试失败（${city.id}）：`, error?.message ?? error);
+    }
+  }
+  return { handled: true, reply: '随机地铁站暂时没抽到可用车站，请稍后再试。' };
 }
 
 function parseMetroArgs(command, args) {
@@ -1075,7 +1388,7 @@ function metroErrorReply(code, { kind, name, cityLabel, data } = {}) {
   }
 }
 
-function renderStation(data, media) {
+function renderStation(data, media, qr = null) {
   const station = data.station ?? {};
   const name = String(station.name ?? station.stationName ?? '未命名车站');
   const city = cityLabel(data.city);
@@ -1090,17 +1403,14 @@ function renderStation(data, media) {
   const exits = normalizeExits(station.exits);
 
   const out = [`「${name}」地铁站${city ? `（${city}）` : ''}`];
-  out.push(`所属线路：${lineNames.length > 0 ? lineNames.join('、') : '未标注'}`);
-  if (transferNames.length > 1) {
-    out.push(`换乘线路：${transferNames.join('、')}`);
-  }
+  const allLineNames = unique([...lineNames, ...transferNames]);
+  if (allLineNames.length) out.push(`线路：${allLineNames.join('、')}`);
   if (operators.length > 0) {
     out.push(`运营单位：${operators.join('；')}`);
   }
   if (exits.length > 0) {
-    const shown = exits.slice(0, MAX_EXITS).map(formatExit);
-    const more = exits.length > shown.length ? ` 等 ${exits.length} 个出入口` : '';
-    out.push(`出入口：${shown.join('、')}${more}`);
+    const shown = exits.map((exit) => exit.code).filter(Boolean);
+    if (shown.length) out.push(`出入口：${shown.join('、')}`);
   }
   appendTimetableBlock(out, {
     timetable: station.timetable,
@@ -1120,21 +1430,30 @@ function renderStation(data, media) {
   } else if (typeof station.operationStatus === 'string' && station.operationStatus.trim()) {
     out.push(`开通状态：${station.operationStatus.trim()}`);
   }
-  appendDataNotes(out, data);
-  const mediaText = formatMediaText(media);
-  if (mediaText) {
-    out.push(mediaText);
-  }
-  out.push(sourceLine(data.source));
-  return { reply: out.join('\n'), card: buildStationCard(data, media) };
+  return { reply: out.join('\n'), card: buildStationCard(data, media, qr) };
 }
 
-function renderLine(data, media, coverage = []) {
+function renderLine(data, media, coverage = [], transferNames = new Map(), lineColors = new Map()) {
   const line = data.line ?? {};
   const name = String(line.name ?? line.lineName ?? '未命名线路');
   const city = cityLabel(data.city);
   const picked = pickLineStations(line);
   const stations = picked.stations;
+  const card = buildLineCard(data, media, coverage, transferNames, lineColors);
+  const annotateStation = (stationName) => {
+    const station = normalizeStations(line.stations).find((item) => item.name === stationName);
+    const transfers = unique(transferNames.get(stationName) ?? station?.transferLines ?? []).filter(
+      (value) => value !== name && !coverage.some((item) => item.lineName === value),
+    );
+    const annotations = transfers.length ? [`换乘${transfers.join('、')}`] : [];
+    for (const item of coverage.filter((item) => item.junction === stationName)) {
+      const extension = item.extensionStations?.length
+        ? item.extensionStations
+        : item.stations?.filter((value) => value !== stationName) || [];
+      if (extension.length) annotations.push(`→贯通·${item.lineName}：${extension.join('→')}`);
+    }
+    return stationName + (annotations.length ? `（${annotations.join('；')}）` : '');
+  };
   const stationNames = unique(stations.map((station) => station.name).filter(Boolean));
   const transferStations = stations.filter((station) => station.transfer);
 
@@ -1149,27 +1468,13 @@ function renderLine(data, media, coverage = []) {
         ? `，全线 ${lineStationCount} 站`
         : '';
     out.push(
-      `站序（共 ${stationNames.length} 站${countSuffix}）：${formatStationSequence(stationNames)}`,
+      `站序（共 ${stationNames.length} 站${countSuffix}）：${stationNames.map(annotateStation).join(' → ')}`,
     );
   }
-  if (picked.wayCount > 1) {
+  for (const branch of card.branches ?? [])
     out.push(
-      `（该线有 ${picked.wayCount} 种交路，本次展示${
-        picked.wayName ? `「${picked.wayName}」` : '主要交路'
-      }，站序可能与现场不同）`,
+      `支线（${branch.name}，接轨${branch.junction}）：${branch.stations.map(annotateStation).join(' → ')}`,
     );
-  }
-  if (transferStations.length > 0) {
-    const shown = transferStations
-      .slice(0, MAX_TRANSFER_STATIONS)
-      .map((station) =>
-        station.transferLines.length > 0
-          ? `${station.name}（换乘 ${station.transferLines.join('、')}）`
-          : station.name,
-      );
-    const more = transferStations.length > shown.length ? ' 等' : '';
-    out.push(`换乘站：${shown.join('、')}${more}`);
-  }
   const operator = String(line.operator ?? '').trim();
   const operators = operator ? [operator] : normalizeStringList(line.operators);
   if (operators.length > 0) {
@@ -1200,52 +1505,16 @@ function renderLine(data, media, coverage = []) {
   if (unopened.length > 0) {
     out.push(`未开通区段：${unopened.join('、')}`);
   }
-  appendTimetableBlock(out, {
-    timetable: line.timetable,
-    available: line.timetableAvailable,
-    note: line.timetableNote,
-    includeLineName: false,
-  });
-  appendThroughServices(out, line.throughServices);
-  if (Array.isArray(coverage) && coverage.length > 0) {
-    const currentFirst = String(line.first ?? line.firstStation ?? '');
-    const currentLast = String(line.last ?? line.lastStation ?? '');
-    const ranges = coverage.map((item) => {
-      const own = currentFirst && currentLast ? `${line.name} ${currentFirst}—${currentLast}` : line.name;
-      if (Array.isArray(item.extensionStations) && item.extensionStations.length > 0) {
-        const extension = [item.junction, item.terminal].filter(Boolean).join('—');
-        return `${own}；${item.lineName} ${extension}`;
-      }
-      const shared = Array.isArray(item.stations) ? item.stations : [];
-      const sharedRange =
-        shared.length > 1 ? `${shared[0]}—${shared[shared.length - 1]}` : shared[0] || '';
-      return `${own}；${item.lineName} ${sharedRange}`;
-    });
-    out.push(`贯通区段：${ranges.join('；')}`);
-  }
-  appendDataNotes(out, data, { throughServices: line.throughServices });
   const mediaText = formatMediaText(media);
   if (mediaText) {
     out.push(mediaText);
   }
   out.push(sourceLine(data.source));
-  return { reply: out.join('\n'), card: buildLineCard(data, media, coverage) };
+  return {
+    reply: out.join('\n'),
+    card,
+  };
 }
-
-/** 首末班方向记录里需要透传给卡片的时间/标签字段。 */
-const TIMETABLE_DIRECTION_FIELDS = [
-  'first',
-  'last',
-  'firstWorkday',
-  'firstRestday',
-  'firstSummer',
-  'firstWinter',
-  'lastWorkday',
-  'lastRestday',
-  'lastSummer',
-  'lastWinter',
-  'serviceLabel',
-];
 
 /** 把接口首末班方向清洗成卡片字段（时间只保留 HH:MM，兼容 task-11 的新季节字段）。 */
 function mapTimetableDirections(value, limit) {
@@ -1262,18 +1531,19 @@ function mapTimetableDirections(value, limit) {
     if (direction.direction === 'up' || direction.direction === 'down') {
       item.direction = direction.direction;
     }
-    for (const key of TIMETABLE_DIRECTION_FIELDS) {
-      if (key === 'serviceLabel') {
-        if (typeof direction.serviceLabel === 'string' && direction.serviceLabel.trim()) {
-          item.serviceLabel = direction.serviceLabel.trim();
-        }
-        continue;
-      }
-      const time = normalizeTimetableTime(direction[key]);
-      if (time) {
-        item[key] = time;
-      }
+    const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    const summer = now.getUTCMonth() + 1 >= 4 && now.getUTCMonth() + 1 <= 10;
+    const workday = now.getUTCDay() >= 1 && now.getUTCDay() <= 5;
+    for (const key of ['first', 'last']) {
+      const dayTime = direction[key + (workday ? 'Workday' : 'Restday')];
+      const seasonTime = direction[key + (summer ? 'Summer' : 'Winter')];
+      const time =
+        normalizeTimetableTime(dayTime) ||
+        normalizeTimetableTime(seasonTime) ||
+        normalizeTimetableTime(direction[key]);
+      if (time) item[key] = time;
     }
+    if (!item.first && !item.last) continue;
     mapped.push(item);
     if (mapped.length >= limit) {
       break;
@@ -1295,7 +1565,7 @@ function formatCardUpdatedAt(value) {
  * 车站卡（metro-station）：参照铁路车站档案卡版式。
  * 线路色图标块 + 色带 + meta + 所属线路色点 + 车站档案网格 + 首末班方向表。
  */
-function buildStationCard(data, media) {
+function buildStationCard(data, media, qr = null) {
   const station = data?.station;
   if (!station || typeof station !== 'object') {
     return undefined;
@@ -1313,11 +1583,8 @@ function buildStationCard(data, media) {
   const exits = normalizeExits(station.exits);
   const directions = mapTimetableDirections(station.timetable?.directions, 6);
   const timetableAvailable = directions.length > 0;
-  const firstLineColor =
-    lines.map((line) => normalizeCardColor(line.color)).find(Boolean) ?? '';
-  const updatedAt = formatCardUpdatedAt(
-    data?.source?.fetchedAt ?? station.timetable?.retrievedAt,
-  );
+  const firstLineColor = lines.map((line) => normalizeCardColor(line.color)).find(Boolean) ?? '';
+  const updatedAt = formatCardUpdatedAt(data?.source?.fetchedAt ?? station.timetable?.retrievedAt);
 
   return {
     type: 'metro-station',
@@ -1337,14 +1604,24 @@ function buildStationCard(data, media) {
     operators,
     exits: {
       count: exits.length,
-      codes: exits
-        .slice(0, 4)
-        .map((exit) => exit.code)
-        .filter(Boolean),
+      codes: exits.map((exit) => exit.code).filter(Boolean),
+      items: exits.map((exit) => ({
+        code: exit.code || '',
+        ...(exit.description ? { description: exit.description } : {}),
+        ...(exit.landmarks?.length ? { landmarks: exit.landmarks } : {}),
+        ...(exit.facilities?.length ? { facilities: exit.facilities } : {}),
+        ...(exit.facilityIcons?.length ? { facilityIcons: exit.facilityIcons } : {}),
+        ...(exit.orientation ? { orientation: exit.orientation } : {}),
+        ...(exit.accessible ? { accessible: true } : {}),
+        ...(exit.status ? { status: exit.status } : {}),
+      })),
       available: station.exitsAvailable !== false,
     },
     dataSource: String(data?.source?.name ?? 'CGo OpenMap'),
     ...(updatedAt ? { updatedAt } : {}),
+    ...(qr?.qrDataUri
+      ? { qrDataUri: qr.qrDataUri, ...(qr.qrCaption ? { qrCaption: qr.qrCaption } : {}) }
+      : {}),
     timetableAvailable,
     ...(timetableAvailable && station.timetable?.source
       ? { timetableSource: String(station.timetable.source) }
@@ -1353,13 +1630,13 @@ function buildStationCard(data, media) {
       ? { timetableNote: String(station.timetableNote) }
       : {}),
     directions,
-    ...(station.officialQueryUrl
-      ? { officialQueryUrl: String(station.officialQueryUrl) }
-      : {}),
+    ...(station.officialQueryUrl ? { officialQueryUrl: String(station.officialQueryUrl) } : {}),
     ...(media?.imageDataUri
       ? {
           imageDataUri: media.imageDataUri,
-          ...(media.credit ? { imageCredit: String(media.credit) } : {}),
+          imageCredit: [media.credit ? String(media.credit) : '', formatQiuwenImageDate(media).text]
+            .filter(Boolean)
+            .join(' · '),
           ...(media.caption ? { imageCaption: String(media.caption) } : {}),
           ...(media.sourceUrl ? { imageSourceUrl: String(media.sourceUrl) } : {}),
         }
@@ -1372,7 +1649,13 @@ function buildStationCard(data, media) {
  * 线路卡（metro-line）：参照火车班次卡版式。
  * 线路色带 + meta + 首末班摘要 + 纵向站序时间轴 + 贯通覆盖配色 + 直通/共线紧凑说明。
  */
-function buildLineCard(data, media, coverage = []) {
+function buildLineCard(
+  data,
+  media,
+  coverage = [],
+  transferNames = new Map(),
+  lineColors = new Map(),
+) {
   const line = data?.line;
   if (!line || typeof line !== 'object') {
     return undefined;
@@ -1380,13 +1663,95 @@ function buildLineCard(data, media, coverage = []) {
   const city = cityLabel(data.city);
   const name = String(line.name ?? line.lineName ?? '未命名线路');
   const picked = pickLineStations(line);
+  const mainNames = new Set(picked.stations.map((station) => station.name));
+  const includedNames = new Set(mainNames);
+  const branches = [];
+  for (const way of Array.isArray(line.ways) ? line.ways : []) {
+    const all = normalizeStations(way.stations);
+    let run = [];
+    let previousJunction = '';
+    const flush = (nextJunction = '') => {
+      if (run.length)
+        branches.push({
+          name: String(way.name || way.key || '支线'),
+          junction: [previousJunction, nextJunction].filter(Boolean).join(' / '),
+          stations: run,
+        });
+      run = [];
+    };
+    for (const station of all) {
+      if (mainNames.has(station.name)) {
+        flush(station.name);
+        previousJunction = station.name;
+      } else if (!includedNames.has(station.name)) {
+        run.push(station.name);
+        includedNames.add(station.name);
+      }
+    }
+    flush();
+  }
   const transferSet = new Set(normalizeStringList(line.transferStations));
-  const stations = picked.stations.slice(0, 60).map((station) => ({
-    name: station.name,
-    ...(station.transferLines.length > 0 ? { transfer: station.transferLines } : {}),
-    ...(station.transfer || transferSet.has(station.name) ? { isTransfer: true } : {}),
-    opened: station.opened !== false,
-  }));
+  // 贯通运行的对应线路不算“换乘线路”：例如九里只与 3 号线支线贯通，不应标成换乘站；
+  // 只有换乘其他线路（如开发区换乘 3 号线）才画线路标 chip。
+  const throughLineNames = new Set(
+    [
+      name,
+      ...(Array.isArray(coverage) ? coverage : []).map((entry) => String(entry?.lineName ?? '')),
+    ].filter(Boolean),
+  );
+  const junctionNames = new Set(
+    (Array.isArray(coverage) ? coverage : []).map((entry) => entry?.junction).filter(Boolean),
+  );
+  const extensionNames = new Set(
+    (Array.isArray(coverage) ? coverage : []).flatMap((entry) =>
+      Array.isArray(entry?.extensionStations) ? entry.extensionStations : [],
+    ),
+  );
+  const stations = picked.stations.map((station) => {
+    const rawTransfers = transferNames.get(station.name) ?? station.transferLines;
+    const keptTransfers = rawTransfers.filter(
+      (lineName) => lineName !== name && !throughLineNames.has(lineName),
+    );
+    // 站点详情查不到线路名、只声明“换乘站”时保留灰色描边；贯通接轨站/延伸站不算换乘。
+    const declaredTransfer =
+      rawTransfers.length === 0 &&
+      (station.transfer || transferSet.has(station.name)) &&
+      !junctionNames.has(station.name) &&
+      !extensionNames.has(station.name);
+    return {
+      name: station.name,
+      ...(keptTransfers.length > 0
+        ? { transfer: normalizeTransferChips(keptTransfers, lineColors) }
+        : {}),
+      ...(keptTransfers.length > 0 || declaredTransfer ? { isTransfer: true } : {}),
+      opened: station.opened !== false,
+    };
+  });
+  // 贯通延伸站也补上换乘线路（排除本线与相关贯通线路），例如开发区换乘 3 号线。
+  const cardCoverage =
+    Array.isArray(coverage) && coverage.length > 0
+      ? coverage.map((entry) => {
+          const relatedName = String(entry?.lineName ?? '');
+          const extensionTransfers = (
+            Array.isArray(entry?.extensionStations) ? entry.extensionStations : []
+          )
+            .map((stationName) => {
+              const transfer = (transferNames.get(stationName) ?? []).filter(
+                (lineName) =>
+                  lineName !== name && lineName !== relatedName && !throughLineNames.has(lineName),
+              );
+              return {
+                name: stationName,
+                transfer: normalizeTransferChips(transfer, lineColors),
+              };
+            })
+            .filter((item) => item.transfer.length > 0);
+          return {
+            ...entry,
+            ...(extensionTransfers.length > 0 ? { extensionTransfers } : {}),
+          };
+        })
+      : [];
   const first = String(line.first ?? line.firstStation ?? picked.stations[0]?.name ?? '');
   const last = String(
     line.last ?? line.lastStation ?? picked.stations[picked.stations.length - 1]?.name ?? '',
@@ -1409,6 +1774,12 @@ function buildLineCard(data, media, coverage = []) {
 
   return {
     type: 'metro-line',
+    branches,
+    isLoop: line.isLoop === true,
+    loopDirection:
+      line.loopDirection === 'clockwise' || line.loopDirection === 'counterclockwise'
+        ? line.loopDirection
+        : 'unknown',
     city: city || '地铁',
     name,
     ...(color ? { color } : {}),
@@ -1428,11 +1799,13 @@ function buildLineCard(data, media, coverage = []) {
       : {}),
     directions,
     ...(notes.length > 0 ? { notes } : {}),
-    ...(Array.isArray(coverage) && coverage.length > 0 ? { coverage } : {}),
+    ...(cardCoverage.length > 0 ? { coverage: cardCoverage } : {}),
     ...(media?.imageDataUri
       ? {
           imageDataUri: media.imageDataUri,
-          ...(media.credit ? { imageCredit: String(media.credit) } : {}),
+          imageCredit: [media.credit ? String(media.credit) : '', formatQiuwenImageDate(media).text]
+            .filter(Boolean)
+            .join(' · '),
           ...(media.caption ? { imageCaption: String(media.caption) } : {}),
           ...(media.sourceUrl ? { imageSourceUrl: String(media.sourceUrl) } : {}),
         }
@@ -1466,32 +1839,11 @@ function appendTimetableBlock(
   out,
   { timetable, available, note, officialQueryUrl, includeLineName = false } = {},
 ) {
-  const directions = Array.isArray(timetable?.directions)
-    ? timetable.directions.filter(isTimetableDirection)
-    : [];
-  if (directions.length > 0) {
-    const shown = directions
-      .slice(0, MAX_TIMETABLE_DIRECTIONS)
-      .map((direction) => formatTimetableDirection(direction, { includeLineName }));
-    const more = directions.length > shown.length ? '（其余方向略）' : '';
-    out.push(`首末班：${shown.join('；')}${more}`);
-    const source = truncateText(timetable.source, 80);
-    if (source) {
-      out.push(`首末班来源：${source}`);
-    }
-    const timetableNote = truncateText(timetable.note, TIMETABLE_NOTE_MAX_CHARS);
-    if (timetableNote) {
-      out.push(`首末班说明：${timetableNote}`);
-    }
-    return;
-  }
-  const unavailableNote =
-    sanitizeTimetableNote(truncateText(note, 130)) || TIMETABLE_UNAVAILABLE_FALLBACK;
-  out.push(`首末班：${unavailableNote}`);
-  const url = String(officialQueryUrl ?? '').trim();
-  if (url && /^https?:\/\//iu.test(url)) {
-    out.push(`官网查询：${url}`);
-  }
+  const directions = mapTimetableDirections(timetable?.directions, MAX_TIMETABLE_DIRECTIONS);
+  if (directions.length)
+    out.push(
+      `首末班：${directions.map((direction) => formatTimetableDirection(direction, { includeLineName })).join('；')}`,
+    );
 }
 
 function isTimetableDirection(direction) {
@@ -1569,86 +1921,7 @@ function formatLastTime(direction) {
 
 function normalizeTimetableTime(value) {
   const text = String(value ?? '').trim();
-  return /^\d{1,2}:\d{2}$/u.test(text) ? text : '';
-}
-
-/**
- * 直通/共线提示：只读 `line.throughServices` 的 kind/relatedLines/note/source，不按城市硬编码。
- * 没有白名单关系时保留原来的通用提示。
- */
-function appendThroughServices(out, value) {
-  const services = Array.isArray(value)
-    ? value.filter((service) => service && typeof service === 'object')
-    : [];
-  if (services.length === 0) {
-    out.push(GENERIC_THROUGH_NOTE);
-    return;
-  }
-  out.push('直通/共线：');
-  for (const service of services.slice(0, MAX_THROUGH_SERVICES)) {
-    const kind = String(service.kind ?? '').trim();
-    const kindLabel = THROUGH_SERVICE_LABELS[kind] ?? '直通/共线关系';
-    const related = normalizeStringList(service.relatedLines);
-    const effectiveFrom = String(service.effectiveFrom ?? '').trim();
-    let line = `· ${kindLabel}：${related.length > 0 ? related.join('、') : (service.id ?? '相关线路')}`;
-    if (effectiveFrom) {
-      line += `（${effectiveFrom} 起）`;
-    }
-    const note = truncateText(service.note, 90);
-    if (note) {
-      line += `；${note.replace(/[。；]\s*$/u, '')}`;
-    }
-    const source = truncateText(service.source, 45);
-    if (source) {
-      line += `；来源：${source}`;
-    }
-    out.push(line);
-  }
-}
-
-/** 顶层 notes（数据集说明/线路提示/车站提示）最多展示 3 条；与直通块重复的整段跳过。 */
-function appendDataNotes(out, data, { throughServices } = {}) {
-  const notes = Array.isArray(data?.notes) ? data.notes : [];
-  const services = Array.isArray(throughServices) ? throughServices : [];
-  const shown = new Set();
-  for (const raw of notes) {
-    if (typeof raw !== 'string' || !raw.trim()) {
-      continue;
-    }
-    const text = raw.trim();
-    if (isThroughServiceNoteText(text, services)) {
-      continue;
-    }
-    const clipped = truncateText(sanitizeDataNote(text), DATA_NOTE_MAX_CHARS);
-    if (!clipped || shown.has(clipped)) {
-      continue;
-    }
-    shown.add(clipped);
-    out.push(`备注：${clipped}`);
-    if (shown.size >= MAX_DATA_NOTES) {
-      break;
-    }
-  }
-}
-
-/** 数据源内部解析/读取报错对 QQ 用户没有意义，收成一句数据质量说明。 */
-function sanitizeDataNote(text) {
-  if (/(?:无法解析|解析失败|读取失败|偏移\s*\d|unexpected|json)/iu.test(text)) {
-    return '数据源有部分字段解析失败，相关数据可能缺失，以官方信息为准。';
-  }
-  return text;
-}
-
-/** 顶层 notes 里的直通提示是 `${service.note}（来源：…）`，避免和直通块重复展示。 */
-function isThroughServiceNoteText(text, services) {
-  return services.some((service) => {
-    const note = String(service?.note ?? '').trim();
-    if (!note) {
-      return false;
-    }
-    const prefix = note.slice(0, 34);
-    return prefix.length >= 12 && text.includes(prefix);
-  });
+  return /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(text) ? text : '';
 }
 
 function truncateText(value, maxChars) {
@@ -1659,15 +1932,6 @@ function truncateText(value, maxChars) {
     return '';
   }
   return text.length > maxChars ? `${text.slice(0, Math.max(1, maxChars - 1))}…` : text;
-}
-
-/** 服务端 timetableNote 里可能带 internal 变量名，展示前清掉。 */
-function sanitizeTimetableNote(text) {
-  return String(text ?? '')
-    .replace(/[（(]\s*officialQueryUrl\s*[）)]/giu, '')
-    .replace(/officialQueryUrl/giu, '')
-    .replace(/\s{2,}/gu, ' ')
-    .trim();
 }
 
 function pickLineStations(line) {
@@ -1694,15 +1958,6 @@ function pickLineStations(line) {
     wayCount: usable.length,
     wayName: String(main.name ?? '').trim(),
   };
-}
-
-function formatStationSequence(names) {
-  if (names.length <= MAX_LINE_STATIONS) {
-    return names.join(' → ');
-  }
-  const head = names.slice(0, Math.floor(MAX_LINE_STATIONS / 2));
-  const tail = names.slice(-Math.floor(MAX_LINE_STATIONS / 2));
-  return `${head.join(' → ')} → …（中间省略 ${names.length - MAX_LINE_STATIONS} 站）→ ${tail.join(' → ')}`;
 }
 
 function normalizeLines(value) {
@@ -1763,8 +2018,29 @@ function normalizeExits(value) {
         }
         return {
           code: String(item?.code ?? item?.exitCode ?? '').trim(),
-          description: String(item?.description ?? item?.name ?? '').trim(),
+          description: String(item?.description ?? item?.desc ?? item?.name ?? '').trim(),
           landmarks: normalizeStringList(item?.landmarks),
+          facilities: (Array.isArray(item?.facilities) ? item.facilities : [])
+            .map((facility) =>
+              typeof facility === 'string'
+                ? facility.trim()
+                : String(facility?.description ?? '').trim(),
+            )
+            .filter(Boolean),
+          facilityIcons: (Array.isArray(item?.facilities) ? item.facilities : [])
+            .filter((facility) =>
+              typeof facility === 'string'
+                ? facility.trim()
+                : String(facility?.description ?? '').trim(),
+            )
+            .map((facility) =>
+              typeof facility === 'object'
+                ? String(facility?.symbolIcon ?? facility?.type ?? 'unknown') || 'unknown'
+                : 'unknown',
+            ),
+          orientation: String(item?.orientation ?? '').trim(),
+          accessible: item?.accessible === true,
+          status: String(item?.status ?? '').trim(),
         };
       })
       .filter((exit) => exit.code || exit.description);
@@ -1784,10 +2060,10 @@ function normalizeExits(value) {
 function formatExit(exit) {
   const details = unique([
     exit.description,
+    ...(exit.facilities ?? []).map((facility) => `设施：${facility}`),
     ...exit.landmarks.slice(0, 2).map((landmark) => `地标：${landmark}`),
   ])
     .filter(Boolean)
-    .slice(0, 2)
     .join('；');
   if (exit.code && details) {
     return `${exit.code}（${details}）`;

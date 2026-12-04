@@ -782,17 +782,28 @@ export class QQBot {
       }
     }
 
-    // 一条消息里连发多个斜杠指令（仅群聊）：全部段都能解析才合并执行，否则整条按原有逻辑处理。
-    const multiCommands =
-      target.kind === 'group' ? this.splitMultiCommands(data) : null;
+    // 批量输入逐段处理；未知段单独问答兜底，不重跑已经执行的指令。
+    const multiCommands = target.kind === 'group' ? this.splitMultiCommands(data) : null;
     if (multiCommands) {
-      await this.handleMultiCommands({
+      const batch = await this.handleMultiCommands({
         segments: multiCommands,
         target,
         messageId,
         context,
         maxReplies,
       });
+      if (batch?.fallback.length && batch.sent < maxReplies) {
+        await this.enqueueAsk({
+          target,
+          messageId,
+          userId,
+          conversationKey,
+          maxReplies,
+          incoming: batch.fallback.join('\n'),
+          policy: this.policyFor(context),
+          startSeq: batch.sent,
+        });
+      }
       return;
     }
 
@@ -805,8 +816,7 @@ export class QQBot {
 
     // 帮助常开且按本群开关生成；/模块 只改本群配置，不进入问一问。
     // 纯数字消息只在地铁跨城 pending 存在时交给地铁选择逻辑，避免劫持普通聊天。
-    const numericMetroChoice =
-      /^\d{1,2}$/u.test(incoming) && hasPendingMetroChoice(context);
+    const numericMetroChoice = /^\d{1,2}$/u.test(incoming) && hasPendingMetroChoice(context);
     const parsed = numericMetroChoice
       ? { command: 'metroquery', args: incoming, label: incoming }
       : parseIncomingCommand(incoming);
@@ -885,12 +895,34 @@ export class QQBot {
       return;
     }
 
+    await this.enqueueAsk({
+      target,
+      messageId,
+      userId,
+      conversationKey,
+      maxReplies,
+      incoming,
+      policy,
+    });
+  }
+
+  /** 单条聊天与批量未知段共用限流、队列及 ask scope 检查。 */
+  async enqueueAsk({
+    target,
+    messageId,
+    userId,
+    conversationKey,
+    maxReplies,
+    incoming,
+    policy,
+    startSeq = 0,
+  }) {
     const userLimit = this.userLimiter.take(`user:${userId}`);
     if (!userLimit.allowed) {
       await this.safeReply(
         target,
         messageId,
-        1,
+        startSeq + 1,
         `问得有点快，请 ${userLimit.retryAfterSec} 秒后再试。`,
       );
       return;
@@ -901,7 +933,7 @@ export class QQBot {
         await this.safeReply(
           target,
           messageId,
-          1,
+          startSeq + 1,
           `本群问一问提问较多，请 ${groupLimit.retryAfterSec} 秒后再试。`,
         );
         return;
@@ -920,10 +952,11 @@ export class QQBot {
         maxReplies,
         policy,
         enqueuedAt,
+        startSeq,
       }),
     );
     if (!accepted) {
-      await this.safeReply(target, messageId, 1, '排队的问题有点多，请稍后再试。');
+      await this.safeReply(target, messageId, startSeq + 1, '排队的问题有点多，请稍后再试。');
     }
   }
 
@@ -946,8 +979,7 @@ export class QQBot {
 
   /**
    * 群里一条消息 @ 我 连发多个斜杠指令：按换行或中英文分号拆分。
-   * 只有整条消息的每一段都是可解析的斜杠指令时才返回，任一段不合法就整条按原有逻辑处理，
-   * 避免自然语言、B 站链接、引用和图片消息被误拆成多段。
+   * 至少一段带斜杠才拆分；保留未知段供现有问答流程处理。
    */
   splitMultiCommands(data) {
     return splitMultiCommandText(rawQuestionText(data));
@@ -971,9 +1003,11 @@ export class QQBot {
     const startedAt = Date.now();
     const replies = [];
     const cards = [];
+    const fallback = [];
     for (const segment of segments) {
       const parsed = parseIncomingCommand(segment);
       if (!parsed || parsed.unknown) {
+        fallback.push(segment);
         continue;
       }
       // 每条指令都重新取一次策略：前一条可能刚用 /模块 改了本群开关。
@@ -1001,7 +1035,7 @@ export class QQBot {
       }
       const local = await this.runLocalCommand(segment, context);
       if (!local?.handled) {
-        replies.push(`「${parsed.label}」这次没有返回结果，发送「菜单」查看用法。`);
+        fallback.push(segment);
         continue;
       }
       replies.push(clipCommandReply(local.reply));
@@ -1011,14 +1045,16 @@ export class QQBot {
     }
 
     if (replies.length === 0) {
-      replies.push('没有可以执行的指令。发送「菜单」查看用法。');
+      return { fallback, sent: 0 };
     }
+    // 为兜底至少保留一个被动回复序号，已执行结果不能挤掉问答。
+    const replyBudget = fallback.length ? Math.max(1, maxReplies - 1) : maxReplies;
     const segmentChars = this.config.reply.segmentChars ?? 900;
     let outSegments = splitText(replies.join('\n\n'), segmentChars);
-    if (outSegments.length > maxReplies) {
+    if (outSegments.length > replyBudget) {
       // 与 composeAnswer 一致：超出被动回复次数时保留前面的段，并在末段说明已截断。
       const note = '（回答较长，已截断）';
-      outSegments = outSegments.slice(0, Math.max(1, maxReplies));
+      outSegments = outSegments.slice(0, Math.max(1, replyBudget));
       const lastIndex = outSegments.length - 1;
       const last = outSegments[lastIndex];
       const head =
@@ -1049,13 +1085,15 @@ export class QQBot {
         break;
       }
     }
-    if (card && !activeCardSent && sent < maxReplies) {
-      await this.sendCommandCard({ target, messageId, card, seq: sent + 1 });
+    if (card && !activeCardSent && sent < replyBudget) {
+      const cardSent = await this.sendCommandCard({ target, messageId, card, seq: sent + 1 });
+      if (cardSent) sent += 1;
     }
     this.logger.info(
       `批量指令完成：${replies.length} 条，合并 ${outSegments.length} 段，发送 ${sent} 段，` +
         `用时 ${Date.now() - startedAt}ms${card ? '（含卡片）' : ''}。`,
     );
+    return { fallback, sent };
   }
 
   async answer({
@@ -1067,6 +1105,7 @@ export class QQBot {
     maxReplies,
     policy,
     enqueuedAt,
+    startSeq = 0,
   }) {
     const startedAt = Date.now();
     // 排队时间不在 startedAt 里：排在队列里时还没进这个方法，用户感知的等待比日志大。
@@ -1120,7 +1159,7 @@ export class QQBot {
         });
     };
     const activePolicy = policy ?? this.moduleStore.resolve('');
-    let seq = 0;
+    let seq = startSeq;
     let ackSent = false;
     let ackTask = null;
     let ackTimer = null;
@@ -1144,10 +1183,10 @@ export class QQBot {
       if (ackSent) {
         return null;
       }
-      // 先发提示固定占用 msg_seq=1；即使发送失败也不复用该序号，避免触发平台去重。
+      // 提示接续批量结果的序号；即使发送失败也不复用。
       ackSent = true;
-      seq = Math.max(seq, 1);
-      ackTask = this.sendAck(target, messageId, 1);
+      seq += 1;
+      ackTask = this.sendAck(target, messageId, seq);
       return ackTask;
     };
     const settleAck = async () => {
@@ -1160,7 +1199,7 @@ export class QQBot {
       }
     };
 
-    if (this.config.reply.ack) {
+    if (this.config.reply.ack && maxReplies - seq > 1) {
       if (target.kind === 'group' && this.shouldDeferAck(activePolicy)) {
         // 有问一问范围被关闭时延后提示：被拦截的回复是秒回的，
         // 先发「正在查资料」再没有下文会让成员以为机器人坏了。

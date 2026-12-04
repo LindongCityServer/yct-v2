@@ -846,7 +846,7 @@ test('metro-line 卡片：normalizeCard 清洗站序/方向并兼容旧 terminal
   assert.equal(card.color, '#168F78');
   assert.equal(card.firstStation, '十三号街');
   assert.equal(card.lastStation, '双马');
-  assert.equal(card.stations.length, 60);
+  assert.equal(card.stations.length, 70);
   assert.equal(card.directions?.length, 4);
   assert.equal(card.directions?.[0]?.lastSummer, '23:00');
   assert.deepEqual(card.notes, ['第一条说明', '第二条说明']);
@@ -901,7 +901,12 @@ test('metro-station 卡片 SVG 渲染线路 chips、档案网格与首末班标�
   assert.match(svg, />2号线</u);
   assert.match(svg, />车站档案</u);
   assert.match(svg, />出入口</u);
-  assert.match(svg, />4 个 · A\/B\/C\/D</u);
+  // 出入口改为列表：A/B/C/D 各占一行，不再压成「4 个 · A/B/C/D」。
+  assert.match(svg, />A</u);
+  assert.match(svg, />B</u);
+  assert.match(svg, />C</u);
+  assert.match(svg, />D</u);
+  assert.match(svg, />OpenMap 数据</u);
   assert.match(svg, />首末班</u);
   assert.match(svg, /末班 夏季23:00 \/ 冬季22:20/u);
   assert.match(svg, /首班 工作日06:10 \/ 休息日06:20/u);
@@ -912,7 +917,7 @@ test('metro-station 卡片 SVG 渲染线路 chips、档案网格与首末班标�
   assert.ok(height > 500, `车站卡应随内容自适应高度（实际 ${height}）`);
 });
 
-test('metro-line 卡片 SVG 渲染时间轴、换乘/未开通标记与长站序省略', () => {
+test('metro-line 卡片 SVG 完整分栏渲染长站序及换乘/未开通标记', () => {
   const stations = Array.from({ length: 40 }, (_, index) => ({
     name: `站${index + 1}`,
     isTransfer: index === 5 || index === 20,
@@ -946,8 +951,10 @@ test('metro-line 卡片 SVG 渲染时间轴、换乘/未开通标记与长站序
   assert.match(svg, />站序</u);
   assert.match(svg, />站1</u);
   assert.match(svg, />站40</u);
-  assert.match(svg, /中间 12 站略/u);
-  assert.match(svg, /换乘站/u);
+  assert.doesNotMatch(svg, /中间.*站略|首末班|06:00|22:30/u);
+  for (const station of stations) assert.ok(svg.includes(`>${station.name}</text>`));
+  // 换乘站：白色圆点灰色描边（不再写「换乘站」文字）。
+  assert.match(svg, /stroke="#6F7775"/u);
   assert.match(svg, /未开通/u);
   assert.match(svg, /始发/u);
   assert.match(svg, /终到/u);
@@ -955,7 +962,7 @@ test('metro-line 卡片 SVG 渲染时间轴、换乘/未开通标记与长站序
   assert.match(svg, /CGo OpenMap · AGPL-3.0 \/ ODbL/u);
   assert.doesNotMatch(svg, /href="https?:/u);
   const height = Number(/<svg[^>]*height="(\d+)"/u.exec(svg)?.[1] ?? 0);
-  assert.ok(height > 900, `40 站线路卡应加高（实际 ${height}）`);
+  assert.ok(height > 600 && height < 1000, `40 站线路卡应以双栏完整展示（实际 ${height}）`);
 });
 
 test('metro-station / metro-line 卡片可以渲染 PNG', async () => {
@@ -1002,7 +1009,7 @@ test('metro-station / metro-line 卡片可以渲染 PNG', async () => {
   }
 });
 
-test('地铁卡片无首末班数据时显示稳定说明', () => {
+test('地铁卡片无首末班数据时隐藏标题与占位说明', () => {
   const station = normalizeCard({
     type: 'metro-station',
     city: '沈阳',
@@ -1013,8 +1020,7 @@ test('地铁卡片无首末班数据时显示稳定说明', () => {
     timetableNote: '沈阳地铁暂未收录逐站首末班数据。',
   });
   const stationSvg = buildQqBotCardSvg(station);
-  assert.match(stationSvg, /沈阳地铁暂未收录逐站首末班数据/u);
-  assert.match(stationSvg, />首末班</u);
+  assert.doesNotMatch(stationSvg, /沈阳地铁暂未收录逐站首末班数据|首末班/u);
 
   const line = normalizeCard({
     type: 'metro-line',
@@ -1026,7 +1032,7 @@ test('地铁卡片无首末班数据时显示稳定说明', () => {
     timetableNote: '该城市暂未收录首末班数据。',
   });
   const lineSvg = buildQqBotCardSvg(line);
-  assert.match(lineSvg, /该城市暂未收录首末班数据/u);
+  assert.doesNotMatch(lineSvg, /首末班|该城市暂未收录首末班数据/u);
 });
 
 const TINY_PNG_URI =
@@ -1100,16 +1106,56 @@ test('metro-line 卡片：有百科图 + 贯通覆盖时渲染双色时间轴与
   // 主竖线用本线色，覆盖线用相关线路色。
   assert.match(svg, /stroke="#FDD000"/u);
   assert.match(svg, /stroke="#E4007F"/u);
-  assert.match(svg, /3号线支线/u);
-  // 图例分别给出本线与相关线路各自覆盖区段。
-  assert.match(svg, /13号线（九里—普兰店振兴街）/u);
-  assert.match(svg, /3号线支线（十三里—开发区）/u);
-  // 贯通区段块：相关线路颜色的延伸段 + 两线各自覆盖范围图例。
-  assert.match(svg, /贯通区段/u);
+  // 贯通区段：左列「贯通·3支」只标一次 + 相关线路颜色的延伸段（图例已去掉）。
+  assert.match(svg, /贯通·3支/u);
   assert.match(svg, /十九局/u);
   assert.match(svg, /开发区/u);
+  assert.doesNotMatch(svg, /3号线支线（十三里—开发区）/u);
   assert.match(svg, /沿线车站：石河黄旗站/u);
   assert.doesNotMatch(svg, /href="https?:/u);
+});
+
+test('贯通段头尾均连接本线且先画线后画白色站点', () => {
+  for (const side of ['head', 'tail']) {
+    const svg = buildQqBotCardSvg(
+      normalizeCard({
+        type: 'metro-line',
+        city: '测试',
+        name: '本线',
+        color: '#FDD000',
+        stations: [{ name: '首站' }, { name: '末站' }],
+        coverage: [
+          {
+            lineName: '支线',
+            color: '#E4007F',
+            side,
+            stations: [side === 'head' ? '首站' : '末站'],
+            extensionStations: ['延伸一', '延伸二'],
+          },
+        ],
+      }),
+    );
+    const extension =
+      /<line x1="([\d.]+)" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)" stroke="#E4007F"/u.exec(svg);
+    const main = /<line x1="[\d.]+" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)" stroke="#FDD000"/u.exec(
+      svg,
+    );
+    assert.ok(extension && main);
+    assert.equal(
+      side === 'head' ? extension[3] : extension[2],
+      side === 'head' ? main[1] : main[2],
+    );
+    const nodes = [
+      ...svg.matchAll(
+        /<circle cx="[\d.]+" cy="[\d.]+" r="[\d.]+" fill="#FFFFFF" stroke="#E4007F"/gu,
+      ),
+    ];
+    assert.equal(nodes.length, 2);
+    assert.ok(
+      nodes.every((node) => node.index > extension.index),
+      '延伸圆点必须覆盖色线',
+    );
+  }
 });
 
 test('metro-line coverage 清洗：最多 3 条、站名/线路名截断、非法色回退', () => {
@@ -1132,8 +1178,8 @@ test('metro-line coverage 清洗：最多 3 条、站名/线路名截断、非�
   assert.equal(card?.coverage?.length, 3);
   assert.equal(card.coverage[0]?.lineName.length, 24);
   assert.equal(card.coverage[0]?.color, '#168F78');
-  assert.equal(card.coverage[0]?.stations.length, 60);
-  assert.equal(card.coverage[0]?.extensionStations?.length, 60);
+  assert.equal(card.coverage[0]?.stations.length, 70);
+  assert.equal(card.coverage[0]?.extensionStations?.length, 70);
   assert.equal(card.coverage[0]?.junction?.length, 24);
   assert.equal(card.coverage[0]?.terminal?.length, 24);
   assert.equal(card.coverage[0]?.note.length, 60);

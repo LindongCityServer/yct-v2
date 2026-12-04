@@ -392,14 +392,19 @@ async function loadMetroStationQiuwenMedia(ctx, { name, city, dateKey }) {
   if (!page) {
     return null;
   }
-  const media = await loadQiuwenPhotoFromPage(ctx, page.title, name, dateKey);
+  const media = await loadQiuwenPhotoFromPage(
+    ctx,
+    page.title,
+    `${city}|${name}|${page.title}`,
+    dateKey,
+  );
   if (!media?.imageDataUri) {
     return null;
   }
   return {
     ...media,
     sourceUrl: textValue(page.page.fullurl) || qiuwenPageUrl(ctx, page.title),
-    updatedAt: formatQiuwenDate(page.page.touched),
+    pageUpdatedAt: formatQiuwenDate(page.page.touched),
   };
 }
 
@@ -411,12 +416,14 @@ async function loadMetroLineQiuwenMedia(ctx, { name, city, stationCandidates, da
       return {
         ...media,
         sourceUrl: textValue(page.page.fullurl) || qiuwenPageUrl(ctx, page.title),
-        updatedAt: formatQiuwenDate(page.page.touched),
+        pageUpdatedAt: formatQiuwenDate(page.page.touched),
       };
     }
   }
   // 线路条目通常只有图标/地图照片；回退到沿线车站的百科图（同一天同一线路稳定）。
-  const uniqueCandidates = [...new Set(stationCandidates.map((item) => textValue(item)).filter(Boolean))];
+  const uniqueCandidates = [
+    ...new Set(stationCandidates.map((item) => textValue(item)).filter(Boolean)),
+  ];
   const seed = `${city}|${name}|${dateKey}`;
   const ordered = uniqueCandidates
     .map((stationName) => ({ stationName, order: qiuwenPhotoSeed(`${seed}|${stationName}`) }))
@@ -430,6 +437,141 @@ async function loadMetroLineQiuwenMedia(ctx, { name, city, stationCandidates, da
     }
   }
   return null;
+}
+
+/**
+ * 地铁线路封面的两个前置阶段（供 metro 侧按「线路页 → 沿线车站 → 列车」排序）：
+ * - loadQiuwenMetroLinePageMedia：只取线路条目页照片；
+ * - loadQiuwenMetroAlongLineMedia：取沿线随机车站照片。
+ * 两者都失败时由调用方再取列车照片。
+ */
+export async function loadQiuwenMetroLinePageMedia({
+  config,
+  fetchImpl = fetch,
+  logger,
+  city = '',
+  lineName = '',
+} = {}) {
+  return loadMetroLineStageMedia({
+    kind: 'line-page',
+    city,
+    name: lineName,
+    config,
+    fetchImpl,
+    logger,
+    loader: async (ctx, { city: cityText, lineName: lineText, dateKey }) => {
+      const page = await resolveMetroLineQiuwenPage(ctx, lineText, cityText);
+      if (!page) {
+        return null;
+      }
+      const media = await loadQiuwenPhotoFromPage(
+        ctx,
+        page.title,
+        `${cityText}|${lineText}|line-page`,
+        dateKey,
+      );
+      if (!media?.imageDataUri) {
+        return null;
+      }
+      return {
+        ...media,
+        sourceUrl: textValue(page.page.fullurl) || qiuwenPageUrl(ctx, page.title),
+        pageUpdatedAt: formatQiuwenDate(page.page.touched),
+      };
+    },
+  });
+}
+
+export async function loadQiuwenMetroAlongLineMedia({
+  config,
+  fetchImpl = fetch,
+  logger,
+  city = '',
+  lineName = '',
+  stationCandidates = [],
+} = {}) {
+  const candidates = Array.isArray(stationCandidates) ? stationCandidates : [];
+  return loadMetroLineStageMedia({
+    kind: 'along-line',
+    city,
+    name: lineName,
+    config,
+    fetchImpl,
+    logger,
+    loader: async (ctx, { city: cityText, lineName: lineText, dateKey }) => {
+      const uniqueCandidates = [
+        ...new Set(candidates.map((item) => textValue(item)).filter(Boolean)),
+      ];
+      const seed = `${cityText}|${lineText}|${dateKey}`;
+      const ordered = uniqueCandidates
+        .map((stationName) => ({ stationName, order: qiuwenPhotoSeed(`${seed}|${stationName}`) }))
+        .sort((left, right) => left.order - right.order)
+        .slice(0, 3)
+        .map((item) => item.stationName);
+      for (const stationName of ordered) {
+        const media = await loadMetroStationQiuwenMedia(ctx, {
+          name: stationName,
+          city: cityText,
+          dateKey,
+        });
+        if (media?.imageDataUri) {
+          return { ...media, caption: `沿线车站：${stationName}站` };
+        }
+      }
+      return null;
+    },
+  });
+}
+
+async function loadMetroLineStageMedia({ kind, city, name, config, fetchImpl, logger, loader }) {
+  const cityText = textValue(city);
+  const nameText = textValue(name);
+  if (!cityText || !nameText) {
+    return null;
+  }
+  const rail = resolveRailConfig(config);
+  if (!rail.stationMedia) {
+    return null;
+  }
+  const ctx = { rail, fetchImpl, logger, clock: Date.now };
+  const dateKey = beijingDateKey(ctx.clock());
+  const cacheKey = `${kind}|${cityText}|${nameText}|${dateKey}`;
+  const now = ctx.clock();
+  const cached = metroSubjectMediaCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const inflight = metroSubjectMediaInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+  const task = (async () => {
+    try {
+      const value = await loader(ctx, { city: cityText, lineName: nameText, dateKey });
+      if (value?.imageDataUri) {
+        metroSubjectMediaCache.set(cacheKey, {
+          expiresAt: ctx.clock() + METRO_SUBJECT_MEDIA_TTL_MS,
+          value,
+        });
+        trimMediaCache(metroSubjectMediaCache, 300);
+      }
+      return value ?? null;
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      logger?.warn?.(`地铁线路媒体加载失败（${cityText}${nameText}）：`, error?.message ?? error);
+      return null;
+    } finally {
+      metroSubjectMediaInflight.delete(cacheKey);
+    }
+  })();
+  metroSubjectMediaInflight.set(cacheKey, task);
+  return Promise.race([
+    task,
+    new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), METRO_SUBJECT_MEDIA_TIMEOUT_MS);
+      timer.unref?.();
+    }),
+  ]);
 }
 
 /**
@@ -485,11 +627,13 @@ export async function loadQiuwenMetroTrainMedia({
       const value = {
         imageDataUri: asset.imageDataUri,
         credit: asset.imageCredit,
-        caption: matchedLine
-          ? `${lineText}列车`
-          : `${cityText}地铁列车（示意，非本线实拍）`,
+        caption: matchedLine ? `${lineText}列车` : `${cityText}地铁列车（示意，非本线实拍）`,
         sourceUrl: asset.imageSourceUrl,
         updatedAt: formatQiuwenDate(asset.imageUpdatedAt),
+        imageUpdatedAt: asset.imageUpdatedAt,
+        imageCaptureDate: asset.imageCaptureDate,
+        imageCaptureDateSource: asset.imageCaptureDateSource,
+        imageCaptureDateType: asset.imageCaptureDateType,
       };
       metroSubjectMediaCache.set(cacheKey, {
         expiresAt: ctx.clock() + METRO_SUBJECT_MEDIA_TTL_MS,
@@ -571,7 +715,8 @@ function isQiuwenTrainPhoto(photo) {
 }
 
 function qiuwenPhotoMatchesMetroLine(photo, lineName) {
-  const haystack = `${textValue(photo?.fileName)} ${(Array.isArray(photo?.categories) ? photo.categories : []).join(' ')}`.toLowerCase();
+  const haystack =
+    `${textValue(photo?.fileName)} ${(Array.isArray(photo?.categories) ? photo.categories : []).join(' ')}`.toLowerCase();
   const raw = textValue(lineName).toLowerCase();
   const digits = raw.match(/\d+/u)?.[0];
   if (digits) {
@@ -585,7 +730,6 @@ function qiuwenPhotoMatchesMetroLine(photo, lineName) {
   return compact.length >= 2 && haystack.includes(compact);
 }
 
-
 function qiuwenPageUrl(ctx, title) {
   return `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(textValue(title))}`;
 }
@@ -595,16 +739,25 @@ async function resolveMetroStationQiuwenPage(ctx, name, city) {
   if (!base) {
     return null;
   }
-  const citySuffixes = city
-    ? [`${city}市`, `${city}`, `${city}地区`]
-    : [];
+  const citySuffixes = city ? [`${city}市`, `${city}`, `${city}地区`] : [];
+  // OpenMap names such as 沈阳站 refer to a metro stop named after the national railway
+  // station; its encyclopedia title is 沈阳站站. Do not collapse that identity to 沈阳站.
+  const stationNames = [...new Set([textValue(name), base])];
   const titles = [
-    `${base}站`,
-    base,
-    ...citySuffixes.flatMap((suffix) => [`${base}站（${suffix}）`, `${base}站 (${suffix})`]),
+    // A metro stop named after a railway station has an exact double-站 title.
+    // Try it before nonexistent city qualifiers consume the media time budget.
+    ...(textValue(name).endsWith('站') ? [`${textValue(name)}站`] : []),
+    ...stationNames.flatMap((stationName) => [
+      ...citySuffixes.flatMap((suffix) => [
+        `${stationName}站（${suffix}）`,
+        `${stationName}站 (${suffix})`,
+      ]),
+      `${stationName}站`,
+      stationName,
+    ]),
   ].filter(Boolean);
   for (const title of [...new Set(titles)]) {
-    const page = await readMetroQiuwenPage(ctx, title, { base });
+    const page = await readMetroQiuwenPage(ctx, title, { base, city });
     if (page) {
       return page;
     }
@@ -623,7 +776,7 @@ async function resolveMetroStationQiuwenPage(ctx, name, city) {
         candidate.startsWith(`${base}站（`) ||
         candidate.startsWith(`${base}站(`)
       ) {
-        const page = await readMetroQiuwenPage(ctx, candidate, { base });
+        const page = await readMetroQiuwenPage(ctx, candidate, { base, city });
         if (page) {
           return page;
         }
@@ -645,12 +798,18 @@ async function resolveMetroLineQiuwenPage(ctx, name, city) {
     city ? `${lineName}（${city}市）` : '',
   ].filter(Boolean);
   for (const title of [...new Set(titles)]) {
-    const page = await readMetroQiuwenPage(ctx, title, { allowNonStation: true, mustContain: lineName });
+    const page = await readMetroQiuwenPage(ctx, title, {
+      allowNonStation: true,
+      mustContain: lineName,
+      city,
+    });
     if (page) {
       return page;
     }
   }
-  const queries = [city ? `${lineName} ${city} 地铁线路` : '', `${lineName} 地铁线路`].filter(Boolean);
+  const queries = [city ? `${lineName} ${city} 地铁线路` : '', `${lineName} 地铁线路`].filter(
+    Boolean,
+  );
   for (const query of [...new Set(queries)]) {
     const titlesFound = await searchQiuwenTitles(ctx, query);
     for (const candidate of titlesFound) {
@@ -660,6 +819,7 @@ async function resolveMetroLineQiuwenPage(ctx, name, city) {
       const page = await readMetroQiuwenPage(ctx, candidate, {
         allowNonStation: true,
         mustContain: lineName,
+        city,
       });
       if (page) {
         return page;
@@ -669,7 +829,53 @@ async function resolveMetroLineQiuwenPage(ctx, name, city) {
   return null;
 }
 
-async function readMetroQiuwenPage(ctx, title, { base = '', allowNonStation = false, mustContain = '' } = {}) {
+export function qiuwenMetroPageMatchesCity(page, city, isLine = false) {
+  const normalize = (value) =>
+    textValue(value).normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
+  const cityName = normalize(city).replace(/市$/u, '');
+  const title = normalize(page?.title);
+  const intro = normalize(page?.extract).slice(0, 700);
+  const categories = (Array.isArray(page?.categories) ? page.categories : [])
+    .map((item) => normalize(item?.title))
+    .join(' ');
+  // Both the entity type and its city must be supported by this page, not the search query.
+  // Intro/category evidence is needed for generic titles such as 人民广场站.
+  const evidence = `${title} ${intro} ${categories}`;
+  // A railway terminal may mention a connecting metro in its introduction. Require
+  // an actual metro station definition or a metro-line station category instead.
+  const firstSentence = intro.split(/[。！？]/u)[0];
+  const nationalRailIdentity =
+    /中国铁路[^。]{0,45}(?:管辖|车站|站)|铁路[局集团]+.*(?:管辖|车站)|(?:特等|一等|二等|三等)站/u.test(
+      firstSentence,
+    );
+  const metroStationCategory =
+    /(?:地铁|轨道交通|轻轨|有轨电车|捷运)[^ ]{0,35}(?:车站|車站|换乘站|轉乘站)/u.test(categories);
+  const metroStationDefinition =
+    /(?:是|为|為)[^。]{0,100}(?:地铁|轨道交通|轻轨|有轨电车|捷运)[^。]{0,45}(?:车站|車站|站点|站點)/u.test(
+      firstSentence,
+    ) || /^(?:[^。]{0,35})(?:地铁|轨道交通|轻轨|有轨电车|捷运)(?:车站|車站)/u.test(firstSentence);
+  const transitEntity = isLine
+    ? /地铁|轨道交通|轻轨|有轨电车/u.test(evidence)
+    : !nationalRailIdentity && (metroStationCategory || metroStationDefinition);
+  if (!transitEntity) return false;
+  if (!cityName) return true;
+  const qualifiedTitle = /[（(]([^）)]+)[）)]/u.exec(title);
+  const qualifiedCity = qualifiedTitle?.[1]?.replace(/市$|地区$/u, '') === cityName;
+  // A resolved title explicitly naming another place must never borrow a mention from elsewhere.
+  if (
+    qualifiedTitle &&
+    !qualifiedCity &&
+    !/^(地铁站|车站|铁路车站|地铁|轨道交通|轻轨|有轨电车)$/u.test(qualifiedTitle[1])
+  )
+    return false;
+  return qualifiedCity || intro.includes(cityName) || categories.includes(cityName);
+}
+
+async function readMetroQiuwenPage(
+  ctx,
+  title,
+  { base = '', city = '', allowNonStation = false, mustContain = '' } = {},
+) {
   try {
     const payload = await requestQiuwenPage(ctx, title);
     const page = payload?.query?.pages?.[0];
@@ -682,6 +888,7 @@ async function readMetroQiuwenPage(ctx, title, { base = '', allowNonStation = fa
       const looksStation =
         !stationPrefix ||
         pageTitle === stationPrefix ||
+        pageTitle === `${stationPrefix}站` ||
         pageTitle.startsWith(`${stationPrefix}（`) ||
         pageTitle.startsWith(`${stationPrefix}(`);
       if (!looksStation) {
@@ -690,6 +897,7 @@ async function readMetroQiuwenPage(ctx, title, { base = '', allowNonStation = fa
     } else if (mustContain && !pageTitle.includes(mustContain)) {
       return null;
     }
+    if (!qiuwenMetroPageMatchesCity(page, city, allowNonStation)) return null;
     recordBreakerSuccess(QIUWEN_MEDIA_UPSTREAM);
     return { page, title: pageTitle };
   } catch (error) {
@@ -740,6 +948,9 @@ async function loadQiuwenPhotoFromPage(ctx, pageTitle, seedKey, dateKey) {
       imageDataUri: asset.imageDataUri,
       credit: asset.imageCredit,
       imageUpdatedAt: asset.imageUpdatedAt,
+      imageCaptureDate: asset.imageCaptureDate,
+      imageCaptureDateSource: asset.imageCaptureDateSource,
+      imageCaptureDateType: asset.imageCaptureDateType,
       imageSourceUrl: asset.imageSourceUrl,
     };
   } catch (error) {
@@ -774,7 +985,7 @@ export async function loadStationCoverForName({
     if (!media?.imageDataUri) {
       return null;
     }
-    const updated = formatQiuwenDate(media.imageUpdatedAt);
+    const imageDate = formatQiuwenImageDate(media);
     // 上车/换乘卡只显示车站封面，不需要「文 求闻百科」这一半署名。
     const imageCredit = textValue(media.credit)
       .split(' · ')
@@ -782,14 +993,20 @@ export async function loadStationCoverForName({
       .join(' · ');
     return {
       imageDataUri: media.imageDataUri,
-      credit: [imageCredit, updated ? `图片更新 ${updated}` : ''].filter(Boolean).join(' · '),
+      credit: [imageCredit, imageDate.text].filter(Boolean).join(' · '),
+      imageDateType: imageDate.type,
+      imageCaptureDateType: media.imageCaptureDateType || '',
+      imageCaptureDateSource: media.imageCaptureDateSource || '',
+      imageCaptureDate: media.imageCaptureDate || '',
+      imageUpdatedAt: media.imageUpdatedAt || '',
     };
   } catch {
     return null;
   }
 }
 
-export function clearRailwayCache() {  requestCache.clear();
+export function clearRailwayCache() {
+  requestCache.clear();
   inflightRequests.clear();
   breakerStates.clear();
   rateBuckets.clear();
@@ -1533,12 +1750,18 @@ async function fetchCityMedia(ctx, city) {
     let artist = '';
     let license = '';
     let imageUpdatedAt = '';
+    let imageCaptureDate = '';
+    let imageCaptureDateSource = '';
+    let imageCaptureDateType = '';
     if (pageImage) {
       try {
         const meta = await requestQiuwenImageInfo(ctx, pageImage);
         artist = meta.artist;
         license = meta.license;
         imageUpdatedAt = meta.timestamp;
+        imageCaptureDate = meta.captureDate;
+        imageCaptureDateSource = meta.captureDateSource;
+        imageCaptureDateType = meta.captureDateType;
       } catch (error) {
         ctx.logger?.warn?.('城市封面授权信息获取失败：', error?.message ?? error);
       }
@@ -1556,6 +1779,9 @@ async function fetchCityMedia(ctx, city) {
           textValue(page.fullurl) || `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(title)}`,
         pageUpdatedAt: textValue(page.touched),
         imageUpdatedAt,
+        imageCaptureDate,
+        imageCaptureDateSource,
+        imageCaptureDateType,
       };
     } catch (error) {
       ctx.logger?.warn?.('城市封面图片下载失败：', error?.message ?? error);
@@ -1613,7 +1839,7 @@ async function requestQiuwenImageInfo(ctx, fileName) {
       action: 'query',
       titles: `File:${fileName}`,
       prop: 'imageinfo',
-      iiprop: 'extmetadata|timestamp',
+      iiprop: 'extmetadata|metadata|commonmetadata|timestamp',
       format: 'json',
       formatversion: '2',
     }),
@@ -1631,6 +1857,7 @@ async function requestQiuwenImageInfo(ctx, fileName) {
     artist: clipText(strip(meta.Artist?.value ?? meta.Credit?.value), 40),
     license: clipText(strip(meta.LicenseShortName?.value ?? meta.UsageTerms?.value), 24),
     timestamp: textValue(info?.timestamp),
+    ...parseQiuwenCaptureMetadata(info),
   };
 }
 
@@ -2097,7 +2324,8 @@ async function loadQiuwenPhotoChoice(ctx, stationName, photo, dateKey, slot = 0)
   if (!photo) {
     return null;
   }
-  const key = `${stationName}|${dateKey}|${slot}`;
+  // 同名站、沿线回退和不同条目可能共用站名；缓存必须绑定实际图片身份。
+  const key = `${stationName}|${photo.fileName}|${photo.thumbUrl}|${dateKey}|${slot}`;
   const now = ctx.clock();
   const cached = stationPhotoChoiceCache.get(key);
   if (cached && cached.expiresAt > now) {
@@ -2116,6 +2344,9 @@ async function loadQiuwenPhotoChoice(ctx, stationName, photo, dateKey, slot = 0)
       // 许可逐图取，找不到时不要默认写 CC BY-SA 4.0（求闻图片许可分布 2.5/3.0/4.0/GFDL/PD）。
       imageCredit: `图 ${meta.artist || '求闻百科'}（${meta.license || '许可见文件页'}）`,
       imageUpdatedAt: meta.timestamp,
+      imageCaptureDate: meta.captureDate,
+      imageCaptureDateSource: meta.captureDateSource,
+      imageCaptureDateType: meta.captureDateType,
       imageSourceUrl: photo.descriptionUrl,
       photoTitle: photo.fileName,
     };
@@ -2362,6 +2593,49 @@ async function fetchQiuwenModelPage(ctx, pageTitle) {
   };
 }
 
+/** 只信明确的拍摄/创建字段，不将 EXIF DateTime（文件修改）误标成拍摄。 */
+export function parseQiuwenCaptureMetadata(info) {
+  const ext = info?.extmetadata ?? {};
+  const candidates = [];
+  // All original capture timestamps outrank creation/digitization dates, irrespective of container.
+  for (const key of [
+    'DateTimeOriginal',
+    'DateTimeDigitized',
+    'CreateDate',
+    'DateCreated',
+    'DateTime',
+  ]) {
+    candidates.push([`extmetadata.${key}`, ext[key]?.value]);
+    if (key === 'DateTime') continue; // Raw EXIF DateTime is modification time.
+    for (const kind of ['metadata', 'commonmetadata']) {
+      const entries = Array.isArray(info?.[kind]) ? info[kind] : [];
+      const entry = entries.find((item) => String(item?.name).toLowerCase() === key.toLowerCase());
+      candidates.push([`${kind}.${key}`, entry?.value]);
+    }
+  }
+  for (const [source, value] of candidates) {
+    const date = normalizeQiuwenCaptureDate(value);
+    if (date)
+      return {
+        captureDate: date,
+        captureDateSource: source,
+        captureDateType: source.includes('Original') ? 'capture' : 'creation',
+      };
+  }
+  return { captureDate: '', captureDateSource: '', captureDateType: '' };
+}
+
+/** 保留拍摄地点的日历日期，不将带时区的拍摄时刻转换到北京时间。 */
+export function normalizeQiuwenCaptureDate(value) {
+  const raw = textValue(value)
+    .replace(/<[^>]*>/gu, '')
+    .trim();
+  const match = /^(\d{4})[-:](\d{1,2})[-:](\d{1,2})(?:$|[T\s])/u.exec(raw);
+  if (!match) return '';
+  const result = `${match[1]}-${pad2(Number(match[2]))}-${pad2(Number(match[3]))}`;
+  return dateKeyToUtc(result) === null ? '' : result;
+}
+
 function parseQiuwenImageMetadata(meta) {
   const strip = (value) =>
     textValue(value)
@@ -2371,6 +2645,12 @@ function parseQiuwenImageMetadata(meta) {
   return {
     artist: clipText(strip(meta?.Artist?.value ?? meta?.Credit?.value), 40),
     license: clipText(strip(meta?.LicenseShortName?.value ?? meta?.UsageTerms?.value), 24),
+    captureDate: textValue(meta?.DateTimeOriginal?.value ?? meta?.DateTime?.value),
+    captureDateSource: meta?.DateTimeOriginal?.value
+      ? 'DateTimeOriginal'
+      : meta?.DateTime?.value
+        ? 'DateTime'
+        : '',
   };
 }
 
@@ -2381,7 +2661,7 @@ async function fetchQiuwenModelUnitImage(ctx, fileName) {
       action: 'query',
       titles: `File:${fileName}`,
       prop: 'imageinfo',
-      iiprop: 'url|extmetadata|timestamp',
+      iiprop: 'url|extmetadata|metadata|commonmetadata|timestamp',
       iiurlwidth: '640',
       format: 'json',
       formatversion: '2',
@@ -2395,7 +2675,10 @@ async function fetchQiuwenModelUnitImage(ctx, fileName) {
   if (!thumbUrl || page?.missing) {
     return null;
   }
-  const meta = parseQiuwenImageMetadata(info?.extmetadata);
+  const meta = {
+    ...parseQiuwenImageMetadata(info?.extmetadata),
+    ...parseQiuwenCaptureMetadata(info),
+  };
   const image = await fetchUpstreamBytes({
     url: thumbUrl,
     timeoutMs: ctx.rail.timeoutMs,
@@ -2405,6 +2688,9 @@ async function fetchQiuwenModelUnitImage(ctx, fileName) {
     imageDataUri: image.dataUri,
     imageCredit: `图 ${meta.artist || '求闻百科'}（${meta.license || '许可见文件页'}）`,
     imageUpdatedAt: textValue(info?.timestamp),
+    imageCaptureDate: meta.captureDate,
+    imageCaptureDateSource: meta.captureDateSource,
+    imageCaptureDateType: meta.captureDateType,
     imageSourceUrl: textValue(info?.descriptionurl),
     photoTitle: fileName,
   };
@@ -2415,12 +2701,18 @@ async function fetchQiuwenModelMainImage(ctx, pageData) {
   let artist = '';
   let license = '';
   let imageUpdatedAt = '';
+  let imageCaptureDate = '';
+  let imageCaptureDateSource = '';
+  let imageCaptureDateType = '';
   if (pageData.pageImage) {
     try {
       const meta = await requestQiuwenImageInfo(ctx, pageData.pageImage);
       artist = meta.artist;
       license = meta.license;
       imageUpdatedAt = meta.timestamp;
+      imageCaptureDate = meta.captureDate;
+      imageCaptureDateSource = meta.captureDateSource;
+      imageCaptureDateType = meta.captureDateType;
     } catch (error) {
       ctx.logger?.warn?.('车型封面授权信息获取失败：', error?.message ?? error);
     }
@@ -2434,6 +2726,9 @@ async function fetchQiuwenModelMainImage(ctx, pageData) {
     imageDataUri: image.dataUri,
     imageCredit: `图 ${artist || '求闻百科'}（${license || '许可见文件页'}）`,
     imageUpdatedAt,
+    imageCaptureDate,
+    imageCaptureDateSource,
+    imageCaptureDateType,
     imageSourceUrl: '',
     photoTitle: '',
   };
@@ -2595,9 +2890,15 @@ export async function loadTrainModelCoverForCarType({
     }
     return {
       imageDataUri: media.imageDataUri,
-      imageCredit: media.imageCredit,
+      imageCredit: [media.imageCredit, formatQiuwenImageDate(media).text]
+        .filter(Boolean)
+        .join(' · '),
       imageCaption: media.imageCaption,
       imageSourceUrl: media.imageSourceUrl || '',
+      imageCaptureDate: media.imageCaptureDate || '',
+      imageCaptureDateSource: media.imageCaptureDateSource || '',
+      imageCaptureDateType: media.imageCaptureDateType || '',
+      imageUpdatedAt: media.imageUpdatedAt || '',
       pageTitle: media.pageTitle,
       photoTitle: media.photoTitle || '',
     };
@@ -2607,8 +2908,13 @@ export async function loadTrainModelCoverForCarType({
 }
 
 /** 求闻百科时间戳转北京时间日期；页面 touched 和图片 timestamp 都用这个格式。 */
-function formatQiuwenDate(value) {
-  const stamp = Date.parse(textValue(value));
+export function formatQiuwenDate(value) {
+  const raw = textValue(value);
+  const dateOnly = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(raw);
+  if (dateOnly) {
+    return `${dateOnly[1]}-${pad2(Number(dateOnly[2]))}-${pad2(Number(dateOnly[3]))}`;
+  }
+  const stamp = Date.parse(raw);
   if (!Number.isFinite(stamp)) {
     return '';
   }
@@ -2616,12 +2922,35 @@ function formatQiuwenDate(value) {
   return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
+/** 图片日期优先 EXIF/创建元数据；无元数据才明确回退到文件上传/版本时间。 */
+export function formatQiuwenImageDate(media) {
+  const capture = formatQiuwenDate(media?.imageCaptureDate);
+  if (capture) {
+    return {
+      text: `拍摄/创建 ${capture}`,
+      type:
+        media?.imageCaptureDateType === 'creation' ||
+        (!media?.imageCaptureDateType &&
+          textValue(media?.imageCaptureDateSource) &&
+          !textValue(media?.imageCaptureDateSource).includes('Original'))
+          ? 'creation'
+          : 'capture',
+      source: textValue(media?.imageCaptureDateSource),
+    };
+  }
+  const uploaded = formatQiuwenDate(media?.imageUpdatedAt);
+  if (uploaded) {
+    return { text: `上传/版本 ${uploaded}`, type: 'upload', source: 'imageinfo.timestamp' };
+  }
+  return { text: '', type: '', source: '' };
+}
+
 function buildMediaUpdatedText(media) {
   const parts = [];
   const method = textValue(media?.excerptSinceMethod);
   const excerptDate = formatQiuwenDate(media?.excerptSince);
   const pageDate = formatQiuwenDate(media?.pageUpdatedAt);
-  const imageDate = formatQiuwenDate(media?.imageUpdatedAt);
+  const imageDate = formatQiuwenImageDate(media).text;
   if (excerptDate && (method === 'rendered' || method === 'source')) {
     // rendered=已经用历史版本渲染校验过；source=只比了首段源文本，用「至少自」不误导。
     parts.push(
@@ -2634,7 +2963,7 @@ function buildMediaUpdatedText(media) {
     parts.push(`百科页更新 ${pageDate}`);
   }
   if (imageDate) {
-    parts.push(`图片更新 ${imageDate}`);
+    parts.push(imageDate);
   }
   return parts.join(' · ');
 }
@@ -2762,12 +3091,18 @@ async function fetchStationMedia(ctx, station, { coverOnly = false } = {}) {
     let artist = '';
     let license = '';
     let imageUpdatedAt = '';
+    let imageCaptureDate = '';
+    let imageCaptureDateSource = '';
+    let imageCaptureDateType = '';
     if (pageImage) {
       try {
         const meta = await requestQiuwenImageInfo(ctx, pageImage);
         artist = meta.artist;
         license = meta.license;
         imageUpdatedAt = meta.timestamp;
+        imageCaptureDate = meta.captureDate;
+        imageCaptureDateSource = meta.captureDateSource;
+        imageCaptureDateType = meta.captureDateType;
       } catch (error) {
         ctx.logger?.warn?.('车站封面图片授权信息获取失败：', error?.message ?? error);
       }
@@ -2791,6 +3126,9 @@ async function fetchStationMedia(ctx, station, { coverOnly = false } = {}) {
         // 许可逐图读取；缺失时写「许可见文件页」，不默认 CC BY-SA 4.0。
         imageCredit: `图 ${artist || '求闻百科'}（${license || '许可见文件页'}）`,
         imageUpdatedAt,
+        imageCaptureDate,
+        imageCaptureDateSource,
+        imageCaptureDateType,
         imageSourceUrl: '',
         photoTitle: '',
         photoChoiceDate: '',
@@ -2834,6 +3172,9 @@ async function fetchStationMedia(ctx, station, { coverOnly = false } = {}) {
     imageSourceUrl: image.imageSourceUrl || '',
     pageUpdatedAt: textValue(page.touched),
     imageUpdatedAt: image.imageUpdatedAt || '',
+    imageCaptureDate: image.imageCaptureDate || '',
+    imageCaptureDateSource: image.imageCaptureDateSource || '',
+    imageCaptureDateType: image.imageCaptureDateType || '',
     excerptSince: textValue(excerpt.excerptSince),
     excerptSinceMethod: textValue(excerpt.method ?? excerpt.excerptSinceMethod),
     lastrevid: Number(excerpt.lastrevid) || 0,
@@ -2890,6 +3231,9 @@ async function resolveStationDisplayPhoto(ctx, name, value) {
       imageDataUri: asset.imageDataUri,
       imageCredit: asset.imageCredit,
       imageUpdatedAt: asset.imageUpdatedAt,
+      imageCaptureDate: asset.imageCaptureDate,
+      imageCaptureDateSource: asset.imageCaptureDateSource,
+      imageCaptureDateType: asset.imageCaptureDateType,
       imageSourceUrl: asset.imageSourceUrl,
       photoTitle: asset.photoTitle,
       photoChoiceDate: dateKey,
@@ -3209,7 +3553,7 @@ async function handleCityStations(ctx) {
   const names = list.map((station) => formatStationDisplayName(station.name));
   const cover = await loadCityCoverFast(ctx, city);
   const coverPageUpdated = formatQiuwenDate(cover?.pageUpdatedAt);
-  const coverUpdated = formatQiuwenDate(cover?.imageUpdatedAt);
+  const coverUpdated = formatQiuwenImageDate(cover).text;
   const card = {
     type: 'station-list',
     city,
@@ -3221,7 +3565,7 @@ async function handleCityStations(ctx) {
     imageCredit: [
       cover?.credit,
       coverPageUpdated ? `百科页更新 ${coverPageUpdated}` : '',
-      coverUpdated ? `图片更新 ${coverUpdated}` : '',
+      coverUpdated,
     ]
       .filter(Boolean)
       .join(' · '),
@@ -4180,7 +4524,9 @@ async function buildTrainReply(ctx, model, page) {
     ...(trainModelMedia?.imageDataUri
       ? {
           imageDataUri: trainModelMedia.imageDataUri,
-          imageCredit: trainModelMedia.imageCredit,
+          imageCredit: [trainModelMedia.imageCredit, formatQiuwenImageDate(trainModelMedia).text]
+            .filter(Boolean)
+            .join(' · '),
           imageCaption: trainModelMedia.imageCaption,
           imageSourceUrl: trainModelMedia.imageSourceUrl,
         }

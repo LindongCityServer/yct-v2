@@ -287,6 +287,13 @@ GET /api/metro/query?line=1号线                         → 跨城搜索（只
   "total": 1, "source": {}, "disclaimer": "…", "notes": [] }
 ```
 
+环线（`isLoop:true`）另返回 `loopDirection: 'clockwise' | 'counterclockwise' | 'unknown'`。
+该字段表示原始主交路站序在 OpenMap **图坐标**中的环行方向：X 向右、Y 向下（向南），
+闭合多边形有向面积为正表示顺时针，为负表示逆时针；不把这些坐标当成经纬度。
+缺少任一站坐标、有效点少于 3 个或面积退化时返回 `unknown`，不按城市或线路名猜测。
+机器人环线卡据此固定双栏：顺时针左倒右正，逆时针左正右倒，并保留原始站序编号，上下以约 20px 圆角的门形折线闭环连接；
+未知方向回退为左正右倒的站序布局。此字段描述图上站序，不是实时列车方向。
+
 错误响应统一为 `{ ok: false, error, message }`：`ambiguous` 额外带 `candidates`；
 `city_not_found` / `invalid_request`（缺城市）额外带 `cities` 便于机器人提示补城市。
 注意 `station` / `line` / `q` 的 HTTP 状态分别为 200/404/400/502，机器人按 `error` 码分流即可。

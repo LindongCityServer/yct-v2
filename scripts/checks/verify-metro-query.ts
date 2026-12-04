@@ -1876,6 +1876,41 @@ console.log('\n── 11. 首末班数据（大连 / 长春 / 呼和浩特 / 沈
           ?.first,
     );
   }
+  // 线路时刻必须说明具体发车站；未知对端不能被自动解释为贯通。
+  const endpointFixture = queryMetroLine(dalianTimetable, '13号线');
+  if (endpointFixture.ok && endpointFixture.kind === 'line') {
+    checkEqual(
+      '线路首末班保留发车站名',
+      endpointFixture.line.timetable?.directions.map((d) => d.originStation),
+      ['九里', '普兰店振兴街'],
+    );
+    check(
+      '线路首末班保留发车站ID',
+      endpointFixture.line.timetable?.directions.every((d) => Boolean(d.originStationId)) === true,
+    );
+  }
+  const oneEndpoint = {
+    ...dalianTimetable,
+    timetable: {
+      ...dalianTimetable.timetable,
+      entriesByStationLine: new Map(
+        [...dalianTimetable.timetable.entriesByStationLine].filter(
+          ([key]) => !key.startsWith(`${dalianTimetable.lineById.get('DLM13')?.stationIds[0]}|`),
+        ),
+      ),
+    },
+  };
+  const oneEndpointResult = queryMetroLine(oneEndpoint, '13号线');
+  if (oneEndpointResult.ok && oneEndpointResult.kind === 'line') {
+    check(
+      '缺少首站时刻明确缺失站点',
+      /未收录首站「九里」/.test(oneEndpointResult.line.timetable?.note ?? ''),
+    );
+    check(
+      '不将未知端点时刻推断成贯通',
+      !(oneEndpointResult.line.timetable?.note ?? '').includes('（贯通运行，'),
+    );
+  }
   const dalianBranch = queryMetroLine(dalianTimetable, '3号线支线');
   if (dalianBranch.ok && dalianBranch.kind === 'line') {
     const up = dalianBranch.line.timetable?.directions.find(
@@ -2933,9 +2968,7 @@ const linesData = [
   );
   check(
     '首次 partial 时 pendingCityCount=全部城市',
-    firstPartial.ok &&
-      firstPartial.kind === 'cross-city' &&
-      firstPartial.pendingCityCount === 8,
+    firstPartial.ok && firstPartial.kind === 'cross-city' && firstPartial.pendingCityCount === 8,
     firstPartial.ok && firstPartial.kind === 'cross-city'
       ? firstPartial.pendingCityCount
       : undefined,

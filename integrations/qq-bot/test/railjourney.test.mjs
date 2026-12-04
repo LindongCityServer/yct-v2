@@ -261,7 +261,7 @@ test('上车卡保留车站封面图，并标注求闻百科图片更新时间',
   });
   assert.match(result.card.imageDataUri ?? '', /^data:image\/jpeg;base64,/u);
   assert.match(result.card.imageCredit ?? '', /N509FZ/u);
-  assert.match(result.card.imageCredit ?? '', /图片更新 2025-12-22/u);
+  assert.match(result.card.imageCredit ?? '', /上传\/版本 2025-12-22/u);
 });
 
 test('行程卡：显示车型百科封面（按车型匹配，不按车组号）', async () => {

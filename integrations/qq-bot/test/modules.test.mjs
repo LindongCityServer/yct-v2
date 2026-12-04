@@ -38,7 +38,12 @@ test('地铁查询注册为独立模块，默认开、可关，/地铁 仍是物
   assert.equal(definition?.label, '地铁查询');
   assert.equal(definition?.defaultEnabled, true);
   assert.equal(definition?.group, 'commands');
-  assert.deepEqual(definition?.commands, ['metroquery', 'metrostation', 'metroline']);
+  assert.deepEqual(definition?.commands, [
+    'metroquery',
+    'metrostation',
+    'metroline',
+    'randometrostation',
+  ]);
   assert.equal(resolveTarget('地铁查询')?.module?.id, 'metroQuery');
   assert.equal(resolveTarget('地铁站')?.commandId, 'metrostation');
   assert.equal(resolveTarget('地铁线路')?.commandId, 'metroline');
@@ -124,7 +129,6 @@ test('/模块 列表按临东服、现实、通用问答分组展示', () => {
   assert.match(text, /通用问答\n {2}· 通用问答 开/u);
   assert.match(text, /全关/);
 });
-
 
 test('玩家进出和服务器消息默认关闭、按群开启', () => {
   for (const id of ['playerEvents', 'serverMessages']) {

@@ -37,6 +37,12 @@ test('查 IP 不带地址时只提示用法，不查询机器人出口 IP', asyn
   assert.equal(result.card, undefined);
 });
 
+test('随机地铁站指令解析', () => {
+  for (const text of ['/随机地铁站', '随机地铁站', '地铁随机站', '/抽地铁站']) {
+    assert.equal(parseIncomingCommand(text)?.command, 'randometrostation', text);
+  }
+});
+
 test('随机数和骰子指令', async () => {
   const random = await handleCommand({ ...base, text: '/随机 5 5' });
   assert.equal(random.reply, '随机数：5（5-5）');
@@ -611,10 +617,7 @@ test('帮助里列出快捷指令', async () => {
 });
 
 test('一条消息多条指令：换行和分号都能拆分', () => {
-  assert.deepEqual(splitMultiCommandText('/随机 1 10\n/天气 北京'), [
-    '/随机 1 10',
-    '/天气 北京',
-  ]);
+  assert.deepEqual(splitMultiCommandText('/随机 1 10\n/天气 北京'), ['/随机 1 10', '/天气 北京']);
   assert.deepEqual(splitMultiCommandText('/骰子 d20；/算 1+2'), ['/骰子 d20', '/算 1+2']);
   assert.deepEqual(splitMultiCommandText('/骰子 d20;/算 1+2\n/历史'), [
     '/骰子 d20',
@@ -628,10 +631,17 @@ test('一条消息多条指令：换行和分号都能拆分', () => {
   ]);
 });
 
-test('一条消息多条指令：任意一段不是合法斜杠指令就回退整条', () => {
-  assert.equal(splitMultiCommandText('/随机 1 10\n今天天气不错'), null);
-  assert.equal(splitMultiCommandText('/随机 1 10\n签到'), null);
-  assert.equal(splitMultiCommandText('/随机 1 10\n/不存在的指令'), null);
+test('一条消息多条指令：保留未知段供问答兜底，普通多行聊天不拆分', () => {
+  assert.deepEqual(splitMultiCommandText('/随机 1 10\n今天天气不错'), [
+    '/随机 1 10',
+    '今天天气不错',
+  ]);
+  assert.deepEqual(splitMultiCommandText('/随机 1 10\n签到'), ['/随机 1 10', '签到']);
+  assert.deepEqual(splitMultiCommandText('/随机 1 10\n/不存在的指令'), [
+    '/随机 1 10',
+    '/不存在的指令',
+  ]);
+  assert.equal(splitMultiCommandText('你好\n今天天气不错'), null);
   assert.equal(splitMultiCommandText('只有一条指令 /随机 1 10'), null);
   assert.equal(splitMultiCommandText('/随机 1 10'), null);
   assert.equal(splitMultiCommandText(''), null);
@@ -722,7 +732,10 @@ test('/地铁 带参数：物料走 signage，查询走 metro 分发', async () 
       ['metroquery', '沈阳 青年大街'],
     ],
   );
-  assert.equal(metroCalls.every((item) => item.hasStore), true);
+  assert.equal(
+    metroCalls.every((item) => item.hasStore),
+    true,
+  );
   assert.equal(metroCalls[0].context.groupId, 'g1');
 });
 
