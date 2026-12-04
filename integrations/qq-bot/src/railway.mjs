@@ -125,6 +125,11 @@ const stationPhotoListCache = new Map();
 const stationPhotoChoiceCache = new Map();
 // 每天每站的「下一张照片」游标：同一天连续查询按 0,1,2…轮换，跨天自动从头开始。
 const stationPhotoSlotCursor = new Map();
+// 地铁等外部模块复用的求闻主题媒体缓存（按主题+北京日期，24 小时）。
+const metroSubjectMediaCache = new Map();
+const metroSubjectMediaInflight = new Map();
+const METRO_SUBJECT_MEDIA_TTL_MS = 24 * 60 * 60 * 1000;
+const METRO_SUBJECT_MEDIA_TIMEOUT_MS = 3500;
 // 车型百科封面缓存（按基础车型，如 CR400BF；7 天），以及「查不到」的负缓存（24 小时）。
 const trainModelMediaCache = new Map();
 const trainModelMediaInflight = new Map();
@@ -308,6 +313,287 @@ export function resolveTrainLiveryForCard({ carType = '', trainCode = '', unit =
   };
 }
 
+/**
+ * 通用求闻媒体：给地铁等外部模块复用铁路的车站封面链路。
+ *
+ * - subjectKind 'station'：站名 → 条目（支持消歧义 `九里站（大连市）` → 搜索）；取当日稳定随机一张图。
+ * - subjectKind 'line'：先试线路条目页图片；没有可用照片时，从沿线车站里稳定随机一个站取图，
+ *   返回 caption「沿线车站：X站」。
+ * 失败/超时/开关关闭都返回 null（调用方静默忽略），不会抛到指令层。
+ */
+export async function loadQiuwenSubjectMedia({
+  config,
+  fetchImpl = fetch,
+  logger,
+  subjectKind = 'station',
+  name,
+  city = '',
+  stationCandidates = [],
+} = {}) {
+  const subjectName = textValue(name);
+  if (!subjectName) {
+    return null;
+  }
+  const rail = resolveRailConfig(config);
+  if (!rail.stationMedia) {
+    return null;
+  }
+  const ctx = { rail, fetchImpl, logger, clock: Date.now };
+  const cityText = textValue(city);
+  const dateKey = beijingDateKey(ctx.clock());
+  const cacheKey = `${subjectKind}|${cityText}|${subjectName}|${dateKey}`;
+  const now = ctx.clock();
+  const cached = metroSubjectMediaCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const inflight = metroSubjectMediaInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+  const task = (async () => {
+    try {
+      const value = await Promise.race([
+        subjectKind === 'line'
+          ? loadMetroLineQiuwenMedia(ctx, {
+              name: subjectName,
+              city: cityText,
+              stationCandidates: Array.isArray(stationCandidates) ? stationCandidates : [],
+              dateKey,
+            })
+          : loadMetroStationQiuwenMedia(ctx, { name: subjectName, city: cityText, dateKey }),
+        new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(null), METRO_SUBJECT_MEDIA_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
+      if (value?.imageDataUri) {
+        metroSubjectMediaCache.set(cacheKey, {
+          expiresAt: ctx.clock() + METRO_SUBJECT_MEDIA_TTL_MS,
+          value,
+        });
+        trimMediaCache(metroSubjectMediaCache, 300);
+      }
+      return value ?? null;
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      logger?.warn?.(`求闻媒体加载失败（${subjectName}）：`, error?.message ?? error);
+      return null;
+    } finally {
+      metroSubjectMediaInflight.delete(cacheKey);
+    }
+  })();
+  metroSubjectMediaInflight.set(cacheKey, task);
+  return task;
+}
+
+async function loadMetroStationQiuwenMedia(ctx, { name, city, dateKey }) {
+  const page = await resolveMetroStationQiuwenPage(ctx, name, city);
+  if (!page) {
+    return null;
+  }
+  const media = await loadQiuwenPhotoFromPage(ctx, page.title, name, dateKey);
+  if (!media?.imageDataUri) {
+    return null;
+  }
+  return {
+    ...media,
+    sourceUrl: textValue(page.page.fullurl) || qiuwenPageUrl(ctx, page.title),
+    updatedAt: formatQiuwenDate(page.page.touched),
+  };
+}
+
+async function loadMetroLineQiuwenMedia(ctx, { name, city, stationCandidates, dateKey }) {
+  const page = await resolveMetroLineQiuwenPage(ctx, name, city);
+  if (page) {
+    const media = await loadQiuwenPhotoFromPage(ctx, page.title, `${city}|${name}`, dateKey);
+    if (media?.imageDataUri) {
+      return {
+        ...media,
+        sourceUrl: textValue(page.page.fullurl) || qiuwenPageUrl(ctx, page.title),
+        updatedAt: formatQiuwenDate(page.page.touched),
+      };
+    }
+  }
+  // 线路条目通常只有图标/地图照片；回退到沿线车站的百科图（同一天同一线路稳定）。
+  const uniqueCandidates = [...new Set(stationCandidates.map((item) => textValue(item)).filter(Boolean))];
+  const seed = `${city}|${name}|${dateKey}`;
+  const ordered = uniqueCandidates
+    .map((stationName) => ({ stationName, order: qiuwenPhotoSeed(`${seed}|${stationName}`) }))
+    .sort((left, right) => left.order - right.order)
+    .slice(0, 3)
+    .map((item) => item.stationName);
+  for (const stationName of ordered) {
+    const media = await loadMetroStationQiuwenMedia(ctx, { name: stationName, city, dateKey });
+    if (media?.imageDataUri) {
+      return { ...media, caption: `沿线车站：${stationName}站` };
+    }
+  }
+  return null;
+}
+
+function qiuwenPageUrl(ctx, title) {
+  return `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(textValue(title))}`;
+}
+
+async function resolveMetroStationQiuwenPage(ctx, name, city) {
+  const base = textValue(name).replace(/站$/u, '');
+  if (!base) {
+    return null;
+  }
+  const citySuffixes = city
+    ? [`${city}市`, `${city}`, `${city}地区`]
+    : [];
+  const titles = [
+    `${base}站`,
+    base,
+    ...citySuffixes.flatMap((suffix) => [`${base}站（${suffix}）`, `${base}站 (${suffix})`]),
+  ].filter(Boolean);
+  for (const title of [...new Set(titles)]) {
+    const page = await readMetroQiuwenPage(ctx, title, { base });
+    if (page) {
+      return page;
+    }
+  }
+  const queries = [
+    city ? `${base}站 ${city} 地铁` : '',
+    city ? `${base}站 ${city}` : '',
+    `${base}站 地铁站`,
+    `${base}站 铁路车站`,
+  ].filter(Boolean);
+  for (const query of [...new Set(queries)]) {
+    const titlesFound = await searchQiuwenTitles(ctx, query);
+    for (const candidate of titlesFound) {
+      if (
+        candidate === `${base}站` ||
+        candidate.startsWith(`${base}站（`) ||
+        candidate.startsWith(`${base}站(`)
+      ) {
+        const page = await readMetroQiuwenPage(ctx, candidate, { base });
+        if (page) {
+          return page;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function resolveMetroLineQiuwenPage(ctx, name, city) {
+  const lineName = textValue(name);
+  if (!lineName) {
+    return null;
+  }
+  const titles = [
+    lineName,
+    city ? `${city}地铁${lineName}` : '',
+    city ? `${city}${lineName}` : '',
+    city ? `${lineName}（${city}市）` : '',
+  ].filter(Boolean);
+  for (const title of [...new Set(titles)]) {
+    const page = await readMetroQiuwenPage(ctx, title, { allowNonStation: true, mustContain: lineName });
+    if (page) {
+      return page;
+    }
+  }
+  const queries = [city ? `${lineName} ${city} 地铁线路` : '', `${lineName} 地铁线路`].filter(Boolean);
+  for (const query of [...new Set(queries)]) {
+    const titlesFound = await searchQiuwenTitles(ctx, query);
+    for (const candidate of titlesFound) {
+      if (!candidate.includes(lineName)) {
+        continue;
+      }
+      const page = await readMetroQiuwenPage(ctx, candidate, {
+        allowNonStation: true,
+        mustContain: lineName,
+      });
+      if (page) {
+        return page;
+      }
+    }
+  }
+  return null;
+}
+
+async function readMetroQiuwenPage(ctx, title, { base = '', allowNonStation = false, mustContain = '' } = {}) {
+  try {
+    const payload = await requestQiuwenPage(ctx, title);
+    const page = payload?.query?.pages?.[0];
+    if (!page || page.missing || qiuwenPageIsDisambiguation(page)) {
+      return null;
+    }
+    const pageTitle = textValue(page.title) || textValue(title);
+    if (!allowNonStation) {
+      const stationPrefix = base ? `${base}站` : '';
+      const looksStation =
+        !stationPrefix ||
+        pageTitle === stationPrefix ||
+        pageTitle.startsWith(`${stationPrefix}（`) ||
+        pageTitle.startsWith(`${stationPrefix}(`);
+      if (!looksStation) {
+        return null;
+      }
+    } else if (mustContain && !pageTitle.includes(mustContain)) {
+      return null;
+    }
+    recordBreakerSuccess(QIUWEN_MEDIA_UPSTREAM);
+    return { page, title: pageTitle };
+  } catch (error) {
+    recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+    ctx.logger?.warn?.(`求闻条目获取失败（${title}）：`, error?.message ?? error);
+    return null;
+  }
+}
+
+async function searchQiuwenTitles(ctx, query) {
+  try {
+    const payload = await fetchUpstreamJson({
+      url: buildUpstreamUrl(`${ctx.rail.qiuwenBase}/api.php`, '', {
+        action: 'query',
+        list: 'search',
+        srsearch: query,
+        srlimit: '10',
+        format: 'json',
+        formatversion: '2',
+      }),
+      timeoutMs: ctx.rail.timeoutMs,
+      fetchImpl: ctx.fetchImpl,
+    });
+    if (payload?.error) {
+      throw new Error(textValue(payload.error.info) || '求闻百科搜索失败');
+    }
+    const results = Array.isArray(payload?.query?.search) ? payload.query.search : [];
+    return results.map((item) => textValue(item?.title)).filter(Boolean);
+  } catch (error) {
+    recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+    ctx.logger?.warn?.(`求闻搜索失败（${query}）：`, error?.message ?? error);
+    return [];
+  }
+}
+
+async function loadQiuwenPhotoFromPage(ctx, pageTitle, seedKey, dateKey) {
+  try {
+    const photos = await loadQiuwenPhotoList(ctx, pageTitle, seedKey);
+    if (!photos.length) {
+      return null;
+    }
+    const photo = selectQiuwenPhoto(photos, `${seedKey}|${dateKey}`);
+    const asset = await loadQiuwenPhotoChoice(ctx, seedKey, photo, dateKey, 0);
+    if (!asset?.imageDataUri) {
+      return null;
+    }
+    return {
+      imageDataUri: asset.imageDataUri,
+      credit: asset.imageCredit,
+      imageUpdatedAt: asset.imageUpdatedAt,
+      imageSourceUrl: asset.imageSourceUrl,
+    };
+  } catch (error) {
+    ctx.logger?.warn?.('求闻主题图片加载失败：', error?.message ?? error);
+    return null;
+  }
+}
+
 /** 给铁路漫游等外部模块用的车站封面图（求闻百科，失败返回 null）。 */
 export async function loadStationCoverForName({
   config,
@@ -349,8 +635,7 @@ export async function loadStationCoverForName({
   }
 }
 
-export function clearRailwayCache() {
-  requestCache.clear();
+export function clearRailwayCache() {  requestCache.clear();
   inflightRequests.clear();
   breakerStates.clear();
   rateBuckets.clear();
@@ -363,6 +648,8 @@ export function clearRailwayCache() {
   stationPhotoListCache.clear();
   stationPhotoChoiceCache.clear();
   stationPhotoSlotCursor.clear();
+  metroSubjectMediaCache.clear();
+  metroSubjectMediaInflight.clear();
   trainModelMediaCache.clear();
   trainModelMediaInflight.clear();
   trainModelUnitImageCache.clear();

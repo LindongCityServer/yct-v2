@@ -253,8 +253,9 @@ export async function handleCommand({
   railway = handleRailwayCommand,
   metro = handleMetroCommand,
   journey = handleJourneyCommand,
+  commandOverride,
 }) {
-  const parsed = parseIncomingCommand(text);
+  const parsed = commandOverride ?? parseIncomingCommand(text);
   if (!parsed) {
     return { handled: false };
   }

@@ -5,6 +5,7 @@ import {
   clearRailwayCache,
   filterQiuwenPhotos,
   handleRailwayCommand,
+  loadQiuwenSubjectMedia,
   normalizeCoachTypeKey,
   resolveTrainCoverTarget,
   selectQiuwenPhoto,
@@ -1986,4 +1987,100 @@ test('车型封面目标：CJ1 车组覆盖、澜沧号/动感号页面与普速
   assert.equal(normalizeCoachTypeKey('25G型'), '25G');
   assert.equal(resolveTrainCoverTarget('', ''), null);
   assert.equal(resolveTrainCoverTarget('CR400BF', 'CR400BF-5033').kind, 'emu');
+});
+
+test('loadQiuwenSubjectMedia：地铁车站消歧义条目取图，开关关闭返回 null', async () => {
+  const image = Buffer.from('89504e470d0a1a0a', 'hex');
+  const fetchImpl = async (url) => {
+    const text = String(url);
+    const parsed = new URL(text);
+    if (text.includes('/tu.test/')) {
+      return response(image, { headers: { 'content-type': 'image/png' } });
+    }
+    if (parsed.searchParams.get('list') === 'search') {
+      return response({ query: { search: [] } });
+    }
+    if (parsed.searchParams.get('generator') === 'images') {
+      const title = parsed.searchParams.get('titles');
+      if (title === '九里站（大连市）') {
+        return response({
+          query: {
+            pages: [
+              {
+                title: 'File:Jiuli.jpg',
+                imageinfo: [
+                  {
+                    url: 'https://tu.test/Jiuli.jpg',
+                    thumburl: 'https://tu.test/thumb/Jiuli.jpg',
+                    descriptionurl: 'https://www.qiuwenbaike.cn/wiki/File:Jiuli.jpg',
+                    width: 800,
+                    height: 600,
+                    mime: 'image/jpeg',
+                    size: 1000,
+                  },
+                ],
+                categories: [],
+              },
+            ],
+          },
+        });
+      }
+      return response({ query: { pages: [] } });
+    }
+    if (parsed.searchParams.get('prop') === 'imageinfo') {
+      return response({
+        query: {
+          pages: [
+            {
+              imageinfo: [
+                {
+                  extmetadata: {
+                    Artist: { value: '测试作者' },
+                    LicenseShortName: { value: 'CC BY-SA 4.0' },
+                  },
+                  timestamp: '2026-12-01T00:00:00Z',
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    const titles = (parsed.searchParams.get('titles') ?? '').split('|');
+    return response({
+      query: {
+        pages: titles.map((title) =>
+          title === '九里站（大连市）'
+            ? {
+                title,
+                fullurl: 'https://www.qiuwenbaike.cn/wiki/Jiuli',
+                touched: '2026-12-01T00:00:00Z',
+                categories: [],
+              }
+            : { title, missing: true },
+        ),
+      },
+    });
+  };
+
+  const media = await loadQiuwenSubjectMedia({
+    config: {
+      railway: { stationMedia: true, qiuwenBase: 'https://qiuwenbaike.cn', timeoutMs: 2000 },
+    },
+    fetchImpl,
+    subjectKind: 'station',
+    name: '九里',
+    city: '大连',
+  });
+  assert.match(media?.imageDataUri ?? '', /^data:image\/png;base64,/u);
+  assert.match(media?.credit ?? '', /测试作者/u);
+  assert.equal(media?.sourceUrl, 'https://www.qiuwenbaike.cn/wiki/Jiuli');
+
+  const disabled = await loadQiuwenSubjectMedia({
+    config: {},
+    fetchImpl,
+    subjectKind: 'station',
+    name: '九里',
+  });
+  assert.equal(disabled, null);
 });

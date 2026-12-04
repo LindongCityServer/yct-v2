@@ -588,6 +588,29 @@ card 元数据和 30 天有效的分享短链。卡片右下角带二维码，�
 - `/站`、`/线` 这两个单字斜杠没有加入：太短、容易和自然聊天/未来指令冲突，收益有限；用 `/地铁站`、
   `/地铁线`、`/地铁 站/线路` 已够短。
 
+### 跨城查询与冲突选择
+
+城市省略且本群 `/数据源` 没有唯一 OpenMap 城市时，机器人会按站名/线路名做**跨城搜索**：
+
+- 只命中 1 个候选 → 直接用该城市查详情，回复开头注明「跨城匹配：沈阳」；
+- 多个城市同名冲突 → 返回编号列表，不会瞎选第一个：
+
+```text
+「人民广场」在 3 个城市匹配到地铁站：
+1. 沈阳 · 人民广场（1号线、2号线）
+2. 长春 · 人民广场（1号线、5号线）
+3. 上海 · 人民广场（1号线、2号线、8号线）
+回复「/地铁 1」或「/地铁 沈阳 人民广场」继续查询。
+```
+
+- 列表最多 10 条，更多时提示补城市；选择结果按群（group）/私聊用户（c2c）各自保存 **10 分钟**，
+  最多 200 条会话，成功选择后清除；过期或编号越界会提示重试。
+- 继续查询的写法：`/地铁 1`、`/地铁 选择 1`、`/地铁 沈阳`（候选城市名），或直接回复纯数字 `1`
+  （仅当当前会话存在地铁 pending 时才拦截，否则不影响普通聊天/其它指令）。
+- 明确带城市的查询会正常执行，并视为清掉上一次 pending。
+- 跨城搜索返回 `partial:true`（部分城市 8 秒内未加载完）时，回复会标注「部分城市尚未加载完，
+  先列出已找到的结果」；0 候选时提示补城市。
+
 ### 输出与来源
 
 - 纯文本输出，不走 Markdown；每条结果末尾固定标注 `来源：CGo OpenMap（AGPL-3.0 / ODbL）`。
@@ -642,6 +665,18 @@ card 元数据和 30 天有效的分享短链。卡片右下角带二维码，�
   最多展示 28 站，超出时中间插入「…… 中间 N 站略 ……」；末尾最多 2 条直通/共线紧凑说明。
 - 卡片数据与文字回复同源（同一个 `/api/metro/query` 响应）；首末班时间只接受 `HH:MM`，非法值忽略；
   无首末班、demo 数据时卡片照常显示说明。
+- **随机百科图片**：车站卡 / 线路卡会带一张求闻百科图片（`QQ_BOT_RAIL_STATION_PHOTOS` 开关沿用铁路，
+  `QQ_BOT_METRO_MEDIA=0` 可单独关闭）。车站按站名取条目（支持消歧义如「九里站（大连市）」）；
+  线路条目页通常没有可用照片，过滤后为空时回退到沿线随机一个车站的百科图，并标注「沿线车站：X站」。
+  同一天同一对象稳定选同一张（图片列表缓存 7 天、选中图 24 小时），失败静默无图、不影响文字回复；
+  图片来源、作者与许可写进卡片图注/文字回复的「图/文：求闻百科」行。
+- **贯通/共线覆盖配色**：线路卡的站序时间轴里，贯通运行（through-running）/共线运行（shared-track）
+  关系会用相关线路颜色画一条平行色带和色点（主竖线仍是本线颜色）；如果相关线路在本线站序之外还有延伸段
+  （如大连 13 号线在九里接 3 号线支线，支线继续到十九局…开发区），时间轴下方会单独显示一段
+  **贯通区段**（相关线路颜色 + 接轨站到终点站的站名），并在图例里分别列出两线覆盖范围
+  「● 13号线（九里—普兰店振兴街）」「● 3号线支线（九里—开发区）」，让两条线路各自的覆盖范围一眼可分；
+  跨城换乘（cross-city-transfer，如上海 11／苏州 11 花桥）只保留换乘说明，不做运行覆盖配色。
+  覆盖最多 3 条，中间站序省略时图例仍显示完整区段。
 - 卡片受群模块开关控制：`/模块 关 地铁查询` 后连卡片一起停用；卡片渲染失败时自动退回纯文字，不影响回复。
 - 卡片渲染器由 `apps/web/lib/qq-bot-card.ts` 生成（`pnpm qqbot:card:build`），不访问外网图片。
 
@@ -656,9 +691,10 @@ card 元数据和 30 天有效的分享短链。卡片右下角带二维码，�
 
 ### 机器人侧依赖的接口字段
 
-成功响应：`{ ok: true, kind: 'station' | 'line' | 'search' | 'cities', city, station | line | candidates, source, notes }`；
+成功响应：`{ ok: true, kind: 'station' | 'line' | 'search' | 'cross-city' | 'cities', city, station | line | candidates, source, notes }`；
+`cross-city` 响应另有 `query/candidates[]（city/type/name/lines/opened/match）/total/scannedCityCount/partial/pendingCityCount`。
 车站/线路对象里会带 `timetableAvailable`、可选 `timetable`（`source/note/directions[]`，方向含
-`lineName/destination/direction/first/last/firstWorkday/firstRestday/lastWorkday/lastRestday/lastSummer/lastWinter/serviceLabel`）、
+`lineName/destination/direction/first/last/firstSummer/firstWinter/firstWorkday/firstRestday/lastWorkday/lastRestday/lastSummer/lastWinter/serviceLabel`）、
 无数据时 `timetableNote`，线路另有 `throughServices[]`（`kind/relatedLines/note/source/effectiveFrom`）。
 错误响应：`{ ok: false, error: 'city_not_found' | 'city_unavailable' | 'not_found' | 'ambiguous' | ..., message, cities? }`，
 HTTP 400/404/502。机器人侧只依赖这些字段，网页侧新增字段不影响旧机器人；如果字段改名需同步改

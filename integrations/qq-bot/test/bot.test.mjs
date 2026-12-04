@@ -4,6 +4,7 @@ import { commandHelpText } from '../src/commands.mjs';
 import { QQBot } from '../src/bot.mjs';
 import { shanghaiDateKey } from '../src/community.mjs';
 import { GroupModuleStore } from '../src/group-modules.mjs';
+import { handleMetroCommand } from '../src/metro.mjs';
 
 function createConfig(overrides = {}) {
   return {
@@ -68,6 +69,7 @@ function createSetup({
   cardRenderer,
   moduleStore,
   signage,
+  command,
 } = {}) {
   const sends = [];
   const uploads = [];
@@ -148,6 +150,7 @@ function createSetup({
     cardRenderer: renderer,
     moduleStore,
     ...(signage ? { signage } : {}),
+    ...(command ? { command } : {}),
   });
   return {
     bot,
@@ -1468,4 +1471,113 @@ test('/地铁 站/线路 参数经模块开关后进入地铁查询，不再走�
   assert.equal(sends.length, 2);
   assert.match(sends[0].payload.content, /在本群未开启/);
   assert.match(sends[1].payload.content, /在本群未开启/);
+});
+
+test('纯数字回复：有地铁跨城 pending 时交给地铁选择逻辑', async () => {
+  const crossPayload = {
+    ok: true,
+    kind: 'cross-city',
+    query: '人民广场',
+    total: 2,
+    scannedCityCount: 40,
+    partial: false,
+    source: { name: 'CGo OpenMap', license: 'AGPL-3.0 / ODbL' },
+    disclaimer: '',
+    candidates: [
+      {
+        city: { id: 'shenyang', name: '沈阳' },
+        type: 'station',
+        id: 's1',
+        name: '人民广场',
+        lines: [{ name: '1号线' }],
+        opened: true,
+        match: 'exact',
+      },
+      {
+        city: { id: 'changchun', name: '长春' },
+        type: 'station',
+        id: 'c1',
+        name: '人民广场',
+        lines: [{ name: '1号线' }],
+        opened: true,
+        match: 'exact',
+      },
+    ],
+  };
+  const context = { kind: 'group', groupId: 'group-numeric', userId: 'u1', userName: '测试' };
+  const seedFetch = async (url) => {
+    const text = String(url);
+    if (text.includes('city=')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            kind: 'station',
+            city: { id: 'shenyang', name: '沈阳' },
+            source: { name: 'CGo OpenMap', license: 'AGPL-3.0 / ODbL' },
+            notes: [],
+            station: { name: '人民广场', lines: [{ name: '1号线' }] },
+          };
+        },
+      };
+    }
+    return { ok: true, status: 200, async json() { return crossPayload; } };
+  };
+  await handleMetroCommand({
+    command: 'metroquery',
+    args: '人民广场',
+    config: { yct: { baseUrl: 'http://metro.test' } },
+    context,
+    fetchImpl: seedFetch,
+  });
+
+  const commandCalls = [];
+  const command = async (options) => {
+    commandCalls.push(options);
+    return { handled: true, reply: '数字选择已处理' };
+  };
+  const { bot, sends, queue } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    command,
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-numeric-pending',
+    group_openid: 'group-numeric',
+    content: '1',
+  });
+  await queue.settle();
+  assert.equal(commandCalls.length, 1);
+  assert.deepEqual(commandCalls[0].commandOverride, {
+    command: 'metroquery',
+    args: '1',
+    label: '1',
+  });
+  assert.match(sends.at(-1).payload.content, /数字选择已处理/);
+});
+
+test('纯数字消息：没有地铁 pending 时不劫持普通聊天', async () => {
+  const commandCalls = [];
+  const command = async (options) => {
+    commandCalls.push(options);
+    return { handled: false };
+  };
+  const { bot, sends, queue, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    command,
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-numeric-no-pending',
+    group_openid: 'group-numeric-none',
+    content: '1',
+  });
+  await queue.settle();
+  assert.equal(commandCalls.length, 1);
+  assert.equal(commandCalls[0].commandOverride, undefined);
+  assert.equal(getCalls(), 1);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /答案/);
 });

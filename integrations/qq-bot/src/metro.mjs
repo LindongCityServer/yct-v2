@@ -9,6 +9,7 @@ import {
   getMaterialSourceConfig,
   MATERIAL_SOURCE_OPENMAP,
 } from './material-sources.mjs';
+import { loadQiuwenSubjectMedia } from './railway.mjs';
 
 const METRO_QUERY_PATH = '/api/metro/query';
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -24,6 +25,14 @@ const TIMETABLE_NOTE_MAX_CHARS = 110;
 const DATA_NOTE_MAX_CHARS = 70;
 const MAX_DATA_NOTES = 2;
 const MAX_THROUGH_SERVICES = 3;
+/** 贯通/共线覆盖：最多 3 条，相关线路查询结果按 1 小时缓存。 */
+const MAX_COVERAGE_ENTRIES = 3;
+const COVERAGE_LINE_CACHE_TTL_MS = 60 * 60 * 1000;
+const coverageLineCache = new Map();
+/** 跨城冲突选择 pending：group 按群、c2c 按用户；10 分钟过期、最多 200 条。 */
+const METRO_PENDING_TTL_MS = 10 * 60 * 1000;
+const METRO_PENDING_LIMIT = 200;
+const metroPendingChoices = new Map();
 
 export const metroCommands = ['metroquery', 'metrostation', 'metroline'];
 
@@ -42,7 +51,7 @@ const USAGE = [
   '/地铁 线路 沈阳 1号线       查线路：站序、换乘站、首末站、首末班',
   '/地铁 沈阳 青年大街          带城市和站名时自动识别（出现 1号线/S2 等按线路查）',
   '/地铁查询 …、/地铁站 …、/地铁线 … 也可以',
-  '城市可省略：本群「/数据源」只启用 1 个 OpenMap 城市时自动使用；否则用全局唯一城市或提示补充。',
+  '城市可省略：本群「/数据源」只启用 1 个 OpenMap 城市时自动使用；否则跨城搜索，同名冲突时回编号选择。',
   '首末班只在部分城市（大连、长春、呼和浩特等）收录；不含班次/票价，直通/共线以官方信息为准。',
 ].join('\n');
 
@@ -132,6 +141,8 @@ export async function handleMetroCommand({
       context,
       config,
       materialSourceStore,
+      fetchImpl,
+      logger,
     });
   } catch (error) {
     logger?.warn?.(`地铁查询失败：${error?.message ?? error}`);
@@ -164,10 +175,36 @@ function preferredCityFromDataSource({ context, config, store }) {
   }
 }
 
-async function runMetroQuery({ command, args, client, context, config, materialSourceStore }) {
+async function runMetroQuery({
+  command,
+  args,
+  client,
+  context,
+  config,
+  materialSourceStore,
+  fetchImpl,
+  logger,
+}) {
   const parsed = parseMetroArgs(command, args);
   if (!parsed.name) {
     return { handled: true, reply: USAGE };
+  }
+
+  // 跨城冲突后用户回「/地铁 1」「/地铁 选择 1」「/地铁 沈阳」时先解析 pending。
+  const pendingChoice = await resolveMetroPendingSelection({
+    rawArgs: args,
+    context,
+    client,
+    config,
+    fetchImpl,
+    logger,
+  });
+  if (pendingChoice) {
+    return pendingChoice;
+  }
+  // 明确带城市的查询视为放弃上一次跨城选择。
+  if (readMetroPendingChoice(context) && parsed.cityToken) {
+    clearMetroPendingChoice(context);
   }
 
   let cityId = parsed.cityToken;
@@ -184,6 +221,24 @@ async function runMetroQuery({ command, args, client, context, config, materialS
     }
   }
   if (!cityId) {
+    // 城市省略且无本群默认城市：先走跨城搜索，只有同名冲突时才让用户选。
+    const crossParams =
+      parsed.kind === 'line'
+        ? { line: parsed.name }
+        : parsed.kind === 'station'
+          ? { station: parsed.name }
+          : { q: parsed.name };
+    const crossResult = await client.query(crossParams);
+    if (crossResult.ok && crossResult.data?.kind === 'cross-city') {
+      return handleCrossCityResult(crossResult.data, {
+        parsed,
+        client,
+        context,
+        config,
+        fetchImpl,
+        logger,
+      });
+    }
     const cities = await loadCities(client);
     if (!cities.ok) {
       return { handled: true, reply: '地铁查询暂时拿不到可用城市列表，请稍后再试。' };
@@ -222,33 +277,16 @@ async function runMetroQuery({ command, args, client, context, config, materialS
   }
 
   const data = result.data;
-  if (data.kind === 'search') {
-    // 模糊查询只返回候选；唯一候选时再按类型取一次详情，直接给出可读结果。
-    const candidates = normalizeCandidates(data);
-    if (candidates.length === 1) {
-      const detail = await loadCandidateDetail(client, cityId, candidates[0], parsed.name);
-      if (detail && detail.station) {
-        return { handled: true, ...renderStation(detail) };
-      }
-      if (detail && detail.line) {
-        return { handled: true, ...renderLine(detail) };
-      }
-    }
-    return { handled: true, reply: searchReply(parsed.name, data) };
-  }
-  if (isAmbiguous(data)) {
-    return { handled: true, reply: ambiguousReply(parsed.name, data) };
-  }
-  if (data.station && typeof data.station === 'object') {
-    return { handled: true, ...renderStation(data) };
-  }
-  if (data.line && typeof data.line === 'object') {
-    return { handled: true, ...renderLine(data) };
-  }
-  return {
-    handled: true,
-    reply: '地铁查询没有返回可读结果，请换个写法再试（例如「/地铁查询 站 沈阳 青年大街」）。',
-  };
+  const rendered = await renderResolvedDetail(data, {
+    client,
+    cityId,
+    cityName,
+    config,
+    fetchImpl,
+    logger,
+    queryName: parsed.name,
+  });
+  return { handled: true, ...rendered };
 }
 
 /** 模糊查询唯一候选时补一次详情请求；失败就退回候选摘要。 */
@@ -270,6 +308,532 @@ async function loadCandidateDetail(client, cityId, candidate, fallbackName) {
     return null;
   }
   return result.data;
+}
+
+/**
+ * 求闻百科随机图：沿用铁路 railway.stationMedia 开关；QQ_BOT_METRO_MEDIA=0 可单独关闭。
+ * 失败/关闭都返回 null（卡片照常无图）。
+ */
+function metroMediaEnabled(config) {
+  if (String(process.env.QQ_BOT_METRO_MEDIA ?? '').trim() === '0') {
+    return false;
+  }
+  return config?.railway?.stationMedia === true;
+}
+
+async function loadMetroStationMedia(data, { config, fetchImpl, logger, cityName }) {
+  if (!metroMediaEnabled(config)) {
+    return null;
+  }
+  const station = data?.station;
+  if (!station?.name) {
+    return null;
+  }
+  try {
+    return await loadQiuwenSubjectMedia({
+      config,
+      fetchImpl,
+      logger,
+      subjectKind: 'station',
+      name: station.name,
+      city: cityLabel(data.city) || cityName,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function loadMetroLineMedia(data, { config, fetchImpl, logger, cityName }) {
+  if (!metroMediaEnabled(config)) {
+    return null;
+  }
+  const line = data?.line;
+  if (!line?.name) {
+    return null;
+  }
+  const picked = pickLineStations(line);
+  try {
+    return await loadQiuwenSubjectMedia({
+      config,
+      fetchImpl,
+      logger,
+      subjectKind: 'line',
+      name: line.name,
+      city: cityLabel(data.city) || cityName,
+      stationCandidates: picked.stations.map((station) => station.name),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** 文字回复里的图片来源行（可选；无图时不输出）。 */
+function formatMediaText(media) {
+  if (!media?.imageDataUri) {
+    return '';
+  }
+  const credit = String(media.credit ?? '').replace(/^图\s*/u, '');
+  return `图/文：求闻百科${media.caption ? ` · ${media.caption}` : ''}${
+    credit ? ` · ${credit}` : ''
+  }`;
+}
+
+/**
+ * 贯通/共线覆盖：对 throughServices 里 through-running / shared-track 的关系，
+ * 查相关线路的站名并与本线站序求交集；cross-city-transfer 不生成覆盖。
+ */
+async function buildLineCoverage(line, { client, cityId, cityName, logger }) {
+  const services = Array.isArray(line?.throughServices) ? line.throughServices : [];
+  if (services.length === 0) {
+    return [];
+  }
+  const currentStations = pickLineStations(line).stations.map((station) => station.name);
+  if (currentStations.length === 0) {
+    return [];
+  }
+  const currentSet = new Set(currentStations);
+  const coverage = [];
+  for (const service of services) {
+    if (service?.kind !== 'through-running' && service?.kind !== 'shared-track') {
+      continue;
+    }
+    const relatedNames = normalizeStringList(service.relatedLines);
+    let resolved = null;
+    for (const relatedName of relatedNames) {
+      const candidate = await resolveRelatedLine({
+        client,
+        cityId,
+        cityName,
+        relatedName,
+        logger,
+      });
+      if (!candidate) {
+        continue;
+      }
+      // 白名单 relatedLines 通常同时列出两条线路，跳过指向本线的名字。
+      if (candidate.name === line.name) {
+        continue;
+      }
+      resolved = candidate;
+      break;
+    }
+    if (!resolved) {
+      continue;
+    }
+    const relatedSet = new Set(resolved.stations);
+    const shared = currentStations.filter(
+      (stationName) => relatedSet.has(stationName) && currentSet.has(stationName),
+    );
+    if (shared.length === 0) {
+      continue;
+    }
+    // 相关线路里不在本线的站：作为贯通区段的延伸部分展示（例如 13 号线在九里接 3 号线支线，
+    // 3 号线支线继续到十九局…开发区）。只按相关线路自身站序过滤，不编造跨线关系。
+    const extensionStations = resolved.stations.filter(
+      (stationName) => !currentSet.has(stationName),
+    );
+    let junction = '';
+    let terminal = '';
+    if (extensionStations.length > 0) {
+      const extensionSet = new Set(extensionStations);
+      const sharedSet = new Set(shared);
+      for (let index = 0; index < resolved.stations.length; index += 1) {
+        if (!extensionSet.has(resolved.stations[index])) {
+          continue;
+        }
+        const previous = resolved.stations[index - 1];
+        const next = resolved.stations[index + 1];
+        if (previous && sharedSet.has(previous)) {
+          junction = previous;
+          break;
+        }
+        if (next && sharedSet.has(next)) {
+          junction = next;
+          break;
+        }
+      }
+      junction = junction || shared[shared.length - 1] || shared[0] || '';
+      terminal = extensionStations[extensionStations.length - 1] ?? '';
+    }
+    const color = normalizeCardColor(resolved.color);
+    const range = shared.length > 1 ? `${shared[0]}—${shared[shared.length - 1]}` : shared[0];
+    const extensionNote =
+      extensionStations.length > 0 && junction && terminal
+        ? `；${resolved.name} 延伸 ${junction}—${terminal}`
+        : '';
+    coverage.push({
+      lineName: resolved.name || relatedNames[0] || '',
+      ...(color ? { color } : {}),
+      stations: shared,
+      ...(extensionStations.length > 0
+        ? { extensionStations, junction, terminal }
+        : {}),
+      note: `${range}（${line.name}↔${resolved.name}）${extensionNote}`,
+    });
+    if (coverage.length >= MAX_COVERAGE_ENTRIES) {
+      break;
+    }
+  }
+  return coverage;
+}
+
+/** relatedLines 可能带「大连地铁」等前缀，按多种写法尝试查同城线路；结果缓存 1 小时。 */
+async function resolveRelatedLine({ client, cityId, cityName, relatedName, logger }) {
+  const raw = String(relatedName ?? '').trim();
+  if (!raw) {
+    return null;
+  }
+  for (const candidate of relatedLineCandidates(raw, cityName)) {
+    const key = `${cityId}|${candidate}`;
+    const now = Date.now();
+    const cached = coverageLineCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      if (cached.line) {
+        return cached.line;
+      }
+      continue;
+    }
+    let resolved = null;
+    try {
+      const result = await client.query({ city: cityId, line: candidate });
+      if (result.ok && result.data?.line) {
+        const line = result.data.line;
+        resolved = {
+          name: String(line.name ?? candidate),
+          color: String(line.color ?? ''),
+          stations: pickLineStations(line).stations.map((station) => station.name),
+        };
+      }
+    } catch (error) {
+      logger?.warn?.(`贯通线路查询失败（${candidate}）：`, error?.message ?? error);
+    }
+    coverageLineCache.set(key, {
+      expiresAt: now + COVERAGE_LINE_CACHE_TTL_MS,
+      line: resolved,
+    });
+    trimCoverageCache();
+    if (resolved) {
+      return resolved;
+    }
+  }
+  return null;
+}
+
+function relatedLineCandidates(name, cityName) {
+  const text = String(name ?? '').trim();
+  if (!text) {
+    return [];
+  }
+  const city = String(cityName ?? '').trim();
+  const candidates = new Set([text]);
+  const stripPrefixes = (value) => {
+    let output = value;
+    for (const prefix of [
+      city,
+      city ? `${city}市` : '',
+      '城市轨道交通',
+      '轨道交通',
+      '地铁',
+      '轻轨',
+    ]) {
+      if (prefix && output.startsWith(prefix)) {
+        output = output.slice(prefix.length);
+      }
+    }
+    return output.trim();
+  };
+  candidates.add(stripPrefixes(text));
+  // 「北京地铁1号线」这类带城市+地铁前缀的写法，去掉到「地铁」之后。
+  const metroIndex = text.indexOf('地铁');
+  if (metroIndex >= 0) {
+    candidates.add(text.slice(metroIndex + 2).trim());
+  }
+  return [...candidates].filter(Boolean);
+}
+
+function trimCoverageCache() {
+  if (coverageLineCache.size <= 200) {
+    return;
+  }
+  const oldest = coverageLineCache.keys().next().value;
+  coverageLineCache.delete(oldest);
+}
+
+async function renderResolvedDetail(data, { client, cityId, cityName, config, fetchImpl, logger, queryName }) {
+  const mediaDeps = { config, fetchImpl, logger, cityName };
+  if (data?.kind === 'search') {
+    const candidates = normalizeCandidates(data);
+    if (candidates.length === 1) {
+      const detail = await loadCandidateDetail(client, cityId, candidates[0], queryName);
+      if (detail && detail.station) {
+        const media = await loadMetroStationMedia(detail, mediaDeps);
+        return renderStation(detail, media);
+      }
+      if (detail && detail.line) {
+        const [media, coverage] = await Promise.all([
+          loadMetroLineMedia(detail, mediaDeps),
+          buildLineCoverage(detail.line, { client, cityId, cityName, logger }),
+        ]);
+        return renderLine(detail, media, coverage);
+      }
+    }
+    return { reply: searchReply(queryName, data) };
+  }
+  if (isAmbiguous(data)) {
+    return { reply: ambiguousReply(queryName, data) };
+  }
+  if (data?.station && typeof data.station === 'object') {
+    const media = await loadMetroStationMedia(data, mediaDeps);
+    return renderStation(data, media);
+  }
+  if (data?.line && typeof data.line === 'object') {
+    const [media, coverage] = await Promise.all([
+      loadMetroLineMedia(data, mediaDeps),
+      buildLineCoverage(data.line, { client, cityId, cityName, logger }),
+    ]);
+    return renderLine(data, media, coverage);
+  }
+  return {
+    reply: '地铁查询没有返回可读结果，请换个写法再试（例如「/地铁查询 站 沈阳 青年大街」）。',
+  };
+}
+
+/** 跨城候选统一清洗：城市/类型/名称/线路/开通状态。 */
+function normalizeCrossCityCandidates(data) {
+  const list = Array.isArray(data?.candidates) ? data.candidates : [];
+  const candidates = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const citySource = item.city && typeof item.city === 'object' ? item.city : null;
+    const city = citySource
+      ? {
+          id: String(citySource.id ?? '').trim(),
+          name: String(citySource.name ?? citySource.id ?? '').trim(),
+          ...(citySource.status ? { status: String(citySource.status) } : {}),
+        }
+      : null;
+    const type = item.type === 'line' ? 'line' : item.type === 'station' ? 'station' : '';
+    const name = String(item.name ?? '').trim();
+    if (!city?.name || !type || !name) {
+      continue;
+    }
+    candidates.push({
+      city,
+      type,
+      name,
+      lines: normalizeStringList(item.lines),
+      opened: item.opened !== false,
+      match: String(item.match ?? ''),
+    });
+  }
+  return candidates;
+}
+
+function formatCrossCityCandidate(candidate, index) {
+  const cityLabel =
+    candidate.city.status && candidate.city.status !== 'active'
+      ? `${candidate.city.name}（${candidate.city.status}）`
+      : candidate.city.name;
+  if (candidate.type === 'line') {
+    const status = candidate.opened === false ? '（未开通）' : '';
+    return `${index + 1}. ${cityLabel} · ${truncateText(candidate.name, 20)}${status}`;
+  }
+  const lines = candidate.lines.length > 0 ? `（${candidate.lines.join('、')}）` : '';
+  const status = candidate.opened === false ? ' · 未开通' : '';
+  return `${index + 1}. ${cityLabel} · ${truncateText(candidate.name, 20)}${lines}${status}`;
+}
+
+/**
+ * 跨城搜索结果处理：唯一候选直接查详情；多个同名候选列编号并保存 pending；
+ * 0 个候选给现有“没有匹配”话术；partial 标注部分城市未加载完。
+ */
+async function handleCrossCityResult(data, { parsed, client, context, config, fetchImpl, logger }) {
+  const candidates = normalizeCrossCityCandidates(data);
+  // 有完全匹配时只列完全匹配：避免「人民广场」冲突列表里混进「吴江人民广场」这类近似名；
+  // 没有完全匹配时才回退展示前缀/包含候选。
+  const exactCandidates = candidates.filter((candidate) => candidate.match === 'exact');
+  const effectiveCandidates = exactCandidates.length > 0 ? exactCandidates : candidates;
+  const omittedApproximate = candidates.length - effectiveCandidates.length;
+  const totalFromApi = Number(data?.total);
+  const total = Number.isFinite(totalFromApi) ? totalFromApi : candidates.length;
+  const partialNote = data?.partial ? '（部分城市尚未加载完，先列出已找到的结果）' : '';
+  if (effectiveCandidates.length === 0) {
+    return {
+      handled: true,
+      reply: `没有找到「${truncateText(parsed.name, 20)}」相关的地铁车站或线路${partialNote}。可以补城市再查，例如「/地铁 站 沈阳 青年大街」。`,
+    };
+  }
+  if (effectiveCandidates.length === 1) {
+    const candidate = effectiveCandidates[0];
+    const detail = await loadCandidateDetail(
+      client,
+      candidate.city.id || candidate.city.name,
+      { type: candidate.type, name: candidate.name },
+      parsed.name,
+    );
+    if (detail && (detail.station || detail.line)) {
+      clearMetroPendingChoice(context);
+      const rendered = await renderResolvedDetail(detail, {
+        client,
+        cityId: candidate.city.id || candidate.city.name,
+        cityName: candidate.city.name,
+        config,
+        fetchImpl,
+        logger,
+        queryName: candidate.name,
+      });
+      return {
+        handled: true,
+        reply: `跨城匹配：${candidate.city.name}${partialNote}。\n${rendered.reply}`,
+        ...(rendered.card ? { card: rendered.card } : {}),
+      };
+    }
+  }
+
+  const kinds = new Set(effectiveCandidates.map((candidate) => candidate.type));
+  const kindLabel = kinds.size > 1 ? '地铁站或线路' : kinds.has('line') ? '地铁线路' : '地铁站';
+  const shown = effectiveCandidates.slice(0, 10);
+  const lines = [
+    `「${truncateText(parsed.name, 20)}」在 ${Math.min(effectiveCandidates.length, 20)} 个城市匹配到${kindLabel}${partialNote}：`,
+    ...shown.map((candidate, index) => formatCrossCityCandidate(candidate, index)),
+  ];
+  const remaining = effectiveCandidates.length - shown.length;
+  if (remaining > 0) {
+    lines.push(`……还有 ${remaining} 个候选，请补城市缩小范围。`);
+  }
+  if (omittedApproximate > 0) {
+    lines.push(`（另有 ${omittedApproximate} 个名称相近的候选未列出，可补城市或写完整站名。）`);
+  }
+  lines.push('回复「/地铁 1」或「/地铁 沈阳 人民广场」继续查询。');
+  saveMetroPendingChoice(context, {
+    query: parsed.name,
+    candidates: effectiveCandidates.slice(0, 10),
+  });
+  return { handled: true, reply: lines.join('\n') };
+}
+
+/** 跨城冲突后的选择消息：纯数字/「选择 1」按编号，城市名匹配候选城市。 */
+async function resolveMetroPendingSelection({
+  rawArgs,
+  context,
+  client,
+  config,
+  fetchImpl,
+  logger,
+}) {
+  const entry = readMetroPendingChoice(context);
+  if (!entry) {
+    return null;
+  }
+  const raw = String(rawArgs ?? '').trim();
+  if (!raw) {
+    return null;
+  }
+  let index = -1;
+  const numeric = /^(?:选择\s*|选\s*)?(\d{1,2})$/u.exec(raw);
+  if (numeric) {
+    index = Number(numeric[1]) - 1;
+  } else {
+    index = entry.candidates.findIndex(
+      (candidate) =>
+        candidate.city.name === raw ||
+        candidate.city.id === raw ||
+        `${candidate.city.name}市` === raw,
+    );
+  }
+  if (index < 0) {
+    return null;
+  }
+  if (index >= entry.candidates.length) {
+    return {
+      handled: true,
+      reply: `编号 ${index + 1} 超出范围，当前只有 ${entry.candidates.length} 个候选。请重新回复「/地铁 1」…「/地铁 ${entry.candidates.length}」。`,
+    };
+  }
+  const candidate = entry.candidates[index];
+  const detail = await loadCandidateDetail(
+    client,
+    candidate.city.id || candidate.city.name,
+    { type: candidate.type, name: candidate.name },
+    entry.query,
+  );
+  if (!detail || (!detail.station && !detail.line)) {
+    return {
+      handled: true,
+      reply: '这个候选暂时查不到详情，请补城市重试，例如「/地铁 站 沈阳 青年大街」。',
+    };
+  }
+  clearMetroPendingChoice(context);
+  const rendered = await renderResolvedDetail(detail, {
+    client,
+    cityId: candidate.city.id || candidate.city.name,
+    cityName: candidate.city.name,
+    config,
+    fetchImpl,
+    logger,
+    queryName: candidate.name,
+  });
+  return {
+    handled: true,
+    reply: `已选择 ${candidate.city.name} · ${candidate.name}。\n${rendered.reply}`,
+    ...(rendered.card ? { card: rendered.card } : {}),
+  };
+}
+
+function metroPendingKey(context) {
+  if (!context) {
+    return '';
+  }
+  if (context.kind === 'group') {
+    return `group:${String(context.groupId ?? '').trim()}`;
+  }
+  if (context.kind === 'c2c') {
+    return `c2c:${String(context.userId ?? '').trim()}`;
+  }
+  return '';
+}
+
+/** 当前会话是否有未过期的跨城选择（bot.mjs 纯数字分流用）。 */
+export function hasPendingMetroChoice(context) {
+  return readMetroPendingChoice(context) !== null;
+}
+
+export function clearMetroPendingChoice(context) {
+  const key = metroPendingKey(context);
+  if (key) {
+    metroPendingChoices.delete(key);
+  }
+}
+
+function readMetroPendingChoice(context) {
+  const key = metroPendingKey(context);
+  if (!key) {
+    return null;
+  }
+  const entry = metroPendingChoices.get(key);
+  if (!entry) {
+    return null;
+  }
+  if (Date.now() - entry.createdAt > METRO_PENDING_TTL_MS) {
+    metroPendingChoices.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function saveMetroPendingChoice(context, { query, candidates }) {
+  const key = metroPendingKey(context);
+  if (!key) {
+    return;
+  }
+  metroPendingChoices.delete(key);
+  metroPendingChoices.set(key, { query, candidates, createdAt: Date.now() });
+  while (metroPendingChoices.size > METRO_PENDING_LIMIT) {
+    const oldest = metroPendingChoices.keys().next().value;
+    metroPendingChoices.delete(oldest);
+  }
 }
 
 function parseMetroArgs(command, args) {
@@ -492,7 +1056,7 @@ function metroErrorReply(code, { kind, name, cityLabel, data } = {}) {
   }
 }
 
-function renderStation(data) {
+function renderStation(data, media) {
   const station = data.station ?? {};
   const name = String(station.name ?? station.stationName ?? '未命名车站');
   const city = cityLabel(data.city);
@@ -538,11 +1102,15 @@ function renderStation(data) {
     out.push(`开通状态：${station.operationStatus.trim()}`);
   }
   appendDataNotes(out, data);
+  const mediaText = formatMediaText(media);
+  if (mediaText) {
+    out.push(mediaText);
+  }
   out.push(sourceLine(data.source));
-  return { reply: out.join('\n'), card: buildStationCard(data) };
+  return { reply: out.join('\n'), card: buildStationCard(data, media) };
 }
 
-function renderLine(data) {
+function renderLine(data, media, coverage = []) {
   const line = data.line ?? {};
   const name = String(line.name ?? line.lineName ?? '未命名线路');
   const city = cityLabel(data.city);
@@ -620,9 +1188,29 @@ function renderLine(data) {
     includeLineName: false,
   });
   appendThroughServices(out, line.throughServices);
+  if (Array.isArray(coverage) && coverage.length > 0) {
+    const currentFirst = String(line.first ?? line.firstStation ?? '');
+    const currentLast = String(line.last ?? line.lastStation ?? '');
+    const ranges = coverage.map((item) => {
+      const own = currentFirst && currentLast ? `${line.name} ${currentFirst}—${currentLast}` : line.name;
+      if (Array.isArray(item.extensionStations) && item.extensionStations.length > 0) {
+        const extension = [item.junction, item.terminal].filter(Boolean).join('—');
+        return `${own}；${item.lineName} ${extension}`;
+      }
+      const shared = Array.isArray(item.stations) ? item.stations : [];
+      const sharedRange =
+        shared.length > 1 ? `${shared[0]}—${shared[shared.length - 1]}` : shared[0] || '';
+      return `${own}；${item.lineName} ${sharedRange}`;
+    });
+    out.push(`贯通区段：${ranges.join('；')}`);
+  }
   appendDataNotes(out, data, { throughServices: line.throughServices });
+  const mediaText = formatMediaText(media);
+  if (mediaText) {
+    out.push(mediaText);
+  }
   out.push(sourceLine(data.source));
-  return { reply: out.join('\n'), card: buildLineCard(data) };
+  return { reply: out.join('\n'), card: buildLineCard(data, media, coverage) };
 }
 
 /** 首末班方向记录里需要透传给卡片的时间/标签字段。 */
@@ -688,7 +1276,7 @@ function formatCardUpdatedAt(value) {
  * 车站卡（metro-station）：参照铁路车站档案卡版式。
  * 线路色图标块 + 色带 + meta + 所属线路色点 + 车站档案网格 + 首末班方向表。
  */
-function buildStationCard(data) {
+function buildStationCard(data, media) {
   const station = data?.station;
   if (!station || typeof station !== 'object') {
     return undefined;
@@ -749,15 +1337,23 @@ function buildStationCard(data) {
     ...(station.officialQueryUrl
       ? { officialQueryUrl: String(station.officialQueryUrl) }
       : {}),
+    ...(media?.imageDataUri
+      ? {
+          imageDataUri: media.imageDataUri,
+          ...(media.credit ? { imageCredit: String(media.credit) } : {}),
+          ...(media.caption ? { imageCaption: String(media.caption) } : {}),
+          ...(media.sourceUrl ? { imageSourceUrl: String(media.sourceUrl) } : {}),
+        }
+      : {}),
     footer: 'CGo OpenMap · AGPL-3.0 / ODbL',
   };
 }
 
 /**
  * 线路卡（metro-line）：参照火车班次卡版式。
- * 线路色带 + meta + 首末班摘要 + 纵向站序时间轴 + 直通/共线紧凑说明。
+ * 线路色带 + meta + 首末班摘要 + 纵向站序时间轴 + 贯通覆盖配色 + 直通/共线紧凑说明。
  */
-function buildLineCard(data) {
+function buildLineCard(data, media, coverage = []) {
   const line = data?.line;
   if (!line || typeof line !== 'object') {
     return undefined;
@@ -813,6 +1409,15 @@ function buildLineCard(data) {
       : {}),
     directions,
     ...(notes.length > 0 ? { notes } : {}),
+    ...(Array.isArray(coverage) && coverage.length > 0 ? { coverage } : {}),
+    ...(media?.imageDataUri
+      ? {
+          imageDataUri: media.imageDataUri,
+          ...(media.credit ? { imageCredit: String(media.credit) } : {}),
+          ...(media.caption ? { imageCaption: String(media.caption) } : {}),
+          ...(media.sourceUrl ? { imageSourceUrl: String(media.sourceUrl) } : {}),
+        }
+      : {}),
     footer: 'CGo OpenMap · AGPL-3.0 / ODbL',
   };
 }

@@ -407,6 +407,10 @@ function normalizeCard(input) {
         timetableNote: cleanText(card.timetableNote, 120),
         directions,
         officialQueryUrl: cleanText(card.officialQueryUrl, 300),
+        imageDataUri: normalizeInlineImage(card.imageDataUri),
+        imageCredit: cleanText(card.imageCredit, 80),
+        imageCaption: cleanText(card.imageCaption, 40),
+        imageSourceUrl: normalizeOptionalImageUrl(card.imageSourceUrl) ?? "",
         footer: cleanText(card.footer, 80)
       };
     }
@@ -426,6 +430,22 @@ function normalizeCard(input) {
       const firstStation = cleanText(card.firstStation, 24) || cleanText(legacyTerminals[0], 24) || cleanText(stations[0]?.name, 24);
       const lastStation = cleanText(card.lastStation, 24) || cleanText(legacyTerminals[1], 24) || cleanText(stations[stations.length - 1]?.name, 24);
       const notes = normalizeTextArray(card.notes, 2, 90);
+      const coverage = normalizeRows(
+        card.coverage,
+        (row) => ({
+          lineName: cleanText(row.lineName, 24) || "\u76F8\u5173\u7EBF\u8DEF",
+          color: normalizeColor(row.color),
+          stations: normalizeTextArray(row.stations, 60, 24),
+          extensionStations: normalizeTextArray(row.extensionStations, 60, 24),
+          junction: cleanText(row.junction, 24),
+          terminal: cleanText(row.terminal, 24),
+          note: cleanText(row.note, 60)
+        }),
+        3
+      )?.map((entry) => ({
+        ...entry,
+        ...entry.extensionStations.length > 0 ? { extensionStations: entry.extensionStations } : { extensionStations: [] }
+      })) ?? [];
       return {
         type: "metro-line",
         city: cleanText(card.city, 24) || "\u57CE\u5E02",
@@ -443,6 +463,11 @@ function normalizeCard(input) {
         timetableNote: cleanText(card.timetableNote, 120),
         directions,
         ...notes.length > 0 ? { notes } : {},
+        ...coverage.length > 0 ? { coverage } : {},
+        imageDataUri: normalizeInlineImage(card.imageDataUri),
+        imageCredit: cleanText(card.imageCredit, 80),
+        imageCaption: cleanText(card.imageCaption, 40),
+        imageSourceUrl: normalizeOptionalImageUrl(card.imageSourceUrl) ?? "",
         footer: cleanText(card.footer, 80)
       };
     }
@@ -1201,15 +1226,27 @@ function buildMetroStationCard(card) {
   const color = normalizeColor(card.color);
   const lines = card.lines.slice(0, 6);
   const transfer = (card.transfer ?? []).slice(0, 6);
+  const imageTop = 150;
+  const imageHeight = 200;
+  const hasImage = Boolean(card.imageDataUri);
+  const imageCaption = [card.imageCaption, card.imageCredit].filter(Boolean).join(" \xB7 ");
+  const contentStart = hasImage ? imageTop + imageHeight + (imageCaption ? 36 : 22) : 156;
+  const coverSvg = hasImage ? [
+    `<defs><clipPath id="metro-station-cover-clip"><rect x="40" y="${imageTop}" width="640" height="${imageHeight}" rx="20"/></clipPath></defs>`,
+    `<image x="40" y="${imageTop}" width="640" height="${imageHeight}" href="${card.imageDataUri}" preserveAspectRatio="xMidYMid slice" clip-path="url(#metro-station-cover-clip)"/>`,
+    imageCaption ? `<text x="40" y="${imageTop + imageHeight + 18}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+      clipTextToWidth(imageCaption, 640, 10.5)
+    )}</text>` : ""
+  ].join("") : "";
   const metaItems = [
     `${lines.length} \u6761\u7EBF\u8DEF`,
     `\u53EF\u6362\u4E58 ${Math.max(transfer.length, Math.max(0, lines.length - 1))} \u6761`,
     "\u5B98\u65B9\u6570\u636E",
     card.status || ""
   ].filter(Boolean);
-  const meta = layoutMeta(metaItems);
+  const meta = layoutMeta(metaItems, contentStart);
   let lineChipsSvg = "";
-  let lineChipsBottom = meta.height > 0 ? meta.endY : 158;
+  let lineChipsBottom = meta.height > 0 ? meta.endY : contentStart;
   const lineLabelY = lineChipsBottom + 22;
   if (lines.length > 0) {
     const chips = [];
@@ -1297,6 +1334,7 @@ function buildMetroStationCard(card) {
     footer: card.footer || "CGo OpenMap \xB7 AGPL-3.0 / ODbL",
     body: [
       `<rect x="40" y="142" width="640" height="4" rx="2" fill="${color}"/>`,
+      coverSvg,
       meta.svg,
       lineChipsSvg,
       archiveSvg,
@@ -1308,16 +1346,29 @@ function buildMetroLineCard(card) {
   const color = normalizeColor(card.color);
   const stations = card.stations.slice(0, 60);
   const stationCount = card.stationCount || stations.length;
+  const imageTop = 150;
+  const imageHeight = 200;
+  const hasImage = Boolean(card.imageDataUri);
+  const imageCaption = [card.imageCaption, card.imageCredit].filter(Boolean).join(" \xB7 ");
+  const contentStart = hasImage ? imageTop + imageHeight + (imageCaption ? 36 : 22) : 156;
+  const coverSvg = hasImage ? [
+    `<defs><clipPath id="metro-line-cover-clip"><rect x="40" y="${imageTop}" width="640" height="${imageHeight}" rx="20"/></clipPath></defs>`,
+    `<image x="40" y="${imageTop}" width="640" height="${imageHeight}" href="${card.imageDataUri}" preserveAspectRatio="xMidYMid slice" clip-path="url(#metro-line-cover-clip)"/>`,
+    imageCaption ? `<text x="40" y="${imageTop + imageHeight + 18}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+      clipTextToWidth(imageCaption, 640, 10.5)
+    )}</text>` : ""
+  ].join("") : "";
   const metaItems = [
     card.firstStation && card.lastStation ? `${shortText(card.firstStation, 12)} \u2014 ${shortText(card.lastStation, 12)}` : "",
     `${stationCount} \u7AD9`,
     card.status || "",
     card.operator ? shortText(card.operator, 18) : ""
   ].filter(Boolean);
-  const meta = layoutMeta(metaItems);
-  let cursorY = (meta.height > 0 ? meta.endY : 154) + 22;
+  const meta = layoutMeta(metaItems, contentStart);
+  let cursorY = (meta.height > 0 ? meta.endY : contentStart) + 22;
   const sections = [
     `<rect x="40" y="142" width="640" height="4" rx="2" fill="${color}"/>`,
+    coverSvg,
     meta.svg
   ];
   const directions = (card.directions ?? []).slice(0, 4);
@@ -1364,6 +1415,25 @@ function buildMetroLineCard(card) {
   const nodeRadius = 4.5;
   const rowSvg = [];
   const runs = [];
+  const coverageEntries = (card.coverage ?? []).slice(0, 3).map((entry, index) => ({
+    lineName: entry.lineName,
+    color: normalizeColor(entry.color),
+    stations: new Set(entry.stations),
+    extensionStations: Array.isArray(entry.extensionStations) ? entry.extensionStations : [],
+    junction: entry.junction || "",
+    terminal: entry.terminal || "",
+    range: entry.note ? entry.note.split("\uFF08")[0] : entry.stations[0] && entry.stations.length > 1 ? `${entry.stations[0]}\u2014${entry.stations[entry.stations.length - 1]}` : entry.stations[0] || "",
+    coverageRange: Array.isArray(entry.extensionStations) && entry.extensionStations.length > 0 ? [entry.junction, entry.terminal].filter(Boolean).join("\u2014") : "",
+    offset: railX + 16 + index * 11
+  }));
+  const coverageByStation = /* @__PURE__ */ new Map();
+  for (const entry of coverageEntries) {
+    for (const stationName of entry.stations) {
+      const list = coverageByStation.get(stationName) ?? [];
+      list.push(entry);
+      coverageByStation.set(stationName, list);
+    }
+  }
   let runStart = -1;
   timelineItems.forEach((item, index) => {
     const y = timelineTop + index * rowHeight;
@@ -1389,10 +1459,13 @@ function buildMetroLineCard(card) {
     const nameFill = unopened ? colors.textMuted : colors.text;
     const note = unopened ? "\u672A\u5F00\u901A" : transferNames.length > 0 ? `\u6362\u4E58 ${transferNames.join("\u3001")}` : isTransfer ? "\u6362\u4E58\u7AD9" : isTerminal ? item.firstTerminal ? "\u59CB\u53D1" : "\u7EC8\u5230" : "";
     const node = isTransfer ? `<circle cx="${railX}" cy="${y}" r="${nodeRadius + 1.5}" fill="${color}"/><circle cx="${railX}" cy="${y}" r="${nodeRadius - 1.5}" fill="#FFFFFF"/>` : `<circle cx="${railX}" cy="${y}" r="${nodeRadius}" fill="${unopened ? colors.accentGray : color}"/>`;
+    const coverageDots = (coverageByStation.get(station.name) ?? []).map(
+      (entry) => `<circle cx="${entry.offset}" cy="${y}" r="2.8" fill="${entry.color}"/>`
+    ).join("");
     rowSvg.push(
       `<text x="${railX - 20}" y="${y + 4}" text-anchor="end" font-size="10" fill="${colors.textMuted}">${String(
         item.originalIndex + 1
-      ).padStart(2, "0")}</text>` + node + `<text x="${nameX}" y="${y + 5}" font-size="14" font-weight="${isTerminal ? 700 : 500}" fill="${nameFill}">${escapeXml(name)}</text>` + (note ? `<text x="680" y="${y + 4}" text-anchor="end" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+      ).padStart(2, "0")}</text>` + node + coverageDots + `<text x="${nameX}" y="${y + 5}" font-size="14" font-weight="${isTerminal ? 700 : 500}" fill="${nameFill}">${escapeXml(name)}</text>` + (note ? `<text x="680" y="${y + 4}" text-anchor="end" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
         clipTextToWidth(note, 260, 10.5)
       )}</text>` : "")
     );
@@ -1405,10 +1478,81 @@ function buildMetroLineCard(card) {
     const endY = timelineTop + run.end * rowHeight;
     return `<line x1="${railX}" y1="${startY}" x2="${railX}" y2="${endY}" stroke="${color}" stroke-width="3" stroke-linecap="round"/>`;
   }).join("");
-  const timelineSvg = railSvg + rowSvg.join("");
+  const coverageRailSvg = coverageEntries.map((entry) => {
+    const visible = timelineItems.map((item, index) => item.kind === "station" && entry.stations.has(item.station.name) ? index : -1).filter((index) => index >= 0);
+    const segments = [];
+    let segmentStart = -1;
+    let previous = -2;
+    for (const index of visible) {
+      if (index !== previous + 1) {
+        if (segmentStart >= 0) {
+          segments.push({ start: segmentStart, end: previous });
+        }
+        segmentStart = index;
+      }
+      previous = index;
+    }
+    if (segmentStart >= 0) {
+      segments.push({ start: segmentStart, end: previous });
+    }
+    return segments.filter((segment) => segment.end >= segment.start).map((segment) => {
+      const startY = timelineTop + segment.start * rowHeight;
+      const endY = timelineTop + segment.end * rowHeight;
+      return segment.end === segment.start ? `<circle cx="${entry.offset}" cy="${startY}" r="3.2" fill="${entry.color}"/>` : `<line x1="${entry.offset}" y1="${startY}" x2="${entry.offset}" y2="${endY}" stroke="${entry.color}" stroke-width="3" stroke-linecap="round"/>`;
+    }).join("");
+  }).join("");
+  const timelineSvg = coverageRailSvg + railSvg + rowSvg.join("");
   const timelineBottom = timelineTop + timelineItems.length * rowHeight;
+  const extensionEntries = coverageEntries.filter((entry) => entry.extensionStations.length > 0);
+  let extensionSvg = "";
+  let extensionBottom = timelineBottom;
+  if (extensionEntries.length > 0) {
+    extensionSvg += `<text x="40" y="${timelineBottom + 24}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u8D2F\u901A\u533A\u6BB5</text>`;
+    extensionBottom = timelineBottom + 24;
+    extensionEntries.forEach((entry, index) => {
+      const y = extensionBottom + 20 + index * 23;
+      const stationsText = formatCoverageExtensionText(
+        entry.junction,
+        entry.extensionStations,
+        entry.terminal
+      );
+      extensionSvg += `<circle cx="44" cy="${y - 4}" r="3.5" fill="${entry.color}"/><text x="56" y="${y}" font-size="11.5" fill="${colors.textSecondary}">${escapeXml(
+        clipTextToWidth(`${shortText(entry.lineName, 14)}\uFF1A${stationsText}`, 620, 11.5)
+      )}</text>`;
+      extensionBottom = y;
+    });
+  }
+  const legendItems = [
+    {
+      name: card.name,
+      color,
+      range: card.firstStation && card.lastStation ? `${shortText(card.firstStation, 10)}\u2014${shortText(card.lastStation, 10)}` : ""
+    },
+    ...coverageEntries.map((entry) => ({
+      name: entry.lineName,
+      color: entry.color,
+      range: entry.coverageRange || entry.range
+    }))
+  ];
+  let legendX = 40;
+  let legendY = extensionBottom + 16;
+  const legendParts = [];
+  for (const item of legendItems) {
+    const label = item.range ? `${shortText(item.name, 14)}\uFF08${shortText(item.range, 16)}\uFF09` : shortText(item.name, 14);
+    const width = 18 + estimateTextWidth(label, 11.5);
+    if (legendX > 40 && legendX + width > 680) {
+      legendX = 40;
+      legendY += 20;
+    }
+    legendParts.push(
+      `<circle cx="${legendX + 4}" cy="${legendY - 4}" r="4" fill="${item.color}"/><text x="${legendX + 14}" y="${legendY}" font-size="11.5" fill="${colors.textSecondary}">${escapeXml(label)}</text>`
+    );
+    legendX += width + 10;
+  }
+  const legendSvg = legendParts.length > 0 ? legendParts.join("") : "";
+  const legendBottom = legendY + 6;
   const notes = (card.notes ?? []).slice(0, 2);
-  const notesTop = timelineBottom + 18;
+  const notesTop = timelineBottom + (legendSvg ? legendBottom - timelineBottom + 10 : 18);
   const notesSvg = notes.map(
     (note, index) => `<text x="40" y="${notesTop + index * 22}" font-size="12" fill="${colors.textMuted}">${escapeXml(
       clipTextToWidth(note, 640, 12)
@@ -1422,8 +1566,16 @@ function buildMetroLineCard(card) {
     title: card.name,
     eyebrow: card.eyebrow || `${card.city} \xB7 \u5730\u94C1\u7EBF\u8DEF`,
     footer: card.footer || "CGo OpenMap \xB7 AGPL-3.0 / ODbL",
-    body: [...sections, timelineSvg, notesSvg].join("")
+    body: [...sections, timelineSvg, extensionSvg, legendSvg, notesSvg].join("")
   });
+}
+function formatCoverageExtensionText(junction, extensionStations, terminal) {
+  const names = Array.isArray(extensionStations) ? extensionStations.filter(Boolean) : [];
+  if (names.length === 0) {
+    return terminal || junction || "";
+  }
+  const shown = names.length <= 6 ? names : [...names.slice(0, 3), "\u2026", ...names.slice(-3)];
+  return [junction || "", ...shown].filter(Boolean).join(" \u2192 ");
 }
 function sampleMetroTimelineStations(stations, limit = 28) {
   if (stations.length <= limit) {
@@ -2775,12 +2927,12 @@ function getBrandLogoDataUri() {
   }
   return brandLogoDataUri;
 }
-function layoutMeta(items) {
+function layoutMeta(items, startY = 156) {
   if (items.length === 0) {
-    return { svg: "", height: 0, endY: 154 };
+    return { svg: "", height: 0, endY: startY - 2 };
   }
   let x = 40;
-  let y = 156;
+  let y = startY;
   const svg = [];
   for (const item of items) {
     const width = Math.max(72, 26 + estimateTextWidth(item, 14));
@@ -2794,7 +2946,7 @@ function layoutMeta(items) {
     );
     x += width + 8;
   }
-  return { svg: svg.join(""), height: y + 30 - 156, endY: y + 30 };
+  return { svg: svg.join(""), height: y + 30 - startY, endY: y + 30 };
 }
 function wrapPlainText(value, maxChars, maxLines) {
   const chars = Array.from(value.trim());

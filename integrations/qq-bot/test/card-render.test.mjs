@@ -1002,7 +1002,6 @@ test('metro-station / metro-line 卡片可以渲染 PNG', async () => {
   }
 });
 
-
 test('地铁卡片无首末班数据时显示稳定说明', () => {
   const station = normalizeCard({
     type: 'metro-station',
@@ -1028,4 +1027,138 @@ test('地铁卡片无首末班数据时显示稳定说明', () => {
   });
   const lineSvg = buildQqBotCardSvg(line);
   assert.match(lineSvg, /该城市暂未收录首末班数据/u);
+});
+
+const TINY_PNG_URI =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('metro-station 卡片：有百科图时渲染 image 标签和图片署名', () => {
+  const card = normalizeCard({
+    type: 'metro-station',
+    city: '大连',
+    name: '九里',
+    color: '#FDD000',
+    status: '已开通',
+    lines: [{ name: '13号线', color: '#FDD000' }],
+    exits: { count: 2, codes: ['A', 'B'] },
+    dataSource: 'CGo OpenMap',
+    timetableAvailable: false,
+    timetableNote: '该城市暂未收录首末班数据。',
+    imageDataUri: TINY_PNG_URI,
+    imageCredit: '图 测试作者（CC BY-SA 4.0）',
+    imageCaption: '沿线车站：九里站',
+    imageSourceUrl: 'https://www.qiuwenbaike.cn/wiki/Test',
+  });
+  const svg = buildQqBotCardSvg(card);
+  assert.match(
+    svg,
+    /<image x="40" y="150" width="640" height="200" href="data:image\/png;base64,/u,
+  );
+  assert.match(svg, /沿线车站：九里站/u);
+  assert.match(svg, /测试作者/u);
+  assert.doesNotMatch(svg, /href="https?:/u);
+});
+
+test('metro-line 卡片：有百科图 + 贯通覆盖时渲染双色时间轴与图例', () => {
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '大连',
+    name: '13号线',
+    color: '#FDD000',
+    status: '已开通',
+    firstStation: '九里',
+    lastStation: '普兰店振兴街',
+    stationCount: 4,
+    stations: [
+      { name: '九里' },
+      { name: '十三里' },
+      { name: '二十里堡' },
+      { name: '普兰店振兴街' },
+    ],
+    timetableAvailable: false,
+    timetableNote: '该城市暂未收录首末班数据。',
+    coverage: [
+      {
+        lineName: '3号线支线',
+        color: '#E4007F',
+        stations: ['九里', '十三里'],
+        extensionStations: ['十九局', '和平路', '东山路', '鸿玮澜山', '通世泰', '开发区'],
+        junction: '十三里',
+        terminal: '开发区',
+        note: '九里—十三里（13号线↔3号线支线）；3号线支线 延伸 十三里—开发区',
+      },
+    ],
+    imageDataUri: TINY_PNG_URI,
+    imageCredit: '图 Chihyuen（CC BY-SA 4.0）',
+    imageCaption: '沿线车站：石河黄旗站',
+  });
+  const svg = buildQqBotCardSvg(card);
+  assert.match(
+    svg,
+    /<image x="40" y="150" width="640" height="200" href="data:image\/png;base64,/u,
+  );
+  // 主竖线用本线色，覆盖线用相关线路色。
+  assert.match(svg, /stroke="#FDD000"/u);
+  assert.match(svg, /stroke="#E4007F"/u);
+  assert.match(svg, /3号线支线/u);
+  // 图例分别给出本线与相关线路各自覆盖区段。
+  assert.match(svg, /13号线（九里—普兰店振兴街）/u);
+  assert.match(svg, /3号线支线（十三里—开发区）/u);
+  // 贯通区段块：相关线路颜色的延伸段 + 两线各自覆盖范围图例。
+  assert.match(svg, /贯通区段/u);
+  assert.match(svg, /十九局/u);
+  assert.match(svg, /开发区/u);
+  assert.match(svg, /沿线车站：石河黄旗站/u);
+  assert.doesNotMatch(svg, /href="https?:/u);
+});
+
+test('metro-line coverage 清洗：最多 3 条、站名/线路名截断、非法色回退', () => {
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '大连',
+    name: '13号线',
+    color: '#FDD000',
+    stations: [{ name: '九里' }],
+    coverage: Array.from({ length: 5 }, (_, index) => ({
+      lineName: index === 0 ? '线'.repeat(40) : `相关线路${index}`,
+      color: 'bad-color',
+      stations: Array.from({ length: 70 }, (_, stationIndex) => `站${stationIndex}`),
+      extensionStations: Array.from({ length: 70 }, (_, stationIndex) => `延伸站${stationIndex}`),
+      junction: '接'.repeat(40),
+      terminal: '终'.repeat(40),
+      note: 'x'.repeat(200),
+    })),
+  });
+  assert.equal(card?.coverage?.length, 3);
+  assert.equal(card.coverage[0]?.lineName.length, 24);
+  assert.equal(card.coverage[0]?.color, '#168F78');
+  assert.equal(card.coverage[0]?.stations.length, 60);
+  assert.equal(card.coverage[0]?.extensionStations?.length, 60);
+  assert.equal(card.coverage[0]?.junction?.length, 24);
+  assert.equal(card.coverage[0]?.terminal?.length, 24);
+  assert.equal(card.coverage[0]?.note.length, 60);
+  const svg = buildQqBotCardSvg(card);
+  assert.match(svg, /fill="#168F78"/u);
+});
+
+test('无图无覆盖的地铁卡片不渲染 image 与覆盖线，PNG 正常', async () => {
+  const station = normalizeCard({
+    type: 'metro-station',
+    city: '沈阳',
+    name: '青年大街',
+    lines: [{ name: '1号线', color: '#CF3517' }],
+  });
+  const line = normalizeCard({
+    type: 'metro-line',
+    city: '沈阳',
+    name: '1号线',
+    stations: [{ name: '十三号街' }, { name: '黎明广场' }],
+  });
+  for (const card of [station, line]) {
+    const svg = buildQqBotCardSvg(card);
+    assert.doesNotMatch(svg, /<image x="40" y="150" width="640" height="200"/u);
+  }
+  const png = await renderCardPng(line);
+  assert.ok(png.length > 10_000);
+  assert.equal(png.subarray(0, 4).toString('hex'), '89504e47');
 });

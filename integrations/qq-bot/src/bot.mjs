@@ -15,6 +15,7 @@ import { HintThrottle } from './hints.mjs';
 import { pickReferenceImage } from './images.mjs';
 import { MaterialSourceStore } from './material-sources.mjs';
 import { handleModuleCommand } from './module-command.mjs';
+import { hasPendingMetroChoice } from './metro.mjs';
 import { buildHelpText, commandLabel, moduleById, moduleLabel } from './modules.mjs';
 import { loadGroupNotices, resolveGroupNotice } from './notices.mjs';
 import { OpsRecipientStore, OpsReminder, OpsReminderStore } from './ops-reminder.mjs';
@@ -803,7 +804,12 @@ export class QQBot {
     }
 
     // 帮助常开且按本群开关生成；/模块 只改本群配置，不进入问一问。
-    const parsed = parseIncomingCommand(incoming);
+    // 纯数字消息只在地铁跨城 pending 存在时交给地铁选择逻辑，避免劫持普通聊天。
+    const numericMetroChoice =
+      /^\d{1,2}$/u.test(incoming) && hasPendingMetroChoice(context);
+    const parsed = numericMetroChoice
+      ? { command: 'metroquery', args: incoming, label: incoming }
+      : parseIncomingCommand(incoming);
     if (parsed && !parsed.unknown) {
       if (parsed.command === 'help') {
         await this.safeReply(target, messageId, 1, buildHelpText(policy, commandHelpText()));
@@ -833,7 +839,11 @@ export class QQBot {
 
     // 本地快捷指令（随机数、算式、电码、天气、对联、签到、统计）不经过问一问。
     const commandStartedAt = Date.now();
-    const local = await this.runLocalCommand(incoming, context);
+    const local = await this.runLocalCommand(
+      incoming,
+      context,
+      numericMetroChoice ? { commandOverride: parsed } : undefined,
+    );
     const commandMs = Date.now() - commandStartedAt;
     if (local?.handled) {
       this.logger.info(`指令处理完成：${commandMs}ms${local.card ? '（含卡片）' : ''}。`);
@@ -918,7 +928,7 @@ export class QQBot {
   }
 
   /** 本地快捷指令的公共依赖集中在这里，单条指令和一条消息多指令共用同一条执行路径。 */
-  async runLocalCommand(text, context) {
+  async runLocalCommand(text, context, overrides = {}) {
     return this.command({
       text,
       config: this.config,
@@ -930,6 +940,7 @@ export class QQBot {
       moduleStore: this.moduleStore,
       materialSourceStore: this.materialSourceStore,
       signage: this.signage,
+      ...overrides,
     });
   }
 
