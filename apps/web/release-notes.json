@@ -5,7 +5,7 @@
     {
       "version": "2.31.0",
       "releasedAt": "2026-12-04T01:24:23.494Z",
-      "sourceFingerprint": "41ae28afbea014ed803e8a2bc12152693f6a6ddc8521bb7e75a74bfcbb9b05f8",
+      "sourceFingerprint": "01866753fe4bd1e3c3cf5871b9c8e4d21f5d46c1a6d13eb475bf34f9700d78d6",
       "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
       "changes": [
         {
@@ -42,6 +42,16 @@
           "category": "feat",
           "breaking": false,
           "summary": "地铁查询补充大连、长春、呼和浩特首末班；修正大连13↔3支、南京S2↔宁马线贯通与上海11↔苏州11换乘提示"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地铁车站卡参照铁路车站档案卡、线路卡参照火车班次卡重做版式"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "沈阳地铁接入官方 stacard 逐站首末班（夏季/冬季）"
         }
       ],
       "bump": "minor"
