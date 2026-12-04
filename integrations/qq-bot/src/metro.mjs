@@ -9,7 +9,7 @@ import {
   getMaterialSourceConfig,
   MATERIAL_SOURCE_OPENMAP,
 } from './material-sources.mjs';
-import { loadQiuwenSubjectMedia } from './railway.mjs';
+import { loadQiuwenMetroTrainMedia, loadQiuwenSubjectMedia } from './railway.mjs';
 
 const METRO_QUERY_PATH = '/api/metro/query';
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -351,15 +351,27 @@ async function loadMetroLineMedia(data, { config, fetchImpl, logger, cityName })
   if (!line?.name) {
     return null;
   }
+  const city = cityLabel(data.city) || cityName;
   const picked = pickLineStations(line);
   try {
+    // 线路卡优先用“线路所用列车”的百科图；没有列车照片再回退线路/沿线车站图。
+    const trainMedia = await loadQiuwenMetroTrainMedia({
+      config,
+      fetchImpl,
+      logger,
+      city,
+      lineName: line.name,
+    });
+    if (trainMedia?.imageDataUri) {
+      return trainMedia;
+    }
     return await loadQiuwenSubjectMedia({
       config,
       fetchImpl,
       logger,
       subjectKind: 'line',
       name: line.name,
-      city: cityLabel(data.city) || cityName,
+      city,
       stationCandidates: picked.stations.map((station) => station.name),
     });
   } catch {
@@ -461,12 +473,19 @@ async function buildLineCoverage(line, { client, cityId, cityName, logger }) {
       extensionStations.length > 0 && junction && terminal
         ? `；${resolved.name} 延伸 ${junction}—${terminal}`
         : '';
+    const junctionIndex = junction ? currentStations.indexOf(junction) : -1;
+    const side =
+      extensionStations.length > 0 && junctionIndex >= 0
+        ? junctionIndex <= (currentStations.length - 1) / 2
+          ? 'head'
+          : 'tail'
+        : undefined;
     coverage.push({
       lineName: resolved.name || relatedNames[0] || '',
       ...(color ? { color } : {}),
       stations: shared,
       ...(extensionStations.length > 0
-        ? { extensionStations, junction, terminal }
+        ? { extensionStations, junction, terminal, ...(side ? { side } : {}) }
         : {}),
       note: `${range}（${line.name}↔${resolved.name}）${extensionNote}`,
     });

@@ -439,6 +439,7 @@ function normalizeCard(input) {
           extensionStations: normalizeTextArray(row.extensionStations, 60, 24),
           junction: cleanText(row.junction, 24),
           terminal: cleanText(row.terminal, 24),
+          ...row.side === "head" || row.side === "tail" ? { side: row.side } : {},
           note: cleanText(row.note, 60)
         }),
         3
@@ -1407,7 +1408,7 @@ function buildMetroLineCard(card) {
   sections.push(
     `<text x="40" y="${cursorY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u7AD9\u5E8F</text>`
   );
-  const timelineTop = cursorY + 22;
+  let timelineTop = cursorY + 22;
   const timelineItems = sampleMetroTimelineStations(stations, 28);
   const rowHeight = 26;
   const railX = 110;
@@ -1422,6 +1423,7 @@ function buildMetroLineCard(card) {
     extensionStations: Array.isArray(entry.extensionStations) ? entry.extensionStations : [],
     junction: entry.junction || "",
     terminal: entry.terminal || "",
+    side: entry.side === "head" || entry.side === "tail" ? entry.side : "",
     range: entry.note ? entry.note.split("\uFF08")[0] : entry.stations[0] && entry.stations.length > 1 ? `${entry.stations[0]}\u2014${entry.stations[entry.stations.length - 1]}` : entry.stations[0] || "",
     coverageRange: Array.isArray(entry.extensionStations) && entry.extensionStations.length > 0 ? [entry.junction, entry.terminal].filter(Boolean).join("\u2014") : "",
     offset: railX + 16 + index * 11
@@ -1434,6 +1436,35 @@ function buildMetroLineCard(card) {
       coverageByStation.set(stationName, list);
     }
   }
+  const extensionSideIndex = /* @__PURE__ */ new Map();
+  timelineItems.forEach((item, index) => {
+    if (item.kind === "station") {
+      extensionSideIndex.set(item.station.name, index);
+    }
+  });
+  const headExtensionEntries = [];
+  const tailExtensionEntries = [];
+  for (const entry of coverageEntries) {
+    if (entry.extensionStations.length === 0) {
+      continue;
+    }
+    const junctionIndex = extensionSideIndex.get(entry.junction) ?? -1;
+    const side = entry.side || (junctionIndex >= 0 && junctionIndex <= (timelineItems.length - 1) / 2 ? "head" : "tail");
+    if (side === "head") {
+      headExtensionEntries.push(entry);
+    } else {
+      tailExtensionEntries.push(entry);
+    }
+  }
+  const headExtensionRowCount = headExtensionEntries.reduce(
+    (total, entry) => total + 1 + entry.extensionStations.length,
+    0
+  );
+  const tailExtensionRowCount = tailExtensionEntries.reduce(
+    (total, entry) => total + 1 + entry.extensionStations.length,
+    0
+  );
+  timelineTop = cursorY + 22 + headExtensionRowCount * rowHeight;
   let runStart = -1;
   timelineItems.forEach((item, index) => {
     const y = timelineTop + index * rowHeight;
@@ -1459,9 +1490,7 @@ function buildMetroLineCard(card) {
     const nameFill = unopened ? colors.textMuted : colors.text;
     const note = unopened ? "\u672A\u5F00\u901A" : transferNames.length > 0 ? `\u6362\u4E58 ${transferNames.join("\u3001")}` : isTransfer ? "\u6362\u4E58\u7AD9" : isTerminal ? item.firstTerminal ? "\u59CB\u53D1" : "\u7EC8\u5230" : "";
     const node = isTransfer ? `<circle cx="${railX}" cy="${y}" r="${nodeRadius + 1.5}" fill="${color}"/><circle cx="${railX}" cy="${y}" r="${nodeRadius - 1.5}" fill="#FFFFFF"/>` : `<circle cx="${railX}" cy="${y}" r="${nodeRadius}" fill="${unopened ? colors.accentGray : color}"/>`;
-    const coverageDots = (coverageByStation.get(station.name) ?? []).map(
-      (entry) => `<circle cx="${entry.offset}" cy="${y}" r="2.8" fill="${entry.color}"/>`
-    ).join("");
+    const coverageDots = (coverageByStation.get(station.name) ?? []).map((entry) => `<circle cx="${entry.offset}" cy="${y}" r="2.8" fill="${entry.color}"/>`).join("");
     rowSvg.push(
       `<text x="${railX - 20}" y="${y + 4}" text-anchor="end" font-size="10" fill="${colors.textMuted}">${String(
         item.originalIndex + 1
@@ -1479,7 +1508,9 @@ function buildMetroLineCard(card) {
     return `<line x1="${railX}" y1="${startY}" x2="${railX}" y2="${endY}" stroke="${color}" stroke-width="3" stroke-linecap="round"/>`;
   }).join("");
   const coverageRailSvg = coverageEntries.map((entry) => {
-    const visible = timelineItems.map((item, index) => item.kind === "station" && entry.stations.has(item.station.name) ? index : -1).filter((index) => index >= 0);
+    const visible = timelineItems.map(
+      (item, index) => item.kind === "station" && entry.stations.has(item.station.name) ? index : -1
+    ).filter((index) => index >= 0);
     const segments = [];
     let segmentStart = -1;
     let previous = -2;
@@ -1502,26 +1533,46 @@ function buildMetroLineCard(card) {
     }).join("");
   }).join("");
   const timelineSvg = coverageRailSvg + railSvg + rowSvg.join("");
-  const timelineBottom = timelineTop + timelineItems.length * rowHeight;
-  const extensionEntries = coverageEntries.filter((entry) => entry.extensionStations.length > 0);
-  let extensionSvg = "";
-  let extensionBottom = timelineBottom;
-  if (extensionEntries.length > 0) {
-    extensionSvg += `<text x="40" y="${timelineBottom + 24}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u8D2F\u901A\u533A\u6BB5</text>`;
-    extensionBottom = timelineBottom + 24;
-    extensionEntries.forEach((entry, index) => {
-      const y = extensionBottom + 20 + index * 23;
-      const stationsText = formatCoverageExtensionText(
-        entry.junction,
-        entry.extensionStations,
-        entry.terminal
+  const mainBottom = timelineTop + timelineItems.length * rowHeight;
+  const buildExtensionRows = (entries, startY, position) => {
+    const parts = [];
+    let y = startY;
+    for (const entry of entries) {
+      parts.push(
+        `<text x="40" y="${y + 15}" font-size="11" font-weight="700" fill="${entry.color}">${escapeXml(
+          clipTextToWidth(
+            `\u8D2F\u901A\u533A\u6BB5 \xB7 ${shortText(entry.lineName, 16)}${entry.terminal ? `\uFF08\u5F80${entry.terminal}\uFF09` : ""}`,
+            360,
+            11
+          )
+        )}</text>`
       );
-      extensionSvg += `<circle cx="44" cy="${y - 4}" r="3.5" fill="${entry.color}"/><text x="56" y="${y}" font-size="11.5" fill="${colors.textSecondary}">${escapeXml(
-        clipTextToWidth(`${shortText(entry.lineName, 14)}\uFF1A${stationsText}`, 620, 11.5)
-      )}</text>`;
-      extensionBottom = y;
-    });
-  }
+      y += rowHeight;
+      const names = position === "head" ? [...entry.extensionStations].reverse() : entry.extensionStations;
+      const firstStationY = y;
+      for (const stationName of names) {
+        parts.push(
+          `<circle cx="${railX}" cy="${y}" r="${nodeRadius}" fill="${entry.color}"/><text x="${nameX}" y="${y + 5}" font-size="14" font-weight="500" fill="${colors.textSecondary}">${escapeXml(
+            shortText(stationName, 12)
+          )}</text>`
+        );
+        y += rowHeight;
+      }
+      const lastStationY = y - rowHeight;
+      if (names.length > 0) {
+        const connectTop = position === "head" ? firstStationY : mainBottom - rowHeight;
+        const connectBottom = position === "head" ? timelineTop : lastStationY;
+        parts.push(
+          `<line x1="${railX}" y1="${connectTop}" x2="${railX}" y2="${connectBottom}" stroke="${entry.color}" stroke-width="3" stroke-linecap="round"/>`
+        );
+      }
+    }
+    return parts.join("");
+  };
+  const headExtensionSvg = headExtensionEntries.length > 0 ? buildExtensionRows(headExtensionEntries, cursorY + 22, "head") : "";
+  const tailExtensionSvg = tailExtensionEntries.length > 0 ? buildExtensionRows(tailExtensionEntries, mainBottom, "tail") : "";
+  const extensionSvg = headExtensionSvg + tailExtensionSvg;
+  const timelineBottom = mainBottom + tailExtensionRowCount * rowHeight;
   const legendItems = [
     {
       name: card.name,
@@ -1535,7 +1586,7 @@ function buildMetroLineCard(card) {
     }))
   ];
   let legendX = 40;
-  let legendY = extensionBottom + 16;
+  let legendY = timelineBottom + 16;
   const legendParts = [];
   for (const item of legendItems) {
     const label = item.range ? `${shortText(item.name, 14)}\uFF08${shortText(item.range, 16)}\uFF09` : shortText(item.name, 14);
@@ -1569,14 +1620,6 @@ function buildMetroLineCard(card) {
     body: [...sections, timelineSvg, extensionSvg, legendSvg, notesSvg].join("")
   });
 }
-function formatCoverageExtensionText(junction, extensionStations, terminal) {
-  const names = Array.isArray(extensionStations) ? extensionStations.filter(Boolean) : [];
-  if (names.length === 0) {
-    return terminal || junction || "";
-  }
-  const shown = names.length <= 6 ? names : [...names.slice(0, 3), "\u2026", ...names.slice(-3)];
-  return [junction || "", ...shown].filter(Boolean).join(" \u2192 ");
-}
 function sampleMetroTimelineStations(stations, limit = 28) {
   if (stations.length <= limit) {
     return stations.map((station, index) => ({
@@ -1603,11 +1646,7 @@ function sampleMetroTimelineStations(stations, limit = 28) {
     terminal: tailStart + index === stations.length - 1,
     firstTerminal: false
   }));
-  return [
-    ...head,
-    { kind: "ellipsis", count: stations.length - limit },
-    ...tail
-  ];
+  return [...head, { kind: "ellipsis", count: stations.length - limit }, ...tail];
 }
 function glyphAdvance(glyph) {
   if (/[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/u.test(glyph)) {

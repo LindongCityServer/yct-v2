@@ -129,7 +129,7 @@ const stationPhotoSlotCursor = new Map();
 const metroSubjectMediaCache = new Map();
 const metroSubjectMediaInflight = new Map();
 const METRO_SUBJECT_MEDIA_TTL_MS = 24 * 60 * 60 * 1000;
-const METRO_SUBJECT_MEDIA_TIMEOUT_MS = 3500;
+const METRO_SUBJECT_MEDIA_TIMEOUT_MS = 6000;
 // 车型百科封面缓存（按基础车型，如 CR400BF；7 天），以及「查不到」的负缓存（24 小时）。
 const trainModelMediaCache = new Map();
 const trainModelMediaInflight = new Map();
@@ -431,6 +431,160 @@ async function loadMetroLineQiuwenMedia(ctx, { name, city, stationCandidates, da
   }
   return null;
 }
+
+/**
+ * 地铁线路列车图：优先线路条目页/城市地铁条目页中的“列车”照片；
+ * 文件名/分类能对上线路编号时优先（如上海地铁 Line 11 train），否则用城市地铁列车照并标注示意。
+ * 找不到列车照片时返回 null，由调用方回退到线路页/沿线车站图。
+ */
+export async function loadQiuwenMetroTrainMedia({
+  config,
+  fetchImpl = fetch,
+  logger,
+  city = '',
+  lineName = '',
+} = {}) {
+  const cityText = textValue(city);
+  const lineText = textValue(lineName);
+  if (!cityText || !lineText) {
+    return null;
+  }
+  const rail = resolveRailConfig(config);
+  if (!rail.stationMedia) {
+    return null;
+  }
+  const ctx = { rail, fetchImpl, logger, clock: Date.now };
+  const dateKey = beijingDateKey(ctx.clock());
+  const cacheKey = `train|${cityText}|${lineText}|${dateKey}`;
+  const now = ctx.clock();
+  const cached = metroSubjectMediaCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const inflight = metroSubjectMediaInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+  const task = (async () => {
+    try {
+      const { lineMatched, train } = await collectMetroTrainPhotos(ctx, {
+        city: cityText,
+        lineName: lineText,
+      });
+      const pool = lineMatched.length > 0 ? lineMatched : train;
+      if (pool.length === 0) {
+        return null;
+      }
+      const seed = `${cityText}|${lineText}|train|${dateKey}`;
+      const photo = selectQiuwenPhoto(pool, seed);
+      const asset = await loadQiuwenPhotoChoice(ctx, seed, photo, dateKey, 0);
+      if (!asset?.imageDataUri) {
+        return null;
+      }
+      const matchedLine = lineMatched.length > 0;
+      const value = {
+        imageDataUri: asset.imageDataUri,
+        credit: asset.imageCredit,
+        caption: matchedLine
+          ? `${lineText}列车`
+          : `${cityText}地铁列车（示意，非本线实拍）`,
+        sourceUrl: asset.imageSourceUrl,
+        updatedAt: formatQiuwenDate(asset.imageUpdatedAt),
+      };
+      metroSubjectMediaCache.set(cacheKey, {
+        expiresAt: ctx.clock() + METRO_SUBJECT_MEDIA_TTL_MS,
+        value,
+      });
+      trimMediaCache(metroSubjectMediaCache, 300);
+      return value;
+    } catch (error) {
+      recordBreakerFailure(QIUWEN_MEDIA_UPSTREAM, ctx.clock());
+      logger?.warn?.(`地铁列车图加载失败（${cityText}${lineText}）：`, error?.message ?? error);
+      return null;
+    } finally {
+      metroSubjectMediaInflight.delete(cacheKey);
+    }
+  })();
+  metroSubjectMediaInflight.set(cacheKey, task);
+  return Promise.race([
+    task,
+    new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), METRO_SUBJECT_MEDIA_TIMEOUT_MS);
+      timer.unref?.();
+    }),
+  ]);
+}
+
+async function collectMetroTrainPhotos(ctx, { city, lineName }) {
+  const lineMatched = [];
+  const train = [];
+  const pageTitles = [];
+  const linePage = await resolveMetroLineQiuwenPage(ctx, lineName, city);
+  if (linePage?.title) {
+    pageTitles.push(linePage.title);
+  }
+  for (const title of [
+    `${city}地铁`,
+    `${city}轨道交通`,
+    `${city}城市轨道交通`,
+    `${city}地铁集团`,
+  ]) {
+    pageTitles.push(title);
+  }
+  for (const title of [...new Set(pageTitles)]) {
+    const page = await readMetroQiuwenPage(ctx, title, {
+      allowNonStation: true,
+      mustContain: city,
+    });
+    if (!page) {
+      continue;
+    }
+    let photos = [];
+    try {
+      photos = await loadQiuwenPhotoList(ctx, page.title, `train|${city}|${lineName}`);
+    } catch (error) {
+      ctx.logger?.warn?.(`地铁列车照片列表失败（${page.title}）：`, error?.message ?? error);
+      continue;
+    }
+    for (const photo of photos) {
+      if (!isQiuwenTrainPhoto(photo)) {
+        continue;
+      }
+      if (qiuwenPhotoMatchesMetroLine(photo, lineName)) {
+        lineMatched.push(photo);
+      } else {
+        train.push(photo);
+      }
+    }
+    if (lineMatched.length > 0) {
+      break;
+    }
+  }
+  return { lineMatched, train };
+}
+
+function isQiuwenTrainPhoto(photo) {
+  const haystack = `${textValue(photo?.fileName)} ${(Array.isArray(photo?.categories) ? photo.categories : []).join(' ')}`;
+  return /train|列車|列车|车辆|车厢|车组|动车|emu|rolling[\s_-]?stock|metro[\s_-]?train|地铁列车|列车组/iu.test(
+    haystack,
+  );
+}
+
+function qiuwenPhotoMatchesMetroLine(photo, lineName) {
+  const haystack = `${textValue(photo?.fileName)} ${(Array.isArray(photo?.categories) ? photo.categories : []).join(' ')}`.toLowerCase();
+  const raw = textValue(lineName).toLowerCase();
+  const digits = raw.match(/\d+/u)?.[0];
+  if (digits) {
+    const d = digits.replace(/^0+/u, '') || '0';
+    const patterns = [`${d}号线`, `line ${d}`, `line${d}`, `l${d}`, `m${d}`];
+    if (patterns.some((pattern) => haystack.includes(pattern))) {
+      return true;
+    }
+  }
+  const compact = raw.replace(/[^\da-z]/gu, '');
+  return compact.length >= 2 && haystack.includes(compact);
+}
+
 
 function qiuwenPageUrl(ctx, title) {
   return `${ctx.rail.qiuwenBase}/wiki/${encodeURIComponent(textValue(title))}`;

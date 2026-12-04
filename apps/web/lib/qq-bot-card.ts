@@ -369,6 +369,8 @@ export interface MetroLineCard {
     junction?: string;
     /** 相关线路延伸端点（如开发区）。 */
     terminal?: string;
+    /** 延伸段画在站序列表头还是尾部；缺省按接轨站位置估算。 */
+    side?: 'head' | 'tail';
     note?: string;
   }>;
   /** 求闻百科随机图（车站页优先，线路页无图时回退沿线车站图）。 */
@@ -886,6 +888,9 @@ export function normalizeCard(input: unknown): QqBotCard | null {
             extensionStations: normalizeTextArray(row.extensionStations, 60, 24),
             junction: cleanText(row.junction, 24),
             terminal: cleanText(row.terminal, 24),
+            ...(row.side === 'head' || row.side === 'tail'
+              ? { side: row.side as 'head' | 'tail' }
+              : {}),
             note: cleanText(row.note, 60),
           }),
           3,
@@ -1839,7 +1844,8 @@ function metroDirectionTimes(direction: MetroTimetableDirection): string {
 
 function metroDirectionTitle(direction: MetroTimetableDirection): string {
   const lineName = direction.lineName ? `${shortText(direction.lineName, 10)} ` : '';
-  const terminal = direction.direction === 'up' ? '上行' : direction.direction === 'down' ? '下行' : '';
+  const terminal =
+    direction.direction === 'up' ? '上行' : direction.direction === 'down' ? '下行' : '';
   return `${lineName}${terminal ? `${terminal} ` : ''}往${shortText(direction.destination, 12)}`;
 }
 
@@ -2079,7 +2085,7 @@ function buildMetroLineCard(card: MetroLineCard): string {
   sections.push(
     `<text x="40" y="${cursorY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">站序</text>`,
   );
-  const timelineTop = cursorY + 22;
+  let timelineTop = cursorY + 22;
   const timelineItems = sampleMetroTimelineStations(stations, 28);
   const rowHeight = 26;
   const railX = 110;
@@ -2095,6 +2101,7 @@ function buildMetroLineCard(card: MetroLineCard): string {
     extensionStations: Array.isArray(entry.extensionStations) ? entry.extensionStations : [],
     junction: entry.junction || '',
     terminal: entry.terminal || '',
+    side: entry.side === 'head' || entry.side === 'tail' ? entry.side : '',
     range: entry.note
       ? entry.note.split('（')[0]
       : entry.stations[0] && entry.stations.length > 1
@@ -2114,6 +2121,41 @@ function buildMetroLineCard(card: MetroLineCard): string {
       coverageByStation.set(stationName, list);
     }
   }
+  // 贯通区段按“线路图延伸”：在站序列表头/尾用相关线路颜色继续画延伸站，
+  // 而不是在卡片底部另起一块。接轨站靠近列表头就延伸到头部，靠近尾部就延伸到尾部。
+  const extensionSideIndex = new Map<string, number>();
+  timelineItems.forEach((item, index) => {
+    if (item.kind === 'station') {
+      extensionSideIndex.set(item.station.name, index);
+    }
+  });
+  const headExtensionEntries: typeof coverageEntries = [];
+  const tailExtensionEntries: typeof coverageEntries = [];
+  for (const entry of coverageEntries) {
+    if (entry.extensionStations.length === 0) {
+      continue;
+    }
+    const junctionIndex = extensionSideIndex.get(entry.junction) ?? -1;
+    const side =
+      entry.side ||
+      (junctionIndex >= 0 && junctionIndex <= (timelineItems.length - 1) / 2 ? 'head' : 'tail');
+    if (side === 'head') {
+      headExtensionEntries.push(entry);
+    } else {
+      tailExtensionEntries.push(entry);
+    }
+  }
+  const headExtensionRowCount = headExtensionEntries.reduce(
+    (total, entry) => total + 1 + entry.extensionStations.length,
+    0,
+  );
+  const tailExtensionRowCount = tailExtensionEntries.reduce(
+    (total, entry) => total + 1 + entry.extensionStations.length,
+    0,
+  );
+  // 头部延伸站会占用站序列表上方空间，主站序整体下移。
+  timelineTop = cursorY + 22 + headExtensionRowCount * rowHeight;
+
   let runStart = -1;
   timelineItems.forEach((item, index) => {
     const y = timelineTop + index * rowHeight;
@@ -2153,10 +2195,7 @@ function buildMetroLineCard(card: MetroLineCard): string {
       ? `<circle cx="${railX}" cy="${y}" r="${nodeRadius + 1.5}" fill="${color}"/><circle cx="${railX}" cy="${y}" r="${nodeRadius - 1.5}" fill="#FFFFFF"/>`
       : `<circle cx="${railX}" cy="${y}" r="${nodeRadius}" fill="${unopened ? colors.accentGray : color}"/>`;
     const coverageDots = (coverageByStation.get(station.name) ?? [])
-      .map(
-        (entry) =>
-          `<circle cx="${entry.offset}" cy="${y}" r="2.8" fill="${entry.color}"/>`,
-      )
+      .map((entry) => `<circle cx="${entry.offset}" cy="${y}" r="2.8" fill="${entry.color}"/>`)
       .join('');
     rowSvg.push(
       `<text x="${railX - 20}" y="${y + 4}" text-anchor="end" font-size="10" fill="${colors.textMuted}">${String(
@@ -2187,7 +2226,9 @@ function buildMetroLineCard(card: MetroLineCard): string {
   const coverageRailSvg = coverageEntries
     .map((entry) => {
       const visible = timelineItems
-        .map((item, index) => (item.kind === 'station' && entry.stations.has(item.station.name) ? index : -1))
+        .map((item, index) =>
+          item.kind === 'station' && entry.stations.has(item.station.name) ? index : -1,
+        )
         .filter((index) => index >= 0);
       const segments: Array<{ start: number; end: number }> = [];
       let segmentStart = -1;
@@ -2217,31 +2258,60 @@ function buildMetroLineCard(card: MetroLineCard): string {
     })
     .join('');
   const timelineSvg = coverageRailSvg + railSvg + rowSvg.join('');
-  const timelineBottom = timelineTop + timelineItems.length * rowHeight;
+  const mainBottom = timelineTop + timelineItems.length * rowHeight;
 
-  // 贯通区段：相关线路在本线之外的延伸段（例如 13 号线在九里接 3 号线支线到开发区），
-  // 用相关线路颜色单独画一段说明，和主时间轴的两色图例一起表达“各自覆盖范围”。
-  const extensionEntries = coverageEntries.filter((entry) => entry.extensionStations.length > 0);
-  let extensionSvg = '';
-  let extensionBottom = timelineBottom;
-  if (extensionEntries.length > 0) {
-    extensionSvg += `<text x="40" y="${timelineBottom + 24}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">贯通区段</text>`;
-    extensionBottom = timelineBottom + 24;
-    extensionEntries.forEach((entry, index) => {
-      const y = extensionBottom + 20 + index * 23;
-      const stationsText = formatCoverageExtensionText(
-        entry.junction,
-        entry.extensionStations,
-        entry.terminal,
+  // 贯通区段按线路图延伸：在站序列头/尾继续画相关线路颜色的延伸站（如 13 号线头部向开发区延伸）。
+  const buildExtensionRows = (
+    entries: typeof coverageEntries,
+    startY: number,
+    position: 'head' | 'tail',
+  ): string => {
+    const parts: string[] = [];
+    let y = startY;
+    for (const entry of entries) {
+      parts.push(
+        `<text x="40" y="${y + 15}" font-size="11" font-weight="700" fill="${entry.color}">${escapeXml(
+          clipTextToWidth(
+            `贯通区段 · ${shortText(entry.lineName, 16)}${entry.terminal ? `（往${entry.terminal}）` : ''}`,
+            360,
+            11,
+          ),
+        )}</text>`,
       );
-      extensionSvg +=
-        `<circle cx="44" cy="${y - 4}" r="3.5" fill="${entry.color}"/>` +
-        `<text x="56" y="${y}" font-size="11.5" fill="${colors.textSecondary}">${escapeXml(
-          clipTextToWidth(`${shortText(entry.lineName, 14)}：${stationsText}`, 620, 11.5),
-        )}</text>`;
-      extensionBottom = y;
-    });
-  }
+      y += rowHeight;
+      const names =
+        position === 'head' ? [...entry.extensionStations].reverse() : entry.extensionStations;
+      const firstStationY = y;
+      for (const stationName of names) {
+        parts.push(
+          `<circle cx="${railX}" cy="${y}" r="${nodeRadius}" fill="${entry.color}"/>` +
+            `<text x="${nameX}" y="${y + 5}" font-size="14" font-weight="500" fill="${colors.textSecondary}">${escapeXml(
+              shortText(stationName, 12),
+            )}</text>`,
+        );
+        y += rowHeight;
+      }
+      const lastStationY = y - rowHeight;
+      if (names.length > 0) {
+        const connectTop = position === 'head' ? firstStationY : mainBottom - rowHeight;
+        const connectBottom = position === 'head' ? timelineTop : lastStationY;
+        parts.push(
+          `<line x1="${railX}" y1="${connectTop}" x2="${railX}" y2="${connectBottom}" stroke="${entry.color}" stroke-width="3" stroke-linecap="round"/>`,
+        );
+      }
+    }
+    return parts.join('');
+  };
+  const headExtensionSvg =
+    headExtensionEntries.length > 0
+      ? buildExtensionRows(headExtensionEntries, cursorY + 22, 'head')
+      : '';
+  const tailExtensionSvg =
+    tailExtensionEntries.length > 0
+      ? buildExtensionRows(tailExtensionEntries, mainBottom, 'tail')
+      : '';
+  const extensionSvg = headExtensionSvg + tailExtensionSvg;
+  const timelineBottom = mainBottom + tailExtensionRowCount * rowHeight;
 
   // 图例：本线 + 最多 3 条贯通/共线覆盖（本线与相关线各自的覆盖区段）。
   const legendItems = [
@@ -2260,7 +2330,7 @@ function buildMetroLineCard(card: MetroLineCard): string {
     })),
   ];
   let legendX = 40;
-  let legendY = extensionBottom + 16;
+  let legendY = timelineBottom + 16;
   const legendParts: string[] = [];
   for (const item of legendItems) {
     const label = item.range
@@ -2307,26 +2377,6 @@ function buildMetroLineCard(card: MetroLineCard): string {
 /**
  * 站序采样：最多展示 28 站。超出时保留首 14 + 尾 14，中间插一行「中间 N 站略」。
  */
-/**
- * 贯通区段延伸站文本：接轨站 → 相关线路延伸站（超过 6 站时中间省略）。
- * 例：九里 → 十九局 → 和平路 → 东山路 → 鸿玮澜山 → 通世泰 → 开发区
- */
-function formatCoverageExtensionText(
-  junction: string,
-  extensionStations: string[],
-  terminal: string,
-): string {
-  const names = Array.isArray(extensionStations) ? extensionStations.filter(Boolean) : [];
-  if (names.length === 0) {
-    return terminal || junction || '';
-  }
-  const shown =
-    names.length <= 6
-      ? names
-      : [...names.slice(0, 3), '…', ...names.slice(-3)];
-  return [junction || '', ...shown].filter(Boolean).join(' → ');
-}
-
 function sampleMetroTimelineStations(
   stations: Array<{ name: string; transfer?: string[]; isTransfer?: boolean; opened?: boolean }>,
   limit = 28,
@@ -2365,11 +2415,7 @@ function sampleMetroTimelineStations(
     terminal: tailStart + index === stations.length - 1,
     firstTerminal: false,
   }));
-  return [
-    ...head,
-    { kind: 'ellipsis', count: stations.length - limit },
-    ...tail,
-  ];
+  return [...head, { kind: 'ellipsis', count: stations.length - limit }, ...tail];
 }
 
 /**
