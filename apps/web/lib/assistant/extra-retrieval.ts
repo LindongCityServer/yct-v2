@@ -11,7 +11,7 @@ import { readTravelScheduleQuery } from '../travel-schedules';
 import { planTravelJourneys } from '../travel-journey-planner';
 import { getBeijingClockMinutes, getTransitClockMinutes } from '../transit-realtime';
 import { resolveDirectionalDepartureTimes } from '../transit-departure-editor';
-import { findEntityNamesInQuery, normalizeLineName } from './entity-normalize';
+import { matchEntityNames } from './entity-normalize';
 import { parseServiceDate } from './service-date';
 
 export interface ExtraReference {
@@ -430,17 +430,13 @@ export function buildLineTimetableReferences(
     return [];
   }
 
-  const directNames = findEntityNamesInQuery(
+  // 直接复用排序层同一套实体匹配：只有边界完整的直名（或没有直名时的单条兜底）
+  // 才能命中线路，不能再用“名字更长优先”去挑 170路 / K881路 这类假候选。
+  const matched = matchEntityNames(
     query,
-    lines.map((line) => line.name),
+    lines.map((line) => ({ line, name: line.name })),
   );
-  const normalizedQuery = normalizeLineName(query);
-  const line = lines
-    .filter(
-      (entry) =>
-        directNames.includes(entry.name) || normalizedQuery.includes(normalizeLineName(entry.name)),
-    )
-    .sort((left, right) => right.name.length - left.name.length)[0];
+  const line = matched[0]?.line;
   if (!line) {
     return [];
   }

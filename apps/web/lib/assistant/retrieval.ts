@@ -189,25 +189,30 @@ export async function buildAssistantRetrieval(
   };
 
   const scheduleIntent = options.scheduleIntent;
+  // 只有槽位足够确定的班次意图才走结构化预检索；否则按原句关键词兜底，
+  // 避免“船票怎么退”“机场附近有什么”这类泛词把当天全部班次灌进上下文。
+  const actionableScheduleIntent =
+    scheduleIntent?.actionable === false ? undefined : scheduleIntent;
+  const travelScheduleIntent =
+    actionableScheduleIntent?.domain === 'travel' ? actionableScheduleIntent : undefined;
   const explicitJourney = hasExplicitJourneyIntent(query);
   const wantsSchedule =
     !explicitJourney &&
-    (scheduleIntent?.domain === 'travel' ||
-      (scheduleIntent?.domain !== 'transit' &&
+    (travelScheduleIntent !== undefined ||
+      (actionableScheduleIntent?.domain !== 'transit' &&
         /班次|船|航班|车次|列车|大巴|客运|出发|到达|时刻|快线|夜线|直达|特快|ferry|flight|train|schedule|departure|arrival/i.test(
           query,
         )));
-  const scheduleQuery =
-    scheduleIntent?.domain === 'travel'
-      ? {
-          originStationName: scheduleIntent.origin,
-          destinationStationName: scheduleIntent.destination,
-          query: scheduleIntent.tripCode,
-          serviceKind: scheduleIntent.serviceKind,
-          serviceDate: scheduleIntent.serviceDate,
-          timeScope: scheduleIntent.timeScope ?? 'all',
-        }
-      : { query, timeScope: 'all' as const };
+  const scheduleQuery = travelScheduleIntent
+    ? {
+        originStationName: travelScheduleIntent.origin,
+        destinationStationName: travelScheduleIntent.destination,
+        query: travelScheduleIntent.tripCode,
+        serviceKind: travelScheduleIntent.serviceKind,
+        serviceDate: travelScheduleIntent.serviceDate,
+        timeScope: travelScheduleIntent.timeScope ?? 'all',
+      }
+    : { query, timeScope: 'all' as const };
   const schedulePromise = wantsSchedule
     ? readTravelScheduleQuery(scheduleQuery, {
         // 未明确日期时，问一问按今天判定运营日；不影响票务/订单的通用查询。
@@ -1409,7 +1414,7 @@ export function rankSearchMatches<T>(
     return title ? [{ index, name: title }] : [];
   });
   const entityMatches = matchEntityNames(scopedQuery, titleCandidates);
-  const matchedEntityIndexes = new Set(entityMatches.map((match) => match.index));
+  const matchedEntityScores = new Map(entityMatches.map((match) => [match.index, match.score]));
   const normalizedEntityCandidates = entityMatches.flatMap((match) => [
     match.normalizedName,
     normalizeLineName(match.name),
@@ -1419,9 +1424,13 @@ export function rankSearchMatches<T>(
     const haystack = buildSearchHaystack(values);
     // 约定第一个字段是标题：标题命中单独加权，避免“简介里提到一次”压过真正的实体。
     const titleHaystack = buildSearchHaystack(values.slice(0, 1));
-    const matchedEntity = matchedEntityIndexes.has(itemIndex);
+    // 实体匹配也要分层：直名 260 > 拼音 220 > 编辑距离兜底 180。
+    // 旧实现把模糊实体和直名同样按 260 计分，排序无法把 K881路 纠正回 881路。
+    const entityScore = matchedEntityScores.get(itemIndex);
+    const entityTitleScore =
+      entityScore === undefined ? 0 : entityScore >= 300 ? 260 : entityScore >= 240 ? 220 : 180;
     const titleDirectScore = Math.max(
-      matchedEntity ? 260 : 0,
+      entityTitleScore,
       matchScore(titleHaystack, [...candidates, ...normalizedEntityCandidates], 200),
     );
     const titleScore = Math.max(

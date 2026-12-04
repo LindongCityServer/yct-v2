@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   buildGroundedRetrievalQuery,
   normalizeMessages,
   normalizePreviousReferences,
 } from '../../apps/web/lib/assistant/conversation';
-import { detectScheduleIntent } from '../../apps/web/lib/assistant/schedule-intent';
+import {
+  detectScheduleIntent,
+  shouldForceScheduleTool,
+} from '../../apps/web/lib/assistant/schedule-intent';
 import { parseServiceDate } from '../../apps/web/lib/assistant/service-date';
 import {
   findEntityNamesInQuery,
@@ -14,11 +18,15 @@ import {
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
+import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
   buildEmptyRetrievalGuidance,
   rankSearchMatches,
 } from '../../apps/web/lib/assistant/retrieval';
-import { buildLineTimetableReference } from '../../apps/web/lib/assistant/extra-retrieval';
+import {
+  buildLineTimetableReference,
+  buildLineTimetableReferences,
+} from '../../apps/web/lib/assistant/extra-retrieval';
 import type { AssistantChatMessage } from '../../apps/web/lib/assistant/chat';
 
 const beijingMidnight = new Date('2026-11-03T16:30:00.000Z'); // 2026-11-04 00:30 +08
@@ -247,6 +255,249 @@ await test('非今天的线路时刻不声称“今日末班已过”', () => {
   );
   assert.match(reference.snippet, /2026-11-05/);
   assert.doesNotMatch(reference.snippet, /今日末班已过/);
+});
+
+function timetableLines(names: string[]) {
+  return names.map((name) => ({
+    name,
+    firstLastBus: { first: '06:00', last: '22:00' },
+    departureTimesByDirection: { down: ['06:00', '22:00'] },
+  }));
+}
+
+await test('编号线路必须完整边界命中，881/70/3 不会被 K881/170/K3 抢走', () => {
+  assert.deepEqual(findEntityNamesInQuery('881路末班', ['881路', 'K881路']), ['881路']);
+  assert.deepEqual(findEntityNamesInQuery('70路末班', ['70路', '170路']), ['70路']);
+  assert.deepEqual(findEntityNamesInQuery('3路末班', ['3路', 'K3路']), ['3路']);
+  // 反向：用户明确写了带字母前缀的线路时，不能被无前缀线路抢走。
+  assert.deepEqual(findEntityNamesInQuery('K881路末班', ['881路', 'K881路']), ['K881路']);
+  assert.deepEqual(findEntityNamesInQuery('170路末班', ['70路', '170路']), ['170路']);
+  assert.deepEqual(findEntityNamesInQuery('K3路末班', ['3路', 'K3路']), ['K3路']);
+  // 排序层把假候选放在前面时也要纠正回来。
+  assert.equal(
+    rankSearchMatches(
+      [{ name: 'K881路' }, { name: '881路' }],
+      '881路末班',
+      (line) => [line.name],
+      1,
+    )[0]?.name,
+    '881路',
+  );
+  assert.equal(
+    rankSearchMatches(
+      [{ name: '170路' }, { name: '70路' }],
+      '70路末班',
+      (line) => [line.name],
+      1,
+    )[0]?.name,
+    '70路',
+  );
+  assert.equal(
+    rankSearchMatches([{ name: 'K3路' }, { name: '3路' }], '3路末班', (line) => [line.name], 1)[0]
+      ?.name,
+    '3路',
+  );
+  // 预检索时刻引用此前按“名字更长优先”选假候选，这里锁定修复。
+  assert.equal(
+    buildLineTimetableReferences('881路末班', timetableLines(['K881路', '881路']))[0]?.title,
+    '881路 发车时刻',
+  );
+  assert.equal(
+    buildLineTimetableReferences('70路末班', timetableLines(['170路', '70路']))[0]?.title,
+    '70路 发车时刻',
+  );
+  assert.equal(
+    buildLineTimetableReferences('3路末班', timetableLines(['K3路', '3路']))[0]?.title,
+    '3路 发车时刻',
+  );
+  assert.equal(
+    buildLineTimetableReferences('一号线末班', timetableLines(['11号线', '1号线']))[0]?.title,
+    '1号线 发车时刻',
+  );
+});
+
+await test('模糊实体只在没有直名时单条兜底', () => {
+  // 直名命中时，比直名更长的一字之差近名也要丢弃。
+  assert.deepEqual(findEntityNamesInQuery('临东港有船吗', ['临东港', '临东港口']), ['临东港']);
+  // 没有直名时最多保留一条编辑距离兜底。
+  assert.equal(
+    findEntityNamesInQuery('市中心医阮怎么走', ['市中心医院', '市中心医院东院']).length,
+    1,
+  );
+  assert.deepEqual(findEntityNamesInQuery('临东大鞋怎么走', ['临东大学']), ['临东大学']);
+});
+
+await test('中文数字线路归一化后再进工具参数', () => {
+  const metro = detectScheduleIntent('三号线首班几点', { now: beijingMidnight });
+  assert.equal(metro?.preferredTool, 'line_timetable');
+  assert.equal(metro?.line, '3号线');
+  assert.equal(metro?.toolInput.line, '3号线');
+  const bus = detectScheduleIntent('十二路末班几点', { now: beijingMidnight });
+  assert.equal(bus?.toolInput.line, '12路');
+});
+
+await test('日期数字不会被当成班次号查询条件', () => {
+  const dated = detectScheduleIntent('2026年11月5日有哪些班次', { now: beijingMidnight });
+  assert.equal(dated?.toolInput.query, undefined);
+  assert.equal(dated?.actionable, false);
+  assert.equal(dated?.serviceDate, '2026-11-05');
+  const monthDay = detectScheduleIntent('11月5日有哪些班次', { now: beijingMidnight });
+  assert.equal(monthDay?.toolInput.query, undefined);
+  assert.equal(monthDay?.actionable, false);
+  assert.equal(monthDay?.serviceDate, '2026-11-05');
+  // 明确的班次号仍要解析。
+  assert.equal(
+    detectScheduleIntent('客运班次 G123 几点', { now: beijingMidnight })?.tripCode,
+    'G123',
+  );
+  assert.equal(
+    detectScheduleIntent('客运班次号 101 几点', { now: beijingMidnight })?.tripCode,
+    '101',
+  );
+});
+
+await test('船班目的地句式可解析，起终点与无槽位查询都能区分', () => {
+  const destinationCases: Array<[string, string]> = [
+    ['去临东港的船班', '临东港'],
+    ['到临东港的船班', '临东港'],
+    ['临东港的船班', '临东港'],
+    ['明天临东港有哪些船班', '临东港'],
+    ['明天去临东港有哪些船班', '临东港'],
+  ];
+  for (const [query, destination] of destinationCases) {
+    const intent = detectScheduleIntent(query, { now: beijingMidnight });
+    assert.equal(intent?.destination, destination, query);
+    assert.equal(intent?.actionable, true, query);
+  }
+  const origin = detectScheduleIntent('从临东港出发的船班', { now: beijingMidnight });
+  assert.equal(origin?.origin, '临东港');
+  assert.equal(origin?.destination, undefined);
+  assert.equal(origin?.actionable, true);
+  for (const query of ['明天有哪些船班', '机场附近有什么', '去机场怎么走']) {
+    assert.equal(
+      detectScheduleIntent(query, { now: beijingMidnight })?.actionable ?? false,
+      false,
+      query,
+    );
+  }
+});
+
+await test('强制班次查询只在槽位确定且非周边/路线/帮助类意图时启用', () => {
+  const force = (
+    query: string,
+    intent: { intent: string; reasonCode: string } | undefined,
+    now = beijingMidnight,
+  ) =>
+    shouldForceScheduleTool({
+      scheduleIntent: detectScheduleIntent(query, { now }),
+      intent,
+      query,
+    });
+
+  assert.equal(
+    force('明天去临东港有哪些船班', {
+      intent: 'public_info',
+      reasonCode: 'public_info.transit',
+    }),
+    true,
+  );
+  assert.equal(
+    force('3路首班几点', { intent: 'public_info', reasonCode: 'public_info.transit' }),
+    true,
+  );
+  assert.equal(
+    force('机场附近有什么', {
+      intent: 'public_info',
+      reasonCode: 'public_info.place_nearby',
+    }),
+    false,
+  );
+  assert.equal(force('去机场怎么走', { intent: 'route', reasonCode: 'route.general' }), false);
+  assert.equal(
+    force('从临东站到机场怎么走', {
+      intent: 'route',
+      reasonCode: 'route.explicit_endpoints',
+    }),
+    false,
+  );
+  assert.equal(
+    force('从临东站到机场有哪些大巴', {
+      intent: 'route',
+      reasonCode: 'route.explicit_endpoints',
+    }),
+    true,
+  );
+  assert.equal(
+    force('船票怎么退', { intent: 'public_info', reasonCode: 'public_info.transit' }),
+    false,
+  );
+  assert.equal(
+    force('明天有哪些船班', { intent: 'public_info', reasonCode: 'public_info.transit' }),
+    false,
+  );
+});
+
+await test('追问指代只看最新用户问题，旧话题不串入新问题', () => {
+  const previousReferences = [{ source: '线路', title: '3路 发车时刻' }];
+  const drift = buildGroundedRetrievalQuery(
+    [
+      { role: 'user', content: '3路末班几点' },
+      { role: 'assistant', content: '3路末班 22:00' },
+      { role: 'user', content: '机场附近有什么' },
+    ],
+    previousReferences,
+  );
+  assert.equal(drift, '机场附近有什么');
+  const followUp = buildGroundedRetrievalQuery(
+    [{ role: 'user', content: '它周边有什么' }],
+    previousReferences,
+  );
+  assert.match(followUp, /它周边有什么/);
+  assert.match(followUp, /3路/);
+  // 单字“其”在“其中/其实”里不是指代，不能触发接地。
+  assert.equal(
+    buildGroundedRetrievalQuery([{ role: 'user', content: '其中有哪些景点' }], previousReferences),
+    '其中有哪些景点',
+  );
+});
+
+await test('上周/下个星期/月日日期解析不再静默回退', () => {
+  assert.equal(parseServiceDate('上周五', beijingMidnight).serviceDate, '2026-10-30');
+  assert.equal(parseServiceDate('上周五', beijingMidnight).explicit, true);
+  assert.equal(parseServiceDate('上个星期五', beijingMidnight).serviceDate, '2026-10-30');
+  assert.equal(parseServiceDate('上上周五', beijingMidnight).serviceDate, '2026-10-23');
+  assert.equal(parseServiceDate('下个星期天', beijingMidnight).serviceDate, '2026-11-15');
+  assert.equal(parseServiceDate('下下周三', beijingMidnight).serviceDate, '2026-11-18');
+  assert.equal(parseServiceDate('11月5日', beijingMidnight).serviceDate, '2026-11-05');
+  assert.equal(parseServiceDate('1月5日', beijingMidnight).serviceDate, '2027-01-05');
+  // 明确说了不存在的日期时返回 undefined，不能悄悄换成今天。
+  assert.equal(parseServiceDate('2月30日', beijingMidnight).serviceDate, undefined);
+  assert.equal(parseServiceDate('2月30日', beijingMidnight).explicit, false);
+  assert.equal(parseServiceDate('2026-02-30', beijingMidnight).serviceDate, undefined);
+});
+
+await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残留）', () => {
+  const source = readFileSync(
+    new URL('../../apps/web/app/api/assistant/chat/route.ts', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(source, /round\s*===\s*0/u);
+  assert.match(source, /toolRounds === 0/u);
+  // 强制调用入口必须经过 shouldForceScheduleTool 的槽位/意图判断。
+  assert.match(source, /shouldForceScheduleTool\(/u);
+  assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
+});
+
+console.log(`\n${passed} 项问一问质量检查通过。`);
+
+await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {
+  assert.equal(getTransitLineMatchScore('881路', '881路'), 3);
+  assert.equal(getTransitLineMatchScore('K881路', '881路'), 0);
+  assert.equal(getTransitLineMatchScore('170路', '70路'), 0);
+  assert.equal(getTransitLineMatchScore('70路', '70路'), 3);
+  assert.equal(getTransitLineMatchScore('K3路', '3路'), 0);
+  assert.equal(getTransitLineMatchScore('3号线', '3号线'), 3);
+  assert.equal(getTransitLineMatchScore('881路支线', '881路'), 2);
 });
 
 console.log(`\n${passed} 项问一问质量检查通过。`);

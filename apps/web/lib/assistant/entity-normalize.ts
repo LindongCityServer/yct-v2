@@ -2,6 +2,12 @@ import { pinyin } from 'pinyin-pro';
 
 const pinyinCache = new Map<string, string>();
 const maximumFuzzyNameLength = 12;
+/**
+ * 数字/字母编号线路（881路、K881路、3号线）必须以完整边界命中。
+ * 一旦允许编辑距离兜底，“881路”会把“K881路”当成差一个前导字母的近名，
+ * “70路”会把“170路”当成差一个前导数字的近名，稳定答错线路。
+ */
+const numberedLineNamePattern = /^[a-z]?\d+(?:路|号线)$/u;
 
 /** 线路名先归一化中文数字与空白；其他实体只做安全的大小写/标点归一化。 */
 export function normalizeEntityText(value: string): string {
@@ -54,8 +60,12 @@ export function matchEntityNames<T extends { name: string }>(
 ): Array<T & { score: number; normalizedName: string }> {
   const normalizedQuery = normalizeEntityText(query);
   const pinyinQuery = toEntityPinyinKey(query);
-  const found = new Map<string, { candidate: T; score: number; normalizedName: string }>();
-  const directNames: string[] = [];
+  type MatchKind = 'direct' | 'pinyin' | 'fuzzy';
+  const found = new Map<
+    string,
+    { candidate: T; score: number; normalizedName: string; kind: MatchKind }
+  >();
+  let directCount = 0;
 
   for (const candidate of candidates) {
     const name = candidate.name?.trim();
@@ -68,12 +78,16 @@ export function matchEntityNames<T extends { name: string }>(
     }
 
     let score = 0;
+    let kind: MatchKind = 'fuzzy';
     if (hasEntityOccurrence(normalizedQuery, normalizedName)) {
       score = 300 + normalizedName.length;
-    } else {
+      kind = 'direct';
+    } else if (!numberedLineNamePattern.test(normalizedName)) {
+      // 编号线路只能整名命中；拼音/编辑距离只用于中文名称。
       const pinyinName = toEntityPinyinKey(name);
       if (pinyinName.length >= 4 && pinyinQuery.includes(pinyinName)) {
         score = 240 + pinyinName.length;
+        kind = 'pinyin';
       } else if (
         normalizedName.length >= 3 &&
         normalizedName.length <= maximumFuzzyNameLength &&
@@ -81,12 +95,10 @@ export function matchEntityNames<T extends { name: string }>(
         containsNearName(normalizedQuery, normalizedName)
       ) {
         score = 160 + normalizedName.length;
+        kind = 'fuzzy';
       }
     }
 
-    if (score >= 300) {
-      directNames.push(name);
-    }
     if (score >= 240 && score < 300 && normalizedName.length <= 2) {
       // 两字中文名的全拼只有 4 个字母，容易从普通英文/拼音句子里误命中。
       continue;
@@ -94,22 +106,35 @@ export function matchEntityNames<T extends { name: string }>(
     if (score > 0) {
       const previous = found.get(name);
       if (!previous || score > previous.score) {
-        found.set(name, { candidate, score, normalizedName });
+        found.set(name, { candidate, score, normalizedName, kind });
       }
     }
   }
 
-  // 原句已经明确写出更长的实体时，编辑距离兜底不得再把一字之差的近名实体一起召回。
-  if (directNames.length > 0) {
-    const longestDirect = Math.max(...directNames.map((name) => name.length));
-    for (const [name, entry] of found) {
-      if (entry.score < 300 && name.length <= longestDirect) {
-        found.delete(name);
-      }
+  for (const entry of found.values()) {
+    if (entry.kind === 'direct') {
+      directCount += 1;
     }
   }
 
-  return [...found.values()]
+  let matches = [...found.values()];
+  if (directCount > 0) {
+    // 原句已经明确写出实体时，拼音/编辑距离近名一律不得一起召回：
+    // 旧逻辑只丢弃“不更长”的近名，恰好放过了 K881路 / 170路 / K3路 这类更长的假候选。
+    matches = matches.filter((entry) => entry.kind === 'direct');
+  } else {
+    // 没有精确项时，模糊匹配只做单条兜底，避免多个近名一起污染排序。
+    const fuzzy = matches.filter((entry) => entry.kind === 'fuzzy');
+    if (fuzzy.length > 1) {
+      const best = fuzzy.sort(
+        (left, right) =>
+          right.score - left.score || right.candidate.name.length - left.candidate.name.length,
+      )[0];
+      matches = matches.filter((entry) => entry.kind !== 'fuzzy' || entry === best);
+    }
+  }
+
+  return matches
     .sort(
       (left, right) =>
         right.score - left.score || right.candidate.name.length - left.candidate.name.length,
@@ -123,11 +148,15 @@ export function matchEntityNames<T extends { name: string }>(
 
 /** 数字线路必须完整出现，避免“170路”同时包含“70路”而把支线/短线一起抬高。 */
 function hasEntityOccurrence(query: string, name: string): boolean {
+  const lineNumber = numberedLineNamePattern.test(name);
   let start = query.indexOf(name);
   while (start >= 0) {
-    const lineNumber = /^[a-z]?\d+(?:路|号线)$/u.test(name);
     const previous = query[start - 1];
-    if (!lineNumber || !previous || !/[a-z0-9]/iu.test(previous)) {
+    const next = query[start + name.length];
+    if (
+      !lineNumber ||
+      ((!previous || !/[a-z0-9]/iu.test(previous)) && (!next || !/[a-z0-9]/iu.test(next)))
+    ) {
       return true;
     }
     start = query.indexOf(name, start + 1);

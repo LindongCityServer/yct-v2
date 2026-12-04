@@ -111,17 +111,17 @@ export function normalizePreviousReferences(value: unknown): AssistantPreviousRe
 /**
  * 追问“它/这条/刚才那个”时，把上一轮实体名称补进检索词。
  * 只补名称，不把上一轮整段回答重新检索，避免旧问题盖过当前问题。
+ *
+ * 只以“最新一条用户问题”判断是否追问：旧实现把最近两条用户消息拼在一起，
+ * 前一条里出现“末班/附近”就会把上一轮实体塞进完全不同的话题。
  */
 export function buildGroundedRetrievalQuery(
   messages: AssistantChatMessage[],
   previousReferences: AssistantPreviousReference[],
 ): string {
   const userMessages = messages.filter((message) => message.role === 'user');
-  const base = userMessages
-    .slice(-2)
-    .map((message) => message.content)
-    .join(' ');
-  if (previousReferences.length === 0 || !isFollowUpReferenceQuery(base)) {
+  const base = userMessages.at(-1)?.content ?? '';
+  if (!base || previousReferences.length === 0 || !isFollowUpReferenceQuery(base)) {
     return base;
   }
 
@@ -132,10 +132,28 @@ export function buildGroundedRetrievalQuery(
   return [base, ...entityNames].join(' ');
 }
 
+/** 明确的指代词/追问语气；单字“其”在“其实/其中/其他”里太常见，不能作为追问信号。 */
+const explicitReferencePattern =
+  /它|他|她|这个|那个|这条|那条|这班|那班|这家|那家|这里|那里|这站|那站|刚才|刚刚|上面|前面|上述|该线|该站|该地点|该班次/u;
+const followUpTailPattern = /呢[？?]?$|还有(?:吗|没有|别的|哪些|哪几班)|然后呢/u;
+const nearbyReferencePattern = /附近|周边|周围|沿线|沿途/u;
+/** “机场附近/临东站周边”这类带明确锚点的问法不是追问，不能继承上一轮实体。 */
+const anchoredNearbyPattern =
+  /(?:^|[，。！？?、；;：:\s])[^，。！？?、；;：:\s]{2,12}(?:附近|周边|周围|沿线|沿途)/u;
+
 export function isFollowUpReferenceQuery(query: string): boolean {
-  return /它|他|她|这个|那个|这条|那条|这班|那班|刚才|上面|前面|上述|其|周边|附近|沿线|末班|首班|呢/u.test(
-    query,
-  );
+  const text = query.trim();
+  if (!text) {
+    return false;
+  }
+  if (explicitReferencePattern.test(text)) {
+    return true;
+  }
+  if (followUpTailPattern.test(text)) {
+    return true;
+  }
+  // 没有显式锚点的“附近/沿线”才视为指代上一轮对象。
+  return nearbyReferencePattern.test(text) && !anchoredNearbyPattern.test(text);
 }
 
 function sanitizeConversationText(value: string, maximumLength: number): string {

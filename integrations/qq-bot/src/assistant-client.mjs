@@ -29,6 +29,58 @@ export function createQqBotRequestSignature({ secret, body, timestampSeconds } =
   return `${timestamp}.${signature}`;
 }
 
+/**
+ * 兜底清理模型当成正文吐出的工具调用标记（DSML、`<||...||>` 等）。
+ *
+ * 网页端服务已经在 SSE 里做了流式过滤和每轮末清洗，但机器人可能连到还没升级的
+ * 网页端；而且模型输出全角竖线 `｜`、带空格的变体时更容易漏。这里按行再做一次
+ * 纯文本清洗，保证发到 QQ 的消息里不会出现 `<｜｜DSML｜｜ calls>` 这类残片。
+ */
+export function stripAssistantToolSyntax(value) {
+  if (!value) {
+    return '';
+  }
+  const kept = [];
+  for (const line of String(value).replace(/\r\n?/g, '\n').split('\n')) {
+    if (!line.trim()) {
+      kept.push('');
+      continue;
+    }
+    const normalized = line.replace(/[｜‖]/g, '|');
+    const hasToolSyntax =
+      /DSML/i.test(normalized) ||
+      /<\s*\/?\s*\|/.test(normalized) ||
+      (/\|/.test(normalized) && /\b(?:calls|invoke|parameter)\b/i.test(normalized)) ||
+      /(?:<{4,}|>{4,}|={5,})/.test(normalized);
+    if (hasToolSyntax) {
+      const remainder = line.replace(/<\s*\/?\s*[|｜‖][^>\n]*>/g, '').trimEnd();
+      if (isReadableRemainder(remainder)) {
+        kept.push(remainder);
+      }
+      continue;
+    }
+    kept.push(line.replace(/<\s*\/?\s*[|｜‖][^>\n]*>/g, '').trimEnd());
+  }
+  return kept
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function isReadableRemainder(value) {
+  const trimmed = value.trim();
+  if (!trimmed || /^[<>{}=/\\|｜‖\s]+$/.test(trimmed)) {
+    return false;
+  }
+  if (/\b(?:dsml|calls|invoke|parameter)\b/i.test(trimmed.replace(/[｜‖]/g, '|'))) {
+    return false;
+  }
+  if (/[\u4e00-\u9fff]/.test(trimmed)) {
+    return true;
+  }
+  return /[a-z]{2,}[\s,.;:-]+[a-z]{2,}/i.test(trimmed);
+}
+
 export class AssistantError extends Error {
   constructor(message, { status = 0, code = '' } = {}) {
     super(message);
@@ -217,7 +269,7 @@ export async function askAssistant({
               firstDeltaAt = Date.now();
             }
             result.text += data.text;
-            emitDelta({ text: result.text });
+            emitDelta({ text: stripAssistantToolSyntax(result.text) });
           }
           break;
         case 'reset':
@@ -251,6 +303,9 @@ export async function askAssistant({
     throw new AssistantError('读取问一问回答时中断了，请稍后再试。', { code: 'stream' });
   }
 
+  if (result.text) {
+    result.text = stripAssistantToolSyntax(result.text);
+  }
   if (!result.error && !result.text.trim()) {
     result.error = '问一问没有返回可读内容，请换个问法再试。';
   }

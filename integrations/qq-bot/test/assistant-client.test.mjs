@@ -7,6 +7,7 @@ import {
   askAssistant,
   createQqBotRequestSignature,
   createSseParser,
+  stripAssistantToolSyntax,
 } from '../src/assistant-client.mjs';
 
 test('SSE 解析器能处理分块、多行 data 和空行分隔', () => {
@@ -198,6 +199,70 @@ test('接口返回错误时抛出可直接展示的 AssistantError', async () =>
         return true;
       },
     );
+  } finally {
+    server.close();
+  }
+});
+
+test('stripAssistantToolSyntax 清掉全角/半角 DSML 工具调用残片', () => {
+  const leaked = [
+    '<||DSML||calls>',
+    '<||DSML||invoke name="plan_route">',
+    '',
+    '</||DSML||invoke>',
+    '</||DSML||calls>',
+  ].join('\n');
+  const fullwidth = [
+    '<｜｜DSML｜｜ calls>',
+    '<｜｜DSML｜｜ invoke name="query_places">',
+    '',
+    '</｜｜DSML｜｜ invoke>',
+    '</｜｜DSML｜｜ calls>',
+  ].join('\n');
+
+  assert.equal(stripAssistantToolSyntax(leaked), '');
+  assert.equal(stripAssistantToolSyntax(fullwidth), '');
+  assert.equal(
+    stripAssistantToolSyntax(`青年大街换乘 1 号线。\n${fullwidth}\n\n首班 05:30。`),
+    '青年大街换乘 1 号线。\n\n首班 05:30。',
+  );
+  assert.equal(stripAssistantToolSyntax('15 路经过中华路。'), '15 路经过中华路。');
+});
+
+test('网页端未清洗时机器人兜底不把工具调用标记发给用户', async () => {
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      response.write('event: delta\ndata: {"text":"<｜｜DSML｜｜ calls>"}\n\n');
+      response.write(
+        'event: delta\ndata: {"text":"\\n<｜｜DSML｜｜ invoke name=\\"query_places\\">\\n"}\n\n',
+      );
+      response.write('event: delta\ndata: {"text":"\\n</｜｜DSML｜｜ invoke>\\n"}\n\n');
+      response.write('event: done\ndata: {"ok":true}\n\n');
+      response.end();
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  const seen = [];
+  try {
+    const result = await askAssistant({
+      baseUrl: `http://127.0.0.1:${port}`,
+      apiKey: 'sk-test',
+      providerId: 'deepseek',
+      model: 'deepseek-v4-flash',
+      locale: 'zh-CN',
+      messages: [{ role: 'user', content: '查一下青年大街' }],
+      onDelta: (payload) => seen.push(payload.text),
+    });
+
+    assert.equal(result.text, '');
+    assert.match(result.error, /没有返回可读内容/);
+    for (const text of seen) {
+      assert.equal(text.includes('DSML'), false, `流式片段不应含 DSML：${text}`);
+    }
   } finally {
     server.close();
   }
