@@ -27,12 +27,14 @@ import {
  * - `city` 支持城市中文名或 OpenMap 城市 id；省略时若目录只有一个城市会自动使用；
  * - `station` / `line` / `q` 三选一，同时传多个返回 400；
  * - 成功响应统一带 `source`（CGo OpenMap / AGPL-3.0 / ODbL / sourceUrl / fetchedAt）与
- *   `disclaimer`（OpenMap 不含时刻表；直通/共线以官方为准）；
+ *   `disclaimer`（不含班次/票价；首末班仅部分城市收录；直通/共线以官方为准）；
+ * - 车站/线路另带 `timetableAvailable`：有首末班数据时给 `timetable`（方向/首末班/来源/工作日休息日/
+ *   夏冬季标签），无数据时给 `timetableNote` 稳定说明（不返回空对象、不编造）；沈阳另有 `officialQueryUrl`；
  * - 错误：`invalid_request` / `city_not_found` / `city_unavailable` / `not_found` /
  *   `ambiguous`，HTTP 400/404/404/502/400（`metroQueryHttpStatus`）。
  *
- * 缓存：`loadOpenMapCityBundle` 与 `fetchOpenMapFile` 都带 1 小时 Next data cache，
- * 数据集另有 1 小时进程内缓存（按数据源根 + 城市隔离）。本地管理员联调（`YCT_OPENMAP_LOCAL_BASE_URL`）
+ * 缓存：`loadOpenMapCityBundle` 与 `fetchOpenMapFile`（含可选 `data_timetable.js`）都带 1 小时
+ * Next data cache，数据集另有 1 小时进程内缓存（按数据源根 + 城市隔离）。本地管理员联调（`YCT_OPENMAP_LOCAL_BASE_URL`）
  * 与物料接口同一判定：本地源 no-store + Vary: Cookie，普通用户/生产保持官方源缓存头。
  */
 export const dynamic = 'force-dynamic';

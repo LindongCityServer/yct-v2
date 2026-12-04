@@ -60,7 +60,13 @@ export const OPENMAP_METRO_QUERY_SITE_URL = 'https://centralgo.site/dev/openmap/
 
 /** 所有成功响应都会带上的免责与数据边界说明。 */
 export const METRO_QUERY_DISCLAIMER =
-  '数据来源：CGo OpenMap（AGPL-3.0 / ODbL）。OpenMap 只收录线网拓扑（线路、车站、出入口、运营单位），不含时刻表、班次、首末班时间、票价与实时运营状态；直通/共线运行关系不在 OpenMap 字段中，以车内报站和当地官方信息为准。';
+  '数据来源：CGo OpenMap（AGPL-3.0 / ODbL）。OpenMap 收录线网拓扑（线路、车站、出入口、运营单位），不含班次、票价与实时运营状态；首末班只在部分城市（大连、长春、呼和浩特等）收录，沈阳、哈尔滨等城市暂未收录（响应里的 timetableAvailable 会标明）。直通/共线运行关系以车内报站和当地官方信息为准。';
+
+/** 城市没有逐站首末班数据时的稳定说明（不得用空对象或编造时刻替代）。 */
+export const METRO_TIMETABLE_UNAVAILABLE_NOTE = '该城市暂未收录首末班数据。';
+
+/** 城市提供了首末班文件但当前接口尚未适配该格式时的稳定说明。 */
+export const METRO_TIMETABLE_UNSUPPORTED_NOTE = '该城市的首末班数据格式暂未适配，暂不展示。';
 
 /** 非白名单线路统一附带的直通/共线降级文案（机器人与网页问一问都会再说一次，慎重复制）。 */
 export const METRO_GENERIC_THROUGH_NOTE =
@@ -189,6 +195,58 @@ export interface MetroLineIndex {
   ways: Array<{ key: string; name: string; stationIds: string[] }>;
 }
 
+/** 车站/线路查询索引里的一条首末班方向记录（已归一化为接口字段）。 */
+export interface MetroTimetableEntryRecord {
+  lineId: string;
+  lineName: string;
+  /** 数据源里的方向（`up`/`down`）；有些城市只给终点，不标方向。 */
+  direction?: 'up' | 'down';
+  destination: string;
+  /** 数据源里的终点站 id（`line-first`/`line-last` 代号已解析成站名，不再保留代号）。 */
+  destinationStationId?: string;
+  /** 默认首班（优先工作日/全周最早）。 */
+  first: string;
+  /** 默认末班（优先夏季/全周最晚）。 */
+  last: string;
+  /** 首班分工作日/休息日（仅当源数据分开给出且不同时保留）。 */
+  firstWorkday?: string;
+  firstRestday?: string;
+  /** 末班分工作日/休息日（大连格式）。 */
+  lastWorkday?: string;
+  lastRestday?: string;
+  /** 末班分夏季/冬季（长春格式）。 */
+  lastSummer?: string;
+  lastWinter?: string;
+  /** 数据源标注的服务/车种标签（如“全程车”“工作日/休息日”），没有时省略。 */
+  serviceLabel?: string;
+}
+
+/** 城市的首末班数据索引（`data_timetable.js` 解析结果）。 */
+export interface MetroCityTimetableDataset {
+  /** 是否解析到逐站首末班数据。 */
+  available: boolean;
+  /** 数据格式标识（用于文档与排查）：dalian / changchun / hohhot / shenyang / empty / unsupported。 */
+  format: 'dalian' | 'changchun' | 'hohhot' | 'shenyang' | 'empty' | 'unsupported';
+  /** 展示给用户的数据来源；无数据时省略。 */
+  source?: string;
+  /** 数据说明（来源时效、贯通区段合并、季节性末班等）。 */
+  note?: string;
+  /** 数据采集时间（源文件提供时）。 */
+  retrievedAt?: string;
+  /** `${stationId}|${lineId}` → 该站该线的首末班方向记录。 */
+  entriesByStationLine: ReadonlyMap<string, readonly MetroTimetableEntryRecord[]>;
+  /** 城市官网站点查询入口（沈阳/大连/长春/呼和浩特等按源文件生成）。 */
+  officialQueryUrlByStationId: ReadonlyMap<string, string>;
+  /** 贯通运行分组：贯通区段车站要同时展示两条线路的时刻（大连 13↔3 支线）。 */
+  throughGroups: ReadonlyArray<{
+    id: string;
+    lineIds: readonly string[];
+    stationIds: readonly string[];
+  }>;
+  /** 该城市没有首末班数据时的稳定说明。 */
+  unavailableNote: string;
+}
+
 /** 查询索引里的车站。 */
 export interface MetroStationEntry {
   id: string;
@@ -215,6 +273,8 @@ export interface MetroCityDataset {
   lineById: ReadonlyMap<string, MetroLineIndex>;
   foreignLineById: ReadonlyMap<string, MetroLineIndex>;
   exitsByStationId: ReadonlyMap<string, readonly MaterialTransitStationExit[]>;
+  /** 首末班数据索引（`data_timetable.js`；城市没有或未适配时 available=false）。 */
+  timetable: MetroCityTimetableDataset;
   /** 城市是否提供 `data_exits.js`（false = 该城市没有出入口数据，不是「没有出口」）。 */
   hasExitData: boolean;
   /** 是否检测到「只用交路描述、投影会丢」的线路（用于响应备注与文档）。 */
@@ -228,6 +288,8 @@ export interface BuildMetroCityDatasetInput {
   city: { id: string; name: string; status?: string; themeColor?: string };
   stationsSource: string;
   linesSource: string;
+  /** 可选：`city/<id>/data_timetable.js` 原始文本；缺省 = 该城市没有首末班数据。 */
+  timetableSource?: string;
   /** 同一城市的 bundle（提供当前状态排除口径、出入口资料、来源与拉取时间）。 */
   bundle: OpenMapCityBundle;
 }
@@ -438,7 +500,19 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
   const lineById = new Map(lines.map((line) => [line.id, line] as const));
   const foreignLineById = new Map(foreignLines.map((line) => [line.id, line] as const));
 
-  const notes = [...dataStatus.degradedInputs];
+  const timetable = buildMetroCityTimetableDataset({
+    ...(input.timetableSource ? { source: input.timetableSource } : {}),
+    cityId: input.city.id,
+    lines: lines.map((line) => ({ id: line.id, name: line.name, stationIds: line.stationIds })),
+    stationName: (stationId) => {
+      const station = rawStationById.get(stationId);
+      return station?.cn?.trim() || station?.en?.trim();
+    },
+  });
+
+  // 可选文件的解析/读取失败只作为内部降级信息，不把文件 URL、错误偏移等细节
+  // 直接放进用户可见的 notes（机器人会把 notes 原样发到群里）。
+  const notes = dataStatus.degradedInputs.map(toUserFacingDataQualityNote);
   if (input.city.status && input.city.status !== 'active') {
     notes.push(
       `CGo OpenMap 注册表把该城市标记为「${input.city.status}」，线网数据可能不完整，仅供参考。`,
@@ -464,6 +538,7 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
     lineById,
     foreignLineById,
     exitsByStationId,
+    timetable,
     hasExitData: input.bundle.dataFiles.exits,
     hasWayOnlyLines,
     source: buildMetroSourceInfo({
@@ -471,6 +546,817 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
       fetchedAt: input.bundle.fetchedAt,
     }),
     notes,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 首末班（city/<id>/data_timetable.js）：各城市格式解析
+//
+// CGo OpenMap 各省市首末班文件格式不统一，这里按文件内容特征分派：
+// - 大连：`DALIAN_TIMETABLE_DATA` 纯字面量（按车站 × 线路 × 班次），
+//   `DALIAN_TIMETABLE_THROUGH_GROUPS` 描述 13 号线与 3 号线支线的贯通区段；
+// - 长春：`ccLine(...)` 辅助函数构建（不能 eval），用括号/引号感知的提取器还原，
+//   行按 data_lines 站序排列、剔除历史演示站 0323；
+// - 呼和浩特：`GLOBAL_SCHEDULE_DATA` 纯字面量（按线路 × 车站 × 终点方向）；
+// - 沈阳：没有逐站首末班，只有官网站点查询入口（SYMTC_STATION_INFO_BASE + 编号规则）；
+// - 哈尔滨及其他空文件：如实返回「暂未收录」，不推算、不编造。
+// ---------------------------------------------------------------------------
+
+export type MetroTimetableFormat = MetroCityTimetableDataset['format'];
+
+/** 只按真实代码判断格式：注释里提到的字段名（如南京骨架文件注释里的 `directions`）不能误判。 */
+function stripJsComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//gu, ' ').replace(/(^|[^:])\/\/[^\n]*/gu, '$1 ');
+}
+
+/** 把内部降级说明转成稳定的用户可读提示，避免暴露 URL、键偏移等实现细节。 */
+function toUserFacingDataQualityNote(value: unknown): string {
+  const text = String(value ?? '');
+  if (/data_opening_history|opening_history|沿革/iu.test(text)) {
+    return '该城市的运营沿革数据读取失败，当前状态按基础开通信息展示，仅供参考。';
+  }
+  if (/data_exits|data_facilities|出入口|设施/iu.test(text)) {
+    return '该城市的出入口/站内设施数据读取失败，本次不展示这部分资料。';
+  }
+  return '该城市的部分可选数据文件读取失败，相关内容按降级口径展示，仅供参考。';
+}
+
+/** 按文件内容特征识别首末班数据格式（纯函数）。 */
+export function detectMetroTimetableFormat(source: string | undefined): MetroTimetableFormat {
+  const text = stripJsComments(source?.trim() ?? '').trim();
+  if (!text) return 'empty';
+  if (/DALIAN_TIMETABLE_DATA\s*=/u.test(text)) return 'dalian';
+  if (/ccLine\s*\(/u.test(text)) return 'changchun';
+  // 沈阳用官网编号规则生成逐站查询入口，必须先于「空骨架」判断（它的 GLOBAL_SCHEDULE_DATA 初始也是 {}）。
+  if (/SYMTC_STATION_INFO_BASE|SYMTC_OFFICIAL_STATION_ID_RULES/u.test(text)) return 'shenyang';
+  // 空骨架必须在格式判断之前识别：南京/哈尔滨等城市只有占位文件，不能误判成呼和浩特。
+  if (
+    /(?:GLOBAL_SCHEDULE_DATA|HARBIN_TIMETABLE_DATA|NANJING_TIMETABLE_DATA)\s*=\s*\{\s*\}\s*;/u.test(
+      text,
+    )
+  ) {
+    return 'empty';
+  }
+  if (/GLOBAL_SCHEDULE_DATA\s*=/u.test(text) && /directions\s*:/u.test(text)) return 'hohhot';
+  return 'unsupported';
+}
+
+interface TimetableBuildInput {
+  source?: string;
+  cityId: string;
+  lines: ReadonlyArray<{ id: string; name: string; stationIds: string[] }>;
+  stationName: (stationId: string) => string | undefined;
+}
+
+const DALIAN_WORKDAY_CODES: readonly number[] = [2, 3, 4, 5, 6];
+const DALIAN_RESTDAY_CODES: readonly number[] = [1, 7];
+
+function emptyTimetable(
+  format: MetroTimetableFormat,
+  unavailableNote: string,
+  extra: { source?: string; note?: string } = {},
+): MetroCityTimetableDataset {
+  return {
+    available: false,
+    format,
+    entriesByStationLine: new Map(),
+    officialQueryUrlByStationId: new Map(),
+    throughGroups: [],
+    unavailableNote,
+    ...(extra.source ? { source: extra.source } : {}),
+    ...(extra.note ? { note: extra.note } : {}),
+  };
+}
+
+/** 构建一个城市的首末班索引（纯函数；`source` 缺省 = 该城市没有首末班文件）。 */
+export function buildMetroCityTimetableDataset(
+  input: TimetableBuildInput,
+): MetroCityTimetableDataset {
+  const source = input.source;
+  const format = detectMetroTimetableFormat(source);
+  const text = source ?? '';
+  switch (format) {
+    case 'dalian':
+      return buildDalianTimetable(text, input);
+    case 'changchun':
+      return buildChangchunTimetable(text, input);
+    case 'hohhot':
+      return buildHohhotTimetable(text, input);
+    case 'shenyang':
+      return buildShenyangTimetable(text, input);
+    case 'empty':
+      return emptyTimetable('empty', METRO_TIMETABLE_UNAVAILABLE_NOTE);
+    case 'unsupported':
+      return emptyTimetable('unsupported', METRO_TIMETABLE_UNSUPPORTED_NOTE);
+  }
+}
+
+function buildDalianTimetable(
+  source: string,
+  input: TimetableBuildInput,
+): MetroCityTimetableDataset {
+  const lineById = new Map(input.lines.map((line) => [line.id, line] as const));
+  const data = asRecord(parseTimetableAssignment(source, 'DALIAN_TIMETABLE_DATA'));
+  if (!data) {
+    return emptyTimetable('dalian', '大连首末班数据解析失败，暂不展示。');
+  }
+  const sourceRecord = asRecord(parseTimetableAssignment(source, 'DALIAN_TIMETABLE_SOURCE'));
+  const provider = readString(sourceRecord?.provider) ?? '大连公共交通建设投资集团';
+  const retrievedAt = readString(sourceRecord?.retrievedAt);
+  const throughGroups = normalizeTimetableThroughGroups(
+    parseTimetableAssignment(source, 'DALIAN_TIMETABLE_THROUGH_GROUPS'),
+  );
+  const entriesByStationLine = new Map<string, MetroTimetableEntryRecord[]>();
+  for (const [stationId, lineMapRaw] of Object.entries(data)) {
+    const lineMap = asRecord(lineMapRaw);
+    if (!lineMap) continue;
+    for (const [lineId, infoRaw] of Object.entries(lineMap)) {
+      const line = lineById.get(lineId);
+      const info = asRecord(infoRaw);
+      if (!line || !info) continue;
+      const records = buildDalianLineStationRecords(info, line);
+      if (records.length) {
+        entriesByStationLine.set(`${stationId.trim()}|${lineId}`, records);
+      }
+    }
+  }
+  if (!entriesByStationLine.size) {
+    return emptyTimetable('dalian', '大连首末班数据为空，暂不展示。');
+  }
+  // 官网站点查询入口：源文件里是 stationId → siteId 的纯字面量表。
+  const detailBase = readString(parseTimetableAssignment(source, 'DALIAN_STATION_DETAIL_URL'));
+  const siteIds = asRecord(parseTimetableAssignment(source, 'DALIAN_STATION_DETAIL_SITE_ID'));
+  const officialQueryUrlByStationId = new Map<string, string>();
+  if (detailBase && siteIds) {
+    for (const [stationId, siteId] of Object.entries(siteIds)) {
+      const value =
+        typeof siteId === 'number' || typeof siteId === 'string' ? String(siteId).trim() : '';
+      if (value) officialQueryUrlByStationId.set(stationId.trim(), `${detailBase}${value}`);
+    }
+  }
+  return {
+    available: true,
+    format: 'dalian',
+    source: `${provider}「站点查询」公开接口${retrievedAt ? `（采集 ${retrievedAt}）` : ''}`,
+    ...(retrievedAt ? { retrievedAt } : {}),
+    note: '大连地铁官网「站点查询」按工作日/休息日公布逐站首末班；13 号线与 3 号线支线在九里—开发区贯通运营，贯通区段车站同时展示两条线路的时刻（以车内报站为准）。',
+    entriesByStationLine,
+    officialQueryUrlByStationId,
+    throughGroups,
+    unavailableNote: 'OpenMap 未收录本站首末班数据。',
+  };
+}
+
+/** 大连一个（车站 × 线路）的 schedules → 按方向+终点合并的工作日/休息日首末班。 */
+function buildDalianLineStationRecords(
+  info: Record<string, unknown>,
+  line: { id: string; name: string },
+): MetroTimetableEntryRecord[] {
+  interface Accumulator {
+    direction?: 'up' | 'down';
+    destination: string;
+    destinationStationId?: string;
+    firstWorkday: string[];
+    firstRestday: string[];
+    lastWorkday: string[];
+    lastRestday: string[];
+    allFirst: string[];
+    allLast: string[];
+    trainTypes: Set<string>;
+  }
+  const accumulators = new Map<string, Accumulator>();
+  const schedules = Array.isArray(info.schedules) ? info.schedules : [];
+  for (const scheduleRaw of schedules) {
+    const schedule = asRecord(scheduleRaw);
+    if (!schedule) continue;
+    const weekdays = Array.isArray(schedule.includeWeekdays)
+      ? schedule.includeWeekdays.filter(
+          (value): value is number => typeof value === 'number' && Number.isFinite(value),
+        )
+      : [];
+    const isWorkday = weekdays.some((day) => DALIAN_WORKDAY_CODES.includes(day));
+    const isRestday = weekdays.some((day) => DALIAN_RESTDAY_CODES.includes(day));
+    const trainTypeName = readString(schedule.trainTypeName);
+    const directions = Array.isArray(schedule.directions) ? schedule.directions : [];
+    for (const directionRaw of directions) {
+      const directionRecord = asRecord(directionRaw);
+      if (!directionRecord) continue;
+      const direction =
+        directionRecord.direction === 'up' || directionRecord.direction === 'down'
+          ? directionRecord.direction
+          : undefined;
+      const destination = readString(directionRecord.destinationName);
+      if (!destination) continue;
+      const key = `${direction ?? ''}|${destination}`;
+      let accumulator = accumulators.get(key);
+      if (!accumulator) {
+        const destinationStationId = readString(directionRecord.destinationStationId);
+        accumulator = {
+          ...(direction ? { direction } : {}),
+          destination,
+          ...(destinationStationId ? { destinationStationId } : {}),
+          firstWorkday: [],
+          firstRestday: [],
+          lastWorkday: [],
+          lastRestday: [],
+          allFirst: [],
+          allLast: [],
+          trainTypes: new Set<string>(),
+        };
+        accumulators.set(key, accumulator);
+      }
+      if (trainTypeName) accumulator.trainTypes.add(trainTypeName);
+      const first = normalizeTimetableTime(directionRecord.first);
+      const last = normalizeTimetableTime(directionRecord.last);
+      if (first) {
+        accumulator.allFirst.push(first);
+        if (isWorkday) accumulator.firstWorkday.push(first);
+        if (isRestday) accumulator.firstRestday.push(first);
+      }
+      if (last) {
+        accumulator.allLast.push(last);
+        if (isWorkday) accumulator.lastWorkday.push(last);
+        if (isRestday) accumulator.lastRestday.push(last);
+      }
+    }
+  }
+  const records: MetroTimetableEntryRecord[] = [];
+  for (const accumulator of accumulators.values()) {
+    const firstWorkday = minTimetableTime(accumulator.firstWorkday);
+    const firstRestday = minTimetableTime(accumulator.firstRestday);
+    const lastWorkday = maxTimetableTime(accumulator.lastWorkday);
+    const lastRestday = maxTimetableTime(accumulator.lastRestday);
+    const first = firstWorkday ?? firstRestday ?? minTimetableTime(accumulator.allFirst) ?? '';
+    const last = lastWorkday ?? lastRestday ?? maxTimetableTime(accumulator.allLast) ?? '';
+    if (!first && !last) continue;
+    const trainTypes = [...accumulator.trainTypes];
+    const serviceLabel =
+      trainTypes.length && !(trainTypes.length === 1 && trainTypes[0] === '全程车')
+        ? trainTypes.join('、')
+        : undefined;
+    records.push({
+      lineId: line.id,
+      lineName: line.name,
+      ...(accumulator.direction ? { direction: accumulator.direction } : {}),
+      destination: accumulator.destination,
+      ...(accumulator.destinationStationId
+        ? { destinationStationId: accumulator.destinationStationId }
+        : {}),
+      first,
+      last,
+      ...(firstWorkday && firstRestday && firstWorkday !== firstRestday
+        ? { firstWorkday, firstRestday }
+        : {}),
+      ...(lastWorkday && lastRestday && lastWorkday !== lastRestday
+        ? { lastWorkday, lastRestday }
+        : {}),
+      ...(serviceLabel ? { serviceLabel } : {}),
+    });
+  }
+  return records;
+}
+
+/** 长春 ccLine(...) 调用的提取结果（不执行代码）。 */
+export interface ChangchunCcLineCall {
+  lineId: string;
+  /** 往 `firstDestination` 方向的行（按站序对齐）。 */
+  firstDestination: string;
+  firstRows: string[];
+  lastDestination: string;
+  lastRows: string[];
+}
+
+/**
+ * 提取 `ccLine("CCM01", "line-last", ["5:50,22:35,22:05", ...], "line-first", [...])`。
+ * 只做字符串/数组提取，不 eval；行里只有时间字面量，不嵌套数组。
+ */
+export function extractChangchunCcLineCalls(source: string): ChangchunCcLineCall[] {
+  const calls: ChangchunCcLineCall[] = [];
+  const pattern =
+    /ccLine\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\[([^\]]*)\]\s*,\s*"([^"]+)"\s*,\s*\[([^\]]*)\]\s*\)/gu;
+  for (const match of source.matchAll(pattern)) {
+    const lineId = match[1]?.trim();
+    const firstDestination = match[2]?.trim();
+    const lastDestination = match[4]?.trim();
+    if (!lineId || !firstDestination || !lastDestination) continue;
+    calls.push({
+      lineId,
+      firstDestination,
+      firstRows: extractQuotedStrings(match[3] ?? ''),
+      lastDestination,
+      lastRows: extractQuotedStrings(match[5] ?? ''),
+    });
+  }
+  return calls;
+}
+
+function extractQuotedStrings(block: string): string[] {
+  return [...block.matchAll(/"([^"]*)"/gu)].map((match) => match[1] ?? '');
+}
+
+function parseChangchunTimetableRow(value: string):
+  | {
+      first: string;
+      firstWorkday?: string;
+      firstRestday?: string;
+      last: string;
+      lastSummer?: string;
+      lastWinter?: string;
+    }
+  | undefined {
+  const [firstRaw = '', summerRaw = '', winterRaw = ''] = value.split(',');
+  const [workdayRaw = '', restdayRaw = ''] = firstRaw.split('/');
+  const firstWorkday = normalizeTimetableTime(workdayRaw);
+  const firstRestday = normalizeTimetableTime(restdayRaw);
+  const lastSummer = normalizeTimetableTime(summerRaw);
+  const lastWinter = normalizeTimetableTime(winterRaw);
+  const first = firstWorkday ?? firstRestday;
+  const last = lastSummer ?? lastWinter;
+  if (!first && !last) return undefined;
+  return {
+    first: first ?? '',
+    last: last ?? '',
+    ...(firstWorkday && firstRestday && firstWorkday !== firstRestday
+      ? { firstWorkday, firstRestday }
+      : {}),
+    ...(lastSummer && lastWinter && lastSummer !== lastWinter ? { lastSummer, lastWinter } : {}),
+  };
+}
+
+function buildChangchunTimetable(
+  source: string,
+  input: TimetableBuildInput,
+): MetroCityTimetableDataset {
+  const lineById = new Map(input.lines.map((line) => [line.id, line] as const));
+  const skippedStationIds = parseChangchunSkippedStationIds(source);
+  const calls = extractChangchunCcLineCalls(source);
+  if (!calls.length) {
+    return emptyTimetable('changchun', '长春首末班数据解析失败，暂不展示。');
+  }
+  const entriesByStationLine = new Map<string, MetroTimetableEntryRecord[]>();
+  const alignmentIssues: string[] = [];
+  const resolveDestination = (code: string, stationIds: readonly string[]): string => {
+    if (code === 'line-first') {
+      const id = stationIds[0];
+      return (id ? input.stationName(id) : undefined) ?? id ?? code;
+    }
+    if (code === 'line-last') {
+      const id = stationIds[stationIds.length - 1];
+      return (id ? input.stationName(id) : undefined) ?? id ?? code;
+    }
+    return code;
+  };
+  for (const call of calls) {
+    const line = lineById.get(call.lineId);
+    if (!line) continue;
+    const stationIds = line.stationIds.filter((id) => !skippedStationIds.has(id));
+    if (!stationIds.length) continue;
+    const firstDestination = resolveDestination(call.firstDestination, stationIds);
+    const lastDestination = resolveDestination(call.lastDestination, stationIds);
+    const directions: Array<{ rows: string[]; destination: string }> = [
+      { rows: call.firstRows, destination: firstDestination },
+      { rows: call.lastRows, destination: lastDestination },
+    ];
+    for (const direction of directions) {
+      // 行数必须与站序一致（源文件按 data_lines 站序、剔除 skipped 后逐行录入）。
+      // 不一致说明数据版本没对齐：宁可不展示，也不把时刻错位到别的站（避免编造）。
+      if (direction.rows.length !== stationIds.length) {
+        alignmentIssues.push(
+          `${line.name} 往 ${direction.destination}：${direction.rows.length} 行 / ${stationIds.length} 站`,
+        );
+        continue;
+      }
+      for (let index = 0; index < direction.rows.length; index += 1) {
+        const stationId = stationIds[index];
+        const row = parseChangchunTimetableRow(direction.rows[index] ?? '');
+        if (!stationId || !row) continue;
+        const key = `${stationId}|${line.id}`;
+        const records = entriesByStationLine.get(key) ?? [];
+        records.push({
+          lineId: line.id,
+          lineName: line.name,
+          destination: direction.destination,
+          first: row.first,
+          last: row.last,
+          ...(row.firstWorkday ? { firstWorkday: row.firstWorkday } : {}),
+          ...(row.firstRestday ? { firstRestday: row.firstRestday } : {}),
+          ...(row.lastSummer ? { lastSummer: row.lastSummer } : {}),
+          ...(row.lastWinter ? { lastWinter: row.lastWinter } : {}),
+        });
+        entriesByStationLine.set(key, records);
+      }
+    }
+  }
+  if (!entriesByStationLine.size) {
+    return emptyTimetable('changchun', '长春首末班数据为空，暂不展示。');
+  }
+  const officialMapUrl = readString(parseTimetableAssignment(source, 'CHANGCHUN_OFFICIAL_MAP_URL'));
+  const officialQueryUrlByStationId = new Map<string, string>();
+  if (officialMapUrl) {
+    for (const line of input.lines) {
+      for (const stationId of line.stationIds) {
+        if (!officialQueryUrlByStationId.has(stationId)) {
+          officialQueryUrlByStationId.set(stationId, officialMapUrl);
+        }
+      }
+    }
+  }
+  const noteParts = [
+    '数据来自长春轨道交通集团发布的首末班车时间表；首班分工作日/休息日，末班分夏季/冬季；历史演示站（0323 辽宁路）不参与对齐。',
+  ];
+  if (alignmentIssues.length) {
+    noteParts.push(
+      `以下方向的首末班行数与 OpenMap 站序不一致（可能数据版本不同步），为避免时刻错位暂不展示：${alignmentIssues.join('；')}。`,
+    );
+  }
+  return {
+    available: true,
+    format: 'changchun',
+    source: '长春轨道交通集团首末班车时间表',
+    note: noteParts.join(''),
+    entriesByStationLine,
+    officialQueryUrlByStationId,
+    throughGroups: [],
+    unavailableNote: 'OpenMap 未收录本站首末班数据。',
+  };
+}
+
+function parseChangchunSkippedStationIds(source: string): Set<string> {
+  const result = new Set<string>();
+  const match = /CC_TIMETABLE_SKIPPED_STATIONS\s*=\s*new Set\(\[([^\]]*)\]\)/u.exec(source);
+  if (!match) return result;
+  for (const value of extractQuotedStrings(match[1] ?? '')) {
+    const id = value.trim();
+    if (id) result.add(id);
+  }
+  return result;
+}
+
+function buildHohhotTimetable(
+  source: string,
+  input: TimetableBuildInput,
+): MetroCityTimetableDataset {
+  const lineById = new Map(input.lines.map((line) => [line.id, line] as const));
+  const data = asRecord(parseTimetableAssignment(source, 'GLOBAL_SCHEDULE_DATA'));
+  if (!data) {
+    return emptyTimetable('hohhot', '呼和浩特首末班数据解析失败，暂不展示。');
+  }
+  const entriesByStationLine = new Map<string, MetroTimetableEntryRecord[]>();
+  const sources = new Set<string>();
+  for (const [lineId, lineTableRaw] of Object.entries(data)) {
+    const line = lineById.get(lineId);
+    const lineTable = asRecord(lineTableRaw);
+    if (!line || !lineTable) continue;
+    for (const [stationId, entryRaw] of Object.entries(lineTable)) {
+      const entry = asRecord(entryRaw);
+      const directions = asRecord(entry?.directions);
+      if (!entry || !directions) continue;
+      const entrySource = readString(entry.source);
+      if (entrySource) sources.add(entrySource);
+      const records: MetroTimetableEntryRecord[] = [];
+      for (const [destination, timesRaw] of Object.entries(directions)) {
+        const times = asRecord(timesRaw);
+        if (!times) continue;
+        const destinationName = destination.trim();
+        const first = normalizeTimetableTime(times.first);
+        const last = normalizeTimetableTime(times.last);
+        if (!destinationName || (!first && !last)) continue;
+        records.push({
+          lineId,
+          lineName: line.name,
+          destination: destinationName,
+          first: first ?? '',
+          last: last ?? '',
+        });
+      }
+      if (records.length) entriesByStationLine.set(`${stationId.trim()}|${lineId}`, records);
+    }
+  }
+  if (!entriesByStationLine.size) {
+    return emptyTimetable('hohhot', '呼和浩特首末班数据为空，暂不展示。');
+  }
+  // 官网分站点查询入口：源文件末尾用 BASE + encodeURIComponent(cn) 现算，这里取 BASE 即可。
+  const baseMatch = /"(https:\/\/hhhtmetro\.com\/site\/site_sel_index\?site_name=)"/u.exec(source);
+  const officialQueryUrlByStationId = new Map<string, string>();
+  if (baseMatch) {
+    for (const lineTableRaw of Object.values(data)) {
+      const lineTable = asRecord(lineTableRaw);
+      if (!lineTable) continue;
+      for (const [stationId, entryRaw] of Object.entries(lineTable)) {
+        const entry = asRecord(entryRaw);
+        const cn = readString(entry?.cn) ?? input.stationName(stationId.trim());
+        if (cn && !officialQueryUrlByStationId.has(stationId.trim())) {
+          officialQueryUrlByStationId.set(
+            stationId.trim(),
+            `${baseMatch[1]}${encodeURIComponent(cn)}`,
+          );
+        }
+      }
+    }
+  }
+  const sourceLabel = sources.size ? [...sources].join('；') : '呼和浩特地铁官网「列车时刻表」';
+  return {
+    available: true,
+    format: 'hohhot',
+    source: sourceLabel,
+    note: '数据来自呼和浩特地铁官网「列车时刻表」；官网未提供服务的方向不写入（例如终点站“朝向本站”方向无班次）。',
+    entriesByStationLine,
+    officialQueryUrlByStationId,
+    throughGroups: [],
+    unavailableNote: 'OpenMap 未收录本站首末班数据。',
+  };
+}
+
+function buildShenyangTimetable(
+  source: string,
+  input: TimetableBuildInput,
+): MetroCityTimetableDataset {
+  const base = readString(parseTimetableAssignment(source, 'SYMTC_STATION_INFO_BASE'));
+  const rules = asRecord(parseTimetableAssignment(source, 'SYMTC_OFFICIAL_STATION_ID_RULES'));
+  const officialQueryUrlByStationId = new Map<string, string>();
+  const lineById = new Map(input.lines.map((line) => [line.id, line] as const));
+  if (base && rules) {
+    for (const [lineId, rulesRaw] of Object.entries(rules)) {
+      const line = lineById.get(lineId);
+      if (!line || !Array.isArray(rulesRaw)) continue;
+      for (const ruleRaw of rulesRaw) {
+        const rule = asRecord(ruleRaw);
+        if (!rule) continue;
+        const fromIndex = readFiniteNumber(rule.fromIndex);
+        const toIndex = readFiniteNumber(rule.toIndex);
+        const officialStationId = readFiniteNumber(rule.officialStationId);
+        const step = readFiniteNumber(rule.step);
+        if (fromIndex === undefined || officialStationId === undefined || step === undefined) {
+          continue;
+        }
+        line.stationIds.forEach((stationId, index) => {
+          if (index < fromIndex) return;
+          if (toIndex !== undefined && index > toIndex) return;
+          if (officialQueryUrlByStationId.has(stationId)) return;
+          const cn = input.stationName(stationId);
+          if (!cn) return;
+          const officialId = String(
+            Math.round(officialStationId + (index - fromIndex) * step),
+          ).padStart(4, '0');
+          const params = new URLSearchParams({
+            stationId: officialId,
+            lineId: lineId.replace(/^SYM/u, ''),
+            stationName: cn,
+          });
+          officialQueryUrlByStationId.set(stationId, `${base}?${params.toString()}`);
+        });
+      }
+    }
+  }
+  return {
+    ...emptyTimetable(
+      'shenyang',
+      '沈阳地铁暂未收录逐站首末班数据，可打开车站的官网查询（officialQueryUrl）查看。',
+      {
+        ...(base ? { source: '沈阳地铁官网站点查询' } : {}),
+        note: '沈阳地铁目前没有逐站首末班数据；OpenMap 只提供官网站点查询入口（有轨 HNT5 端点时刻暂未纳入首末班接口）。',
+      },
+    ),
+    officialQueryUrlByStationId,
+  };
+}
+
+function parseTimetableAssignment(source: string, variableName: string): unknown {
+  try {
+    return parseJsAssignmentLiteral(source, variableName);
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeTimetableThroughGroups(
+  value: unknown,
+): Array<{ id: string; lineIds: string[]; stationIds: string[] }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const record = asRecord(item);
+    const id = readString(record?.id);
+    const lineIds = readStringArrayValue(record?.lineIds);
+    const stationIds = readStringArrayValue(record?.stationIds);
+    if (!id || !lineIds.length || !stationIds.length) return [];
+    return [{ id, lineIds, stationIds }];
+  });
+}
+
+function readStringArrayValue(value: unknown): string[] {
+  return Array.isArray(value) ? readStringList(value) : [];
+}
+
+function readFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return undefined;
+}
+
+const TIMETABLE_TIME_PATTERN = /^(\d{1,2}):(\d{2})$/u;
+
+/** 首末班时间归一化为 `HH:MM`（源数据有 `5:50`、`06:51` 两种写法）。 */
+export function normalizeTimetableTime(value: unknown): string | undefined {
+  const text = readString(value);
+  if (!text) return undefined;
+  const match = TIMETABLE_TIME_PATTERN.exec(text.normalize('NFKC'));
+  if (!match) return undefined;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return undefined;
+  return `${String(hours).padStart(2, '0')}:${match[2]}`;
+}
+
+function minTimetableTime(values: readonly string[]): string | undefined {
+  if (!values.length) return undefined;
+  return [...values].sort()[0];
+}
+
+function maxTimetableTime(values: readonly string[]): string | undefined {
+  if (!values.length) return undefined;
+  return [...values].sort()[values.length - 1];
+}
+
+/** 找某站某线应展示的首末班记录（含大连 13↔3 支线贯通区段合并）。 */
+function collectStationTimetableRecords(
+  dataset: MetroCityDataset,
+  station: MetroStationEntry,
+): { entries: MetroTimetableEntryRecord[]; throughLineNames: string[] } {
+  const entries: MetroTimetableEntryRecord[] = [];
+  const seenLineIds = new Set<string>();
+  const throughLineNames = new Set<string>();
+  const selfName = primaryStationName(station);
+  for (const line of stationLines(dataset, station)) {
+    if (line.isForeign) continue;
+    for (const lineId of expandTimetableThroughLineIds(
+      dataset.timetable.throughGroups,
+      station.id,
+      line.id,
+    )) {
+      if (seenLineIds.has(lineId)) continue;
+      const targetLine = dataset.lineById.get(lineId);
+      const records = dataset.timetable.entriesByStationLine.get(`${station.id}|${lineId}`);
+      if (!targetLine || !records?.length) continue;
+      seenLineIds.add(lineId);
+      if (lineId !== line.id) throughLineNames.add(targetLine.name);
+      for (const record of records) {
+        // 「往本站」不是可乘坐方向（终点站/行序对齐产物），不展示。
+        if (record.destination === selfName) continue;
+        entries.push({ ...record, lineId, lineName: targetLine.name });
+      }
+    }
+  }
+  return { entries, throughLineNames: [...throughLineNames] };
+}
+
+function expandTimetableThroughLineIds(
+  groups: MetroCityTimetableDataset['throughGroups'],
+  stationId: string,
+  requestedLineId: string,
+): string[] {
+  const result = [requestedLineId];
+  for (const group of groups) {
+    if (!group.lineIds.includes(requestedLineId) || !group.stationIds.includes(stationId)) {
+      continue;
+    }
+    for (const lineId of group.lineIds) {
+      if (!result.includes(lineId)) result.push(lineId);
+    }
+  }
+  return result;
+}
+
+function buildStationTimetableInfo(
+  dataset: MetroCityDataset,
+  station: MetroStationEntry,
+): {
+  available: boolean;
+  note?: string;
+  timetable?: MetroTimetableInfo;
+  officialQueryUrl?: string;
+} {
+  const officialQueryUrl = dataset.timetable.officialQueryUrlByStationId.get(station.id);
+  const { entries, throughLineNames } = collectStationTimetableRecords(dataset, station);
+  if (!entries.length) {
+    const note = !station.opened
+      ? '该站在 OpenMap 中标记为未开通，暂无首末班数据。'
+      : dataset.timetable.available
+        ? 'OpenMap 未收录本站首末班数据。'
+        : dataset.timetable.unavailableNote;
+    return {
+      available: false,
+      note,
+      ...(officialQueryUrl ? { officialQueryUrl } : {}),
+    };
+  }
+  const noteParts: string[] = [];
+  if (dataset.timetable.note) noteParts.push(dataset.timetable.note);
+  if (throughLineNames.length) {
+    noteParts.push(
+      `本站位于贯通运营区段，同时展示${throughLineNames.join('、')}的时刻（贯通列车按实际报站为准）。`,
+    );
+  }
+  if (!station.opened) noteParts.push('该站在 OpenMap 中标记为未开通，首末班仅供参考。');
+  return {
+    available: true,
+    ...(officialQueryUrl ? { officialQueryUrl } : {}),
+    timetable: {
+      available: true,
+      source: dataset.timetable.source ?? 'CGo OpenMap',
+      ...(dataset.timetable.retrievedAt ? { retrievedAt: dataset.timetable.retrievedAt } : {}),
+      ...(noteParts.length ? { note: noteParts.join(' ') } : {}),
+      directions: entries.map((entry) => ({ ...entry })),
+    },
+  };
+}
+
+/** 一条线路的「端点站首末班」候选记录：优先终点站名匹配，其次方向/终点代号。 */
+function pickLineEndpointTimetableRecord(
+  records: readonly MetroTimetableEntryRecord[],
+  input: { selfName: string; otherName: string; preferDirection: 'up' | 'down' },
+): MetroTimetableEntryRecord | undefined {
+  const candidates = records.filter((record) => record.destination !== input.selfName);
+  if (!candidates.length) return undefined;
+  const priority = (record: MetroTimetableEntryRecord): number => {
+    if (record.destination === input.otherName) return 0;
+    if (
+      (input.preferDirection === 'up' && record.destinationStationId === 'line-last') ||
+      (input.preferDirection === 'down' && record.destinationStationId === 'line-first')
+    ) {
+      return 1;
+    }
+    if (record.direction === input.preferDirection) return 2;
+    if (!record.direction) return 3;
+    return 4;
+  };
+  return [...candidates].sort((left, right) => priority(left) - priority(right))[0];
+}
+
+function buildLineTimetableInfo(
+  dataset: MetroCityDataset,
+  line: MetroLineIndex,
+  stationIds: readonly string[],
+  stationName: (stationId: string) => string,
+): { available: boolean; note?: string; timetable?: MetroTimetableInfo } {
+  const unavailable = (note: string) => ({ available: false as const, note });
+  if (line.status === 'unopened') return unavailable('该线路尚未开通，暂无首末班数据。');
+  if (line.isLoop) return unavailable('环线暂不生成线路首末班数据，请查车站首末班。');
+  const firstId = stationIds[0];
+  const lastId = stationIds[stationIds.length - 1];
+  if (!firstId || !lastId || firstId === lastId) {
+    return unavailable('线路站序不足，暂不生成首末班数据。');
+  }
+  const firstName = stationName(firstId);
+  const lastName = stationName(lastId);
+  const firstRecords = dataset.timetable.entriesByStationLine.get(`${firstId}|${line.id}`) ?? [];
+  const lastRecords = dataset.timetable.entriesByStationLine.get(`${lastId}|${line.id}`) ?? [];
+  const upRecord = pickLineEndpointTimetableRecord(firstRecords, {
+    selfName: firstName,
+    otherName: lastName,
+    preferDirection: 'up',
+  });
+  const downRecord = pickLineEndpointTimetableRecord(lastRecords, {
+    selfName: lastName,
+    otherName: firstName,
+    preferDirection: 'down',
+  });
+  if (!upRecord && !downRecord) {
+    return unavailable(
+      dataset.timetable.available
+        ? 'OpenMap 未收录本线首末班数据。'
+        : dataset.timetable.unavailableNote,
+    );
+  }
+  const directions: MetroTimetableEntryRecord[] = [];
+  const noteParts: string[] = [];
+  if (upRecord) {
+    directions.push({ ...upRecord, direction: 'up' });
+    if (upRecord.destination !== lastName) {
+      noteParts.push(`上行终点为「${upRecord.destination}」（贯通运行，非本线站序终点）。`);
+    }
+  } else {
+    noteParts.push('仅收录上行方向首末班。');
+  }
+  if (downRecord) {
+    directions.push({ ...downRecord, direction: 'down' });
+    if (downRecord.destination !== firstName) {
+      noteParts.push(`下行终点为「${downRecord.destination}」（贯通运行，非本线站序终点）。`);
+    }
+  } else {
+    noteParts.push('仅收录下行方向首末班。');
+  }
+  noteParts.push('由线路两端站（首站/末站）的首末班生成；区间车、小交路未列入。');
+  return {
+    available: true,
+    timetable: {
+      available: true,
+      source: dataset.timetable.source ?? 'CGo OpenMap',
+      ...(dataset.timetable.retrievedAt ? { retrievedAt: dataset.timetable.retrievedAt } : {}),
+      note: noteParts.join(' '),
+      directions,
+    },
   };
 }
 
@@ -521,10 +1407,12 @@ export async function loadMetroCityDataset(
     ...(options.now ? { now: options.now } : {}),
   };
   const fetchOptions = options.baseUrl ? { baseUrl: options.baseUrl } : {};
-  const [bundle, stationsFile, linesFile] = await Promise.all([
+  const [bundle, stationsFile, linesFile, timetableFile] = await Promise.all([
     loadOpenMapCityBundle(cityId, sourceOptions),
     fetchOpenMapFile(`city/${cityId}/data_stations.js`, fetchOptions),
     fetchOpenMapFile(`city/${cityId}/data_lines.js`, fetchOptions),
+    // 可选文件：城市没有首末班数据时 404 属正常（按「该城市未收录」处理），不报错。
+    fetchOpenMapFile(`city/${cityId}/data_timetable.js`, fetchOptions),
   ]);
   if (!stationsFile.file || !linesFile.file) {
     throw new Error(
@@ -543,6 +1431,7 @@ export async function loadMetroCityDataset(
     },
     stationsSource: stationsFile.file.text,
     linesSource: linesFile.file.text,
+    ...(timetableFile.file ? { timetableSource: timetableFile.file.text } : {}),
     bundle,
   });
   if (!options.now) {
@@ -630,9 +1519,11 @@ export const OPENMAP_METRO_THROUGH_SERVICE_NOTES: readonly MetroThroughServiceNo
     lineNames: ['11号线', '苏州轨道交通11号线'],
     relatedLines: ['上海地铁11号线', '苏州轨道交通11号线'],
     stationNames: ['花桥'],
-    note: '上海地铁 11 号线与苏州轨道交通 11 号线在花桥站双向换乘对接，不是同一条线路直通运行；OpenMap 中的跨城线路（foreign）只作示意，不计入本城线路统计，实际换乘以两地运营方公告为准。',
-    source: '沪苏两地地铁 11 号线花桥站换乘对接',
-    sourceUrl: 'https://zh.wikipedia.org/wiki/苏州轨道交通11号线',
+    note: '上海地铁 11 号线与苏州轨道交通 11 号线在花桥站经 3 条空中连廊换乘对接（换乘通道 2023-06-24 开通），不能在不下车的情况下直通运行；OpenMap 中的跨城线路（foreign）只作示意，不计入本城线路统计，实际换乘以两地运营方官方指引为准。',
+    source:
+      '上海地铁 11 号线与苏州轨道交通 11 号线花桥站换乘通道开通（2023-06-24，解放日报·上观新闻）',
+    sourceUrl: 'https://www.jfdaily.com/sgh/detail?id=4020266',
+    effectiveFrom: '2023-06-24',
   },
   {
     id: 'suzhou-shanghai-line11-transfer',
@@ -642,9 +1533,37 @@ export const OPENMAP_METRO_THROUGH_SERVICE_NOTES: readonly MetroThroughServiceNo
     lineNames: ['11号线', '上海地铁11号线'],
     relatedLines: ['苏州轨道交通11号线', '上海地铁11号线'],
     stationNames: ['花桥'],
-    note: '苏州轨道交通 11 号线与上海地铁 11 号线在花桥站双向换乘对接，不是同一条线路直通运行；OpenMap 中的跨城线路（foreign）只作示意，不计入本城线路统计，实际换乘以两地运营方公告为准。',
-    source: '沪苏两地地铁 11 号线花桥站换乘对接',
-    sourceUrl: 'https://zh.wikipedia.org/wiki/苏州轨道交通11号线',
+    note: '苏州轨道交通 11 号线与上海地铁 11 号线在花桥站经 3 条空中连廊换乘对接（换乘通道 2023-06-24 开通），不能在不下车的情况下直通运行；OpenMap 中的跨城线路（foreign）只作示意，不计入本城线路统计，实际换乘以两地运营方官方指引为准。',
+    source:
+      '上海地铁 11 号线与苏州轨道交通 11 号线花桥站换乘通道开通（2023-06-24，解放日报·上观新闻）',
+    sourceUrl: 'https://www.jfdaily.com/sgh/detail?id=4020266',
+    effectiveFrom: '2023-06-24',
+  },
+  {
+    id: 'dalian-line13-branch3-through-running',
+    cityId: 'dalian',
+    kind: 'through-running',
+    lineIds: ['DLM13', 'DLM99'],
+    lineNames: ['13号线', '3号线支线', '大连地铁13号线', '大连地铁3号线支线'],
+    relatedLines: ['大连地铁13号线', '大连地铁3号线支线'],
+    stationNames: ['九里', '开发区'],
+    note: '大连地铁 13 号线一期开通后与地铁 3 号线支线贯通运营：运营交路为普兰店振兴街站—开发区站，接缝/贯通区段在九里—开发区；OpenMap 把 13 号线与 3 号线支线分别建模，贯通区段车站的首末班已合并展示，列车线路归属以车内报站和大连交通集团公告为准。',
+    source:
+      '大连交通集团：13 号线一期开通后与地铁 3 号线支线贯通运营（运营交路普兰店振兴街站—开发区站）',
+    sourceUrl:
+      'https://www.dltransgrp.com/subway/subwayShow.do?newsId=b23f128b60204e4f922094da1a3aad63',
+  },
+  {
+    id: 'nanjing-s2-ningma-through-running',
+    cityId: 'nanjing',
+    kind: 'through-running',
+    lineIds: ['line-14', 'line-15'],
+    lineNames: ['S2线', '宁马线', '南京地铁S2线', '宁马城际'],
+    relatedLines: ['南京地铁S2线', '宁马线'],
+    stationNames: ['铜井', '慈湖高新区'],
+    note: '南京地铁 S2 线与宁马线实为同一条宁马市域（郊）铁路的南京段与马鞍山段，接缝在铜井—慈湖高新区之间，列车跨省贯通运行；南京市政府 2026-06-08 官方口径为「同一条线路的跨省分段」，不是两条不同线路的直通，OpenMap 按两条线建模，列车归属以官方口径和车内报站为准。',
+    source: '南京市政府市长信箱答问：S2 号线与宁马线马鞍山段是同一条线路的跨省分段（2026-06-08）',
+    sourceUrl: 'http://www.nanjing.gov.cn/zzb/hdhy/hygq_72666/202606/t20260608_5853437.html',
   },
 ] as const;
 
@@ -853,6 +1772,21 @@ export interface MetroStationExitInfo {
   accessible: boolean;
 }
 
+/** 首末班方向（车站与线路响应共用同一形状）。 */
+export type MetroTimetableDirectionInfo = MetroTimetableEntryRecord;
+
+/** 车站/线路响应里的首末班数据块；没有数据时不返回本对象，只给 `timetableNote`。 */
+export interface MetroTimetableInfo {
+  available: true;
+  /** 数据来源（如「大连公共交通建设投资集团「站点查询」公开接口（采集 2026-09-28）」）。 */
+  source: string;
+  /** 数据说明（贯通区段合并、工作日/休息日、夏/冬季等）。 */
+  note?: string;
+  /** 数据采集时间（源文件提供时）。 */
+  retrievedAt?: string;
+  directions: MetroTimetableDirectionInfo[];
+}
+
 export interface MetroStationInfo {
   id: string;
   name: string;
@@ -871,6 +1805,13 @@ export interface MetroStationInfo {
   /** 无障碍信息是否可判定（需要城市有出入口数据且本站有出口记录）。 */
   accessibilityKnown: boolean;
   operators: string[];
+  /** 是否收录了本站首末班（false 时看 `timetableNote`，不返回空 timetable 对象）。 */
+  timetableAvailable: boolean;
+  /** 无首末班数据时的稳定说明（「该城市暂未收录首末班数据」等）。 */
+  timetableNote?: string;
+  timetable?: MetroTimetableInfo;
+  /** 官网站点查询入口（源文件提供时；沈阳为按官网编号规则生成）。 */
+  officialQueryUrl?: string;
   note?: string;
 }
 
@@ -921,6 +1862,12 @@ export interface MetroLineInfo {
   transferStations: string[];
   /** 未开通区段（按交路连续未开通站合并的展示文案，如 `花桥—龙溪路（way1，2 站）`）。 */
   unopenedSections: string[];
+  /** 是否收录本线首末班（false 时看 `timetableNote`，不返回空 timetable 对象）。 */
+  timetableAvailable: boolean;
+  /** 无首末班数据时的稳定说明。 */
+  timetableNote?: string;
+  /** 由线路两端站首末班生成的方向数据（区间车/小交路未列入）。 */
+  timetable?: MetroTimetableInfo;
   /** 未开通/直通/共线等提示。 */
   notes: string[];
   throughServices?: MetroLineThroughServiceInfo[];
@@ -1119,6 +2066,7 @@ function buildStationInfo(dataset: MetroCityDataset, station: MetroStationEntry)
         : '该城市没有出入口数据（OpenMap data_exits.js 缺失）。',
     );
   }
+  const stationTimetable = buildStationTimetableInfo(dataset, station);
   return {
     id: station.id,
     name: primaryStationName(station),
@@ -1134,6 +2082,15 @@ function buildStationInfo(dataset: MetroCityDataset, station: MetroStationEntry)
     accessible: exitInfos.some((exit) => exit.accessible),
     accessibilityKnown: dataset.hasExitData && dataset.exitsByStationId.has(station.id),
     operators,
+    timetableAvailable: stationTimetable.available,
+    ...(stationTimetable.available && stationTimetable.timetable
+      ? { timetable: stationTimetable.timetable }
+      : stationTimetable.note
+        ? { timetableNote: stationTimetable.note }
+        : {}),
+    ...(stationTimetable.officialQueryUrl
+      ? { officialQueryUrl: stationTimetable.officialQueryUrl }
+      : {}),
     ...(noteParts.length ? { note: noteParts.join('\n') } : {}),
   };
 }
@@ -1212,6 +2169,15 @@ function buildLineInfo(dataset: MetroCityDataset, line: MetroLineIndex): MetroLi
   if (!throughServices.length) {
     notes.push(METRO_GENERIC_THROUGH_NOTE);
   }
+  const endpointStationIds = [
+    firstWay?.stations[0]?.id ?? line.stationIds[0],
+    firstWay?.stations[firstWay.stations.length - 1]?.id ??
+      line.stationIds[line.stationIds.length - 1],
+  ].filter((stationId): stationId is string => Boolean(stationId));
+  const lineTimetable = buildLineTimetableInfo(dataset, line, endpointStationIds, (stationId) => {
+    const station = dataset.stationById.get(stationId);
+    return station ? primaryStationName(station) : stationId;
+  });
   return {
     id: line.id,
     name: line.name,
@@ -1229,6 +2195,12 @@ function buildLineInfo(dataset: MetroCityDataset, line: MetroLineIndex): MetroLi
     stations,
     transferStations: stations.filter((station) => station.transfer).map((station) => station.name),
     unopenedSections: uniqueStrings(unopenedSections),
+    timetableAvailable: lineTimetable.available,
+    ...(lineTimetable.available && lineTimetable.timetable
+      ? { timetable: lineTimetable.timetable }
+      : lineTimetable.note
+        ? { timetableNote: lineTimetable.note }
+        : {}),
     notes,
     ...(throughServices.length
       ? {

@@ -1,8 +1,9 @@
 # CGo OpenMap 城市数据源
 
-> 状态：已落地（2026-11-29 第二轮）。范围：公共交通导视工作台加载 CGo OpenMap 城市 / 上传 OpenMap 工程、
-> **城市出入口与设施资料**、**开通时刻/未开通/已关闭排除口径**、**示例线网切到 OpenMap 沈阳**，
-> 以及 QQ 机器人把随机物料数据源切换到官方城市（1..N 城）。
+> 状态：已落地（2026-11-29 第二轮；2026-12 增补**地铁查询接口 / 交路站序 / 首末班**）。范围：公共交通导视
+> 工作台加载 CGo OpenMap 城市 / 上传 OpenMap 工程、**城市出入口与设施资料**、
+> **开通时刻/未开通/已关闭排除口径**、**示例线网切到 OpenMap 沈阳**，QQ 机器人把随机物料数据源切换到官方城市
+> （1..N 城），以及 `/api/metro/query` 地铁查询（车站/线路/首末班/直通提示）。
 > 相关：[CGo OpenMap 官方仓库](https://github.com/CGo-Project/CGo-OpenMap)、[官方站点](https://centralgo.site/dev/openmap/)、[运营单位品牌](METRO_OPERATOR_BRANDS.md)、[自定义线网维护与 OpenMap 导入](CUSTOM_NETWORK_MAINTENANCE_OPTIONS.md)、[城市数据补齐请求](../tmp/OPENMAP-CITY-DATA-REQUEST.md)。
 
 ## 0. 先回答「之前支持吗」
@@ -30,6 +31,7 @@ city/<id>/data_facilities.js       # 设施：类型 + 位置段（地面-站厅
 city/<id>/data_opening.js          # 开通时刻表（到点自动转正，CGO_OPENING_SCHEDULE）
 city/<id>/data_notopen.js          # 未开通区段走向（NOT_OPEN_LINES，只用于渲染叠线）
 city/<id>/data_opening_history.js  # 开通沿革（CGO_OPENING_HISTORY）+ 幽灵站台点（CGO_OFFSTATION_PLATFORMS）
+city/<id>/data_timetable.js        # 首末班车（可选，各城市格式不同；见 2.4，无文件 = 该城市未收录）
 ```
 
 - 官方站点根：`https://centralgo.site/dev/openmap/`（默认）；
@@ -184,10 +186,13 @@ OpenMap 原始 `.js`，也不再受「交路线路被投影丢掉」影响：
 ```
 GET /api/metro/query                                   → 可用城市目录（40 城）
 GET /api/metro/query?city=shenyang                     → 城市概览（线路清单/站数）
-GET /api/metro/query?city=shenyang&station=青年大街     → 车站：线路/换乘/出入口/无障碍/运营单位/开通状态
-GET /api/metro/query?city=shenyang&line=1号线           → 线路：交路站序/换乘站/首末站/未开通区段
+GET /api/metro/query?city=shenyang&station=青年大街     → 车站：线路/换乘/出入口/无障碍/运营单位/开通状态/首末班*
+GET /api/metro/query?city=shenyang&line=1号线           → 线路：交路站序/换乘站/首末站/未开通区段/首末班*
 GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名模糊搜索（返回候选，不替用户猜）
 ```
+
+（* 首末班只在部分城市收录：大连 / 长春 / 呼和浩特等；沈阳、哈尔滨等城市会返回
+`timetableAvailable:false` + 稳定说明，详见 2.4「首末班数据」。）
 
 - `city` 支持 OpenMap 城市 id（`shenyang`）或中文名（`沈阳`/`沈阳市`）；省略且目录只有一个城市时自动使用，
   多城市返回 400 并附城市列表；`station` / `line` / `q` **三选一**（同时传返回 400）；
@@ -198,7 +203,8 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
   `invalid_request`（400）/ `ambiguous`（400，附 `candidates`）/ `not_found`（404）/
   `city_not_found`（404）/ `city_unavailable`（502，数据源不可达）；
 - 成功响应统一带 `source`（`name: CGo OpenMap` / `url` / `site` / `license: AGPL-3.0 / ODbL` /
-  `licenseUrl` / `sourceUrl` / `fetchedAt`）与 `disclaimer`（不含时刻表、直通以官方为准）；
+  `licenseUrl` / `sourceUrl` / `fetchedAt`）与 `disclaimer`（不含班次/票价；首末班仅部分城市收录；
+  直通以官方为准）；
 - 缓存与物料接口一致：`loadOpenMapCityBundle` + `fetchOpenMapFile` 的 1 小时 Next data cache，
   数据集另有 1 小时进程内缓存（按「数据源根 + 城市」隔离）；本地管理员联调源生效时响应 `no-store`。
 
@@ -215,7 +221,7 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
               "site": "https://centralgo.site/dev/openmap/", "license": "AGPL-3.0 / ODbL",
               "licenseUrl": "https://github.com/CGo-Project/CGo-OpenMap/blob/main/LICENSE",
               "sourceUrl": "https://centralgo.site/dev/openmap", "fetchedAt": "2026-12-04T…" },
-  "disclaimer": "…不含时刻表、班次…直通/共线以车内报站和当地官方信息为准。" }
+  "disclaimer": "…不含班次/票价；首末班仅部分城市收录…" }
 
 // 城市概览：?city=shenyang
 { "ok": true, "kind": "city", "city": { "id": "shenyang", "name": "沈阳" },
@@ -234,7 +240,9 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
     "exits": [{ "code": "A", "description": "青年大街 路东", "landmarks": ["…"],
                 "orientation": "E", "status": "open", "accessible": false }],
     "exitsAvailable": true, "accessible": false, "accessibilityKnown": true,
-    "operators": ["沈阳地铁…"], "note": "可选：跨城/未开通等提示" },
+    "operators": ["沈阳地铁…"], "note": "可选：跨城/未开通等提示",
+    "timetableAvailable": false, "timetableNote": "沈阳地铁暂未收录逐站首末班数据…",
+    "officialQueryUrl": "https://www.symtc.com/wwmhm/stationInfo2?stationId=0123&…" },
   "source": {}, "disclaimer": "…", "notes": [] }
 
 // 线路：?city=shenyang&line=11号线（多交路时 ways 有多条；单交路也保留 ways[{key:'main'}]）
@@ -250,6 +258,9 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
     "stations": [{ "id": "SH_1114", "name": "花桥", "opened": true, "transfer": true }],
     "transferStations": ["花桥"],
     "unopenedSections": [],
+    "timetableAvailable": true,
+    "timetable": { "available": true, "source": "…首末班来源见上文…",
+      "directions": [{ "direction": "up", "destination": "迪士尼", "first": "05:30", "last": "22:00" }] },
     "notes": ["…"],
     "throughServices": [{ "id": "shanghai-suzhou-line11-transfer", "kind": "cross-city-transfer",
                           "relatedLines": ["上海地铁11号线", "苏州轨道交通11号线"],
@@ -266,6 +277,62 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
 错误响应统一为 `{ ok: false, error, message }`：`ambiguous` 额外带 `candidates`；
 `city_not_found` / `invalid_request`（缺城市）额外带 `cities` 便于机器人提示补城市。
 注意 `station` / `line` / `q` 的 HTTP 状态分别为 200/404/400/502，机器人按 `error` 码分流即可。
+
+**首末班数据（`data_timetable.js`，2026-12 新增）**
+
+OpenMap 部分城市提供可选文件 `city/<id>/data_timetable.js`，**各城市格式不同**。接口按文件内容特征
+自动识别格式（不 eval、不联网），解析成统一的「方向首末班」。目前适配：
+
+| 城市     | 源文件格式                                                                                                                               | 解析方式                              | 响应里的 `timetable.source`                                     | 覆盖                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------- | -------------------------------------------- |
+| 大连     | `DALIAN_TIMETABLE_DATA`（车站 × 线路 × 班次，含 `includeWeekdays`）；`DALIAN_TIMETABLE_THROUGH_GROUPS` 描述 13 号线与 3 号线支线贯通区段 | `parseJsAssignmentLiteral`            | 大连公共交通建设投资集团「站点查询」公开接口（采集 2026-09-28） | 逐站逐线；工作日/休息日首末班                |
+| 长春     | `ccLine(...)` helper 构建（行按 `data_lines` 站序，剔除历史演示站 0323 辽宁路）                                                          | 小解析器提取调用（不 eval）           | 长春轨道交通集团首末班车时间表                                  | 逐站两方向；首班工作日/休息日、末班夏/冬季   |
+| 呼和浩特 | `GLOBAL_SCHEDULE_DATA[lineId][stationId].directions`（终点站名 → first/last）                                                            | `parseJsAssignmentLiteral`            | 呼和浩特地铁官网「列车时刻表」                                  | 逐站、按终点；官网无服务的方向不写入         |
+| 沈阳     | 只有官网站点查询入口（`SYMTC_STATION_INFO_BASE` + `SYMTC_OFFICIAL_STATION_ID_RULES`）与有轨端点时刻                                      | 按官网编号规则生成 `officialQueryUrl` | 沈阳地铁官网                                                    | **未收录逐站首末班**                         |
+| 哈尔滨   | 空骨架                                                                                                                                   | —                                     | —                                                               | 未收录                                       |
+| 其他     | 未适配格式                                                                                                                               | —                                     | —                                                               | `timetableAvailable:false` +「格式暂未适配」 |
+
+契约（车站与线路都有 `timetableAvailable`；有数据时给 `timetable`，无数据时给 `timetableNote`，
+**不返回空对象、不编造时刻**）：
+
+```ts
+station.timetableAvailable: boolean; // 是否收录本站首末班
+station.timetableNote?: string; // timetableAvailable=false 时的稳定说明（「该城市暂未收录首末班数据。」等）
+station.timetable?: {
+  available: true;
+  source: string; // 必须展示来源（见上表）
+  note?: string; // 贯通区段合并、工作日/休息日、夏/冬季等说明
+  retrievedAt?: string; // 源文件提供时
+  directions: Array<{
+    lineId: string;
+    lineName: string;
+    direction?: 'up' | 'down'; // 大连/线路响应带方向；呼和浩特等源数据不标方向的省略
+    destination: string;
+    first: string;
+    last: string;
+    firstWorkday?: string;
+    firstRestday?: string; // 大连：首班分工作日/休息日
+    lastWorkday?: string;
+    lastRestday?: string; // 大连：末班分工作日/休息日（扩展字段）
+    lastSummer?: string;
+    lastWinter?: string; // 长春：末班分夏季/冬季
+    serviceLabel?: string; // 车种/服务标签（如「全程车」）
+  }>;
+};
+station.officialQueryUrl?: string; // 官网站点查询入口（沈阳按官网编号规则生成；大连/长春/呼和浩特来自源文件）
+// line.timetableAvailable / line.timetable / line.timetableNote 同上；线路 directions 由线路两端站首末班生成：
+// direction 'up' = 首站→末站，'down' = 末站→首站；区间车/小交路不列入。
+```
+
+要点：
+
+- 大连 13 号线与 3 号线支线在**九里—开发区**贯通运营：贯通区段车站会**同时展示两条线路**的时刻
+  （由 `data_timetable.js` 的 `DALIAN_TIMETABLE_THROUGH_GROUPS` 合并），不会把缺失数据当官方时刻补齐；
+- 长春首班分工作日/休息日、末班分夏季/冬季：`first`/`last` 给默认值（工作日/夏季），同时保留分日/分季字段；
+  `ccLine` 行数必须与 OpenMap 站序一致；不一致（数据版本不同步）时该方向**不展示**并在 `note` 说明，避免时刻错位；
+- 车站响应会过滤「往本站」的伪方向；线路响应方向与端点车站首末班保持一致（校验脚本断言）；
+- 沈阳/哈尔滨等无数据城市**不推算、不编造**，只返回稳定说明；沈阳另有 `officialQueryUrl` 可打开官网查询；
+- 数据来源与时效必须随响应展示（`timetable.source`，大连接口另有 `retrievedAt`）。
 
 **关键实现：交路（`stationIds-wayN`）**
 
@@ -293,17 +360,21 @@ OpenMap 没有直通/共线字段，接口**不推断**。已确认的少量关�
 （`line.notes` 文案 + `line.throughServices` 结构化字段，含 `kind` / `relatedLines` / `source` / `sourceUrl` /
 `effectiveFrom`），不改写任何线路数据：
 
-| 关系                                | 类型     | 说明                                 |
-| ----------------------------------- | -------- | ------------------------------------ |
-| 北京 1 号线 ↔ 八通线                | 直通运行 | 2021-08-29 起贯通运营，部分列车直通  |
-| 北京 4 号线 ↔ 大兴线                | 直通运行 | 2010-12-30 起贯通运营，部分列车直通  |
-| 上海 3 号线 ↔ 4 号线                | 共线运行 | 宝山路—宜山路区段共用轨道            |
-| 上海 11 号线 ↔ 苏州 11 号线（花桥） | 跨城换乘 | 双向换乘对接，**不是**同一条线路直通 |
+| 关系                                | 类型                 | 说明                                                                                          |
+| ----------------------------------- | -------------------- | --------------------------------------------------------------------------------------------- |
+| 北京 1 号线 ↔ 八通线                | 直通运行             | 2021-08-29 起贯通运营，部分列车直通                                                           |
+| 北京 4 号线 ↔ 大兴线                | 直通运行             | 2010-12-30 起贯通运营，部分列车直通                                                           |
+| 上海 3 号线 ↔ 4 号线                | 共线运行             | 宝山路—宜山路区段共用轨道                                                                     |
+| 上海 11 号线 ↔ 苏州 11 号线（花桥） | 跨城换乘             | 花桥站经 3 条空中连廊换乘（2023-06-24 开通），**不能不下车直通**                              |
+| 大连 13 号线 ↔ 3 号线支线           | 直通运行             | 13 号线一期与 3 号线支线贯通，交路普兰店振兴街—开发区，贯通区段**九里—开发区**                |
+| 南京 S2 线 ↔ 宁马线                 | 直通运行（同线分段） | 同一条宁马市域铁路的南京段/马鞍山段，跨省贯通；官方口径为「同一条线路的跨省分段」而非两线直通 |
 
 其余线路统一附「若列车为直通/共线运行，线路归属以车内报站和当地官方信息为准」。这些关系是
-2026-12 人工核对的公开运营信息（来源 URL 见白名单条目），如有调整以当地运营方公告为准。
+2026-12 人工核对的公开运营信息（来源 URL 见白名单条目，如大连交通集团公告、南京市政府 2026-06-08 答问、
+解放日报花桥换乘通道报道），如有调整以当地运营方公告为准。
 
-**数据边界**：接口不提供（OpenMap 也没有）时刻表、班次、首末班时间、票价与实时运营状态；
+**数据边界**：接口不提供班次（车次号/发车间隔）、票价与实时运营状态；首末班只在部分城市收录
+（大连、长春、呼和浩特等，见上文），沈阳、哈尔滨等城市如实返回「暂未收录」；
 出入口数据著作权归高德与各城市地铁官方（OpenMap 仅二次整理），详情见第 7 节。
 
 ## 3. 工作台怎么用
@@ -331,18 +402,19 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 
 ### 3.3 信息损失（如实告知）
 
-| 信息                      | 带入 | 说明                                                                                                                      |
-| ------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------- |
-| 站名 / 英文名             | ✅   | 城市数据与工程 JSON 都有                                                                                                  |
-| 线路名 / 颜色 / 站序      | ✅   | 站序来自 `stationIds`，颜色统一大写 `#RRGGBB`                                                                             |
-| 换乘线路 / 换乘站         | ✅   | 节点 lineKeys/lineColors 归并                                                                                             |
-| 出入口 / 无障碍电梯       | ✅   | 来自 `data_exits.js` / `data_facilities.js`，见 2.1；**只有城市项目提供了这些文件的城市才有**（见第 7 节数据缺口）        |
-| 未开通站 / 未开通区段     | ◐    | 默认不进入「已开通视图」（机器人不会抽到未开通站）；快照额外保存 `unopenedTopology`，模板库可勾选「计入未开通区段」后使用 |
-| 已关闭 / 拆除 / 沿革演示  | ✅   | **默认与完整拓扑都不计入**（口径见 3.4）；靠 `data_opening_history.js` 终态判定                                           |
-| 折点 / 圆角 / 并行偏移    | ❌   | 折线退化为直线（`pathKind: 'unknown'`），线路图形态与原图有差异                                                           |
-| 水域 / 图例 / 题字 / 装饰 | ❌   | 不进入快照                                                                                                                |
-| 运营单位名称              | ◐    | 城市目录有 `company`（只取参与拓扑的线路）；工程 JSON 没有                                                                |
-| 运营单位徽标              | ◐    | 有 CGoUI 内置城市图标时生成字标/徽标；CGoUI 未收录时用注册表 svglogo 兜底；都没有则纯文字字标                             |
+| 信息                      | 带入 | 说明                                                                                                                          |
+| ------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 站名 / 英文名             | ✅   | 城市数据与工程 JSON 都有                                                                                                      |
+| 线路名 / 颜色 / 站序      | ✅   | 站序来自 `stationIds`，颜色统一大写 `#RRGGBB`                                                                                 |
+| 换乘线路 / 换乘站         | ✅   | 节点 lineKeys/lineColors 归并                                                                                                 |
+| 出入口 / 无障碍电梯       | ✅   | 来自 `data_exits.js` / `data_facilities.js`，见 2.1；**只有城市项目提供了这些文件的城市才有**（见第 7 节数据缺口）            |
+| 未开通站 / 未开通区段     | ◐    | 默认不进入「已开通视图」（机器人不会抽到未开通站）；快照额外保存 `unopenedTopology`，模板库可勾选「计入未开通区段」后使用     |
+| 已关闭 / 拆除 / 沿革演示  | ✅   | **默认与完整拓扑都不计入**（口径见 3.4）；靠 `data_opening_history.js` 终态判定                                               |
+| 首末班（部分城市）        | ◐    | 来自 `data_timetable.js`（格式城市各异，见 2.4）；大连/长春/呼和浩特有逐站数据，沈阳/哈尔滨等暂无；不进快照，只在查询接口输出 |
+| 折点 / 圆角 / 并行偏移    | ❌   | 折线退化为直线（`pathKind: 'unknown'`），线路图形态与原图有差异                                                               |
+| 水域 / 图例 / 题字 / 装饰 | ❌   | 不进入快照                                                                                                                    |
+| 运营单位名称              | ◐    | 城市目录有 `company`（只取参与拓扑的线路）；工程 JSON 没有                                                                    |
+| 运营单位徽标              | ◐    | 有 CGoUI 内置城市图标时生成字标/徽标；CGoUI 未收录时用注册表 svglogo 兜底；都没有则纯文字字标                                 |
 
 ### 3.4 当前状态口径：默认快照排除什么（本轮明确定义）
 
@@ -451,22 +523,22 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 
 ## 5. 实现位置
 
-| 模块                                          | 文件                                                                                                            |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 安全 JS 字面量解析                            | `apps/web/lib/js-literal.ts`                                                                                    |
-| OpenMap 解析与快照投影（含城市排除口径）      | `apps/web/lib/openmap-transit-network.ts`                                                                       |
-| 当前状态判定（开通时刻/沿革/幽灵点）          | `apps/web/lib/openmap-opening-schedule.ts`                                                                      |
-| 出入口/设施 → 站内资料                        | `apps/web/lib/openmap-station-profiles.ts`                                                                      |
-| 官方城市源（拉取/缓存/回落/城市目录/baseUrl） | `apps/web/lib/openmap-city-source.ts`                                                                           |
-| 本地管理员 localhost 联调判定（env + 会话）   | `apps/web/lib/openmap-local-source.ts`                                                                          |
-| 示例线网（OpenMap 沈阳）                      | `apps/web/lib/material-transit-network-sample.ts`、`app/api/materials/transit-network-projects/sample/route.ts` |
-| 运营单位品牌组装                              | `apps/web/lib/metro-operator-brand.ts`、`apps/web/lib/data/metro-operator-brands.ts`                            |
-| CGoUI 城市图标 path 数据                      | `apps/web/lib/data/cgo-city-logo-paths.ts`                                                                      |
-| 城市接口                                      | `apps/web/app/api/materials/openmap-cities/route.ts`、`[cityId]/route.ts`                                       |
-| 地铁查询（交路/车站/线路/直通提示，2026-12）  | `apps/web/lib/openmap-metro-query.ts`、`app/api/metro/query/route.ts`、`lib/assistant/tools/metro.ts`           |
-| 工作台数据源 / 运营单位面板                   | `apps/web/components/transit-network-source-control.tsx`、`transit-network-operator-panel.tsx`                  |
-| 未开通拓扑视图 / 合并 helper                  | `apps/web/lib/material-transit-network-view.ts`                                                                 |
-| 机器人数据源                                  | `apps/web/lib/qq-bot-material.ts`、`integrations/qq-bot/src/material-sources.mjs`、`signage.mjs`                |
+| 模块                                            | 文件                                                                                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 安全 JS 字面量解析                              | `apps/web/lib/js-literal.ts`                                                                                                         |
+| OpenMap 解析与快照投影（含城市排除口径）        | `apps/web/lib/openmap-transit-network.ts`                                                                                            |
+| 当前状态判定（开通时刻/沿革/幽灵点）            | `apps/web/lib/openmap-opening-schedule.ts`                                                                                           |
+| 出入口/设施 → 站内资料                          | `apps/web/lib/openmap-station-profiles.ts`                                                                                           |
+| 官方城市源（拉取/缓存/回落/城市目录/baseUrl）   | `apps/web/lib/openmap-city-source.ts`                                                                                                |
+| 本地管理员 localhost 联调判定（env + 会话）     | `apps/web/lib/openmap-local-source.ts`                                                                                               |
+| 示例线网（OpenMap 沈阳）                        | `apps/web/lib/material-transit-network-sample.ts`、`app/api/materials/transit-network-projects/sample/route.ts`                      |
+| 运营单位品牌组装                                | `apps/web/lib/metro-operator-brand.ts`、`apps/web/lib/data/metro-operator-brands.ts`                                                 |
+| CGoUI 城市图标 path 数据                        | `apps/web/lib/data/cgo-city-logo-paths.ts`                                                                                           |
+| 城市接口                                        | `apps/web/app/api/materials/openmap-cities/route.ts`、`[cityId]/route.ts`                                                            |
+| 地铁查询（交路/车站/线路/首末班/直通，2026-12） | `apps/web/lib/openmap-metro-query.ts`（含 `data_timetable.js` 解析）、`app/api/metro/query/route.ts`、`lib/assistant/tools/metro.ts` |
+| 工作台数据源 / 运营单位面板                     | `apps/web/components/transit-network-source-control.tsx`、`transit-network-operator-panel.tsx`                                       |
+| 未开通拓扑视图 / 合并 helper                    | `apps/web/lib/material-transit-network-view.ts`                                                                                      |
+| 机器人数据源                                    | `apps/web/lib/qq-bot-material.ts`、`integrations/qq-bot/src/material-sources.mjs`、`signage.mjs`                                     |
 
 ## 6. 验证
 
@@ -485,10 +557,13 @@ node_modules\.bin\tsc.CMD -p apps\web\tsconfig.json --noEmit
 只在本地存在 `tmp/openmap-data/` 时运行（CI 自动跳过）。
 
 `verify-metro-query.ts` 用同一批城市 fixture **外加脚本内联的「交路 / foreign / 同名站 / 已关闭站 /
-北京直通」样本**，离线覆盖：`stationIds-wayN` 多交路解析、投影丢失的交路线路被还原、
+北京直通 / 四城首末班」样本**，离线覆盖：`stationIds-wayN` 多交路解析、投影丢失的交路线路被还原、
 装饰线与跨城线过滤、未开通/已关闭口径、站名中英文/前缀/歧义匹配、线路名归一化
 （`1号线`/`一号线`/`地铁1号线`/`1`/`M1`）、直通白名单与降级文案、`/api/metro/query` 参数校验与
-HTTP 状态、问一问 `metro_*` 工具注册/scope/格式化、以及本文档的接口与许可说明是否仍在。**不联网。**
+HTTP 状态、问一问 `metro_*` 工具注册/scope/格式化、**首末班**（大连逐站含 13↔3 支线贯通与工作日/休息日、
+长春 `ccLine` 不 eval 提取+辽宁路剔除+夏/冬季、呼和浩特 directions、沈阳官网入口但无逐站数据、哈尔滨空骨架；
+线路端点首末班与车站一致；无数据城市不出现空对象/不编造），以及本文档与 `tmp/feature-interface.md`
+的契约是否同步。**不联网。**
 
 同一脚本还覆盖**本地管理员 localhost:3000 联调**（不联网）：注入 fetch 断言 `baseUrl` 进入请求 URL、
 按数据源根隔离缓存、本地源 `cache: 'no-store'`、官方源保持 `next.revalidate`；用临时 session store
@@ -508,13 +583,13 @@ node_modules\.bin\tsx.CMD -e "import('./apps/web/lib/openmap-city-source.ts').th
 实测五城（2026-11-29 抓取）的缺口矩阵与建议字段 schema 见
 [`tmp/OPENMAP-CITY-DATA-REQUEST.md`](../tmp/OPENMAP-CITY-DATA-REQUEST.md)（可直接转发给城市项目会话）：
 
-| 城市     | data_exits          | data_facilities              | data_opening     | 主要缺口                                                     |
-| -------- | ------------------- | ---------------------------- | ---------------- | ------------------------------------------------------------ |
-| 沈阳     | ✅                  | ✅                           | ✅（空表）       | 数据最全，示例线网采用                                       |
-| 大连     | ✅（无 lines 字段） | ✅（位置段无出口编号）       | ✅（空表）       | 出口无法按线路分组、无法推导无障碍电梯；缺 `stacard/data.js` |
-| 长春     | ✅                  | ✅（位置段无「出入口」）     | ✅（2 条已过点） | 无法推导无障碍电梯；缺 `stacard/data.js`                     |
-| 哈尔滨   | ✅                  | ❌ 无文件                    | ❌ 无文件        | 缺设施与开通语义文件                                         |
-| 呼和浩特 | ✅                  | ❌（文件是层级图，不是设施） | ❌ 无文件        | 缺设施与开通语义文件                                         |
+| 城市     | data_exits          | data_facilities              | data_opening     | data_timetable                       | 主要缺口                                                     |
+| -------- | ------------------- | ---------------------------- | ---------------- | ------------------------------------ | ------------------------------------------------------------ |
+| 沈阳     | ✅                  | ✅                           | ✅（空表）       | ⚠ 只有官网站点查询入口，无逐站首末班 | 数据最全，示例线网采用；缺逐站首末班                         |
+| 大连     | ✅（无 lines 字段） | ✅（位置段无出口编号）       | ✅（空表）       | ✅ 逐站逐线（含 13↔3 支线贯通区段）  | 出口无法按线路分组、无法推导无障碍电梯；缺 `stacard/data.js` |
+| 长春     | ✅                  | ✅（位置段无「出入口」）     | ✅（2 条已过点） | ✅ 逐站两方向（首班分日、末班分季）  | 无法推导无障碍电梯；缺 `stacard/data.js`                     |
+| 哈尔滨   | ✅                  | ❌ 无文件                    | ❌ 无文件        | ❌ 空骨架                            | 缺设施/开通语义/首末班文件                                   |
+| 呼和浩特 | ✅                  | ❌（文件是层级图，不是设施） | ❌ 无文件        | ✅ 逐站按终点                        | 缺设施与开通语义文件                                         |
 
 雨城通侧消费口径（建议城市项目遵循）：`data_exits.js` 每条口补 `lines`（线路名数组）；
 `data_facilities.js` 的 `location` 用「地面-站厅 X出入口」明确到出口编号；`data_opening.js` 统一到点语义；
@@ -530,7 +605,11 @@ node_modules\.bin\tsx.CMD -e "import('./apps/web/lib/openmap-city-source.ts').th
   `data_stations.js` 的 `type: "no"` + `heldStationIds` 判断，可能滞后；建议城市项目在补开时同步改
   `data_stations.js` 站型，或后续把 `data_opening.js` 的站型映射暴露给查询层；
 - **直通/共线/跨城关系**：OpenMap 无字段，目前靠 `OPENMAP_METRO_THROUGH_SERVICE_NOTES` 人工维护；
-  新增关系请补白名单并注明来源与生效日期，不要写进线路站序。
+  新增关系请补白名单并注明来源与生效日期，不要写进线路站序；
+- **首末班格式**：`data_timetable.js` 每个城市一套格式，接口目前只适配大连（`DALIAN_TIMETABLE_DATA`）、
+  长春（`ccLine` 构建）、呼和浩特（`GLOBAL_SCHEDULE_DATA`）与沈阳（官网查询入口）；南京、苏州等城市
+  已有首末班文件但格式未适配，会返回 `timetableAvailable:false` +「格式暂未适配」说明。新增城市请按
+  `buildMetroCityTimetableDataset` 增加解析分支并同步本文件与 `tmp/feature-interface.md` 第 5 节。
 
 ## 8. 暂未做 / 后续
 

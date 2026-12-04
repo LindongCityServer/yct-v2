@@ -5,6 +5,8 @@ import {
   type MetroLineResponse,
   type MetroQueryErrorResponse,
   type MetroStationResponse,
+  type MetroTimetableDirectionInfo,
+  type MetroTimetableInfo,
 } from '../../openmap-metro-query';
 import type { AssistantTool, AssistantToolReference, AssistantToolResult } from './types';
 
@@ -12,14 +14,16 @@ import type { AssistantTool, AssistantToolReference, AssistantToolResult } from 
  * 问一问「现实查询」范围的城市地铁查询工具。
  *
  * 数据与 `/api/metro/query` 同一份 CGo OpenMap 城市数据（AGPL-3.0 / ODbL）：
- * - 车站：所属线路/颜色、换乘线路、出入口、无障碍电梯、运营单位、开通状态；
- * - 线路：交路站序（支持多交路支线）、换乘站、首末站、运营单位、未开通区段；
- * - 只输出 OpenMap 真实存在的数据，**不含时刻表/班次/票价**，也不推断直通运行关系；
- *   已确认的直通/共线关系来自 OpenMap 源码外的人工白名单，只会以提示文案出现。
+ * - 车站：所属线路/颜色、换乘线路、出入口、无障碍电梯、运营单位、开通状态、首末班；
+ * - 线路：交路站序（支持多交路支线）、换乘站、首末站、运营单位、未开通区段、首末班；
+ * - 首末班只在部分城市收录（大连 / 长春 / 呼和浩特等），沈阳、哈尔滨等城市如实返回
+ *   `timetableAvailable=false`，**不推算、不编造**；
+ * - 不含班次（车次号/发车间隔）、票价与实时运营状态；直通/共线关系来自 OpenMap
+ *   源码外的人工白名单，只以提示文案出现。
  *
  * scope 是 `reality`（现实查询）；城市用中文名或 OpenMap 城市 id，例如「沈阳」「shenyang」。
  */
-const METRO_TOOL_SOURCE_NOTE = `${OPENMAP_METRO_QUERY_SOURCE_NAME}（AGPL-3.0 / ODbL）只收录线网拓扑，不含时刻表、班次与票价；直通/共线以车内报站和当地官方信息为准。`;
+const METRO_TOOL_SOURCE_NOTE = `${OPENMAP_METRO_QUERY_SOURCE_NAME}（AGPL-3.0 / ODbL）：线网拓扑不含班次与票价；首末班只在部分城市收录（大连/长春/呼和浩特等），沈阳/哈尔滨等城市暂未收录；直通/共线以车内报站和当地官方信息为准。`;
 
 interface MetroStationToolInput {
   city: string;
@@ -46,6 +50,59 @@ function formatMetroQueryError(error: MetroQueryErrorResponse): string {
   }
   lines.push(`数据来源：${METRO_TOOL_SOURCE_NOTE}`);
   return lines.join('\n');
+}
+
+/** 一条首末班方向的文字：保留工作日/休息日、夏季/冬季的标签语义。 */
+function formatTimetableDirectionText(
+  direction: MetroTimetableDirectionInfo,
+  options: { withLine?: boolean } = {},
+): string {
+  const parts: string[] = [];
+  if (options.withLine && direction.lineName) parts.push(direction.lineName);
+  parts.push(`往 ${direction.destination}`);
+  parts.push(`首 ${direction.first || '—'}`);
+  parts.push(`末 ${direction.last || '—'}`);
+  if (direction.firstWorkday || direction.firstRestday) {
+    parts.push(
+      `工作日首 ${direction.firstWorkday ?? '—'} / 休息日首 ${direction.firstRestday ?? '—'}`,
+    );
+  }
+  if (direction.lastWorkday || direction.lastRestday) {
+    parts.push(
+      `工作日末 ${direction.lastWorkday ?? '—'} / 休息日末 ${direction.lastRestday ?? '—'}`,
+    );
+  }
+  if (direction.lastSummer || direction.lastWinter) {
+    parts.push(`夏季末 ${direction.lastSummer ?? '—'} / 冬季末 ${direction.lastWinter ?? '—'}`);
+  }
+  if (direction.serviceLabel) parts.push(direction.serviceLabel);
+  return parts.join('，');
+}
+
+function formatTimetableBlock(
+  timetable: MetroTimetableInfo | undefined,
+  options: { withLine?: boolean; max?: number } = {},
+): string[] {
+  if (!timetable) return [];
+  const max = options.max ?? 8;
+  const shown = timetable.directions.slice(0, max);
+  const lines = [
+    `首末班（${timetable.source}）：`,
+    ...shown.map(
+      (direction) =>
+        `  - ${formatTimetableDirectionText(direction, { withLine: options.withLine })}`,
+    ),
+    timetable.directions.length > shown.length
+      ? `  - …共 ${timetable.directions.length} 个方向，可查具体线路`
+      : '',
+    timetable.note ? `  说明：${timetable.note}` : '',
+  ];
+  return lines.filter(Boolean);
+}
+
+/** 无首末班数据时的稳定说明（不编造时刻）。 */
+function timetableUnavailableText(note: string | undefined): string {
+  return `首末班：${note ?? '该城市暂未收录首末班数据。'}`;
 }
 
 function formatStationSummary(response: MetroStationResponse): string {
@@ -93,6 +150,10 @@ function formatStationSummary(response: MetroStationResponse): string {
     exitsText,
     accessibleText,
     station.operators.length ? `运营单位：${station.operators.join('；')}。` : '',
+    ...(station.timetableAvailable && station.timetable
+      ? formatTimetableBlock(station.timetable, { withLine: true, max: 6 })
+      : [timetableUnavailableText(station.timetableNote)]),
+    station.officialQueryUrl ? `官网查询：${station.officialQueryUrl}` : '',
     station.note ?? '',
     `数据来源：${METRO_TOOL_SOURCE_NOTE}`,
   ];
@@ -126,6 +187,9 @@ function formatLineSummary(response: MetroLineResponse): string {
     line.transferStations.length
       ? `换乘站：${line.transferStations.join('、')}。`
       : '没有换乘站标记。',
+    ...(line.timetableAvailable && line.timetable
+      ? formatTimetableBlock(line.timetable, { max: 4 })
+      : [timetableUnavailableText(line.timetableNote)]),
     ...line.notes,
     `数据来源：${METRO_TOOL_SOURCE_NOTE}`,
   ];
@@ -143,6 +207,7 @@ function buildStationReferences(response: MetroStationResponse): AssistantToolRe
         station.isTransfer ? `换乘 ${station.transfer.join('、')}` : '',
         station.exitsAvailable ? `出入口 ${station.exits.length} 个` : '',
         station.opened ? '已开通' : '未开通',
+        station.timetableAvailable ? '含首末班' : '无首末班',
       ]
         .filter(Boolean)
         .join(' · '),
@@ -165,6 +230,10 @@ function buildStationReferences(response: MetroStationResponse): AssistantToolRe
             }`
           : '无障碍电梯：未收录',
         station.operators.length ? `运营单位：${station.operators.join('；')}` : '',
+        station.timetableAvailable && station.timetable
+          ? formatTimetableBlock(station.timetable, { withLine: true, max: 8 }).join('；')
+          : timetableUnavailableText(station.timetableNote),
+        station.officialQueryUrl ? `官网查询：${station.officialQueryUrl}` : '',
         station.note ?? '',
       ]
         .filter(Boolean)
@@ -218,6 +287,9 @@ function buildLineReferences(response: MetroLineResponse): AssistantToolReferenc
           : `站序：${line.stations.map((station) => station.name).join('→')}`,
         line.transferStations.length ? `换乘站：${line.transferStations.join('、')}` : '',
         line.operator ? `运营单位：${line.operator}` : '',
+        line.timetableAvailable && line.timetable
+          ? formatTimetableBlock(line.timetable, { max: 4 }).join('；')
+          : timetableUnavailableText(line.timetableNote),
         ...line.notes,
       ]
         .filter(Boolean)
@@ -254,7 +326,7 @@ export const metroStationTool: AssistantTool<MetroStationToolInput> = {
   title: '城市地铁车站',
   scope: 'reality',
   description:
-    '查询真实城市的地铁车站：所属线路与线路色、换乘线路、出入口与无障碍电梯、运营单位、开通状态。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），只含线网资料，不含时刻表与班次。城市可传中文名或 OpenMap 城市 id（如“沈阳”“shenyang”）。',
+    '查询真实城市的地铁车站：所属线路与线路色、换乘线路、出入口与无障碍电梯、运营单位、开通状态、首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班只在部分城市收录（大连/长春/呼和浩特等），沈阳/哈尔滨等城市会明确返回暂未收录。城市可传中文名或 OpenMap 城市 id（如“沈阳”“shenyang”）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -290,7 +362,7 @@ export const metroLineTool: AssistantTool<MetroLineToolInput> = {
   title: '城市地铁线路',
   scope: 'reality',
   description:
-    '查询真实城市的地铁线路：站序（含多交路/支线的每条交路）、换乘站、首末站、运营单位、线路颜色与未开通区段。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），只含线网资料，不含时刻表、班次与票价。线路名支持“1号线”“一号线”“地铁1号线”或线路 id（如 M1）。',
+    '查询真实城市的地铁线路：站序（含多交路/支线的每条交路）、换乘站、首末站、运营单位、线路颜色、未开通区段与首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班只在部分城市收录，沈阳/哈尔滨等城市会明确返回暂未收录。线路名支持“1号线”“一号线”“地铁1号线”或线路 id（如 M1）。',
   inputSchema: {
     type: 'object',
     properties: {
