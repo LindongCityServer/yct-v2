@@ -118,14 +118,23 @@ export function resolveBoundary(value) {
   }
   const timestamp = Date.parse(value);
   if (Number.isNaN(timestamp)) {
-    throw new Error(`无法把 "${value}" 识别为 git 引用或日期。示例：--from 111f8be 或 --from 2026-11-02T12:23:26Z`);
+    throw new Error(
+      `无法把 "${value}" 识别为 git 引用或日期。示例：--from 111f8be 或 --from 2026-11-02T12:23:26Z`,
+    );
   }
   return { ref: null, date: new Date(timestamp), label: value };
 }
 
 const pullRequestNumberPattern = /\(#(\d+)\)\s*$/u;
+const mergeCommitPullRequestPattern = /^Merge pull request #(\d+)\s+from\s+/u;
 const closingIssuePattern = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/giu;
 let cachedRepoSlug = null;
+
+export function parsePullRequestNumber(subject) {
+  const text = String(subject ?? '');
+  const match = pullRequestNumberPattern.exec(text) ?? mergeCommitPullRequestPattern.exec(text);
+  return match ? Number(match[1]) : null;
+}
 
 /** 从远端地址解析 owner/repo，避免脚本依赖硬编码 slug。 */
 export function resolveRepoSlug() {
@@ -162,11 +171,10 @@ export function getMergedPullRequestsFromGit() {
       continue;
     }
     const [sha, mergedAt, authorName, authorEmail, subject, body] = normalized.split('\x1f');
-    const match = pullRequestNumberPattern.exec(subject ?? '');
-    if (!match) {
+    const number = parsePullRequestNumber(subject);
+    if (number === null) {
       continue;
     }
-    const number = Number(match[1]);
     records.push({
       number,
       title: subject,
@@ -265,9 +273,10 @@ export function selectPullRequests(pullRequests, from, to) {
 
 export function groupTitle(title) {
   const normalized = String(title ?? '');
-  const match = /^(feat|fix|perf|style|refactor|docs|chore|build|ci|test)(\([^)]*\))?(!)?:\s*/u.exec(
-    normalized,
-  );
+  const match =
+    /^(feat|fix|perf|style|refactor|docs|chore|build|ci|test)(\([^)]*\))?(!)?:\s*/u.exec(
+      normalized,
+    );
   const groups = {
     feat: '新功能',
     fix: '修复',
@@ -284,8 +293,11 @@ export function groupTitle(title) {
     return { group: '其他', summary: normalized.trim(), breaking: false };
   }
   return {
-    group: match[3] ? '破坏性变更' : groups[match[1]] ?? '其他',
-    summary: normalized.slice(match[0].length).replace(/\s*\(#\d+\)\s*$/u, '').trim(),
+    group: match[3] ? '破坏性变更' : (groups[match[1]] ?? '其他'),
+    summary: normalized
+      .slice(match[0].length)
+      .replace(/\s*\(#\d+\)\s*$/u, '')
+      .trim(),
     breaking: Boolean(match[3]),
   };
 }
@@ -316,12 +328,25 @@ export function renderGroups(pullRequests) {
 }
 
 export function parseArgs(argv) {
-  const options = { from: null, to: null, out: null, file: null, section: 'Unreleased', help: false };
+  const options = {
+    from: null,
+    to: null,
+    out: null,
+    file: null,
+    section: 'Unreleased',
+    help: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--help' || argument === '-h') {
       options.help = true;
-    } else if (argument === '--from' || argument === '--to' || argument === '--out' || argument === '--file' || argument === '--section') {
+    } else if (
+      argument === '--from' ||
+      argument === '--to' ||
+      argument === '--out' ||
+      argument === '--file' ||
+      argument === '--section'
+    ) {
       const value = argv[index + 1];
       if (!value || value.startsWith('--')) {
         throw new Error(`${argument} 缺少参数值。`);
