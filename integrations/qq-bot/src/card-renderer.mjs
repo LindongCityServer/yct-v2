@@ -373,6 +373,43 @@ function normalizeCard(input) {
         footer: cleanText(card.footer, 80)
       };
     }
+    case "metro-station": {
+      const lines = normalizeRows(
+        card.lines,
+        (row) => ({
+          name: cleanText(row.name, 20) || "\u7EBF\u8DEF",
+          color: normalizeColor(row.color),
+          operator: cleanText(row.operator, 30)
+        }),
+        8
+      ) ?? [];
+      const exitsRaw = card.exits;
+      const exits = exitsRaw && typeof exitsRaw === "object" ? {
+        count: clampInt(exitsRaw.count, 0, 999, 0),
+        codes: normalizeTextArray(exitsRaw.codes, 8, 8),
+        available: exitsRaw.available !== false
+      } : void 0;
+      const directions = normalizeMetroDirections(card.directions, 6);
+      return {
+        type: "metro-station",
+        city: cleanText(card.city, 24) || "\u57CE\u5E02",
+        name: cleanText(card.name, 24) || "\u8F66\u7AD9",
+        color: normalizeColor(card.color),
+        status: cleanText(card.status, 20),
+        lines,
+        transfer: normalizeTextArray(card.transfer, 6, 20),
+        operators: normalizeTextArray(card.operators, 4, 30),
+        ...exits ? { exits } : {},
+        dataSource: cleanText(card.dataSource, 30),
+        updatedAt: cleanText(card.updatedAt, 40),
+        timetableAvailable: card.timetableAvailable === true,
+        timetableSource: cleanText(card.timetableSource, 80),
+        timetableNote: cleanText(card.timetableNote, 120),
+        directions,
+        officialQueryUrl: cleanText(card.officialQueryUrl, 300),
+        footer: cleanText(card.footer, 80)
+      };
+    }
     case "metro-line": {
       const stations = normalizeRows(
         card.stations,
@@ -384,8 +421,11 @@ function normalizeCard(input) {
         }),
         60
       ) ?? [];
-      const rawTerminals = Array.isArray(card.terminals) ? card.terminals : [];
-      const terminals = rawTerminals.length >= 2 ? [cleanText(rawTerminals[0], 24), cleanText(rawTerminals[1], 24)] : void 0;
+      const directions = normalizeMetroDirections(card.directions, 4);
+      const legacyTerminals = Array.isArray(card.terminals) ? card.terminals : [];
+      const firstStation = cleanText(card.firstStation, 24) || cleanText(legacyTerminals[0], 24) || cleanText(stations[0]?.name, 24);
+      const lastStation = cleanText(card.lastStation, 24) || cleanText(legacyTerminals[1], 24) || cleanText(stations[stations.length - 1]?.name, 24);
+      const notes = normalizeTextArray(card.notes, 2, 90);
       return {
         type: "metro-line",
         city: cleanText(card.city, 24) || "\u57CE\u5E02",
@@ -393,9 +433,16 @@ function normalizeCard(input) {
         color: normalizeColor(card.color),
         eyebrow: cleanText(card.eyebrow, 40),
         status: cleanText(card.status, 24),
+        ...firstStation ? { firstStation } : {},
+        ...lastStation ? { lastStation } : {},
+        stationCount: clampInt(card.stationCount, 0, 999, stations.length),
+        operator: cleanText(card.operator, 30),
         stations,
-        ...terminals ? { terminals } : {},
-        note: cleanText(card.note, 120),
+        timetableAvailable: card.timetableAvailable === true,
+        timetableSource: cleanText(card.timetableSource, 80),
+        timetableNote: cleanText(card.timetableNote, 120),
+        directions,
+        ...notes.length > 0 ? { notes } : {},
         footer: cleanText(card.footer, 80)
       };
     }
@@ -689,6 +736,8 @@ function buildQqBotCardSvg(card) {
       return buildStationCard(card);
     case "station-list":
       return buildStationListCard(card);
+    case "metro-station":
+      return buildMetroStationCard(card);
     case "metro-line":
       return buildMetroLineCard(card);
     default:
@@ -1114,67 +1163,299 @@ function buildStationListCard(card) {
     body: sections
   });
 }
+function metroFirstText(direction) {
+  const workday = direction.firstWorkday ?? "";
+  const restday = direction.firstRestday ?? "";
+  if (workday || restday) {
+    return `\u9996\u73ED \u5DE5\u4F5C\u65E5${workday || direction.first || "\u2014"} / \u4F11\u606F\u65E5${restday || direction.first || "\u2014"}`;
+  }
+  const summer = direction.firstSummer ?? "";
+  const winter = direction.firstWinter ?? "";
+  if (summer || winter) {
+    return `\u9996\u73ED \u590F\u5B63${summer || direction.first || "\u2014"} / \u51AC\u5B63${winter || direction.first || "\u2014"}`;
+  }
+  return direction.first ? `\u9996\u73ED${direction.first}` : "";
+}
+function metroLastText(direction) {
+  const summer = direction.lastSummer ?? "";
+  const winter = direction.lastWinter ?? "";
+  if (summer || winter) {
+    return `\u672B\u73ED \u590F\u5B63${summer || direction.last || "\u2014"} / \u51AC\u5B63${winter || direction.last || "\u2014"}`;
+  }
+  const workday = direction.lastWorkday ?? "";
+  const restday = direction.lastRestday ?? "";
+  if (workday || restday) {
+    return `\u672B\u73ED \u5DE5\u4F5C\u65E5${workday || direction.last || "\u2014"} / \u4F11\u606F\u65E5${restday || direction.last || "\u2014"}`;
+  }
+  return direction.last ? `\u672B\u73ED${direction.last}` : "";
+}
+function metroDirectionTimes(direction) {
+  return [metroFirstText(direction), metroLastText(direction)].filter(Boolean).join(" ");
+}
+function metroDirectionTitle(direction) {
+  const lineName = direction.lineName ? `${shortText(direction.lineName, 10)} ` : "";
+  const terminal = direction.direction === "up" ? "\u4E0A\u884C" : direction.direction === "down" ? "\u4E0B\u884C" : "";
+  return `${lineName}${terminal ? `${terminal} ` : ""}\u5F80${shortText(direction.destination, 12)}`;
+}
+function buildMetroStationCard(card) {
+  const color = normalizeColor(card.color);
+  const lines = card.lines.slice(0, 6);
+  const transfer = (card.transfer ?? []).slice(0, 6);
+  const metaItems = [
+    `${lines.length} \u6761\u7EBF\u8DEF`,
+    `\u53EF\u6362\u4E58 ${Math.max(transfer.length, Math.max(0, lines.length - 1))} \u6761`,
+    "\u5B98\u65B9\u6570\u636E",
+    card.status || ""
+  ].filter(Boolean);
+  const meta = layoutMeta(metaItems);
+  let lineChipsSvg = "";
+  let lineChipsBottom = meta.height > 0 ? meta.endY : 158;
+  const lineLabelY = lineChipsBottom + 22;
+  if (lines.length > 0) {
+    const chips = [];
+    let cursorX = 40;
+    let cursorY = lineLabelY + 16;
+    for (const line of lines) {
+      const name = shortText(line.name, 12);
+      const width = Math.max(84, 32 + estimateTextWidth(name, 13.5));
+      if (cursorX > 40 && cursorX + width > 680) {
+        cursorX = 40;
+        cursorY += 36;
+      }
+      chips.push(
+        `<rect x="${cursorX}" y="${cursorY}" width="${width}" height="30" rx="15" fill="${colors.surfaceMuted}"/><circle cx="${cursorX + 16}" cy="${cursorY + 15}" r="5" fill="${normalizeColor(line.color)}"/><text x="${cursorX + 28}" y="${cursorY + 20}" font-size="13.5" font-weight="700" fill="${colors.text}">${escapeXml(name)}</text>`
+      );
+      cursorX += width + 8;
+    }
+    lineChipsSvg = `<text x="40" y="${lineLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u6240\u5C5E\u7EBF\u8DEF</text>` + chips.join("");
+    lineChipsBottom = cursorY + 30;
+  }
+  const exitCodes = (card.exits?.codes ?? []).filter(Boolean);
+  const gridItems = [
+    { label: "\u57CE\u5E02", value: card.city },
+    {
+      label: "\u8FD0\u8425\u5355\u4F4D",
+      value: (card.operators ?? []).join("\uFF1B")
+    },
+    {
+      label: "\u51FA\u5165\u53E3",
+      value: card.exits ? `${card.exits.count} \u4E2A${exitCodes.length > 0 ? ` \xB7 ${exitCodes.join("/")}` : ""}` : ""
+    },
+    { label: "\u6362\u4E58", value: transfer.length > 0 ? transfer.join("\u3001") : "" },
+    { label: "\u6570\u636E\u6765\u6E90", value: card.dataSource || "CGo OpenMap" },
+    { label: "\u66F4\u65B0\u65F6\u95F4", value: card.updatedAt ?? "" }
+  ].filter((item) => item.value);
+  const gridLabelY = lineChipsBottom + 34;
+  const gridTop = gridLabelY + 26;
+  const gridRowHeight = 58;
+  const gridRows = Math.max(1, Math.ceil(gridItems.length / 2));
+  const gridBottom = gridTop + (gridRows - 1) * gridRowHeight + 34;
+  const gridSvg = gridItems.map((item, index) => {
+    const x = index % 2 === 0 ? 40 : 360;
+    const y = gridTop + Math.floor(index / 2) * gridRowHeight;
+    return `<text x="${x}" y="${y}" font-size="11" font-weight="600" letter-spacing="1" fill="${colors.textMuted}">${escapeXml(item.label)}</text><text x="${x}" y="${y + 25}" font-size="18" font-weight="700" fill="${colors.text}">${escapeXml(
+      clipTextToWidth(item.value, 300, 18)
+    )}</text>`;
+  }).join("");
+  const archiveSvg = `<text x="40" y="${gridLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u8F66\u7AD9\u6863\u6848</text>` + gridSvg;
+  const directions = (card.directions ?? []).slice(0, 6);
+  const timetableLabelY = gridBottom + 26;
+  const timetableTop = timetableLabelY + 24;
+  const timetableRows = [];
+  if (directions.length > 0) {
+    directions.forEach((direction, index) => {
+      const y = timetableTop + index * 34;
+      timetableRows.push(
+        `<text x="40" y="${y}" font-size="13.5" fill="${colors.textSecondary}">${escapeXml(
+          clipTextToWidth(metroDirectionTitle(direction), 300, 13.5)
+        )}</text><text x="680" y="${y}" text-anchor="end" font-size="12.5" fill="${colors.text}">${escapeXml(
+          clipTextToWidth(metroDirectionTimes(direction) || "\u2014", 330, 12.5)
+        )}</text>`
+      );
+    });
+  } else {
+    const note = card.timetableAvailable === false ? card.timetableNote : "";
+    timetableRows.push(
+      `<text x="40" y="${timetableTop}" font-size="13" fill="${colors.textMuted}">${escapeXml(
+        shortText(note || "\u6682\u672A\u6536\u5F55\uFF0C\u4EE5\u8F66\u7AD9\u73B0\u573A/\u5B98\u7F51\u4E3A\u51C6", 50)
+      )}</text>`
+    );
+  }
+  const timetableBottom = timetableTop + Math.max(1, directions.length) * 34;
+  const timetableSource = directions.length > 0 && card.timetableSource ? `<text x="40" y="${timetableBottom + 4}" font-size="10.5" fill="${colors.textMuted}">\u9996\u672B\u73ED\u6765\u6E90\uFF1A${escapeXml(
+    shortText(card.timetableSource, 62)
+  )}</text>` : "";
+  const timetableSvg = `<text x="40" y="${timetableLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u9996\u672B\u73ED</text>` + timetableRows.join("") + timetableSource;
+  const contentBottom = timetableBottom + (timetableSource ? 22 : 0);
+  const height = Math.max(360, contentBottom + 118);
+  return buildFrame({
+    height,
+    color,
+    icon: "train",
+    title: card.name,
+    eyebrow: `${card.city} \xB7 \u5730\u94C1\u7AD9${card.status ? ` \xB7 ${card.status}` : ""}`,
+    footer: card.footer || "CGo OpenMap \xB7 AGPL-3.0 / ODbL",
+    body: [
+      `<rect x="40" y="142" width="640" height="4" rx="2" fill="${color}"/>`,
+      meta.svg,
+      lineChipsSvg,
+      archiveSvg,
+      timetableSvg
+    ].join("")
+  });
+}
 function buildMetroLineCard(card) {
   const color = normalizeColor(card.color);
   const stations = card.stations.slice(0, 60);
-  const count = stations.length;
-  const terminals = card.terminals ?? (count > 0 ? [stations[0]?.name ?? "", stations[count - 1]?.name ?? ""] : ["", ""]);
-  const summaryY = 172;
-  const gridTop = summaryY + 30;
-  const columns = count <= 28 ? 2 : 3;
-  const perColumn = count > 0 ? Math.ceil(count / columns) : 0;
-  const rowHeight = columns === 2 ? 26 : 24;
-  const columnGap = columns === 2 ? 20 : 16;
-  const columnWidth = (640 - columnGap * (columns - 1)) / columns;
-  const gridHeight = perColumn * rowHeight;
-  const notes = card.note ? wrapStationIntro(card.note, 44, 2) : [];
-  const noteTop = gridTop + gridHeight + (count > 0 ? 15 : 0);
-  const noteHeight = notes.length * 24;
-  const height = Math.max(380, noteTop + noteHeight + 116);
-  const terminalText = terminals[0] || terminals[1] ? `\u9996\u672B\u7AD9 ${shortText(terminals[0] || "\u2014", 12)} \u2014 ${shortText(terminals[1] || "\u2014", 12)}` : "\u9996\u672B\u7AD9\u672A\u6807\u6CE8";
-  const stationRows = stations.map((station, index) => {
-    const column = perColumn > 0 ? Math.floor(index / perColumn) : 0;
-    const row = perColumn > 0 ? index % perColumn : 0;
-    const x = 40 + column * (columnWidth + columnGap);
-    const y = gridTop + row * rowHeight;
-    const name = shortText(station.name, 12);
-    const nameWidth = estimateTextWidth(name, 14);
+  const stationCount = card.stationCount || stations.length;
+  const metaItems = [
+    card.firstStation && card.lastStation ? `${shortText(card.firstStation, 12)} \u2014 ${shortText(card.lastStation, 12)}` : "",
+    `${stationCount} \u7AD9`,
+    card.status || "",
+    card.operator ? shortText(card.operator, 18) : ""
+  ].filter(Boolean);
+  const meta = layoutMeta(metaItems);
+  let cursorY = (meta.height > 0 ? meta.endY : 154) + 22;
+  const sections = [
+    `<rect x="40" y="142" width="640" height="4" rx="2" fill="${color}"/>`,
+    meta.svg
+  ];
+  const directions = (card.directions ?? []).slice(0, 4);
+  sections.push(
+    `<text x="40" y="${cursorY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u9996\u672B\u73ED</text>`
+  );
+  cursorY += 24;
+  if (directions.length > 0) {
+    for (const direction of directions) {
+      sections.push(
+        `<text x="40" y="${cursorY}" font-size="13" fill="${colors.textSecondary}">${escapeXml(
+          clipTextToWidth(metroDirectionTitle(direction), 260, 13)
+        )}</text><text x="680" y="${cursorY}" text-anchor="end" font-size="12.5" fill="${colors.text}">${escapeXml(
+          clipTextToWidth(metroDirectionTimes(direction) || "\u2014", 360, 12.5)
+        )}</text>`
+      );
+      cursorY += 26;
+    }
+    if (card.timetableSource) {
+      sections.push(
+        `<text x="40" y="${cursorY}" font-size="10.5" fill="${colors.textMuted}">\u9996\u672B\u73ED\u6765\u6E90\uFF1A${escapeXml(
+          shortText(card.timetableSource, 62)
+        )}</text>`
+      );
+      cursorY += 20;
+    }
+  } else {
+    sections.push(
+      `<text x="40" y="${cursorY}" font-size="13" fill="${colors.textMuted}">${escapeXml(
+        shortText(card.timetableNote || "\u8BE5\u57CE\u5E02\u6682\u672A\u6536\u5F55\u9996\u672B\u73ED\u6570\u636E", 52)
+      )}</text>`
+    );
+    cursorY += 26;
+  }
+  cursorY += 14;
+  sections.push(
+    `<text x="40" y="${cursorY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u7AD9\u5E8F</text>`
+  );
+  const timelineTop = cursorY + 22;
+  const timelineItems = sampleMetroTimelineStations(stations, 28);
+  const rowHeight = 26;
+  const railX = 110;
+  const nameX = 128;
+  const nodeRadius = 4.5;
+  const rowSvg = [];
+  const runs = [];
+  let runStart = -1;
+  timelineItems.forEach((item, index) => {
+    const y = timelineTop + index * rowHeight;
+    if (item.kind === "ellipsis") {
+      rowSvg.push(
+        `<text x="${railX}" y="${y + 4}" text-anchor="middle" font-size="11" fill="${colors.textMuted}">\u22EF</text><text x="${nameX}" y="${y + 4}" font-size="11.5" fill="${colors.textMuted}">\u2026\u2026 \u4E2D\u95F4 ${item.count} \u7AD9\u7565 \u2026\u2026</text>`
+      );
+      if (runStart >= 0) {
+        runs.push({ start: runStart, end: index - 1 });
+        runStart = -1;
+      }
+      return;
+    }
+    if (runStart < 0) {
+      runStart = index;
+    }
+    const station = item.station;
     const unopened = station.opened === false;
     const transferNames = station.transfer ?? [];
     const isTransfer = station.isTransfer === true || transferNames.length > 0;
-    const suffix = unopened ? "\u672A\u5F00\u901A" : transferNames.length > 0 ? `\u6362\u4E58 ${transferNames.join("\u3001")}` : isTransfer ? "\u6362\u4E58\u7AD9" : "";
-    const suffixSpace = columnWidth - 58 - nameWidth;
-    const suffixText = suffix && suffixSpace > 30 ? clipTextToWidth(suffix, suffixSpace, 10.5) : "";
-    const marker = isTransfer ? color : unopened ? colors.accentGray : colors.borderSubtle;
-    const nameFill = unopened ? colors.textMuted : colors.textSecondary;
-    return [
-      `<text x="${x}" y="${y + 10}" font-size="10" fill="${colors.textMuted}">${String(index + 1).padStart(2, "0")}</text>`,
-      `<circle cx="${x + 34}" cy="${y + 6}" r="4.5" fill="${marker}"/>`,
-      `<text x="${x + 46}" y="${y + 10}" font-size="14" fill="${nameFill}">${escapeXml(name)}</text>`,
-      suffixText ? `<text x="${x + 46 + Math.ceil(nameWidth) + 8}" y="${y + 10}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(suffixText)}</text>` : ""
-    ].join("");
+    const isTerminal = item.terminal;
+    const name = shortText(station.name, 12);
+    const nameFill = unopened ? colors.textMuted : colors.text;
+    const note = unopened ? "\u672A\u5F00\u901A" : transferNames.length > 0 ? `\u6362\u4E58 ${transferNames.join("\u3001")}` : isTransfer ? "\u6362\u4E58\u7AD9" : isTerminal ? item.firstTerminal ? "\u59CB\u53D1" : "\u7EC8\u5230" : "";
+    const node = isTransfer ? `<circle cx="${railX}" cy="${y}" r="${nodeRadius + 1.5}" fill="${color}"/><circle cx="${railX}" cy="${y}" r="${nodeRadius - 1.5}" fill="#FFFFFF"/>` : `<circle cx="${railX}" cy="${y}" r="${nodeRadius}" fill="${unopened ? colors.accentGray : color}"/>`;
+    rowSvg.push(
+      `<text x="${railX - 20}" y="${y + 4}" text-anchor="end" font-size="10" fill="${colors.textMuted}">${String(
+        item.originalIndex + 1
+      ).padStart(2, "0")}</text>` + node + `<text x="${nameX}" y="${y + 5}" font-size="14" font-weight="${isTerminal ? 700 : 500}" fill="${nameFill}">${escapeXml(name)}</text>` + (note ? `<text x="680" y="${y + 4}" text-anchor="end" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+        clipTextToWidth(note, 260, 10.5)
+      )}</text>` : "")
+    );
+  });
+  if (runStart >= 0) {
+    runs.push({ start: runStart, end: timelineItems.length - 1 });
+  }
+  const railSvg = runs.filter((run) => run.end > run.start).map((run) => {
+    const startY = timelineTop + run.start * rowHeight;
+    const endY = timelineTop + run.end * rowHeight;
+    return `<line x1="${railX}" y1="${startY}" x2="${railX}" y2="${endY}" stroke="${color}" stroke-width="3" stroke-linecap="round"/>`;
   }).join("");
-  const noteRows = notes.map(
-    (line, index) => `<text x="40" y="${noteTop + index * 24}" font-size="13" fill="${colors.textMuted}">${escapeXml(line)}</text>`
+  const timelineSvg = railSvg + rowSvg.join("");
+  const timelineBottom = timelineTop + timelineItems.length * rowHeight;
+  const notes = (card.notes ?? []).slice(0, 2);
+  const notesTop = timelineBottom + 18;
+  const notesSvg = notes.map(
+    (note, index) => `<text x="40" y="${notesTop + index * 22}" font-size="12" fill="${colors.textMuted}">${escapeXml(
+      clipTextToWidth(note, 640, 12)
+    )}</text>`
   ).join("");
-  const sections = [
-    `<rect x="40" y="150" width="640" height="6" rx="3" fill="${color}"/>`,
-    `<text x="40" y="${summaryY}" font-size="15" font-weight="700" fill="${colors.text}">${escapeXml(
-      clipTextToWidth(terminalText, 470, 15)
-    )}</text>`,
-    `<text x="680" y="${summaryY}" text-anchor="end" font-size="13" fill="${colors.textMuted}">\u5171 ${count} \u7AD9${card.status ? ` \xB7 ${escapeXml(shortText(card.status, 16))}` : ""}</text>`,
-    stationRows,
-    noteRows
-  ].join("");
+  const height = Math.max(420, notesTop + Math.max(0, notes.length) * 22 + 112);
   return buildFrame({
     height,
     color,
     icon: "train",
     title: card.name,
     eyebrow: card.eyebrow || `${card.city} \xB7 \u5730\u94C1\u7EBF\u8DEF`,
-    footer: card.footer || "\u6765\u6E90\uFF1ACGo OpenMap \xB7 AGPL-3.0 / ODbL",
-    body: sections
+    footer: card.footer || "CGo OpenMap \xB7 AGPL-3.0 / ODbL",
+    body: [...sections, timelineSvg, notesSvg].join("")
   });
+}
+function sampleMetroTimelineStations(stations, limit = 28) {
+  if (stations.length <= limit) {
+    return stations.map((station, index) => ({
+      kind: "station",
+      station,
+      originalIndex: index,
+      terminal: index === 0 || index === stations.length - 1,
+      firstTerminal: index === 0
+    }));
+  }
+  const half = Math.floor(limit / 2);
+  const head = stations.slice(0, half).map((station, index) => ({
+    kind: "station",
+    station,
+    originalIndex: index,
+    terminal: index === 0,
+    firstTerminal: index === 0
+  }));
+  const tailStart = stations.length - half;
+  const tail = stations.slice(tailStart).map((station, index) => ({
+    kind: "station",
+    station,
+    originalIndex: tailStart + index,
+    terminal: tailStart + index === stations.length - 1,
+    firstTerminal: false
+  }));
+  return [
+    ...head,
+    { kind: "ellipsis", count: stations.length - limit },
+    ...tail
+  ];
 }
 function glyphAdvance(glyph) {
   if (/[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/u.test(glyph)) {
@@ -2988,6 +3269,35 @@ function materialIconName(value) {
 function normalizeTextArray(value, maxItems, maxLength) {
   const items = Array.isArray(value) ? value : [value];
   return items.filter((item) => typeof item === "string").map((item) => cleanText(item, maxLength)).filter(Boolean).slice(0, maxItems);
+}
+function normalizeMetroDirections(value, limit) {
+  return normalizeRows(
+    value,
+    (row) => {
+      const rawDirection = cleanText(row.direction, 8);
+      return {
+        lineName: cleanText(row.lineName, 20),
+        ...rawDirection === "up" || rawDirection === "down" ? { direction: rawDirection } : {},
+        destination: cleanText(row.destination, 24) || "\u672A\u77E5\u65B9\u5411",
+        first: cleanMetroClock(row.first),
+        last: cleanMetroClock(row.last),
+        ...cleanMetroClock(row.firstWorkday) ? { firstWorkday: cleanMetroClock(row.firstWorkday) } : {},
+        ...cleanMetroClock(row.firstRestday) ? { firstRestday: cleanMetroClock(row.firstRestday) } : {},
+        ...cleanMetroClock(row.firstSummer) ? { firstSummer: cleanMetroClock(row.firstSummer) } : {},
+        ...cleanMetroClock(row.firstWinter) ? { firstWinter: cleanMetroClock(row.firstWinter) } : {},
+        ...cleanMetroClock(row.lastWorkday) ? { lastWorkday: cleanMetroClock(row.lastWorkday) } : {},
+        ...cleanMetroClock(row.lastRestday) ? { lastRestday: cleanMetroClock(row.lastRestday) } : {},
+        ...cleanMetroClock(row.lastSummer) ? { lastSummer: cleanMetroClock(row.lastSummer) } : {},
+        ...cleanMetroClock(row.lastWinter) ? { lastWinter: cleanMetroClock(row.lastWinter) } : {},
+        serviceLabel: cleanText(row.serviceLabel, 12)
+      };
+    },
+    limit
+  ) ?? [];
+}
+function cleanMetroClock(value) {
+  const text = cleanText(value, 8);
+  return /^\d{1,2}:\d{2}$/u.test(text) ? text : "";
 }
 function normalizeActionRows(value) {
   if (!Array.isArray(value)) {

@@ -292,7 +292,49 @@ export interface StationListCard {
   footer?: string;
 }
 
-/** 地铁线路卡：线路色带 + 首末站/站数 + 紧凑站序（换乘站标记、未开通站灰显）。 */
+/** 地铁首末班方向（车站卡与线路卡共用；夏/冬季、工作日/休息日字段都可选）。 */
+export interface MetroTimetableDirection {
+  lineName?: string;
+  direction?: 'up' | 'down';
+  destination: string;
+  first?: string;
+  last?: string;
+  firstWorkday?: string;
+  firstRestday?: string;
+  firstSummer?: string;
+  firstWinter?: string;
+  lastWorkday?: string;
+  lastRestday?: string;
+  lastSummer?: string;
+  lastWinter?: string;
+  serviceLabel?: string;
+}
+
+/** 地铁车站卡：参照铁路车站档案卡——线路色图标块 + 档案网格 + 首末班方向表。 */
+export interface MetroStationCard {
+  type: 'metro-station';
+  city: string;
+  name: string;
+  color?: string;
+  /** 已格式化的开通状态，如「已开通」「未开通」。 */
+  status?: string;
+  lines: Array<{ name: string; color?: string; operator?: string }>;
+  /** 可换乘的其他线路名（不含本站所属线路）。 */
+  transfer?: string[];
+  operators?: string[];
+  exits?: { count: number; codes?: string[]; available?: boolean };
+  dataSource?: string;
+  /** 数据采集/更新时间，如「采集 2026-12-04」。 */
+  updatedAt?: string;
+  timetableAvailable?: boolean;
+  timetableSource?: string;
+  timetableNote?: string;
+  directions?: MetroTimetableDirection[];
+  officialQueryUrl?: string;
+  footer?: string;
+}
+
+/** 地铁线路卡：参照火车班次卡——线路色带 + 首末班摘要 + 纵向站序时间轴。 */
 export interface MetroLineCard {
   type: 'metro-line';
   city: string;
@@ -301,11 +343,18 @@ export interface MetroLineCard {
   eyebrow?: string;
   /** 已格式化的开通状态，如「已开通」「部分区段未开通」「未开通」「环线」。 */
   status?: string;
+  firstStation?: string;
+  lastStation?: string;
+  stationCount?: number;
+  operator?: string;
   /** transfer 为已知换乘线路名；只知道是换乘站时用 isTransfer 标记。 */
   stations: Array<{ name: string; transfer?: string[]; isTransfer?: boolean; opened?: boolean }>;
-  terminals?: [string, string];
-  /** 底部说明（首末班未收录、直通/共线提示等）。 */
-  note?: string;
+  timetableAvailable?: boolean;
+  timetableSource?: string;
+  timetableNote?: string;
+  directions?: MetroTimetableDirection[];
+  /** 直通/共线等紧凑说明（最多 2 条）。 */
+  notes?: string[];
   footer?: string;
 }
 
@@ -517,6 +566,7 @@ export type QqBotCard =
   | TrainCard
   | StationCard
   | StationListCard
+  | MetroStationCard
   | MetroLineCard
   | NoticeCard
   | JourneyCard
@@ -734,6 +784,47 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         footer: cleanText(card.footer, 80),
       };
     }
+    case 'metro-station': {
+      const lines =
+        normalizeRows(
+          card.lines,
+          (row) => ({
+            name: cleanText(row.name, 20) || '线路',
+            color: normalizeColor(row.color),
+            operator: cleanText(row.operator, 30),
+          }),
+          8,
+        ) ?? [];
+      const exitsRaw = card.exits;
+      const exits =
+        exitsRaw && typeof exitsRaw === 'object'
+          ? {
+              count: clampInt((exitsRaw as Record<string, unknown>).count, 0, 999, 0),
+              codes: normalizeTextArray((exitsRaw as Record<string, unknown>).codes, 8, 8),
+              available: (exitsRaw as Record<string, unknown>).available !== false,
+            }
+          : undefined;
+      const directions = normalizeMetroDirections(card.directions, 6);
+      return {
+        type: 'metro-station',
+        city: cleanText(card.city, 24) || '城市',
+        name: cleanText(card.name, 24) || '车站',
+        color: normalizeColor(card.color),
+        status: cleanText(card.status, 20),
+        lines,
+        transfer: normalizeTextArray(card.transfer, 6, 20),
+        operators: normalizeTextArray(card.operators, 4, 30),
+        ...(exits ? { exits } : {}),
+        dataSource: cleanText(card.dataSource, 30),
+        updatedAt: cleanText(card.updatedAt, 40),
+        timetableAvailable: card.timetableAvailable === true,
+        timetableSource: cleanText(card.timetableSource, 80),
+        timetableNote: cleanText(card.timetableNote, 120),
+        directions,
+        officialQueryUrl: cleanText(card.officialQueryUrl, 300),
+        footer: cleanText(card.footer, 80),
+      };
+    }
     case 'metro-line': {
       const stations =
         normalizeRows(
@@ -746,14 +837,18 @@ export function normalizeCard(input: unknown): QqBotCard | null {
           }),
           60,
         ) ?? [];
-      const rawTerminals = Array.isArray(card.terminals) ? card.terminals : [];
-      const terminals =
-        rawTerminals.length >= 2
-          ? ([cleanText(rawTerminals[0], 24), cleanText(rawTerminals[1], 24)] as [
-              string,
-              string,
-            ])
-          : undefined;
+      const directions = normalizeMetroDirections(card.directions, 4);
+      // 兼容旧字段：terminals → firstStation/lastStation，note → notes[0]。
+      const legacyTerminals = Array.isArray(card.terminals) ? card.terminals : [];
+      const firstStation =
+        cleanText(card.firstStation, 24) ||
+        cleanText(legacyTerminals[0], 24) ||
+        cleanText(stations[0]?.name, 24);
+      const lastStation =
+        cleanText(card.lastStation, 24) ||
+        cleanText(legacyTerminals[1], 24) ||
+        cleanText(stations[stations.length - 1]?.name, 24);
+      const notes = normalizeTextArray(card.notes, 2, 90);
       return {
         type: 'metro-line',
         city: cleanText(card.city, 24) || '城市',
@@ -761,9 +856,16 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         color: normalizeColor(card.color),
         eyebrow: cleanText(card.eyebrow, 40),
         status: cleanText(card.status, 24),
+        ...(firstStation ? { firstStation } : {}),
+        ...(lastStation ? { lastStation } : {}),
+        stationCount: clampInt(card.stationCount, 0, 999, stations.length),
+        operator: cleanText(card.operator, 30),
         stations,
-        ...(terminals ? { terminals } : {}),
-        note: cleanText(card.note, 120),
+        timetableAvailable: card.timetableAvailable === true,
+        timetableSource: cleanText(card.timetableSource, 80),
+        timetableNote: cleanText(card.timetableNote, 120),
+        directions,
+        ...(notes.length > 0 ? { notes } : {}),
         footer: cleanText(card.footer, 80),
       };
     }
@@ -1074,6 +1176,8 @@ export function buildQqBotCardSvg(card: QqBotCard): string {
       return buildStationCard(card);
     case 'station-list':
       return buildStationListCard(card);
+    case 'metro-station':
+      return buildMetroStationCard(card);
     case 'metro-line':
       return buildMetroLineCard(card);
     default:
@@ -1648,92 +1752,391 @@ function buildStationListCard(card: StationListCard): string {
   });
 }
 
+/** 首班文本：有工作日/休息日或夏/冬季分开时保留标签，否则「首班06:00」。 */
+function metroFirstText(direction: MetroTimetableDirection): string {
+  const workday = direction.firstWorkday ?? '';
+  const restday = direction.firstRestday ?? '';
+  if (workday || restday) {
+    return `首班 工作日${workday || direction.first || '—'} / 休息日${restday || direction.first || '—'}`;
+  }
+  const summer = direction.firstSummer ?? '';
+  const winter = direction.firstWinter ?? '';
+  if (summer || winter) {
+    return `首班 夏季${summer || direction.first || '—'} / 冬季${winter || direction.first || '—'}`;
+  }
+  return direction.first ? `首班${direction.first}` : '';
+}
+
+/** 末班文本：夏/冬季优先，其次工作日/休息日，最后普通末班。 */
+function metroLastText(direction: MetroTimetableDirection): string {
+  const summer = direction.lastSummer ?? '';
+  const winter = direction.lastWinter ?? '';
+  if (summer || winter) {
+    return `末班 夏季${summer || direction.last || '—'} / 冬季${winter || direction.last || '—'}`;
+  }
+  const workday = direction.lastWorkday ?? '';
+  const restday = direction.lastRestday ?? '';
+  if (workday || restday) {
+    return `末班 工作日${workday || direction.last || '—'} / 休息日${restday || direction.last || '—'}`;
+  }
+  return direction.last ? `末班${direction.last}` : '';
+}
+
+function metroDirectionTimes(direction: MetroTimetableDirection): string {
+  return [metroFirstText(direction), metroLastText(direction)].filter(Boolean).join(' ');
+}
+
+function metroDirectionTitle(direction: MetroTimetableDirection): string {
+  const lineName = direction.lineName ? `${shortText(direction.lineName, 10)} ` : '';
+  const terminal = direction.direction === 'up' ? '上行' : direction.direction === 'down' ? '下行' : '';
+  return `${lineName}${terminal ? `${terminal} ` : ''}往${shortText(direction.destination, 12)}`;
+}
+
 /**
- * 地铁线路卡：线路色带 + 首末站/站数 + 紧凑站序。
- * 站多时自动分 2–3 栏；换乘站用线路色圆点标记并标注换乘线路，未开通站灰显。
+ * 地铁车站卡：参照铁路车站档案卡版式。
+ * 线路色图标块 + 线路色带 + meta chips + 所属线路色点 chips + 两列档案网格 + 首末班方向表。
+ */
+function buildMetroStationCard(card: MetroStationCard): string {
+  const color = normalizeColor(card.color);
+  const lines = card.lines.slice(0, 6);
+  const transfer = (card.transfer ?? []).slice(0, 6);
+  const metaItems = [
+    `${lines.length} 条线路`,
+    `可换乘 ${Math.max(transfer.length, Math.max(0, lines.length - 1))} 条`,
+    '官方数据',
+    card.status || '',
+  ].filter(Boolean);
+  const meta = layoutMeta(metaItems);
+
+  // 所属线路：带线路色小圆点的 chips，自动换行。
+  let lineChipsSvg = '';
+  let lineChipsBottom = meta.height > 0 ? meta.endY : 158;
+  const lineLabelY = lineChipsBottom + 22;
+  if (lines.length > 0) {
+    const chips: string[] = [];
+    let cursorX = 40;
+    let cursorY = lineLabelY + 16;
+    for (const line of lines) {
+      const name = shortText(line.name, 12);
+      const width = Math.max(84, 32 + estimateTextWidth(name, 13.5));
+      if (cursorX > 40 && cursorX + width > 680) {
+        cursorX = 40;
+        cursorY += 36;
+      }
+      chips.push(
+        `<rect x="${cursorX}" y="${cursorY}" width="${width}" height="30" rx="15" fill="${colors.surfaceMuted}"/>` +
+          `<circle cx="${cursorX + 16}" cy="${cursorY + 15}" r="5" fill="${normalizeColor(line.color)}"/>` +
+          `<text x="${cursorX + 28}" y="${cursorY + 20}" font-size="13.5" font-weight="700" fill="${colors.text}">${escapeXml(name)}</text>`,
+      );
+      cursorX += width + 8;
+    }
+    lineChipsSvg =
+      `<text x="40" y="${lineLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">所属线路</text>` +
+      chips.join('');
+    lineChipsBottom = cursorY + 30;
+  }
+
+  // 车站档案：两列属性网格（参照铁路车站卡）。
+  const exitCodes = (card.exits?.codes ?? []).filter(Boolean);
+  const gridItems = [
+    { label: '城市', value: card.city },
+    {
+      label: '运营单位',
+      value: (card.operators ?? []).join('；'),
+    },
+    {
+      label: '出入口',
+      value: card.exits
+        ? `${card.exits.count} 个${exitCodes.length > 0 ? ` · ${exitCodes.join('/')}` : ''}`
+        : '',
+    },
+    { label: '换乘', value: transfer.length > 0 ? transfer.join('、') : '' },
+    { label: '数据来源', value: card.dataSource || 'CGo OpenMap' },
+    { label: '更新时间', value: card.updatedAt ?? '' },
+  ].filter((item) => item.value);
+  const gridLabelY = lineChipsBottom + 34;
+  const gridTop = gridLabelY + 26;
+  const gridRowHeight = 58;
+  const gridRows = Math.max(1, Math.ceil(gridItems.length / 2));
+  const gridBottom = gridTop + (gridRows - 1) * gridRowHeight + 34;
+  const gridSvg = gridItems
+    .map((item, index) => {
+      const x = index % 2 === 0 ? 40 : 360;
+      const y = gridTop + Math.floor(index / 2) * gridRowHeight;
+      return (
+        `<text x="${x}" y="${y}" font-size="11" font-weight="600" letter-spacing="1" fill="${colors.textMuted}">${escapeXml(item.label)}</text>` +
+        `<text x="${x}" y="${y + 25}" font-size="18" font-weight="700" fill="${colors.text}">${escapeXml(
+          clipTextToWidth(item.value, 300, 18),
+        )}</text>`
+      );
+    })
+    .join('');
+  const archiveSvg =
+    `<text x="40" y="${gridLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">车站档案</text>` +
+    gridSvg;
+
+  // 首末班：按方向逐行，终点站 + 首末班；有工作日/休息日、夏/冬季时标签化。
+  const directions = (card.directions ?? []).slice(0, 6);
+  const timetableLabelY = gridBottom + 26;
+  const timetableTop = timetableLabelY + 24;
+  const timetableRows: string[] = [];
+  if (directions.length > 0) {
+    directions.forEach((direction, index) => {
+      const y = timetableTop + index * 34;
+      timetableRows.push(
+        `<text x="40" y="${y}" font-size="13.5" fill="${colors.textSecondary}">${escapeXml(
+          clipTextToWidth(metroDirectionTitle(direction), 300, 13.5),
+        )}</text>` +
+          `<text x="680" y="${y}" text-anchor="end" font-size="12.5" fill="${colors.text}">${escapeXml(
+            clipTextToWidth(metroDirectionTimes(direction) || '—', 330, 12.5),
+          )}</text>`,
+      );
+    });
+  } else {
+    const note = card.timetableAvailable === false ? card.timetableNote : '';
+    timetableRows.push(
+      `<text x="40" y="${timetableTop}" font-size="13" fill="${colors.textMuted}">${escapeXml(
+        shortText(note || '暂未收录，以车站现场/官网为准', 50),
+      )}</text>`,
+    );
+  }
+  const timetableBottom = timetableTop + Math.max(1, directions.length) * 34;
+  const timetableSource =
+    directions.length > 0 && card.timetableSource
+      ? `<text x="40" y="${timetableBottom + 4}" font-size="10.5" fill="${colors.textMuted}">首末班来源：${escapeXml(
+          shortText(card.timetableSource, 62),
+        )}</text>`
+      : '';
+  const timetableSvg =
+    `<text x="40" y="${timetableLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">首末班</text>` +
+    timetableRows.join('') +
+    timetableSource;
+  const contentBottom = timetableBottom + (timetableSource ? 22 : 0);
+  const height = Math.max(360, contentBottom + 118);
+
+  return buildFrame({
+    height,
+    color,
+    icon: 'train',
+    title: card.name,
+    eyebrow: `${card.city} · 地铁站${card.status ? ` · ${card.status}` : ''}`,
+    footer: card.footer || 'CGo OpenMap · AGPL-3.0 / ODbL',
+    body: [
+      `<rect x="40" y="142" width="640" height="4" rx="2" fill="${color}"/>`,
+      meta.svg,
+      lineChipsSvg,
+      archiveSvg,
+      timetableSvg,
+    ].join(''),
+  });
+}
+
+/**
+ * 地铁线路卡：参照火车班次卡版式。
+ * 线路色带 + meta chips + 首末班摘要 + 纵向站序时间轴（换乘站粗圆点、未开通灰显、终点加粗）。
  */
 function buildMetroLineCard(card: MetroLineCard): string {
   const color = normalizeColor(card.color);
   const stations = card.stations.slice(0, 60);
-  const count = stations.length;
-  const terminals =
-    card.terminals ??
-    (count > 0 ? [stations[0]?.name ?? '', stations[count - 1]?.name ?? ''] : ['', '']);
-  const summaryY = 172;
-  const gridTop = summaryY + 30;
-  // ≤28 站两栏、更多三栏，控制卡片高度。
-  const columns = count <= 28 ? 2 : 3;
-  const perColumn = count > 0 ? Math.ceil(count / columns) : 0;
-  const rowHeight = columns === 2 ? 26 : 24;
-  const columnGap = columns === 2 ? 20 : 16;
-  const columnWidth = (640 - columnGap * (columns - 1)) / columns;
-  const gridHeight = perColumn * rowHeight;
-  const notes = card.note ? wrapStationIntro(card.note, 44, 2) : [];
-  const noteTop = gridTop + gridHeight + (count > 0 ? 15 : 0);
-  const noteHeight = notes.length * 24;
-  const height = Math.max(380, noteTop + noteHeight + 116);
-  const terminalText =
-    terminals[0] || terminals[1]
-      ? `首末站 ${shortText(terminals[0] || '—', 12)} — ${shortText(terminals[1] || '—', 12)}`
-      : '首末站未标注';
-  const stationRows = stations
-    .map((station, index) => {
-      const column = perColumn > 0 ? Math.floor(index / perColumn) : 0;
-      const row = perColumn > 0 ? index % perColumn : 0;
-      const x = 40 + column * (columnWidth + columnGap);
-      const y = gridTop + row * rowHeight;
-      const name = shortText(station.name, 12);
-      const nameWidth = estimateTextWidth(name, 14);
-      const unopened = station.opened === false;
-      const transferNames = station.transfer ?? [];
-      const isTransfer = station.isTransfer === true || transferNames.length > 0;
-      const suffix = unopened
-        ? '未开通'
-        : transferNames.length > 0
-          ? `换乘 ${transferNames.join('、')}`
-          : isTransfer
-            ? '换乘站'
+  const stationCount = card.stationCount || stations.length;
+  const metaItems = [
+    card.firstStation && card.lastStation
+      ? `${shortText(card.firstStation, 12)} — ${shortText(card.lastStation, 12)}`
+      : '',
+    `${stationCount} 站`,
+    card.status || '',
+    card.operator ? shortText(card.operator, 18) : '',
+  ].filter(Boolean);
+  const meta = layoutMeta(metaItems);
+  let cursorY = (meta.height > 0 ? meta.endY : 154) + 22;
+  const sections: string[] = [
+    `<rect x="40" y="142" width="640" height="4" rx="2" fill="${color}"/>`,
+    meta.svg,
+  ];
+
+  // 首末班摘要（线路两端站生成的方向）。
+  const directions = (card.directions ?? []).slice(0, 4);
+  sections.push(
+    `<text x="40" y="${cursorY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">首末班</text>`,
+  );
+  cursorY += 24;
+  if (directions.length > 0) {
+    for (const direction of directions) {
+      sections.push(
+        `<text x="40" y="${cursorY}" font-size="13" fill="${colors.textSecondary}">${escapeXml(
+          clipTextToWidth(metroDirectionTitle(direction), 260, 13),
+        )}</text>` +
+          `<text x="680" y="${cursorY}" text-anchor="end" font-size="12.5" fill="${colors.text}">${escapeXml(
+            clipTextToWidth(metroDirectionTimes(direction) || '—', 360, 12.5),
+          )}</text>`,
+      );
+      cursorY += 26;
+    }
+    if (card.timetableSource) {
+      sections.push(
+        `<text x="40" y="${cursorY}" font-size="10.5" fill="${colors.textMuted}">首末班来源：${escapeXml(
+          shortText(card.timetableSource, 62),
+        )}</text>`,
+      );
+      cursorY += 20;
+    }
+  } else {
+    sections.push(
+      `<text x="40" y="${cursorY}" font-size="13" fill="${colors.textMuted}">${escapeXml(
+        shortText(card.timetableNote || '该城市暂未收录首末班数据', 52),
+      )}</text>`,
+    );
+    cursorY += 26;
+  }
+
+  // 站序时间轴：最多展示 28 站，中间省略时单独一行。
+  cursorY += 14;
+  sections.push(
+    `<text x="40" y="${cursorY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">站序</text>`,
+  );
+  const timelineTop = cursorY + 22;
+  const timelineItems = sampleMetroTimelineStations(stations, 28);
+  const rowHeight = 26;
+  const railX = 110;
+  const nameX = 128;
+  const nodeRadius = 4.5;
+  const rowSvg: string[] = [];
+  const runs: Array<{ start: number; end: number }> = [];
+  let runStart = -1;
+  timelineItems.forEach((item, index) => {
+    const y = timelineTop + index * rowHeight;
+    if (item.kind === 'ellipsis') {
+      rowSvg.push(
+        `<text x="${railX}" y="${y + 4}" text-anchor="middle" font-size="11" fill="${colors.textMuted}">⋯</text>` +
+          `<text x="${nameX}" y="${y + 4}" font-size="11.5" fill="${colors.textMuted}">…… 中间 ${item.count} 站略 ……</text>`,
+      );
+      if (runStart >= 0) {
+        runs.push({ start: runStart, end: index - 1 });
+        runStart = -1;
+      }
+      return;
+    }
+    if (runStart < 0) {
+      runStart = index;
+    }
+    const station = item.station;
+    const unopened = station.opened === false;
+    const transferNames = station.transfer ?? [];
+    const isTransfer = station.isTransfer === true || transferNames.length > 0;
+    const isTerminal = item.terminal;
+    const name = shortText(station.name, 12);
+    const nameFill = unopened ? colors.textMuted : colors.text;
+    const note = unopened
+      ? '未开通'
+      : transferNames.length > 0
+        ? `换乘 ${transferNames.join('、')}`
+        : isTransfer
+          ? '换乘站'
+          : isTerminal
+            ? item.firstTerminal
+              ? '始发'
+              : '终到'
             : '';
-      const suffixSpace = columnWidth - 58 - nameWidth;
-      const suffixText = suffix && suffixSpace > 30 ? clipTextToWidth(suffix, suffixSpace, 10.5) : '';
-      const marker = isTransfer ? color : unopened ? colors.accentGray : colors.borderSubtle;
-      const nameFill = unopened ? colors.textMuted : colors.textSecondary;
-      return [
-        `<text x="${x}" y="${y + 10}" font-size="10" fill="${colors.textMuted}">${String(index + 1).padStart(2, '0')}</text>`,
-        `<circle cx="${x + 34}" cy="${y + 6}" r="4.5" fill="${marker}"/>`,
-        `<text x="${x + 46}" y="${y + 10}" font-size="14" fill="${nameFill}">${escapeXml(name)}</text>`,
-        suffixText
-          ? `<text x="${x + 46 + Math.ceil(nameWidth) + 8}" y="${y + 10}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(suffixText)}</text>`
-          : '',
-      ].join('');
+    const node = isTransfer
+      ? `<circle cx="${railX}" cy="${y}" r="${nodeRadius + 1.5}" fill="${color}"/><circle cx="${railX}" cy="${y}" r="${nodeRadius - 1.5}" fill="#FFFFFF"/>`
+      : `<circle cx="${railX}" cy="${y}" r="${nodeRadius}" fill="${unopened ? colors.accentGray : color}"/>`;
+    rowSvg.push(
+      `<text x="${railX - 20}" y="${y + 4}" text-anchor="end" font-size="10" fill="${colors.textMuted}">${String(
+        item.originalIndex + 1,
+      ).padStart(2, '0')}</text>` +
+        node +
+        `<text x="${nameX}" y="${y + 5}" font-size="14" font-weight="${isTerminal ? 700 : 500}" fill="${nameFill}">${escapeXml(name)}</text>` +
+        (note
+          ? `<text x="680" y="${y + 4}" text-anchor="end" font-size="10.5" fill="${colors.textMuted}">${escapeXml(
+              clipTextToWidth(note, 260, 10.5),
+            )}</text>`
+          : ''),
+    );
+  });
+  if (runStart >= 0) {
+    runs.push({ start: runStart, end: timelineItems.length - 1 });
+  }
+  const railSvg = runs
+    .filter((run) => run.end > run.start)
+    .map((run) => {
+      const startY = timelineTop + run.start * rowHeight;
+      const endY = timelineTop + run.end * rowHeight;
+      return `<line x1="${railX}" y1="${startY}" x2="${railX}" y2="${endY}" stroke="${color}" stroke-width="3" stroke-linecap="round"/>`;
     })
     .join('');
-  const noteRows = notes
+  const timelineSvg = railSvg + rowSvg.join('');
+  const timelineBottom = timelineTop + timelineItems.length * rowHeight;
+
+  // 直通/共线紧凑说明（最多 2 条）。
+  const notes = (card.notes ?? []).slice(0, 2);
+  const notesTop = timelineBottom + 18;
+  const notesSvg = notes
     .map(
-      (line, index) =>
-        `<text x="40" y="${noteTop + index * 24}" font-size="13" fill="${colors.textMuted}">${escapeXml(line)}</text>`,
+      (note, index) =>
+        `<text x="40" y="${notesTop + index * 22}" font-size="12" fill="${colors.textMuted}">${escapeXml(
+          clipTextToWidth(note, 640, 12),
+        )}</text>`,
     )
     .join('');
-  const sections = [
-    `<rect x="40" y="150" width="640" height="6" rx="3" fill="${color}"/>`,
-    `<text x="40" y="${summaryY}" font-size="15" font-weight="700" fill="${colors.text}">${escapeXml(
-      clipTextToWidth(terminalText, 470, 15),
-    )}</text>`,
-    `<text x="680" y="${summaryY}" text-anchor="end" font-size="13" fill="${colors.textMuted}">共 ${count} 站${
-      card.status ? ` · ${escapeXml(shortText(card.status, 16))}` : ''
-    }</text>`,
-    stationRows,
-    noteRows,
-  ].join('');
+  const height = Math.max(420, notesTop + Math.max(0, notes.length) * 22 + 112);
+
   return buildFrame({
     height,
     color,
     icon: 'train',
     title: card.name,
     eyebrow: card.eyebrow || `${card.city} · 地铁线路`,
-    footer: card.footer || '来源：CGo OpenMap · AGPL-3.0 / ODbL',
-    body: sections,
+    footer: card.footer || 'CGo OpenMap · AGPL-3.0 / ODbL',
+    body: [...sections, timelineSvg, notesSvg].join(''),
   });
+}
+
+/**
+ * 站序采样：最多展示 28 站。超出时保留首 14 + 尾 14，中间插一行「中间 N 站略」。
+ */
+function sampleMetroTimelineStations(
+  stations: Array<{ name: string; transfer?: string[]; isTransfer?: boolean; opened?: boolean }>,
+  limit = 28,
+): Array<
+  | {
+      kind: 'station';
+      station: { name: string; transfer?: string[]; isTransfer?: boolean; opened?: boolean };
+      originalIndex: number;
+      terminal: boolean;
+      firstTerminal: boolean;
+    }
+  | { kind: 'ellipsis'; count: number }
+> {
+  if (stations.length <= limit) {
+    return stations.map((station, index) => ({
+      kind: 'station' as const,
+      station,
+      originalIndex: index,
+      terminal: index === 0 || index === stations.length - 1,
+      firstTerminal: index === 0,
+    }));
+  }
+  const half = Math.floor(limit / 2);
+  const head = stations.slice(0, half).map((station, index) => ({
+    kind: 'station' as const,
+    station,
+    originalIndex: index,
+    terminal: index === 0,
+    firstTerminal: index === 0,
+  }));
+  const tailStart = stations.length - half;
+  const tail = stations.slice(tailStart).map((station, index) => ({
+    kind: 'station' as const,
+    station,
+    originalIndex: tailStart + index,
+    terminal: tailStart + index === stations.length - 1,
+    firstTerminal: false,
+  }));
+  return [
+    ...head,
+    { kind: 'ellipsis', count: stations.length - limit },
+    ...tail,
+  ];
 }
 
 /**
@@ -4068,6 +4471,58 @@ function normalizeTextArray(value: unknown, maxItems: number, maxLength: number)
     .map((item) => cleanText(item, maxLength))
     .filter(Boolean)
     .slice(0, maxItems);
+}
+
+/** 首末班方向清洗：时间只接受 HH:MM，夏/冬季、工作日/休息日字段按需保留。 */
+function normalizeMetroDirections(value: unknown, limit: number): MetroTimetableDirection[] {
+  return (
+    normalizeRows(
+      value,
+      (row) => {
+        const rawDirection = cleanText(row.direction, 8);
+        return {
+          lineName: cleanText(row.lineName, 20),
+          ...(rawDirection === 'up' || rawDirection === 'down'
+            ? { direction: rawDirection as 'up' | 'down' }
+            : {}),
+          destination: cleanText(row.destination, 24) || '未知方向',
+          first: cleanMetroClock(row.first),
+          last: cleanMetroClock(row.last),
+          ...(cleanMetroClock(row.firstWorkday)
+            ? { firstWorkday: cleanMetroClock(row.firstWorkday) }
+            : {}),
+          ...(cleanMetroClock(row.firstRestday)
+            ? { firstRestday: cleanMetroClock(row.firstRestday) }
+            : {}),
+          ...(cleanMetroClock(row.firstSummer)
+            ? { firstSummer: cleanMetroClock(row.firstSummer) }
+            : {}),
+          ...(cleanMetroClock(row.firstWinter)
+            ? { firstWinter: cleanMetroClock(row.firstWinter) }
+            : {}),
+          ...(cleanMetroClock(row.lastWorkday)
+            ? { lastWorkday: cleanMetroClock(row.lastWorkday) }
+            : {}),
+          ...(cleanMetroClock(row.lastRestday)
+            ? { lastRestday: cleanMetroClock(row.lastRestday) }
+            : {}),
+          ...(cleanMetroClock(row.lastSummer)
+            ? { lastSummer: cleanMetroClock(row.lastSummer) }
+            : {}),
+          ...(cleanMetroClock(row.lastWinter)
+            ? { lastWinter: cleanMetroClock(row.lastWinter) }
+            : {}),
+          serviceLabel: cleanText(row.serviceLabel, 12),
+        };
+      },
+      limit,
+    ) ?? []
+  );
+}
+
+function cleanMetroClock(value: unknown): string {
+  const text = cleanText(value, 8);
+  return /^\d{1,2}:\d{2}$/u.test(text) ? text : '';
 }
 
 function normalizeActionRows(

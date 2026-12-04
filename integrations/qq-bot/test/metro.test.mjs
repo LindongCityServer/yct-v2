@@ -1024,7 +1024,7 @@ test('/地铁 用法文案推荐短写法', async () => {
   assert.match(result.reply, /数据源/);
 });
 
-test('车站查询带 ActionCard：标题/线路色/元信息/首末班与来源', async () => {
+test('车站查询带 metro-station 卡：线路色/档案字段/首末班与来源', async () => {
   const result = await handleMetroCommand({
     command: 'metrostation',
     args: '沈阳 青年大街',
@@ -1034,18 +1034,29 @@ test('车站查询带 ActionCard：标题/线路色/元信息/首末班与来源
         match: () => true,
         response: jsonResponse(
           stationPayload({
+            transfer: ['1号线', '2号线', '3号线'],
             timetableAvailable: true,
             timetable: {
               available: true,
-              source: '沈阳地铁官网',
+              source: '沈阳地铁官网（采集 2026-12-04）',
               directions: [
-                { lineId: 'SYM01', lineName: '1号线', destination: '双马', first: '06:00', last: '22:30' },
+                {
+                  lineId: 'SYM01',
+                  lineName: '1号线',
+                  destination: '双马',
+                  first: '06:00',
+                  last: '22:30',
+                  lastSummer: '23:00',
+                  lastWinter: '22:20',
+                },
                 {
                   lineId: 'SYM02',
                   lineName: '2号线',
                   destination: '十三号街',
                   first: '06:10',
                   last: '22:20',
+                  firstWorkday: '06:10',
+                  firstRestday: '06:20',
                 },
               ],
             },
@@ -1055,24 +1066,35 @@ test('车站查询带 ActionCard：标题/线路色/元信息/首末班与来源
     ]),
   });
   const card = result.card;
-  assert.equal(card?.type, 'action');
-  assert.equal(card.icon, 'train');
-  assert.equal(card.title, '青年大街');
-  assert.equal(card.eyebrow, '沈阳 · 地铁站');
+  assert.equal(card?.type, 'metro-station');
+  assert.equal(card.name, '青年大街');
+  assert.equal(card.city, '沈阳');
   assert.equal(card.color, '#CF3517');
-  assert.deepEqual(card.meta, ['2 条线路', '可换乘 1 条', '官方数据']);
-  const labels = card.rows.map((row) => row.label);
-  assert.deepEqual(labels, ['所属线路', '运营单位', '出入口', '首末班', '数据来源']);
-  const timetableRow = card.rows.find((row) => row.label === '首末班');
-  assert.match(timetableRow.value, /往双马 06:00–22:30/);
-  assert.match(timetableRow.detail, /2号线 往十三号街 06:10–22:20/);
+  assert.equal(card.status, '已开通');
+  assert.deepEqual(
+    card.lines.map((line) => line.name),
+    ['1号线', '2号线'],
+  );
+  assert.equal(card.lines[0].color, '#CF3517');
+  assert.deepEqual(card.transfer, ['3号线']);
+  assert.equal(card.exits.count, 2);
+  assert.deepEqual(card.exits.codes, ['A', 'B']);
+  assert.equal(card.dataSource, 'CGo OpenMap');
+  assert.match(card.updatedAt, /^采集 \d{4}-\d{2}-\d{2}$/u);
+  assert.equal(card.timetableAvailable, true);
+  assert.equal(card.timetableSource, '沈阳地铁官网（采集 2026-12-04）');
+  assert.equal(card.directions.length, 2);
+  // 首末班季节/工作日字段要原样透传给卡片，渲染器负责标签化。
+  assert.equal(card.directions[0].lastSummer, '23:00');
+  assert.equal(card.directions[0].lastWinter, '22:20');
+  assert.equal(card.directions[1].firstWorkday, '06:10');
+  assert.equal(card.directions[1].firstRestday, '06:20');
   assert.equal(card.footer, 'CGo OpenMap · AGPL-3.0 / ODbL');
-  // 卡片是纯 JSON 对象，能直接交给渲染器；文字回复仍然完整。
-  assert.equal(JSON.parse(JSON.stringify(card)).type, 'action');
+  assert.equal(JSON.parse(JSON.stringify(card)).type, 'metro-station');
   assert.match(result.reply, /首末班：1号线 往双马/);
 });
 
-test('无首末班城市车站也有卡片，首末班行写“暂未收录”', async () => {
+test('无首末班城市车站也有 metro-station 卡，并带 timetableNote', async () => {
   const result = await handleMetroCommand({
     command: 'metrostation',
     args: '沈阳 青年大街',
@@ -1083,18 +1105,19 @@ test('无首末班城市车站也有卡片，首末班行写“暂未收录”',
         response: jsonResponse(
           stationPayload({
             timetableAvailable: false,
-            timetableNote: '该城市暂未收录首末班数据。',
+            timetableNote: '沈阳地铁暂未收录逐站首末班数据。',
           }),
         ),
       },
     ]),
   });
-  assert.equal(result.card?.type, 'action');
-  const timetableRow = result.card.rows.find((row) => row.label === '首末班');
-  assert.equal(timetableRow.value, '暂未收录');
+  assert.equal(result.card?.type, 'metro-station');
+  assert.equal(result.card.timetableAvailable, false);
+  assert.deepEqual(result.card.directions, []);
+  assert.equal(result.card.timetableNote, '沈阳地铁暂未收录逐站首末班数据。');
 });
 
-test('线路查询带 metro-line 卡片：站序/换乘标记/首末班/直通提示', async () => {
+test('线路查询带 metro-line 卡：首末站/站序/换乘标记/首末班/直通提示', async () => {
   const result = await handleMetroCommand({
     command: 'metroline',
     args: '沈阳 1号线',
@@ -1104,12 +1127,21 @@ test('线路查询带 metro-line 卡片：站序/换乘标记/首末班/直通�
         match: () => true,
         response: jsonResponse({
           ...linePayload({
+            operator: '沈阳地铁集团有限公司运营一分公司',
             timetableAvailable: true,
             timetable: {
               available: true,
-              source: '沈阳地铁官网',
+              source: '沈阳地铁官网（采集 2026-12-04）',
               directions: [
-                { lineName: '1号线', direction: 'up', destination: '黎明广场', first: '06:00', last: '22:30' },
+                {
+                  lineName: '1号线',
+                  direction: 'up',
+                  destination: '黎明广场',
+                  first: '06:00',
+                  last: '22:30',
+                  lastSummer: '23:00',
+                  lastWinter: '22:20',
+                },
                 {
                   lineName: '1号线',
                   direction: 'down',
@@ -1140,11 +1172,17 @@ test('线路查询带 metro-line 卡片：站序/换乘标记/首末班/直通�
   assert.equal(card.color, '#CF3517');
   assert.equal(card.eyebrow, '沈阳 · 地铁线路');
   assert.equal(card.status, '已开通');
-  assert.deepEqual(card.terminals, ['十三号街', '黎明广场']);
+  assert.equal(card.firstStation, '十三号街');
+  assert.equal(card.lastStation, '黎明广场');
+  assert.equal(card.stationCount, 5);
+  assert.equal(card.operator, '沈阳地铁集团有限公司运营一分公司');
   assert.equal(card.stations.length, 5);
   assert.equal(card.stations.find((station) => station.name === '青年大街')?.isTransfer, true);
   assert.equal(card.stations.filter((station) => station.opened === false).length, 0);
-  assert.match(card.note, /直通\/共线：贯通运行/);
+  assert.equal(card.directions.length, 2);
+  assert.equal(card.directions[0].lastSummer, '23:00');
+  assert.equal(card.timetableSource, '沈阳地铁官网（采集 2026-12-04）');
+  assert.match(card.notes[0], /直通\/共线：贯通运行/);
   assert.equal(card.footer, 'CGo OpenMap · AGPL-3.0 / ODbL');
   assert.match(result.reply, /直通\/共线/);
 });
@@ -1172,6 +1210,7 @@ test('线路卡片标记未开通站和多个交路', async () => {
     config,
     fetchImpl: metroFetch([{ match: () => true, response: jsonResponse(payload) }]),
   });
+  assert.equal(result.card?.type, 'metro-line');
   assert.equal(result.card?.status, '部分区段未开通');
   const unopened = result.card.stations.find((station) => station.name === '施工中');
   assert.equal(unopened?.opened, false);
