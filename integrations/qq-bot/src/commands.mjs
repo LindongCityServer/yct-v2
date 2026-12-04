@@ -12,6 +12,7 @@ import { fetchWeatherReport } from './weather.mjs';
 import { getBotVersion } from './version.mjs';
 import { QqLinkClient } from './ldpass-link.mjs';
 import { handleSignageCommand, signageCommands, fetchOpenMapCityDirectory } from './signage.mjs';
+import { handleMetroCommand, metroCommands } from './metro.mjs';
 import { handleRailwayCommand, railwayCommands, railwayHelpLine } from './railway.mjs';
 import { handleJourneyCommand, journeyCommands, journeyHelpLine } from './railjourney.mjs';
 import {
@@ -140,6 +141,12 @@ const commandAliases = new Map([
   ['地铁物料', 'metro'],
   ['地铁盲盒', 'metro'],
   ['metro', 'metro'],
+  ['地铁查询', 'metroquery'],
+  ['地铁站', 'metrostation'],
+  ['地铁线路', 'metroline'],
+  ['metroquery', 'metroquery'],
+  ['metrostation', 'metrostation'],
+  ['metroline', 'metroline'],
   ['数据源', 'materialsource'],
   ['物料数据源', 'materialsource'],
   ['materialsource', 'materialsource'],
@@ -207,13 +214,16 @@ const commandAliases = new Map([
 export const materialHelpLine =
   '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网（服务器 / 沈阳示例 / 官方城市：直接写城市名，如 /数据源 苏州）';
 
+export const metroHelpLine =
+  '地铁查询：/地铁查询 站 沈阳 青年大街、/地铁查询 线路 沈阳 1号线；也可写「地铁站 沈阳 青年大街」「地铁线路 沈阳 1号线」。城市可省略（唯一城市自动使用）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），没有班次时刻，直通运行以车内报站为准。';
+
 export function commandHelpText() {
   const lines = helpText.split('\n');
   const note = lines.pop() ?? '';
   while (lines.length > 0 && lines.at(-1) === '') {
     lines.pop();
   }
-  lines.push('', materialHelpLine, railwayHelpLine, journeyHelpLine, '', note);
+  lines.push('', materialHelpLine, metroHelpLine, railwayHelpLine, journeyHelpLine, '', note);
   return lines.join('\n');
 }
 
@@ -240,6 +250,7 @@ export async function handleCommand({
   materialSourceStore,
   signage = handleSignageCommand,
   railway = handleRailwayCommand,
+  metro = handleMetroCommand,
   journey = handleJourneyCommand,
 }) {
   const parsed = parseIncomingCommand(text);
@@ -272,6 +283,18 @@ export async function handleCommand({
     // 铁路指令统一交给 railway.mjs：/车站、/电报码、/同城、/车次号、/车次、/车组。
     if (railwayCommands.includes(command)) {
       return railway({
+        text,
+        args,
+        command,
+        config,
+        context,
+        fetchImpl,
+        logger,
+      });
+    }
+    // 地铁查询交给 metro.mjs：/地铁查询、/地铁站、/地铁线路（注意 /地铁 仍是物料盲盒）。
+    if (metroCommands.includes(command)) {
+      return metro({
         text,
         args,
         command,
@@ -1464,6 +1487,43 @@ export function parseIncomingCommand(text) {
   return raw.startsWith('/') ? parseSlashCommand(raw) : parseNaturalCommand(raw);
 }
 
+/**
+ * 一条消息多条指令：按换行或中英文分号拆分。
+ * 只有每一段都是可解析的斜杠指令时才返回数组；任一段不是合法指令就返回 null，
+ * 由调用方按原有逻辑整条处理，不半截执行。
+ */
+export function splitMultiCommandText(text) {
+  const segments = String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split(/[\n；;]+/u)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (segments.length < 2) {
+    return null;
+  }
+  for (const segment of segments) {
+    if (!isSlashCommandText(segment)) {
+      return null;
+    }
+    const parsed = parseIncomingCommand(segment);
+    if (!parsed || parsed.unknown) {
+      return null;
+    }
+  }
+  return segments;
+}
+
+/** 允许 `@机器人 /随机` 这样的前缀，只认以斜杠（含全角）开头的段。 */
+function isSlashCommandText(segment) {
+  const cleaned = String(segment ?? '')
+    .trim()
+    .replace(/^(?:<@[^>]*>\s*)+/u, '')
+    .replace(/^(?:(?:<@[^>]*>|@[^\s/]+)\s*)+/u, '')
+    .trim()
+    .replace(/／/gu, '/');
+  return cleaned.startsWith('/');
+}
+
 function parseSlashCommand(raw) {
   const match = /^\/([a-zA-Z0-9\u4e00-\u9fff]+)\s*([\s\S]*)$/u.exec(raw);
   if (!match) {
@@ -1635,6 +1695,11 @@ function parseNaturalCommand(raw) {
     return material;
   }
 
+  const metro = parseMetroNatural(input);
+  if (metro) {
+    return metro;
+  }
+
   const railway = parseRailwayNatural(input);
   if (railway) {
     return railway;
@@ -1691,6 +1756,31 @@ function parseJourneyNatural(input) {
       返航: 'journeyReturn',
     };
     return { command: actionCommands[action[1]], args: action[2]?.trim() ?? '', label: action[1] };
+  }
+  return null;
+}
+
+/**
+ * 地铁查询自然触发词：只接管「地铁站 <城市> <站名>」「地铁线路 <城市> <线路名>」
+ * 「地铁查询 站 …」这类明确句式；带问法时交给问一问。
+ * 注意「地铁」「地铁盲盒」仍是物料盲盒指令，不能被这里截走。
+ */
+function parseMetroNatural(input) {
+  // 这里不能用通用 isQuestion：「地铁查询」自身就带“查询”两个字。
+  if (/(?:怎么|如何|什么|为什么|吗|呢|多少|几点|用法|怎么用)/u.test(input)) {
+    return null;
+  }
+  let match = /^地铁站(?:\s+([\s\S]+))?$/u.exec(input);
+  if (match) {
+    return { command: 'metrostation', args: cleanArgs(match[1] ?? ''), label: '地铁站' };
+  }
+  match = /^地铁线路(?:\s+([\s\S]+))?$/u.exec(input);
+  if (match) {
+    return { command: 'metroline', args: cleanArgs(match[1] ?? ''), label: '地铁线路' };
+  }
+  match = /^地铁查询(?:\s+([\s\S]+))?$/u.exec(input);
+  if (match) {
+    return { command: 'metroquery', args: cleanArgs(match[1] ?? ''), label: '地铁查询' };
   }
   return null;
 }

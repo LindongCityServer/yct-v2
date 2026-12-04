@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CommunityStore } from '../src/community.mjs';
-import { handleCommand, parseIncomingCommand } from '../src/commands.mjs';
+import { handleCommand, parseIncomingCommand, splitMultiCommandText } from '../src/commands.mjs';
 
 const config = {
   weather: { city: '上海' },
@@ -607,4 +607,46 @@ test('帮助里列出快捷指令', async () => {
   assert.match(result.reply, /查IP/);
   assert.match(result.reply, /历史上的今天/);
   assert.match(result.reply, /菜单/);
+  assert.match(result.reply, /一条消息可以用换行或「；」分隔多个指令/);
+});
+
+test('一条消息多条指令：换行和分号都能拆分', () => {
+  assert.deepEqual(splitMultiCommandText('/随机 1 10\n/天气 北京'), [
+    '/随机 1 10',
+    '/天气 北京',
+  ]);
+  assert.deepEqual(splitMultiCommandText('/骰子 d20；/算 1+2'), ['/骰子 d20', '/算 1+2']);
+  assert.deepEqual(splitMultiCommandText('/骰子 d20;/算 1+2\n/历史'), [
+    '/骰子 d20',
+    '/算 1+2',
+    '/历史',
+  ]);
+  // 每段都允许带 @机器人 前缀。
+  assert.deepEqual(splitMultiCommandText('@机器人 /随机 1 10\n@机器人 /算 1+2'), [
+    '@机器人 /随机 1 10',
+    '@机器人 /算 1+2',
+  ]);
+});
+
+test('一条消息多条指令：任意一段不是合法斜杠指令就回退整条', () => {
+  assert.equal(splitMultiCommandText('/随机 1 10\n今天天气不错'), null);
+  assert.equal(splitMultiCommandText('/随机 1 10\n签到'), null);
+  assert.equal(splitMultiCommandText('/随机 1 10\n/不存在的指令'), null);
+  assert.equal(splitMultiCommandText('只有一条指令 /随机 1 10'), null);
+  assert.equal(splitMultiCommandText('/随机 1 10'), null);
+  assert.equal(splitMultiCommandText(''), null);
+});
+
+test('拆分出的每个指令都能单独执行', async () => {
+  const segments = splitMultiCommandText('/算 1+2\n/随机 5 5\n/电码 一');
+  assert.equal(segments.length, 3);
+  const replies = [];
+  for (const segment of segments) {
+    const result = await handleCommand({ ...base, text: segment });
+    assert.equal(result.handled, true, segment);
+    replies.push(result.reply);
+  }
+  assert.equal(replies[0], '= 3');
+  assert.match(replies[1], /随机数：5/);
+  assert.match(replies[2], /一 0001/);
 });

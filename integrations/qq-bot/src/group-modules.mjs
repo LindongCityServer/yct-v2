@@ -7,6 +7,7 @@ import {
   defaultModuleEnabled,
   isEditableModule,
   moduleById,
+  newGroupModuleDefaults,
 } from './modules.mjs';
 import { maskOpenId } from './log.mjs';
 
@@ -272,6 +273,55 @@ export class GroupModuleStore {
       actor,
     });
     return { ok: true, changed: true, commandId, label: commandLabels[commandId] };
+  }
+
+  /**
+   * 机器人被拉进新群时写入一次“新群预设”：临东服四个范围关闭，现实查询和通用问答保留。
+   *
+   * 只处理还没有任何配置的群；已有配置的群（包括只写了 name 的历史群）不动，
+   * 避免覆盖群管理员的开关。一次性写入、只持久化一次并逐项审计；
+   * 调用方负责兜住异常（失败只记日志，不影响入群事件）。
+   */
+  applyNewGroupDefaults(groupId, actor = { role: 'system' }) {
+    const id = String(groupId ?? '').trim();
+    if (!id) {
+      return { ok: false, reason: 'unknown' };
+    }
+    if (this.findGroupKey(id)) {
+      return { ok: true, changed: false, reason: 'configured' };
+    }
+    const before = this.resolve(id);
+    const found = this.entryForWrite(id);
+    if (!found) {
+      return { ok: false, reason: 'unknown' };
+    }
+    const applied = [];
+    for (const [moduleId, value] of Object.entries(newGroupModuleDefaults)) {
+      if (!moduleById.has(moduleId) || !isEditableModule(moduleId)) {
+        continue;
+      }
+      found.entry.modules[moduleId] = value;
+      applied.push(moduleId);
+    }
+    if (applied.length === 0) {
+      delete this.data.groups[found.key];
+      return { ok: true, changed: false };
+    }
+    this.touch(found.entry, actor);
+    this.persist();
+    for (const moduleId of applied) {
+      this.audit({
+        group: found.key,
+        target: moduleId,
+        from: Boolean(before.modules[moduleId]),
+        to: newGroupModuleDefaults[moduleId],
+        actor,
+      });
+    }
+    this.logger?.info(
+      `群 ${maskOpenId(found.key)} 写入新群预设：临东服四个范围关闭，现实查询和通用问答开启。`,
+    );
+    return { ok: true, changed: true, key: found.key, modules: applied };
   }
 
   resetGroup(groupId, actor = {}) {

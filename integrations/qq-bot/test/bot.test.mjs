@@ -1223,3 +1223,182 @@ test('事件桥的玩家进服按群过滤，服务聊天不受影响', async ()
   await bot.handleServerEvent({ type: 'chat', player: '小红', message: '晚上好' });
   assert.deepEqual(sends.map((item) => item.openid).sort(), ['group-1', 'group-2']);
 });
+
+test('机器人被拉进新群时写入新群预设，已有群不覆盖', async () => {
+  const store = new GroupModuleStore({});
+  store.setModule('group-old', 'ask.transit', false, { role: 'admin' });
+  const { bot, sends } = createSetup({ moduleStore: store });
+
+  await bot.handleEvent('GROUP_ADD_ROBOT', { group_openid: 'group-new' });
+  assert.equal(sends.length, 0);
+  const policy = store.resolve('group-new');
+  assert.equal(policy.modules['ask.server'], false);
+  assert.equal(policy.modules['ask.transit'], false);
+  assert.equal(policy.modules['ask.operations'], false);
+  assert.equal(policy.modules['ask.map'], false);
+  assert.equal(policy.modules['ask.reality'], true);
+  assert.equal(policy.modules['ask.general'], true);
+  assert.equal(policy.modules.tools, true);
+
+  // 已有配置的群不会被加入事件改动。
+  await bot.handleEvent('GROUP_ADD_ROBOT', { group_openid: 'group-old' });
+  const oldPolicy = store.resolve('group-old');
+  assert.equal(oldPolicy.modules['ask.reality'], true);
+  assert.equal(oldPolicy.modules['ask.server'], true);
+  assert.equal(store.resolve('group-old').modules['ask.server'], true);
+});
+
+test('问一问能力位包含 reality，六个范围都按群传递', async () => {
+  const store = new GroupModuleStore({});
+  store.setModule('group-1', 'ask.reality', false, { role: 'admin' });
+  const { bot, sends, queue, getLastOptions } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-cap-reality',
+    content: 'G1 车次时刻',
+  });
+  await queue.settle();
+
+  const capabilities = getLastOptions().capabilities;
+  assert.deepEqual(capabilities, {
+    server: true,
+    transit: true,
+    operations: true,
+    map: true,
+    reality: false,
+    general: true,
+  });
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /答案/);
+});
+
+test('一条消息多个斜杠指令按顺序执行并合并成一条回复', async () => {
+  const { bot, sends, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-1',
+    content: '/算 1+2\n/算 3+4',
+  });
+
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].payload.content, '= 3\n\n= 7');
+  assert.equal(sends[0].payload.msg_seq, 1);
+
+  // 分号分隔同样生效。
+  sends.length = 0;
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-2',
+    content: '/骰子 d20；/算 5+6',
+  });
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /= 11/);
+});
+
+test('多指令里被关闭的指令逐条提示，不影响其它指令', async () => {
+  const store = new GroupModuleStore({});
+  store.setCommand('group-1', 'weather', false, { role: 'admin' });
+  const { bot, sends, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-disabled',
+    content: '/天气 北京\n/算 1+2',
+  });
+
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /「天气」在本群未开启/);
+  assert.match(sends[0].payload.content, /= 3/);
+});
+
+test('一条消息超过 5 条指令时提示拆开发送，不执行任何一条', async () => {
+  const { bot, sends, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-limit',
+    content: '/算 1+1\n/算 1+2\n/算 1+3\n/算 1+4\n/算 1+5\n/算 1+6',
+  });
+
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /最多处理 5 条指令/);
+});
+
+test('多指令里有一段不是斜杠指令时按原逻辑整条处理', async () => {
+  const { bot, sends, queue, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-fallback',
+    content: '你好\n/算 1+2',
+  });
+  await queue.settle();
+
+  assert.equal(getCalls(), 1);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /答案/);
+});
+
+test('多指令结果只发第一张卡片，文字合并为一条', async () => {
+  const { bot, sends, renderedCards } = createSetup({
+    config: createConfig({ reply: { ack: false, cards: true } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-card',
+    content: '/骰子\n/2d6',
+  });
+
+  assert.equal(renderedCards.length, 1);
+  assert.equal(sends.filter((item) => item.kind === 'image').length, 1);
+  assert.equal(sends.filter((item) => item.kind === 'group').length, 1);
+});
+
+test('多指令合并后超过被动回复次数时截断并说明', async () => {
+  const { bot, sends } = createSetup({
+    config: createConfig({ reply: { ack: false, segmentChars: 80 } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-long',
+    content: '/帮助\n/帮助',
+  });
+
+  assert.equal(sends.length, 5);
+  assert.match(sends.at(-1).payload.content, /已截断/);
+});
+
+test('按群关闭地铁查询后，指令只提示未开启', async () => {
+  const store = new GroupModuleStore({});
+  store.setModule('group-1', 'metroQuery', false, { role: 'admin' });
+  const { bot, sends } = createSetup({ moduleStore: store });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    id: 'msg-metro-disabled',
+    group_openid: 'group-1',
+    author: { member_openid: 'user-1', member_role: 'member' },
+    content: '/地铁查询 站 沈阳 青年大街',
+  });
+
+  assert.equal(sends.length, 1);
+  assert.match(sends.at(-1).payload.content, /「地铁查询」在本群未开启/);
+});
