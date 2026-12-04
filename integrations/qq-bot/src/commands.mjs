@@ -12,7 +12,7 @@ import { fetchWeatherReport } from './weather.mjs';
 import { getBotVersion } from './version.mjs';
 import { QqLinkClient } from './ldpass-link.mjs';
 import { handleSignageCommand, signageCommands, fetchOpenMapCityDirectory } from './signage.mjs';
-import { handleMetroCommand, metroCommands } from './metro.mjs';
+import { handleMetroCommand, metroCommands, routeMetroQueryArgs } from './metro.mjs';
 import { handleRailwayCommand, railwayCommands, railwayHelpLine } from './railway.mjs';
 import { handleJourneyCommand, journeyCommands, journeyHelpLine } from './railjourney.mjs';
 import {
@@ -144,6 +144,7 @@ const commandAliases = new Map([
   ['地铁查询', 'metroquery'],
   ['地铁站', 'metrostation'],
   ['地铁线路', 'metroline'],
+  ['地铁线', 'metroline'],
   ['metroquery', 'metroquery'],
   ['metrostation', 'metrostation'],
   ['metroline', 'metroline'],
@@ -215,7 +216,7 @@ export const materialHelpLine =
   '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网（服务器 / 沈阳示例 / 官方城市：直接写城市名，如 /数据源 苏州）';
 
 export const metroHelpLine =
-  '地铁查询：/地铁查询 站 沈阳 青年大街、/地铁查询 线路 沈阳 1号线；也可写「地铁站 沈阳 青年大街」「地铁线路 沈阳 1号线」。城市可省略（唯一城市自动使用）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），没有班次时刻，直通运行以车内报站为准。';
+  '地铁查询：/地铁 站 沈阳 青年大街、/地铁 线路 沈阳 1号线；带城市和站名可直接 /地铁 沈阳 青年大街（自动识别），/地铁站、/地铁线、/地铁查询 也可以。城市可省略（本群 /数据源 唯一 OpenMap 城市优先）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），部分城市有首末班，直通/共线以官方信息为准。';
 
 export function commandHelpText() {
   const lines = helpText.split('\n');
@@ -302,6 +303,7 @@ export async function handleCommand({
         context,
         fetchImpl,
         logger,
+        materialSourceStore,
       });
     }
     // 铁路旅行：全群共享旅程，基地城市复用天气默认城市解析。
@@ -1535,9 +1537,18 @@ function parseSlashCommand(raw) {
   }
   const name = match[1].toLowerCase();
   const command = commandAliases.get(name) ?? (/^\d*d\d+$/u.test(name) ? 'dice' : undefined);
+  const args = match[2].trim();
+  // `/地铁 <参数>` 在保留物料语义的前提下分流到地铁查询：
+  // 无参数仍是随机物料；物料/随机等参数保持原物料行为。
+  if (command === 'metro') {
+    const routed = routeMetroQueryArgs(args);
+    if (routed) {
+      return { ...routed, unknown: false };
+    }
+  }
   return {
     command,
-    args: match[2].trim(),
+    args,
     label: `/${match[1]}`,
     unknown: !command,
   };
@@ -1781,6 +1792,14 @@ function parseMetroNatural(input) {
   match = /^地铁查询(?:\s+([\s\S]+))?$/u.exec(input);
   if (match) {
     return { command: 'metroquery', args: cleanArgs(match[1] ?? ''), label: '地铁查询' };
+  }
+  // 「地铁 沈阳 青年大街」「地铁 线路 沈阳 1号线」：带参数时复用 /地铁 的分流规则。
+  match = /^地铁\s+([\s\S]+)$/u.exec(input);
+  if (match) {
+    const routed = routeMetroQueryArgs(match[1]);
+    if (routed) {
+      return { command: routed.command, args: routed.args, label: routed.label.replace(/^\//u, '') };
+    }
   }
   return null;
 }

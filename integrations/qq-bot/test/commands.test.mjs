@@ -650,3 +650,86 @@ test('拆分出的每个指令都能单独执行', async () => {
   assert.match(replies[1], /随机数：5/);
   assert.match(replies[2], /一 0001/);
 });
+
+test('简化地铁查询：/地铁 带参数分流，无参数保持物料', () => {
+  assert.equal(parseIncomingCommand('/地铁')?.command, 'metro');
+  assert.equal(parseIncomingCommand('/地铁')?.args, '');
+  assert.equal(parseIncomingCommand('/地铁 物料')?.command, 'metro');
+  assert.equal(parseIncomingCommand('/地铁 随机')?.command, 'metro');
+  assert.equal(parseIncomingCommand('/地铁盲盒')?.command, 'metro');
+
+  assert.equal(parseIncomingCommand('/地铁 站 沈阳 青年大街')?.command, 'metrostation');
+  assert.equal(parseIncomingCommand('/地铁 站 沈阳 青年大街')?.args, '沈阳 青年大街');
+  assert.equal(parseIncomingCommand('/地铁 车站 沈阳 青年大街')?.command, 'metrostation');
+  assert.equal(parseIncomingCommand('/地铁 线路 沈阳 1号线')?.command, 'metroline');
+  assert.equal(parseIncomingCommand('/地铁 线 沈阳 1号线')?.command, 'metroline');
+  assert.equal(parseIncomingCommand('/地铁 沈阳 青年大街')?.command, 'metrostation');
+  assert.equal(parseIncomingCommand('/地铁 沈阳 1号线')?.command, 'metroline');
+  assert.equal(parseIncomingCommand('/地铁 查询 站 沈阳 青年大街')?.command, 'metroquery');
+  assert.equal(parseIncomingCommand('/地铁线 沈阳 1号线')?.command, 'metroline');
+  assert.equal(parseIncomingCommand('/地铁站 沈阳 青年大街')?.command, 'metrostation');
+  assert.equal(parseIncomingCommand('/地铁查询 线路 沈阳 1号线')?.command, 'metroquery');
+
+  // 自然触发词：带参数时自动识别；单说「地铁」仍是物料。
+  assert.equal(parseIncomingCommand('地铁 沈阳 青年大街')?.command, 'metrostation');
+  assert.equal(parseIncomingCommand('地铁 线路 沈阳 1号线')?.command, 'metroline');
+  assert.equal(parseIncomingCommand('地铁 沈阳 1号线')?.command, 'metroline');
+  assert.equal(parseIncomingCommand('地铁')?.command, 'metro');
+  assert.equal(parseIncomingCommand('地铁盲盒')?.command, 'metro');
+});
+
+test('/地铁 带参数：物料走 signage，查询走 metro 分发', async () => {
+  const signageCalls = [];
+  const metroCalls = [];
+  const signage = async ({ command, args }) => {
+    signageCalls.push({ command, args });
+    return { handled: true, reply: '物料占位' };
+  };
+  const metro = async ({ command, args, context, materialSourceStore }) => {
+    metroCalls.push({ command, args, context, hasStore: Boolean(materialSourceStore) });
+    return { handled: true, reply: '查询占位' };
+  };
+  const run = (text) =>
+    handleCommand({
+      config,
+      logger: { warn() {} },
+      context: { kind: 'group', groupId: 'g1', userId: 'u1', userName: '测试' },
+      materialSourceStore: { getSourceConfig: () => ({ source: 'openmap', cities: ['shenyang'] }) },
+      text,
+      signage,
+      metro,
+    });
+
+  await run('/地铁');
+  await run('/地铁 物料');
+  await run('/地铁 随机');
+  assert.deepEqual(
+    signageCalls.map((item) => item.command),
+    ['metro', 'metro', 'metro'],
+  );
+  assert.equal(metroCalls.length, 0);
+
+  await run('/地铁 站 沈阳 青年大街');
+  await run('/地铁 沈阳 1号线');
+  await run('/地铁线 沈阳 1号线');
+  await run('/地铁 查询 沈阳 青年大街');
+  assert.deepEqual(
+    metroCalls.map((item) => [item.command, item.args]),
+    [
+      ['metrostation', '沈阳 青年大街'],
+      ['metroline', '沈阳 1号线'],
+      ['metroline', '沈阳 1号线'],
+      ['metroquery', '沈阳 青年大街'],
+    ],
+  );
+  assert.equal(metroCalls.every((item) => item.hasStore), true);
+  assert.equal(metroCalls[0].context.groupId, 'g1');
+});
+
+test('帮助文案推荐简短地铁查询用法', async () => {
+  const result = await handleCommand({ ...base, text: '/帮助' });
+  assert.match(result.reply, /\/地铁 站 沈阳 青年大街/);
+  assert.match(result.reply, /\/地铁 线路 沈阳 1号线/);
+  assert.match(result.reply, /\/地铁 沈阳 青年大街/);
+  assert.match(result.reply, /数据源/);
+});

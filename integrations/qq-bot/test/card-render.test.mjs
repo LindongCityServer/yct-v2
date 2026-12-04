@@ -769,3 +769,90 @@ test('车次卡 / 行程卡支持车型百科封面，缺封面时保持原样',
   });
   assert.doesNotMatch(withoutCover, /train-cover-clip/u);
 });
+
+test('metro-line 卡片：normalizeCard 清洗字段并回退非法颜色', () => {
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '沈阳',
+    name: '1号线',
+    color: 'not-a-color',
+    status: '已开通',
+    terminals: ['十三号街', '双马'],
+    note: 'x'.repeat(200),
+    footer: 'CGo OpenMap · AGPL-3.0 / ODbL',
+    stations: Array.from({ length: 70 }, (_, index) => ({
+      name: `站${index}`,
+      transfer: index === 1 ? ['2号线', '3号线'] : [],
+      isTransfer: index === 2,
+      opened: index !== 3,
+    })),
+  });
+  assert.equal(card?.type, 'metro-line');
+  assert.equal(card.city, '沈阳');
+  assert.equal(card.name, '1号线');
+  assert.equal(card.color, '#168F78');
+  assert.deepEqual(card.terminals, ['十三号街', '双马']);
+  assert.equal(card.stations.length, 60);
+  assert.deepEqual(card.stations[1]?.transfer, ['2号线', '3号线']);
+  assert.equal(card.stations[2]?.isTransfer, true);
+  assert.equal(card.stations[3]?.opened, false);
+  assert.equal(card.note.length, 120);
+});
+
+test('metro-line 卡片 SVG 渲染站序、换乘与未开通标记', async () => {
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '沈阳',
+    name: '1号线',
+    color: '#CF3517',
+    status: '已开通',
+    terminals: ['十三号街', '双马'],
+    note: '由线路两端站（首站/末站）的首末班生成；区间车、小交路未列入。',
+    stations: [
+      { name: '十三号街' },
+      { name: '青年大街', isTransfer: true },
+      { name: '施工中', opened: false },
+      { name: '双马' },
+    ],
+    footer: 'CGo OpenMap · AGPL-3.0 / ODbL',
+  });
+  const svg = buildQqBotCardSvg(card);
+  assert.match(svg, /width="720"/u);
+  assert.match(svg, />十三号街</u);
+  assert.match(svg, />青年大街</u);
+  assert.match(svg, /换乘站/u);
+  assert.match(svg, /未开通/u);
+  assert.match(svg, /首末站 十三号街 — 双马/u);
+  assert.match(svg, /共 4 站 · 已开通/u);
+  assert.match(svg, /CGo OpenMap · AGPL-3.0 \/ ODbL/u);
+  assert.doesNotMatch(svg, /href="https?:/u);
+  const png = await renderCardPng(card);
+  assert.ok(png.length > 10_000);
+  assert.equal(png.subarray(0, 4).toString('hex'), '89504e47');
+});
+
+test('车站 ActionCard（icon=train）可以渲染 PNG', async () => {
+  const card = normalizeCard({
+    type: 'action',
+    icon: 'train',
+    title: '青年大街',
+    eyebrow: '沈阳 · 地铁站',
+    color: '#CF3517',
+    meta: ['2 条线路', '可换乘 1 条', '官方数据'],
+    rows: [
+      { label: '所属线路', value: '1号线、2号线' },
+      { label: '首末班', detail: '2号线 往十三号街 06:10–22:20', value: '往双马 06:00–22:30' },
+      { label: '数据来源', value: 'CGo OpenMap' },
+    ],
+    footer: 'CGo OpenMap · AGPL-3.0 / ODbL',
+  });
+  assert.equal(card?.type, 'action');
+  assert.equal(card.icon, 'train');
+  const svg = buildQqBotCardSvg(card);
+  assert.match(svg, />青年大街</u);
+  assert.match(svg, /沈阳 · 地铁站/u);
+  assert.match(svg, /往双马 06:00–22:30/u);
+  const png = await renderCardPng(card);
+  assert.ok(png.length > 10_000);
+  assert.equal(png.subarray(0, 4).toString('hex'), '89504e47');
+});

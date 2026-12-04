@@ -67,6 +67,7 @@ function createSetup({
   condenseImpl,
   cardRenderer,
   moduleStore,
+  signage,
 } = {}) {
   const sends = [];
   const uploads = [];
@@ -146,6 +147,7 @@ function createSetup({
     queue,
     cardRenderer: renderer,
     moduleStore,
+    ...(signage ? { signage } : {}),
   });
   return {
     bot,
@@ -1401,4 +1403,69 @@ test('按群关闭地铁查询后，指令只提示未开启', async () => {
 
   assert.equal(sends.length, 1);
   assert.match(sends.at(-1).payload.content, /「地铁查询」在本群未开启/);
+});
+
+test('/地铁 无参数仍是物料盲盒，带查询参数走地铁查询', async () => {
+  const signageCalls = [];
+  const signage = async ({ command, args }) => {
+    signageCalls.push({ command, args });
+    return { handled: true, reply: '随机地铁物料占位' };
+  };
+  const { bot, sends } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    signage,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-material',
+    content: '/地铁',
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-material-arg',
+    content: '/地铁 物料',
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-random-arg',
+    content: '/地铁 随机',
+  });
+  assert.deepEqual(
+    signageCalls.map((item) => item.command),
+    ['metro', 'metro', 'metro'],
+  );
+  assert.equal(sends.length, 3);
+  assert.match(sends[0].payload.content, /随机地铁物料占位/);
+});
+
+test('/地铁 站/线路 参数经模块开关后进入地铁查询，不再走物料', async () => {
+  const signageCalls = [];
+  const signage = async () => {
+    signageCalls.push('signage');
+    return { handled: true, reply: '不应出现' };
+  };
+  const store = new GroupModuleStore({});
+  store.setModule('group-1', 'metroQuery', false, { role: 'admin' });
+  const { bot, sends } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+    signage,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-query-short',
+    content: '/地铁 站 沈阳 青年大街',
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-query-auto',
+    content: '/地铁 沈阳 1号线',
+  });
+
+  assert.equal(signageCalls.length, 0);
+  assert.equal(sends.length, 2);
+  assert.match(sends[0].payload.content, /在本群未开启/);
+  assert.match(sends[1].payload.content, /在本群未开启/);
 });

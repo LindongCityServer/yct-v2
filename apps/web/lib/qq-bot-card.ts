@@ -292,6 +292,23 @@ export interface StationListCard {
   footer?: string;
 }
 
+/** 地铁线路卡：线路色带 + 首末站/站数 + 紧凑站序（换乘站标记、未开通站灰显）。 */
+export interface MetroLineCard {
+  type: 'metro-line';
+  city: string;
+  name: string;
+  color?: string;
+  eyebrow?: string;
+  /** 已格式化的开通状态，如「已开通」「部分区段未开通」「未开通」「环线」。 */
+  status?: string;
+  /** transfer 为已知换乘线路名；只知道是换乘站时用 isTransfer 标记。 */
+  stations: Array<{ name: string; transfer?: string[]; isTransfer?: boolean; opened?: boolean }>;
+  terminals?: [string, string];
+  /** 底部说明（首末班未收录、直通/共线提示等）。 */
+  note?: string;
+  footer?: string;
+}
+
 export interface JourneyLeg {
   code: string;
   carType?: string;
@@ -500,6 +517,7 @@ export type QqBotCard =
   | TrainCard
   | StationCard
   | StationListCard
+  | MetroLineCard
   | NoticeCard
   | JourneyCard
   | BoardCard;
@@ -713,6 +731,39 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         imageCredit: cleanText(card.imageCredit, 80),
         imageSourceUrl: cleanText(card.imageSourceUrl, 200),
         stations,
+        footer: cleanText(card.footer, 80),
+      };
+    }
+    case 'metro-line': {
+      const stations =
+        normalizeRows(
+          card.stations,
+          (row) => ({
+            name: cleanText(row.name, 24) || '车站',
+            transfer: normalizeTextArray(row.transfer, 3, 16),
+            isTransfer: row.isTransfer === true,
+            opened: row.opened !== false,
+          }),
+          60,
+        ) ?? [];
+      const rawTerminals = Array.isArray(card.terminals) ? card.terminals : [];
+      const terminals =
+        rawTerminals.length >= 2
+          ? ([cleanText(rawTerminals[0], 24), cleanText(rawTerminals[1], 24)] as [
+              string,
+              string,
+            ])
+          : undefined;
+      return {
+        type: 'metro-line',
+        city: cleanText(card.city, 24) || '城市',
+        name: cleanText(card.name, 24) || '线路',
+        color: normalizeColor(card.color),
+        eyebrow: cleanText(card.eyebrow, 40),
+        status: cleanText(card.status, 24),
+        stations,
+        ...(terminals ? { terminals } : {}),
+        note: cleanText(card.note, 120),
         footer: cleanText(card.footer, 80),
       };
     }
@@ -1023,6 +1074,8 @@ export function buildQqBotCardSvg(card: QqBotCard): string {
       return buildStationCard(card);
     case 'station-list':
       return buildStationListCard(card);
+    case 'metro-line':
+      return buildMetroLineCard(card);
     default:
       return buildGenericCard(card);
   }
@@ -1591,6 +1644,94 @@ function buildStationListCard(card: StationListCard): string {
     title: card.title || `${card.city} 同城车站`,
     eyebrow: card.eyebrow || '同城车站',
     footer: card.footer || '数据：中国铁路 12306 · rail.re',
+    body: sections,
+  });
+}
+
+/**
+ * 地铁线路卡：线路色带 + 首末站/站数 + 紧凑站序。
+ * 站多时自动分 2–3 栏；换乘站用线路色圆点标记并标注换乘线路，未开通站灰显。
+ */
+function buildMetroLineCard(card: MetroLineCard): string {
+  const color = normalizeColor(card.color);
+  const stations = card.stations.slice(0, 60);
+  const count = stations.length;
+  const terminals =
+    card.terminals ??
+    (count > 0 ? [stations[0]?.name ?? '', stations[count - 1]?.name ?? ''] : ['', '']);
+  const summaryY = 172;
+  const gridTop = summaryY + 30;
+  // ≤28 站两栏、更多三栏，控制卡片高度。
+  const columns = count <= 28 ? 2 : 3;
+  const perColumn = count > 0 ? Math.ceil(count / columns) : 0;
+  const rowHeight = columns === 2 ? 26 : 24;
+  const columnGap = columns === 2 ? 20 : 16;
+  const columnWidth = (640 - columnGap * (columns - 1)) / columns;
+  const gridHeight = perColumn * rowHeight;
+  const notes = card.note ? wrapStationIntro(card.note, 44, 2) : [];
+  const noteTop = gridTop + gridHeight + (count > 0 ? 15 : 0);
+  const noteHeight = notes.length * 24;
+  const height = Math.max(380, noteTop + noteHeight + 116);
+  const terminalText =
+    terminals[0] || terminals[1]
+      ? `首末站 ${shortText(terminals[0] || '—', 12)} — ${shortText(terminals[1] || '—', 12)}`
+      : '首末站未标注';
+  const stationRows = stations
+    .map((station, index) => {
+      const column = perColumn > 0 ? Math.floor(index / perColumn) : 0;
+      const row = perColumn > 0 ? index % perColumn : 0;
+      const x = 40 + column * (columnWidth + columnGap);
+      const y = gridTop + row * rowHeight;
+      const name = shortText(station.name, 12);
+      const nameWidth = estimateTextWidth(name, 14);
+      const unopened = station.opened === false;
+      const transferNames = station.transfer ?? [];
+      const isTransfer = station.isTransfer === true || transferNames.length > 0;
+      const suffix = unopened
+        ? '未开通'
+        : transferNames.length > 0
+          ? `换乘 ${transferNames.join('、')}`
+          : isTransfer
+            ? '换乘站'
+            : '';
+      const suffixSpace = columnWidth - 58 - nameWidth;
+      const suffixText = suffix && suffixSpace > 30 ? clipTextToWidth(suffix, suffixSpace, 10.5) : '';
+      const marker = isTransfer ? color : unopened ? colors.accentGray : colors.borderSubtle;
+      const nameFill = unopened ? colors.textMuted : colors.textSecondary;
+      return [
+        `<text x="${x}" y="${y + 10}" font-size="10" fill="${colors.textMuted}">${String(index + 1).padStart(2, '0')}</text>`,
+        `<circle cx="${x + 34}" cy="${y + 6}" r="4.5" fill="${marker}"/>`,
+        `<text x="${x + 46}" y="${y + 10}" font-size="14" fill="${nameFill}">${escapeXml(name)}</text>`,
+        suffixText
+          ? `<text x="${x + 46 + Math.ceil(nameWidth) + 8}" y="${y + 10}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(suffixText)}</text>`
+          : '',
+      ].join('');
+    })
+    .join('');
+  const noteRows = notes
+    .map(
+      (line, index) =>
+        `<text x="40" y="${noteTop + index * 24}" font-size="13" fill="${colors.textMuted}">${escapeXml(line)}</text>`,
+    )
+    .join('');
+  const sections = [
+    `<rect x="40" y="150" width="640" height="6" rx="3" fill="${color}"/>`,
+    `<text x="40" y="${summaryY}" font-size="15" font-weight="700" fill="${colors.text}">${escapeXml(
+      clipTextToWidth(terminalText, 470, 15),
+    )}</text>`,
+    `<text x="680" y="${summaryY}" text-anchor="end" font-size="13" fill="${colors.textMuted}">共 ${count} 站${
+      card.status ? ` · ${escapeXml(shortText(card.status, 16))}` : ''
+    }</text>`,
+    stationRows,
+    noteRows,
+  ].join('');
+  return buildFrame({
+    height,
+    color,
+    icon: 'train',
+    title: card.name,
+    eyebrow: card.eyebrow || `${card.city} · 地铁线路`,
+    footer: card.footer || '来源：CGo OpenMap · AGPL-3.0 / ODbL',
     body: sections,
   });
 }
