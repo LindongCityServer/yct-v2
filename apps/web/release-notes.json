@@ -5,7 +5,7 @@
     {
       "version": "2.31.0",
       "releasedAt": "2026-12-04T01:24:23.494Z",
-      "sourceFingerprint": "dbb953ee53799322567834da6cedb1eab4eeea1af99de99340570baa16e7147e",
+      "sourceFingerprint": "41ae28afbea014ed803e8a2bc12152693f6a6ddc8521bb7e75a74bfcbb9b05f8",
       "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
       "changes": [
         {
@@ -32,6 +32,16 @@
           "category": "style",
           "breaking": false,
           "summary": "常见问题等页面的机器人图标统一替换为问一问图标"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地铁查询支持 /地铁 站|线路 简写与自动识别，并新增车站/线路结果卡片"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地铁查询补充大连、长春、呼和浩特首末班；修正大连13↔3支、南京S2↔宁马线贯通与上海11↔苏州11换乘提示"
         }
       ],
       "bump": "minor"
