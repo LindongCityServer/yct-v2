@@ -5,7 +5,7 @@
     {
       "version": "2.31.0",
       "releasedAt": "2026-12-04T01:24:23.494Z",
-      "sourceFingerprint": "01866753fe4bd1e3c3cf5871b9c8e4d21f5d46c1a6d13eb475bf34f9700d78d6",
+      "sourceFingerprint": "862efc6ea64fdaea53a20ca88d71374d8ddb236600a51591cf4bdd74f1c60e01",
       "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
       "changes": [
         {
@@ -52,6 +52,21 @@
           "category": "feat",
           "breaking": false,
           "summary": "沈阳地铁接入官方 stacard 逐站首末班（夏季/冬季）"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地铁查询支持不写城市跨城搜索；同名冲突返回候选列表，可回复编号或城市继续"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地铁车站卡/线路卡加入求闻百科随机配图（同天稳定随机，线路无图回退沿线车站）"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "贯通/共线线路卡用两种颜色标出各自覆盖范围（含延伸区段与图例）"
         }
       ],
       "bump": "minor"
