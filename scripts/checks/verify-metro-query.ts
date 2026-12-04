@@ -47,6 +47,7 @@ import {
   detectMetroTimetableFormat,
   extractChangchunCcLineCalls,
   normalizeTimetableTime,
+  resolveMetroTimetableSeason,
   type MetroCityDataset,
   type MetroCitySummary,
   type MetroQueryDependencies,
@@ -91,11 +92,25 @@ function describe(value: unknown): string {
   }
 }
 
+interface BuildDatasetOptions {
+  timetableSource?: string;
+  stacardSource?: string;
+  now?: Date;
+}
+
 /**
  * 构造离线数据集：bundle（当前状态/出入口/来源）+ 原始 stations/lines 文本。
  * 与 `loadMetroCityDataset` 的组装方式一致，只是不联网。
+ * 第二个参数兼容旧写法（直接传 timetableSource 字符串）。
  */
-function buildDataset(fixture: OpenMapCityFixture, timetableSource?: string): MetroCityDataset {
+function buildDataset(
+  fixture: OpenMapCityFixture,
+  timetableSourceOrOptions?: string | BuildDatasetOptions,
+): MetroCityDataset {
+  const options: BuildDatasetOptions =
+    typeof timetableSourceOrOptions === 'string'
+      ? { timetableSource: timetableSourceOrOptions }
+      : (timetableSourceOrOptions ?? {});
   const bundle = buildOpenMapCityBundleFromSources({
     city: {
       id: fixture.city.id,
@@ -119,6 +134,7 @@ function buildDataset(fixture: OpenMapCityFixture, timetableSource?: string): Me
         : {}),
     },
     sourceUrl: 'https://centralgo.site/dev/openmap',
+    ...(options.now ? { now: options.now } : {}),
   });
   return buildMetroCityDataset({
     city: {
@@ -129,7 +145,9 @@ function buildDataset(fixture: OpenMapCityFixture, timetableSource?: string): Me
     },
     stationsSource: fixture.files.stations,
     linesSource: fixture.files.lines,
-    ...(timetableSource ? { timetableSource } : {}),
+    ...(options.timetableSource ? { timetableSource: options.timetableSource } : {}),
+    ...(options.stacardSource ? { stacardSource: options.stacardSource } : {}),
+    ...(options.now ? { now: options.now } : {}),
     bundle,
   });
 }
@@ -495,6 +513,141 @@ const GLOBAL_SCHEDULE_DATA = {};
 const HARBIN_TIMETABLE_DATA = {};
 `;
 
+/**
+ * 模拟沈阳车站卡片 `stacard/data.js`：逐站夏/冬季首末班 + line-first/line-last + 显式站点终点。
+ * 数据形状与官方源一致（摘取 SYM01/SYM02/SYM03/SYM10 的若干站，包含换乘站、区间车终到甘官）。
+ */
+const shenyangStacardFixture: OpenMapCityFixture = {
+  city: { id: 'shenyang', name: '沈阳', status: 'active', themeColor: '#CF3517' },
+  files: {
+    stations: `
+const stationsData = {
+  "0101": { type: "dot", x: 0, y: 0, cn: "十三号街", en: "SHISANHAOJIE" },
+  "0102": { type: "dot", x: 1, y: 0, cn: "中央大街", en: "ZHONGYANGDAJIE" },
+  "0117": { type: "tsf", x: 2, y: 0, cn: "青年大街", en: "QINGNIANDAJIE" },
+  "0132": { type: "dot", x: 3, y: 0, cn: "双马", en: "SHUANGMA" },
+  "0257": { type: "dot", x: 4, y: 0, cn: "蒲田路", en: "PUTIANLU" },
+  "0226": { type: "dot", x: 5, y: 0, cn: "桃仙机场", en: "TAOXIANJICHANG" },
+  "0301": { type: "dot", x: 6, y: 0, cn: "李达", en: "LIDA" },
+  "0310": { type: "dot", x: 7, y: 0, cn: "甘官", en: "GANGUAN" },
+  "0311": { type: "dot", x: 8, y: 0, cn: "千岛湖街", en: "QIANDAOHUJIE" },
+  "0327": { type: "dot", x: 9, y: 0, cn: "方家栏", en: "FANGJIALAN" },
+  "1001": { type: "dot", x: 10, y: 0, cn: "丁香湖", en: "DINGXIANGHU" },
+  "1017": { type: "tsf", x: 11, y: 0, cn: "江东街", en: "JIANGDONGJIE" },
+  "1036": { type: "dot", x: 12, y: 0, cn: "大格", en: "DAGE" },
+  "T501": { type: "dot", x: 13, y: 0, cn: "奥体中心", en: "AOTIZHONGXIN" },
+  "T502": { type: "dot", x: 14, y: 0, cn: "李石寨", en: "LISHIZHAI" },
+};
+`,
+    lines: `
+const linesData = [
+  { id: "SYM01", name: "1号线", color: "#CF3517", company: "沈阳地铁集团有限公司运营一分公司", stationIds: ["0101", "0102", "0117", "0132"] },
+  { id: "SYM02", name: "2号线", color: "#EE782D", company: "沈阳地铁集团有限公司运营一分公司", stationIds: ["0257", "0117", "0226"] },
+  { id: "SYM03", name: "3号线", color: "#E668A0", company: "沈阳地铁集团有限公司运营二分公司", stationIds: ["0301", "0310", "0311", "0327"] },
+  { id: "SYM10", name: "10号线", color: "#F5A623", company: "沈阳地铁集团有限公司", stationIds: ["1001", "1017", "1036"] },
+  { id: "HNT5", name: "有轨5号线", color: "#1C5AC6", company: "沈阳浑南现代有轨电车运营有限公司", stationIds: ["T501", "T502"] },
+];
+`,
+  },
+};
+
+const shenyangStacardSource = `
+const SHENYANG_STACARD_DATA = {
+  "0101": {
+    SYM01: {
+      location: "十三号街与开发大路交叉路口处",
+      serviceHours: [
+        { destination: "line-last", summer: { first: "05:30", last: "22:30" }, winter: { first: "05:30", last: "22:20" } }
+      ]
+    }
+  },
+  "0102": {
+    SYM01: {
+      location: "中央大街与开发大路交叉路口处",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "06:28", last: "00:14" }, winter: { first: "06:28", last: "23:34" } },
+        { destination: "line-last", summer: { first: "05:32", last: "23:02" }, winter: { first: "05:32", last: "22:22" } }
+      ]
+    }
+  },
+  "0117": {
+    SYM01: {
+      location: "青年大街与十一纬路交叉路口处",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "06:09", last: "23:39" }, winter: { first: "06:09", last: "22:59" } },
+        { destination: "line-last", summer: { first: "06:07", last: "23:37" }, winter: { first: "06:07", last: "22:57" } }
+      ]
+    },
+    SYM02: {
+      location: "青年大街与十一纬路交叉路口处",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "05:59", last: "23:29" }, winter: { first: "05:50", last: "23:00" } },
+        { destination: "line-last", summer: { first: "06:05", last: "23:35" }, winter: { first: "06:05", last: "23:05" } }
+      ]
+    }
+  },
+  "0132": {
+    SYM01: {
+      location: "规划双马地块北侧",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "05:30", last: "23:00" }, winter: { first: "05:30", last: "22:20" } }
+      ]
+    }
+  },
+  "0257": {
+    SYM02: {
+      location: "蒲田路",
+      serviceHours: [
+        { destination: "line-last", summer: { first: "06:00", last: "23:00" }, winter: { first: "06:00", last: "22:20" } }
+      ]
+    }
+  },
+  "0226": {
+    SYM02: {
+      location: "桃仙机场",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "05:40", last: "23:00" }, winter: { first: "05:40", last: "22:20" } }
+      ]
+    }
+  },
+  "0301": {
+    SYM03: {
+      location: "李达",
+      serviceHours: [
+        { destination: "line-last", summer: { first: "05:56", last: "23:00" }, winter: { first: "05:56", last: "22:20" } }
+      ]
+    }
+  },
+  "0311": {
+    SYM03: {
+      location: "千岛湖街",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "06:10", last: "22:08" }, winter: { first: "06:10", last: "22:08" } },
+        { destination: "0310", summer: { first: "06:02", last: "23:02" }, winter: { first: "06:02", last: "22:22" } },
+        { destination: "line-last", summer: { first: "05:56", last: "23:00" }, winter: { first: "05:56", last: "22:20" } }
+      ]
+    }
+  },
+  "0327": {
+    SYM03: {
+      location: "方家栏",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "06:00", last: "23:00" }, winter: { first: "06:00", last: "22:20" } }
+      ]
+    }
+  },
+  "1017": {
+    SYM10: {
+      location: "江东街",
+      serviceHours: [
+        { destination: "line-first", summer: { first: "05:50", last: "23:20" }, winter: { first: "05:50", last: "22:40" } },
+        { destination: "line-last", summer: { first: "06:00", last: "23:30" }, winter: { first: "06:00", last: "22:50" } }
+      ]
+    }
+  }
+};
+`;
+
 const shenyang = buildDataset(shenyangFixture);
 const changchun = buildDataset(changchunFixture);
 const dalian = buildDataset(dalianFixture);
@@ -507,6 +660,30 @@ const changchunTimetable = buildDataset(changchunTimetableFixture, changchunTime
 const hohhotTimetable = buildDataset(hohhotTimetableFixture, hohhotTimetableSource);
 const shenyangWithTimetable = buildDataset(shenyangFixture, shenyangTimetableSource);
 const harbinTimetable = buildDataset(harbinFixture, harbinTimetableSource);
+// 沈阳车站卡片（stacard/data.js）：同一份数据按注入的「当前时刻」生成夏/冬两套响应。
+const shenyangStacardSummer = buildDataset(shenyangStacardFixture, {
+  stacardSource: shenyangStacardSource,
+  now: new Date('2026-07-15T08:00:00+08:00'),
+});
+const shenyangStacardWinter = buildDataset(shenyangStacardFixture, {
+  stacardSource: shenyangStacardSource,
+  now: new Date('2026-01-15T08:00:00+08:00'),
+});
+// 北京时间 4/1 00:30（UTC 3/31 16:30）应为夏季；北京时间 11/1 00:30（UTC 10/31 16:30）应为冬季。
+const shenyangStacardBoundarySummer = buildDataset(shenyangStacardFixture, {
+  stacardSource: shenyangStacardSource,
+  now: new Date('2026-03-31T16:30:00Z'),
+});
+const shenyangStacardBoundaryWinter = buildDataset(shenyangStacardFixture, {
+  stacardSource: shenyangStacardSource,
+  now: new Date('2026-10-31T16:30:00Z'),
+});
+// 生产环境的沈阳同时有 data_timetable.js（官网入口）与 stacard/data.js（逐站首末班）。
+const shenyangStacardWithOfficial = buildDataset(shenyangStacardFixture, {
+  timetableSource: shenyangTimetableSource,
+  stacardSource: shenyangStacardSource,
+  now: new Date('2026-07-15T08:00:00+08:00'),
+});
 
 // ---------------------------------------------------------------------------
 console.log('── 1. 原始 data_lines.js 交路解析 ────────────────────');
@@ -1701,20 +1878,23 @@ console.log('\n── 11. 首末班数据（大连 / 长春 / 呼和浩特 / 沈
     );
   }
 
-  // 4) 沈阳：没有逐站首末班 → timetableAvailable=false + 官网查询入口；不编造。
-  check('沈阳数据集没有逐站首末班', shenyangWithTimetable.timetable.available === false);
-  checkEqual('沈阳首末班格式', shenyangWithTimetable.timetable.format, 'shenyang');
+  // 4) 沈阳「只有 data_timetable.js、没有 stacard」的降级：如实无逐站数据 + 官网查询入口；不编造。
+  check('沈阳（缺 stacard）没有逐站首末班', shenyangWithTimetable.timetable.available === false);
+  checkEqual('沈阳（缺 stacard）首末班格式', shenyangWithTimetable.timetable.format, 'shenyang');
   const shenyangStation = queryMetroStation(shenyangWithTimetable, '重工街');
   check('沈阳重工街站命中', shenyangStation.ok && shenyangStation.kind === 'station');
   if (shenyangStation.ok && shenyangStation.kind === 'station') {
     check(
-      '沈阳车站 timetableAvailable=false',
+      '沈阳（缺 stacard）车站 timetableAvailable=false',
       shenyangStation.station.timetableAvailable === false,
     );
-    check('沈阳车站不返回空 timetable 对象', shenyangStation.station.timetable === undefined);
     check(
-      '沈阳车站给稳定说明',
-      (shenyangStation.station.timetableNote ?? '').includes('暂未收录'),
+      '沈阳（缺 stacard）车站不返回空 timetable 对象',
+      shenyangStation.station.timetable === undefined,
+    );
+    check(
+      '沈阳（缺 stacard）车站给稳定说明',
+      (shenyangStation.station.timetableNote ?? '').includes('未取到逐站首末班'),
       shenyangStation.station.timetableNote,
     );
     check(
@@ -1726,11 +1906,17 @@ console.log('\n── 11. 首末班数据（大连 / 长春 / 呼和浩特 / 沈
   }
   const shenyangLine1 = queryMetroLine(shenyangWithTimetable, '1号线');
   if (shenyangLine1.ok && shenyangLine1.kind === 'line') {
-    check('沈阳线路 timetableAvailable=false', shenyangLine1.line.timetableAvailable === false);
-    check('沈阳线路不返回空 timetable 对象', shenyangLine1.line.timetable === undefined);
     check(
-      '沈阳线路给稳定说明',
-      (shenyangLine1.line.timetableNote ?? '').includes('暂未收录'),
+      '沈阳（缺 stacard）线路 timetableAvailable=false',
+      shenyangLine1.line.timetableAvailable === false,
+    );
+    check(
+      '沈阳（缺 stacard）线路不返回空 timetable 对象',
+      shenyangLine1.line.timetable === undefined,
+    );
+    check(
+      '沈阳（缺 stacard）线路给稳定说明',
+      (shenyangLine1.line.timetableNote ?? '').includes('未取到逐站首末班'),
       shenyangLine1.line.timetableNote,
     );
   } else {
@@ -1777,7 +1963,266 @@ console.log('\n── 11. 首末班数据（大连 / 长春 / 呼和浩特 / 沈
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n── 12. 文档同步（接口/许可/直通/首末班）───────────');
+console.log('\n── 12. 沈阳车站卡片（stacard/data.js）逐站首末班 ────');
+// ---------------------------------------------------------------------------
+{
+  // 0) 格式识别与北京时间季节口径（4–10 月夏季、其余冬季）。
+  checkEqual(
+    '识别沈阳 stacard 首末班格式',
+    detectMetroTimetableFormat(shenyangStacardSource),
+    'shenyang-stacard',
+  );
+  checkEqual(
+    '7 月为夏季',
+    resolveMetroTimetableSeason(new Date('2026-07-15T00:00:00+08:00')),
+    'summer',
+  );
+  checkEqual(
+    '1 月为冬季',
+    resolveMetroTimetableSeason(new Date('2026-01-15T00:00:00+08:00')),
+    'winter',
+  );
+  checkEqual(
+    '北京时间 4 月 1 日 00:30 为夏季（UTC 仍是 3/31）',
+    resolveMetroTimetableSeason(new Date('2026-03-31T16:30:00Z')),
+    'summer',
+  );
+  checkEqual(
+    '北京时间 11 月 1 日 00:30 为冬季（UTC 仍是 10/31）',
+    resolveMetroTimetableSeason(new Date('2026-10-31T16:30:00Z')),
+    'winter',
+  );
+  checkEqual(
+    '10 月 31 日 23:59 仍为夏季',
+    resolveMetroTimetableSeason(new Date('2026-10-31T23:59:00+08:00')),
+    'summer',
+  );
+
+  // 1) 夏季数据集：逐站解析 + line-first/line-last + 显式站点终点 + 夏/冬字段。
+  check(
+    '沈阳 stacard 数据集 available=true（不再当无首末班）',
+    shenyangStacardSummer.timetable.available === true,
+  );
+  checkEqual('沈阳 stacard 格式', shenyangStacardSummer.timetable.format, 'shenyang-stacard');
+  check(
+    '沈阳 stacard 来源与许可',
+    (shenyangStacardSummer.timetable.source ?? '').includes('沈阳地铁官网车站卡片数据') &&
+      (shenyangStacardSummer.timetable.source ?? '').includes('AGPL-3.0 / ODbL'),
+    shenyangStacardSummer.timetable.source,
+  );
+  check(
+    '沈阳 stacard note 说明夏季/冬季与季节口径',
+    (shenyangStacardSummer.timetable.note ?? '').includes('夏季') &&
+      (shenyangStacardSummer.timetable.note ?? '').includes('冬季') &&
+      (shenyangStacardSummer.timetable.note ?? '').includes('4–10'),
+    shenyangStacardSummer.timetable.note,
+  );
+  const sy0101 = queryMetroStation(shenyangStacardSummer, '十三号街');
+  check('沈阳 stacard 十三号街站命中', sy0101.ok && sy0101.kind === 'station');
+  if (sy0101.ok && sy0101.kind === 'station') {
+    check('十三号街 timetableAvailable=true', sy0101.station.timetableAvailable === true);
+    check('十三号街不再有「暂未收录」说明', sy0101.station.timetableNote === undefined);
+    const direction = sy0101.station.timetable?.directions[0];
+    checkEqual(
+      'line-last → 线路末站名 双马 + 夏季默认值',
+      [direction?.destination, direction?.first, direction?.last],
+      ['双马', '05:30', '22:30'],
+    );
+    checkEqual(
+      '末班保留夏季/冬季字段（首班相同则不拆）',
+      [direction?.lastSummer, direction?.lastWinter, direction?.firstSummer],
+      ['22:30', '22:20', undefined],
+    );
+    checkEqual('season 分列时 serviceLabel 标夏季/冬季', direction?.serviceLabel, '夏季/冬季');
+  }
+  const sy0102 = queryMetroStation(shenyangStacardSummer, '中央大街');
+  if (sy0102.ok && sy0102.kind === 'station') {
+    checkEqual(
+      '同站同线多方向（中央大街：十三号街 / 双马）',
+      (sy0102.station.timetable?.directions ?? []).map((item) => item.destination).sort(),
+      ['十三号街', '双马'].sort(),
+    );
+  } else {
+    check('沈阳 stacard 中央大街站命中', false);
+  }
+  const sy0117 = queryMetroStation(shenyangStacardSummer, '青年大街');
+  check('沈阳 stacard 换乘站青年大街命中', sy0117.ok && sy0117.kind === 'station');
+  if (sy0117.ok && sy0117.kind === 'station') {
+    const lineNames = new Set(sy0117.station.timetable?.directions.map((item) => item.lineName));
+    check('换乘站同时展示 1 号线与 2 号线首末班', lineNames.size === 2);
+    const sy01Up = sy0117.station.timetable?.directions.find(
+      (item) => item.lineName === '1号线' && item.destination === '十三号街',
+    );
+    checkEqual(
+      '1 号线（青年大街→十三号街）夏季值',
+      [sy01Up?.first, sy01Up?.last],
+      ['06:09', '23:39'],
+    );
+    const sy02Up = sy0117.station.timetable?.directions.find(
+      (item) => item.lineName === '2号线' && item.destination === '蒲田路',
+    );
+    checkEqual(
+      '2 号线首班也分夏/冬季',
+      [sy02Up?.first, sy02Up?.firstSummer, sy02Up?.firstWinter],
+      ['05:59', '05:59', '05:50'],
+    );
+  }
+  const sy0311 = queryMetroStation(shenyangStacardSummer, '千岛湖街');
+  if (sy0311.ok && sy0311.kind === 'station') {
+    const explicit = sy0311.station.timetable?.directions.find(
+      (item) => item.destination === '甘官',
+    );
+    checkEqual(
+      '显式站点 ID 终点（0310）解析成站名甘官',
+      [explicit?.destination, explicit?.first, explicit?.last],
+      ['甘官', '06:02', '23:02'],
+    );
+    const identicalSeason = sy0311.station.timetable?.directions.find(
+      (item) => item.destination === '李达',
+    );
+    checkEqual(
+      '夏/冬完全相同的方向只给 first/last',
+      [identicalSeason?.first, identicalSeason?.last, identicalSeason?.lastSummer],
+      ['06:10', '22:08', undefined],
+    );
+  } else {
+    check('沈阳 stacard 千岛湖街站命中', false);
+  }
+  const syLine1 = queryMetroLine(shenyangStacardSummer, '1号线');
+  check('沈阳 stacard 1 号线线路首末班可用', syLine1.ok && syLine1.kind === 'line');
+  if (syLine1.ok && syLine1.kind === 'line') {
+    check('1 号线 timetableAvailable=true', syLine1.line.timetableAvailable === true);
+    const up = syLine1.line.timetable?.directions.find((item) => item.direction === 'up');
+    const down = syLine1.line.timetable?.directions.find((item) => item.direction === 'down');
+    checkEqual(
+      '1 号线上行（首站→双马）',
+      [up?.destination, up?.first, up?.last],
+      ['双马', '05:30', '22:30'],
+    );
+    checkEqual(
+      '1 号线下行（末站→十三号街）',
+      [down?.destination, down?.first, down?.last],
+      ['十三号街', '05:30', '23:00'],
+    );
+    const sy0101Direction =
+      sy0101.ok && sy0101.kind === 'station' ? sy0101.station.timetable?.directions[0] : undefined;
+    check(
+      '线路首末班与端点车站一致（十三号街）',
+      up?.first === sy0101Direction?.first && up?.last === sy0101Direction?.last,
+    );
+  }
+  const syLine10 = queryMetroLine(shenyangStacardSummer, '10号线');
+  if (syLine10.ok && syLine10.kind === 'line') {
+    check('10 号线端点未收录时线路首末班如实不可用', syLine10.line.timetableAvailable === false);
+    check(
+      '10 号线不可用说明可读',
+      (syLine10.line.timetableNote ?? '').includes('未收录本线首末班'),
+      syLine10.line.timetableNote,
+    );
+  } else {
+    check('沈阳 stacard 10 号线命中', false);
+  }
+  const tramStation = queryMetroStation(shenyangStacardSummer, '李石寨');
+  if (tramStation.ok && tramStation.kind === 'station') {
+    check(
+      '有轨 HNT5 未收录 stacard 时如实无数据',
+      tramStation.station.timetableAvailable === false,
+    );
+    check(
+      '有轨 HNT5 车站说明为未收录',
+      tramStation.station.timetableNote === 'OpenMap 未收录本站首末班数据。',
+      tramStation.station.timetableNote,
+    );
+  } else {
+    check('沈阳 stacard 李石寨站命中', false);
+  }
+  // 生产环境同时有 data_timetable.js（官网入口）+ stacard：官网查询入口保留。
+  checkEqual(
+    '同时有 timetable + stacard 时格式为 shenyang-stacard',
+    shenyangStacardWithOfficial.timetable.format,
+    'shenyang-stacard',
+  );
+  const syOfficial = queryMetroStation(shenyangStacardWithOfficial, '中央大街');
+  if (syOfficial.ok && syOfficial.kind === 'station') {
+    check(
+      'stacard 数据下仍保留官网站点查询入口',
+      (syOfficial.station.officialQueryUrl ?? '').includes('stationId=0123'),
+      syOfficial.station.officialQueryUrl,
+    );
+    check('stacard 数据下车站首末班可用', syOfficial.station.timetableAvailable === true);
+  } else {
+    check('沈阳 stacard+官网入口 中央大街站命中', false);
+  }
+
+  // 2) 冬季数据集：同一份数据按注入时刻切到冬季时刻。
+  const winter0101 = queryMetroStation(shenyangStacardWinter, '十三号街');
+  if (winter0101.ok && winter0101.kind === 'station') {
+    const direction = winter0101.station.timetable?.directions[0];
+    checkEqual(
+      '冬季默认取 winter（首/末班 + 夏/冬季字段）',
+      [direction?.first, direction?.last, direction?.lastSummer, direction?.lastWinter],
+      ['05:30', '22:20', '22:30', '22:20'],
+    );
+  } else {
+    check('沈阳 stacard 冬季十三号街站命中', false);
+  }
+  const winter0117 = queryMetroStation(shenyangStacardWinter, '青年大街');
+  if (winter0117.ok && winter0117.kind === 'station') {
+    const sy01Up = winter0117.station.timetable?.directions.find(
+      (item) => item.lineName === '1号线' && item.destination === '十三号街',
+    );
+    const sy02Up = winter0117.station.timetable?.directions.find(
+      (item) => item.lineName === '2号线' && item.destination === '蒲田路',
+    );
+    checkEqual('冬季 1 号线末班为冬季值', [sy01Up?.last, sy01Up?.lastWinter], ['22:59', '22:59']);
+    checkEqual('冬季 2 号线首班为冬季值', [sy02Up?.first, sy02Up?.firstWinter], ['05:50', '05:50']);
+  } else {
+    check('沈阳 stacard 冬季青年大街站命中', false);
+  }
+
+  // 3) 边界：北京时间进入 4 月/11 月的瞬间切换。
+  const boundarySummer = queryMetroStation(shenyangStacardBoundarySummer, '十三号街');
+  const boundaryWinter = queryMetroStation(shenyangStacardBoundaryWinter, '十三号街');
+  checkEqual(
+    '北京时间 4/1 00:30 按夏季（末班 22:30）',
+    boundarySummer.ok && boundarySummer.kind === 'station'
+      ? boundarySummer.station.timetable?.directions[0]?.last
+      : undefined,
+    '22:30',
+  );
+  checkEqual(
+    '北京时间 11/1 00:30 按冬季（末班 22:20）',
+    boundaryWinter.ok && boundaryWinter.kind === 'station'
+      ? boundaryWinter.station.timetable?.directions[0]?.last
+      : undefined,
+    '22:20',
+  );
+
+  // 4) 问一问工具 summary 展示夏/冬季标签与来源。
+  const stacardStationResponse = queryMetroStation(shenyangStacardSummer, '十三号街');
+  const stacardLineResponse = queryMetroLine(shenyangStacardSummer, '1号线');
+  if (stacardStationResponse.ok && stacardStationResponse.kind === 'station') {
+    const summary = metroToolFormattingForTests.formatStationSummary(stacardStationResponse);
+    check(
+      '车站 summary 含沈阳 stacard 来源与夏/冬季标签',
+      summary.includes('沈阳地铁官网车站卡片数据') &&
+        summary.includes('夏季末') &&
+        summary.includes('冬季末'),
+      summary,
+    );
+  }
+  if (stacardLineResponse.ok && stacardLineResponse.kind === 'line') {
+    const summary = metroToolFormattingForTests.formatLineSummary(stacardLineResponse);
+    check(
+      '线路 summary 含首末班夏/冬季与来源',
+      summary.includes('首末班') && summary.includes('夏季') && summary.includes('05:30'),
+      summary,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n── 13. 文档同步（接口/许可/直通/首末班）───────────');
 // ---------------------------------------------------------------------------
 {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -1790,16 +2235,22 @@ console.log('\n── 12. 文档同步（接口/许可/直通/首末班）──
   check('文档说明交路（stationIds-wayN）问题', doc.includes('stationIds-way'));
   check('文档列明花桥跨城换乘', doc.includes('花桥') && doc.includes('换乘'));
   check(
-    '文档写明部分城市已收录首末班（大连/长春/呼和浩特）',
+    '文档写明部分城市已收录首末班（大连/长春/呼和浩特/沈阳）',
     doc.includes('首末班') &&
       doc.includes('大连') &&
       doc.includes('长春') &&
-      doc.includes('呼和浩特'),
+      doc.includes('呼和浩特') &&
+      doc.includes('沈阳'),
   );
   check(
-    '文档写明沈阳/哈尔滨暂未收录首末班',
-    doc.includes('沈阳') && doc.includes('哈尔滨') && doc.includes('暂未收录'),
+    '文档写明沈阳 stacard 逐站首末班（夏/冬季 + 来源许可）',
+    doc.includes('stacard') &&
+      doc.includes('firstSummer') &&
+      doc.includes('firstWinter') &&
+      doc.includes('夏季') &&
+      doc.includes('沈阳地铁官网车站卡片'),
   );
+  check('文档写明哈尔滨等城市暂未收录首末班', doc.includes('哈尔滨') && doc.includes('暂未收录'));
   check('文档说明 timetableAvailable 契约', doc.includes('timetableAvailable'));
   check('文档写明不含班次/票价', doc.includes('班次') && doc.includes('票价'));
   const interfacePath = path.join(repoRoot, 'tmp', 'feature-interface.md');

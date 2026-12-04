@@ -32,6 +32,7 @@ city/<id>/data_opening.js          # 开通时刻表（到点自动转正，CGO_
 city/<id>/data_notopen.js          # 未开通区段走向（NOT_OPEN_LINES，只用于渲染叠线）
 city/<id>/data_opening_history.js  # 开通沿革（CGO_OPENING_HISTORY）+ 幽灵站台点（CGO_OFFSTATION_PLATFORMS）
 city/<id>/data_timetable.js        # 首末班车（可选，各城市格式不同；见 2.4，无文件 = 该城市未收录）
+city/<id>/stacard/data.js          # 车站卡片（可选，目前主要沈阳）：逐站夏/冬季首末班（SHENYANG_STACARD_DATA，见 2.4）
 ```
 
 - 官方站点根：`https://centralgo.site/dev/openmap/`（默认）；
@@ -191,8 +192,9 @@ GET /api/metro/query?city=shenyang&line=1号线           → 线路：交路站
 GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名模糊搜索（返回候选，不替用户猜）
 ```
 
-（* 首末班只在部分城市收录：大连 / 长春 / 呼和浩特等；沈阳、哈尔滨等城市会返回
-`timetableAvailable:false` + 稳定说明，详见 2.4「首末班数据」。）
+（* 首末班只在部分城市收录：大连 / 长春 / 呼和浩特 / 沈阳等；其中沈阳来自车站卡片
+`stacard/data.js`，按夏季/冬季分列。哈尔滨等城市会返回 `timetableAvailable:false` + 稳定说明，
+详见 2.4「首末班数据」。）
 
 - `city` 支持 OpenMap 城市 id（`shenyang`）或中文名（`沈阳`/`沈阳市`）；省略且目录只有一个城市时自动使用，
   多城市返回 400 并附城市列表；`station` / `line` / `q` **三选一**（同时传返回 400）；
@@ -205,8 +207,9 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
 - 成功响应统一带 `source`（`name: CGo OpenMap` / `url` / `site` / `license: AGPL-3.0 / ODbL` /
   `licenseUrl` / `sourceUrl` / `fetchedAt`）与 `disclaimer`（不含班次/票价；首末班仅部分城市收录；
   直通以官方为准）；
-- 缓存与物料接口一致：`loadOpenMapCityBundle` + `fetchOpenMapFile` 的 1 小时 Next data cache，
-  数据集另有 1 小时进程内缓存（按「数据源根 + 城市」隔离）；本地管理员联调源生效时响应 `no-store`。
+- 缓存与物料接口一致：`loadOpenMapCityBundle` + `fetchOpenMapFile`（含可选的 `data_timetable.js` /
+  `stacard/data.js`）的 1 小时 Next data cache，数据集另有 1 小时进程内缓存（按「数据源根 + 城市」隔离）；
+  本地管理员联调源生效时响应 `no-store`。
 
 **响应契约（2026-12 定稿，机器人侧按此对接；类型见 `apps/web/lib/openmap-metro-query.ts`）**
 
@@ -241,7 +244,13 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
                 "orientation": "E", "status": "open", "accessible": false }],
     "exitsAvailable": true, "accessible": false, "accessibilityKnown": true,
     "operators": ["沈阳地铁…"], "note": "可选：跨城/未开通等提示",
-    "timetableAvailable": false, "timetableNote": "沈阳地铁暂未收录逐站首末班数据…",
+    "timetableAvailable": true,
+    "timetable": { "available": true,
+      "source": "沈阳地铁官网车站卡片数据（CGo OpenMap Shenyang stacard，AGPL-3.0 / ODbL）",
+      "note": "…当前按北京时间季节口径…展示夏季时刻…",
+      "directions": [{ "lineId": "SYM01", "lineName": "1号线", "destination": "双马",
+        "first": "05:30", "last": "22:30", "lastSummer": "22:30", "lastWinter": "22:20",
+        "serviceLabel": "夏季/冬季" }] },
     "officialQueryUrl": "https://www.symtc.com/wwmhm/stationInfo2?stationId=0123&…" },
   "source": {}, "disclaimer": "…", "notes": [] }
 
@@ -278,19 +287,20 @@ GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名�
 `city_not_found` / `invalid_request`（缺城市）额外带 `cities` 便于机器人提示补城市。
 注意 `station` / `line` / `q` 的 HTTP 状态分别为 200/404/400/502，机器人按 `error` 码分流即可。
 
-**首末班数据（`data_timetable.js`，2026-12 新增）**
+**首末班数据（`data_timetable.js` / `stacard/data.js`，2026-12 新增）**
 
-OpenMap 部分城市提供可选文件 `city/<id>/data_timetable.js`，**各城市格式不同**。接口按文件内容特征
-自动识别格式（不 eval、不联网），解析成统一的「方向首末班」。目前适配：
+OpenMap 部分城市提供可选文件 `city/<id>/data_timetable.js`（各城市格式不同），沈阳另有车站卡片
+`city/shenyang/stacard/data.js`（逐站夏/冬季首末班）。接口按文件内容特征自动识别格式（不 eval、不联网），
+解析成统一的「方向首末班」。目前适配：
 
-| 城市     | 源文件格式                                                                                                                               | 解析方式                              | 响应里的 `timetable.source`                                     | 覆盖                                         |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------- | -------------------------------------------- |
-| 大连     | `DALIAN_TIMETABLE_DATA`（车站 × 线路 × 班次，含 `includeWeekdays`）；`DALIAN_TIMETABLE_THROUGH_GROUPS` 描述 13 号线与 3 号线支线贯通区段 | `parseJsAssignmentLiteral`            | 大连公共交通建设投资集团「站点查询」公开接口（采集 2026-09-28） | 逐站逐线；工作日/休息日首末班                |
-| 长春     | `ccLine(...)` helper 构建（行按 `data_lines` 站序，剔除历史演示站 0323 辽宁路）                                                          | 小解析器提取调用（不 eval）           | 长春轨道交通集团首末班车时间表                                  | 逐站两方向；首班工作日/休息日、末班夏/冬季   |
-| 呼和浩特 | `GLOBAL_SCHEDULE_DATA[lineId][stationId].directions`（终点站名 → first/last）                                                            | `parseJsAssignmentLiteral`            | 呼和浩特地铁官网「列车时刻表」                                  | 逐站、按终点；官网无服务的方向不写入         |
-| 沈阳     | 只有官网站点查询入口（`SYMTC_STATION_INFO_BASE` + `SYMTC_OFFICIAL_STATION_ID_RULES`）与有轨端点时刻                                      | 按官网编号规则生成 `officialQueryUrl` | 沈阳地铁官网                                                    | **未收录逐站首末班**                         |
-| 哈尔滨   | 空骨架                                                                                                                                   | —                                     | —                                                               | 未收录                                       |
-| 其他     | 未适配格式                                                                                                                               | —                                     | —                                                               | `timetableAvailable:false` +「格式暂未适配」 |
+| 城市     | 源文件格式                                                                                                                                                                                                             | 解析方式                                  | 响应里的 `timetable.source`                                               | 覆盖                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| 大连     | `DALIAN_TIMETABLE_DATA`（车站 × 线路 × 班次，含 `includeWeekdays`）；`DALIAN_TIMETABLE_THROUGH_GROUPS` 描述 13 号线与 3 号线支线贯通区段                                                                               | `parseJsAssignmentLiteral`                | 大连公共交通建设投资集团「站点查询」公开接口（采集 2026-09-28）           | 逐站逐线；工作日/休息日首末班                                             |
+| 长春     | `ccLine(...)` helper 构建（行按 `data_lines` 站序，剔除历史演示站 0323 辽宁路）                                                                                                                                        | 小解析器提取调用（不 eval）               | 长春轨道交通集团首末班车时间表                                            | 逐站两方向；首班工作日/休息日、末班夏/冬季                                |
+| 呼和浩特 | `GLOBAL_SCHEDULE_DATA[lineId][stationId].directions`（终点站名 → first/last）                                                                                                                                          | `parseJsAssignmentLiteral`                | 呼和浩特地铁官网「列车时刻表」                                            | 逐站、按终点；官网无服务的方向不写入                                      |
+| 沈阳     | `stacard/data.js` 的 `SHENYANG_STACARD_DATA[stationId][lineId].serviceHours`（`summer`/`winter` 各一组 first/last，destination 可为 `line-first`/`line-last`/显式站点 ID）；`data_timetable.js` 只提供官网站点查询入口 | `parseJsAssignmentLiteral` + 官网编号规则 | 沈阳地铁官网车站卡片数据（CGo OpenMap Shenyang stacard，AGPL-3.0 / ODbL） | **逐站夏/冬季首末班**；stacard 覆盖 1/2/3 号线全部站、4/9/10 号线仅换乘站 |
+| 哈尔滨   | 空骨架                                                                                                                                                                                                                 | —                                         | —                                                                         | 未收录                                                                    |
+| 其他     | 未适配格式                                                                                                                                                                                                             | —                                         | —                                                                         | `timetableAvailable:false` +「格式暂未适配」                              |
 
 契约（车站与线路都有 `timetableAvailable`；有数据时给 `timetable`，无数据时给 `timetableNote`，
 **不返回空对象、不编造时刻**）：
@@ -312,11 +322,13 @@ station.timetable?: {
     last: string;
     firstWorkday?: string;
     firstRestday?: string; // 大连：首班分工作日/休息日
+    firstSummer?: string;
+    firstWinter?: string; // 沈阳：首班分夏季/冬季（夏冬相同时省略）
     lastWorkday?: string;
     lastRestday?: string; // 大连：末班分工作日/休息日（扩展字段）
     lastSummer?: string;
-    lastWinter?: string; // 长春：末班分夏季/冬季
-    serviceLabel?: string; // 车种/服务标签（如「全程车」）
+    lastWinter?: string; // 长春/沈阳：末班分夏季/冬季（相同时省略）
+    serviceLabel?: string; // 车种/服务标签（如「全程车」「夏季/冬季」）
   }>;
 };
 station.officialQueryUrl?: string; // 官网站点查询入口（沈阳按官网编号规则生成；大连/长春/呼和浩特来自源文件）
@@ -330,8 +342,13 @@ station.officialQueryUrl?: string; // 官网站点查询入口（沈阳按官网
   （由 `data_timetable.js` 的 `DALIAN_TIMETABLE_THROUGH_GROUPS` 合并），不会把缺失数据当官方时刻补齐；
 - 长春首班分工作日/休息日、末班分夏季/冬季：`first`/`last` 给默认值（工作日/夏季），同时保留分日/分季字段；
   `ccLine` 行数必须与 OpenMap 站序一致；不一致（数据版本不同步）时该方向**不展示**并在 `note` 说明，避免时刻错位；
+- 沈阳车站卡片按 `summer`/`winter` 两组给出首末班：**夏/冬不同才写 `firstSummer/firstWinter/lastSummer/lastWinter`**，
+  `first`/`last` 按**北京时间季节口径（4–10 月为夏季，其余为冬季）**取当前值，`serviceLabel` 标「夏季/冬季」；
+  `destination` 的 `line-first`/`line-last` 解析为线路首/末站名，显式站点 ID（如 0310 甘官）解析为站名；
+  车站卡片只覆盖部分线路（1/2/3 号线全部车站，4/9/10 号线仅换乘站），端点未收录的线路（如 10 号线）
+  线路首末班如实不可用；
 - 车站响应会过滤「往本站」的伪方向；线路响应方向与端点车站首末班保持一致（校验脚本断言）；
-- 沈阳/哈尔滨等无数据城市**不推算、不编造**，只返回稳定说明；沈阳另有 `officialQueryUrl` 可打开官网查询；
+- 无数据城市（哈尔滨等）**不推算、不编造**，只返回稳定说明；沈阳同时保留 `officialQueryUrl` 可打开官网查询；
 - 数据来源与时效必须随响应展示（`timetable.source`，大连接口另有 `retrievedAt`）。
 
 **关键实现：交路（`stationIds-wayN`）**
@@ -374,8 +391,8 @@ OpenMap 没有直通/共线字段，接口**不推断**。已确认的少量关�
 解放日报花桥换乘通道报道），如有调整以当地运营方公告为准。
 
 **数据边界**：接口不提供班次（车次号/发车间隔）、票价与实时运营状态；首末班只在部分城市收录
-（大连、长春、呼和浩特等，见上文），沈阳、哈尔滨等城市如实返回「暂未收录」；
-出入口数据著作权归高德与各城市地铁官方（OpenMap 仅二次整理），详情见第 7 节。
+（大连、长春、呼和浩特、沈阳等，见上文；沈阳来自车站卡片，按夏季/冬季分列），哈尔滨等城市如实返回
+「暂未收录」；出入口数据著作权归高德与各城市地铁官方（OpenMap 仅二次整理），详情见第 7 节。
 
 ## 3. 工作台怎么用
 
@@ -402,19 +419,19 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 
 ### 3.3 信息损失（如实告知）
 
-| 信息                      | 带入 | 说明                                                                                                                          |
-| ------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 站名 / 英文名             | ✅   | 城市数据与工程 JSON 都有                                                                                                      |
-| 线路名 / 颜色 / 站序      | ✅   | 站序来自 `stationIds`，颜色统一大写 `#RRGGBB`                                                                                 |
-| 换乘线路 / 换乘站         | ✅   | 节点 lineKeys/lineColors 归并                                                                                                 |
-| 出入口 / 无障碍电梯       | ✅   | 来自 `data_exits.js` / `data_facilities.js`，见 2.1；**只有城市项目提供了这些文件的城市才有**（见第 7 节数据缺口）            |
-| 未开通站 / 未开通区段     | ◐    | 默认不进入「已开通视图」（机器人不会抽到未开通站）；快照额外保存 `unopenedTopology`，模板库可勾选「计入未开通区段」后使用     |
-| 已关闭 / 拆除 / 沿革演示  | ✅   | **默认与完整拓扑都不计入**（口径见 3.4）；靠 `data_opening_history.js` 终态判定                                               |
-| 首末班（部分城市）        | ◐    | 来自 `data_timetable.js`（格式城市各异，见 2.4）；大连/长春/呼和浩特有逐站数据，沈阳/哈尔滨等暂无；不进快照，只在查询接口输出 |
-| 折点 / 圆角 / 并行偏移    | ❌   | 折线退化为直线（`pathKind: 'unknown'`），线路图形态与原图有差异                                                               |
-| 水域 / 图例 / 题字 / 装饰 | ❌   | 不进入快照                                                                                                                    |
-| 运营单位名称              | ◐    | 城市目录有 `company`（只取参与拓扑的线路）；工程 JSON 没有                                                                    |
-| 运营单位徽标              | ◐    | 有 CGoUI 内置城市图标时生成字标/徽标；CGoUI 未收录时用注册表 svglogo 兜底；都没有则纯文字字标                                 |
+| 信息                      | 带入 | 说明                                                                                                                                                               |
+| ------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 站名 / 英文名             | ✅   | 城市数据与工程 JSON 都有                                                                                                                                           |
+| 线路名 / 颜色 / 站序      | ✅   | 站序来自 `stationIds`，颜色统一大写 `#RRGGBB`                                                                                                                      |
+| 换乘线路 / 换乘站         | ✅   | 节点 lineKeys/lineColors 归并                                                                                                                                      |
+| 出入口 / 无障碍电梯       | ✅   | 来自 `data_exits.js` / `data_facilities.js`，见 2.1；**只有城市项目提供了这些文件的城市才有**（见第 7 节数据缺口）                                                 |
+| 未开通站 / 未开通区段     | ◐    | 默认不进入「已开通视图」（机器人不会抽到未开通站）；快照额外保存 `unopenedTopology`，模板库可勾选「计入未开通区段」后使用                                          |
+| 已关闭 / 拆除 / 沿革演示  | ✅   | **默认与完整拓扑都不计入**（口径见 3.4）；靠 `data_opening_history.js` 终态判定                                                                                    |
+| 首末班（部分城市）        | ◐    | 来自 `data_timetable.js` / `stacard/data.js`（格式城市各异，见 2.4）；大连/长春/呼和浩特/沈阳有逐站数据（沈阳分夏/冬季），哈尔滨等暂无；不进快照，只在查询接口输出 |
+| 折点 / 圆角 / 并行偏移    | ❌   | 折线退化为直线（`pathKind: 'unknown'`），线路图形态与原图有差异                                                                                                    |
+| 水域 / 图例 / 题字 / 装饰 | ❌   | 不进入快照                                                                                                                                                         |
+| 运营单位名称              | ◐    | 城市目录有 `company`（只取参与拓扑的线路）；工程 JSON 没有                                                                                                         |
+| 运营单位徽标              | ◐    | 有 CGoUI 内置城市图标时生成字标/徽标；CGoUI 未收录时用注册表 svglogo 兜底；都没有则纯文字字标                                                                      |
 
 ### 3.4 当前状态口径：默认快照排除什么（本轮明确定义）
 
@@ -583,13 +600,13 @@ node_modules\.bin\tsx.CMD -e "import('./apps/web/lib/openmap-city-source.ts').th
 实测五城（2026-11-29 抓取）的缺口矩阵与建议字段 schema 见
 [`tmp/OPENMAP-CITY-DATA-REQUEST.md`](../tmp/OPENMAP-CITY-DATA-REQUEST.md)（可直接转发给城市项目会话）：
 
-| 城市     | data_exits          | data_facilities              | data_opening     | data_timetable                       | 主要缺口                                                     |
-| -------- | ------------------- | ---------------------------- | ---------------- | ------------------------------------ | ------------------------------------------------------------ |
-| 沈阳     | ✅                  | ✅                           | ✅（空表）       | ⚠ 只有官网站点查询入口，无逐站首末班 | 数据最全，示例线网采用；缺逐站首末班                         |
-| 大连     | ✅（无 lines 字段） | ✅（位置段无出口编号）       | ✅（空表）       | ✅ 逐站逐线（含 13↔3 支线贯通区段）  | 出口无法按线路分组、无法推导无障碍电梯；缺 `stacard/data.js` |
-| 长春     | ✅                  | ✅（位置段无「出入口」）     | ✅（2 条已过点） | ✅ 逐站两方向（首班分日、末班分季）  | 无法推导无障碍电梯；缺 `stacard/data.js`                     |
-| 哈尔滨   | ✅                  | ❌ 无文件                    | ❌ 无文件        | ❌ 空骨架                            | 缺设施/开通语义/首末班文件                                   |
-| 呼和浩特 | ✅                  | ❌（文件是层级图，不是设施） | ❌ 无文件        | ✅ 逐站按终点                        | 缺设施与开通语义文件                                         |
+| 城市     | data_exits          | data_facilities              | data_opening     | data_timetable                                                         | 主要缺口                                                                |
+| -------- | ------------------- | ---------------------------- | ---------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 沈阳     | ✅                  | ✅                           | ✅（空表）       | ✅ 逐站夏/冬季（`stacard/data.js`，1/2/3 号线全站、4/9/10 号线换乘站） | 数据最全；4/9/10 号线车站卡片覆盖不全，端点缺失的线路无法生成线路首末班 |
+| 大连     | ✅（无 lines 字段） | ✅（位置段无出口编号）       | ✅（空表）       | ✅ 逐站逐线（含 13↔3 支线贯通区段）                                    | 出口无法按线路分组、无法推导无障碍电梯                                  |
+| 长春     | ✅                  | ✅（位置段无「出入口」）     | ✅（2 条已过点） | ✅ 逐站两方向（首班分日、末班分季）                                    | 无法推导无障碍电梯                                                      |
+| 哈尔滨   | ✅                  | ❌ 无文件                    | ❌ 无文件        | ❌ 空骨架                                                              | 缺设施/开通语义/首末班文件                                              |
+| 呼和浩特 | ✅                  | ❌（文件是层级图，不是设施） | ❌ 无文件        | ✅ 逐站按终点                                                          | 缺设施与开通语义文件                                                    |
 
 雨城通侧消费口径（建议城市项目遵循）：`data_exits.js` 每条口补 `lines`（线路名数组）；
 `data_facilities.js` 的 `location` 用「地面-站厅 X出入口」明确到出口编号；`data_opening.js` 统一到点语义；
@@ -606,10 +623,14 @@ node_modules\.bin\tsx.CMD -e "import('./apps/web/lib/openmap-city-source.ts').th
   `data_stations.js` 站型，或后续把 `data_opening.js` 的站型映射暴露给查询层；
 - **直通/共线/跨城关系**：OpenMap 无字段，目前靠 `OPENMAP_METRO_THROUGH_SERVICE_NOTES` 人工维护；
   新增关系请补白名单并注明来源与生效日期，不要写进线路站序；
-- **首末班格式**：`data_timetable.js` 每个城市一套格式，接口目前只适配大连（`DALIAN_TIMETABLE_DATA`）、
-  长春（`ccLine` 构建）、呼和浩特（`GLOBAL_SCHEDULE_DATA`）与沈阳（官网查询入口）；南京、苏州等城市
-  已有首末班文件但格式未适配，会返回 `timetableAvailable:false` +「格式暂未适配」说明。新增城市请按
-  `buildMetroCityTimetableDataset` 增加解析分支并同步本文件与 `tmp/feature-interface.md` 第 5 节。
+- **首末班格式**：`data_timetable.js` 每个城市一套格式，沈阳另有 `stacard/data.js`（`SHENYANG_STACARD_DATA`）。
+  接口目前适配大连（`DALIAN_TIMETABLE_DATA`）、长春（`ccLine` 构建）、呼和浩特（`GLOBAL_SCHEDULE_DATA`）、
+  沈阳（`SHENYANG_STACARD_DATA` 夏/冬季 + `data_timetable.js` 官网入口）；南京、苏州等城市
+  已有首末班文件但格式未适配，会返回 `timetableAvailable:false` +「格式暂未适配」说明。
+- **沈阳 `stacard` 覆盖缺口**：车站卡片目前 1/2/3 号线全部车站、4/9/10 号线仅换乘站；10 号线等端点站
+  没有卡片数据，线路响应会如实返回「未收录本线首末班」（车站级数据仍可查）。建议城市项目补齐各线全部车站卡片。
+  新增城市/格式请按 `buildMetroCityTimetableDataset` 增加解析分支并同步本文件与
+  `tmp/feature-interface.md` 第 5 节。
 
 ## 8. 暂未做 / 后续
 

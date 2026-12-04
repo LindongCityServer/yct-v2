@@ -60,7 +60,7 @@ export const OPENMAP_METRO_QUERY_SITE_URL = 'https://centralgo.site/dev/openmap/
 
 /** 所有成功响应都会带上的免责与数据边界说明。 */
 export const METRO_QUERY_DISCLAIMER =
-  '数据来源：CGo OpenMap（AGPL-3.0 / ODbL）。OpenMap 收录线网拓扑（线路、车站、出入口、运营单位），不含班次、票价与实时运营状态；首末班只在部分城市（大连、长春、呼和浩特等）收录，沈阳、哈尔滨等城市暂未收录（响应里的 timetableAvailable 会标明）。直通/共线运行关系以车内报站和当地官方信息为准。';
+  '数据来源：CGo OpenMap（AGPL-3.0 / ODbL）。OpenMap 收录线网拓扑（线路、车站、出入口、运营单位），不含班次、票价与实时运营状态；首末班只在部分城市（大连、长春、呼和浩特、沈阳等）收录，哈尔滨等城市暂未收录（响应里的 timetableAvailable 会标明）。直通/共线运行关系以车内报站和当地官方信息为准。';
 
 /** 城市没有逐站首末班数据时的稳定说明（不得用空对象或编造时刻替代）。 */
 export const METRO_TIMETABLE_UNAVAILABLE_NOTE = '该城市暂未收录首末班数据。';
@@ -211,22 +211,30 @@ export interface MetroTimetableEntryRecord {
   /** 首班分工作日/休息日（仅当源数据分开给出且不同时保留）。 */
   firstWorkday?: string;
   firstRestday?: string;
+  /** 首班分夏季/冬季（沈阳 stacard；仅当夏/冬季不同时保留）。 */
+  firstSummer?: string;
+  firstWinter?: string;
   /** 末班分工作日/休息日（大连格式）。 */
   lastWorkday?: string;
   lastRestday?: string;
-  /** 末班分夏季/冬季（长春格式）。 */
+  /** 末班分夏季/冬季（长春/沈阳；仅当夏/冬季不同时保留）。 */
   lastSummer?: string;
   lastWinter?: string;
-  /** 数据源标注的服务/车种标签（如“全程车”“工作日/休息日”），没有时省略。 */
+  /** 数据源标注的服务/车种标签（如“全程车”“夏季/冬季”），没有时省略。 */
   serviceLabel?: string;
 }
 
-/** 城市的首末班数据索引（`data_timetable.js` 解析结果）。 */
+/** 城市的首末班数据索引（`data_timetable.js` / `stacard/data.js` 解析结果）。 */
 export interface MetroCityTimetableDataset {
   /** 是否解析到逐站首末班数据。 */
   available: boolean;
-  /** 数据格式标识（用于文档与排查）：dalian / changchun / hohhot / shenyang / empty / unsupported。 */
-  format: 'dalian' | 'changchun' | 'hohhot' | 'shenyang' | 'empty' | 'unsupported';
+  /**
+   * 数据格式标识（用于文档与排查）：
+   * dalian / changchun / hohhot / shenyang（仅官网入口）/ shenyang-stacard（逐站夏/冬季）/
+   * empty / unsupported。
+   */
+  format:
+    'dalian' | 'changchun' | 'hohhot' | 'shenyang' | 'shenyang-stacard' | 'empty' | 'unsupported';
   /** 展示给用户的数据来源；无数据时省略。 */
   source?: string;
   /** 数据说明（来源时效、贯通区段合并、季节性末班等）。 */
@@ -290,6 +298,10 @@ export interface BuildMetroCityDatasetInput {
   linesSource: string;
   /** 可选：`city/<id>/data_timetable.js` 原始文本；缺省 = 该城市没有首末班数据。 */
   timetableSource?: string;
+  /** 可选：`city/<id>/stacard/data.js` 原始文本（目前只有沈阳有，逐站夏/冬季首末班）。 */
+  stacardSource?: string;
+  /** 判定季节的「当前时刻」（北京时间 4–10 月为夏季）；缺省 `new Date()`，离线测试可注入。 */
+  now?: Date;
   /** 同一城市的 bundle（提供当前状态排除口径、出入口资料、来源与拉取时间）。 */
   bundle: OpenMapCityBundle;
 }
@@ -502,6 +514,8 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
 
   const timetable = buildMetroCityTimetableDataset({
     ...(input.timetableSource ? { source: input.timetableSource } : {}),
+    ...(input.stacardSource ? { stacardSource: input.stacardSource } : {}),
+    ...(input.now ? { now: input.now } : {}),
     cityId: input.city.id,
     lines: lines.map((line) => ({ id: line.id, name: line.name, stationIds: line.stationIds })),
     stationName: (stationId) => {
@@ -587,6 +601,8 @@ export function detectMetroTimetableFormat(source: string | undefined): MetroTim
   if (!text) return 'empty';
   if (/DALIAN_TIMETABLE_DATA\s*=/u.test(text)) return 'dalian';
   if (/ccLine\s*\(/u.test(text)) return 'changchun';
+  // 沈阳车站卡片（stacard/data.js）：逐站夏/冬季首末班，必须先于 shenyang 的官网入口判断。
+  if (/SHENYANG_STACARD_DATA\s*=/u.test(text)) return 'shenyang-stacard';
   // 沈阳用官网编号规则生成逐站查询入口，必须先于「空骨架」判断（它的 GLOBAL_SCHEDULE_DATA 初始也是 {}）。
   if (/SYMTC_STATION_INFO_BASE|SYMTC_OFFICIAL_STATION_ID_RULES/u.test(text)) return 'shenyang';
   // 空骨架必须在格式判断之前识别：南京/哈尔滨等城市只有占位文件，不能误判成呼和浩特。
@@ -603,6 +619,10 @@ export function detectMetroTimetableFormat(source: string | undefined): MetroTim
 
 interface TimetableBuildInput {
   source?: string;
+  /** 沈阳车站卡片 `stacard/data.js` 原文（可选；有则合并进逐站首末班）。 */
+  stacardSource?: string;
+  /** 判定当前季节（北京时间 4–10 月夏季）；缺省 `new Date()`。 */
+  now?: Date;
   cityId: string;
   lines: ReadonlyArray<{ id: string; name: string; stationIds: string[] }>;
   stationName: (stationId: string) => string | undefined;
@@ -635,6 +655,15 @@ export function buildMetroCityTimetableDataset(
   const source = input.source;
   const format = detectMetroTimetableFormat(source);
   const text = source ?? '';
+  // 沈阳车站卡片（stacard/data.js）优先合并：有逐站夏/冬季数据时，不再把沈阳当“无首末班”。
+  const stacard = buildShenyangStacardTimetable(input.stacardSource, input);
+  if (stacard) {
+    const base =
+      format === 'shenyang'
+        ? buildShenyangTimetable(text, input)
+        : emptyTimetable('shenyang-stacard', METRO_TIMETABLE_UNAVAILABLE_NOTE);
+    return mergeShenyangStacardTimetable(base, stacard);
+  }
   switch (format) {
     case 'dalian':
       return buildDalianTimetable(text, input);
@@ -643,6 +672,7 @@ export function buildMetroCityTimetableDataset(
     case 'hohhot':
       return buildHohhotTimetable(text, input);
     case 'shenyang':
+    case 'shenyang-stacard':
       return buildShenyangTimetable(text, input);
     case 'empty':
       return emptyTimetable('empty', METRO_TIMETABLE_UNAVAILABLE_NOTE);
@@ -1111,13 +1141,149 @@ function buildShenyangTimetable(
   return {
     ...emptyTimetable(
       'shenyang',
-      '沈阳地铁暂未收录逐站首末班数据，可打开车站的官网查询（officialQueryUrl）查看。',
+      '沈阳地铁暂未取到逐站首末班（车站卡片 stacard/data.js 缺失或读取失败），可打开车站的官网查询（officialQueryUrl）查看。',
       {
         ...(base ? { source: '沈阳地铁官网站点查询' } : {}),
-        note: '沈阳地铁目前没有逐站首末班数据；OpenMap 只提供官网站点查询入口（有轨 HNT5 端点时刻暂未纳入首末班接口）。',
+        note: '沈阳地铁的逐站首末班来自车站卡片 stacard/data.js，本次未取到；OpenMap 只提供官网站点查询入口（有轨 HNT5 端点时刻暂未纳入首末班接口）。',
       },
     ),
     officialQueryUrlByStationId,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 沈阳车站卡片（city/shenyang/stacard/data.js）：逐站夏/冬季首末班
+// ---------------------------------------------------------------------------
+
+/** 与 CGo OpenMap 共享层一致：北京时间 4–10 月为夏季，其余月份为冬季。 */
+export function resolveMetroTimetableSeason(now: Date = new Date()): 'summer' | 'winter' {
+  // 中国无夏令时，直接用 UTC+8 换算月份即可（避免依赖运行环境的时区数据库）。
+  const beijingMonth = new Date(now.getTime() + 8 * 60 * 60 * 1000).getUTCMonth() + 1;
+  return beijingMonth >= 4 && beijingMonth <= 10 ? 'summer' : 'winter';
+}
+
+interface ShenyangStacardTimetable {
+  entriesByStationLine: Map<string, MetroTimetableEntryRecord[]>;
+  source: string;
+  note: string;
+  season: 'summer' | 'winter';
+}
+
+/**
+ * 解析沈阳车站卡片数据（纯函数，不 eval）。
+ *
+ * 结构：`SHENYANG_STACARD_DATA[stationId][lineId] = { location, serviceHours: [
+ *   { destination: 'line-first'|'line-last'|站点ID, summer: { first, last }, winter: { first, last } }
+ * ] }`。
+ * - destination 代号解析成线路首/末站名（显式站点 ID 解析成站名）；
+ * - 夏/冬时刻不同时写 `firstSummer/firstWinter/lastSummer/lastWinter`，`first`/`last`
+ *   按当前北京时间季节取值；夏季/冬季相同时只写 `first`/`last`。
+ */
+function buildShenyangStacardTimetable(
+  source: string | undefined,
+  input: TimetableBuildInput,
+): ShenyangStacardTimetable | undefined {
+  const text = source?.trim();
+  if (!text) return undefined;
+  const data = asRecord(parseTimetableAssignment(text, 'SHENYANG_STACARD_DATA'));
+  if (!data) return undefined;
+  const lineById = new Map(input.lines.map((line) => [line.id, line] as const));
+  const season = resolveMetroTimetableSeason(input.now);
+  const entriesByStationLine = new Map<string, MetroTimetableEntryRecord[]>();
+  for (const [stationIdRaw, byLineRaw] of Object.entries(data)) {
+    const stationId = stationIdRaw.trim();
+    const byLine = asRecord(byLineRaw);
+    if (!stationId || !byLine) continue;
+    for (const [lineId, infoRaw] of Object.entries(byLine)) {
+      const line = lineById.get(lineId);
+      const info = asRecord(infoRaw);
+      if (!line || !info) continue;
+      const serviceHours = Array.isArray(info.serviceHours) ? info.serviceHours : [];
+      const records: MetroTimetableEntryRecord[] = [];
+      for (const entryRaw of serviceHours) {
+        const entry = asRecord(entryRaw);
+        const destinationCode = readString(entry?.destination);
+        if (!entry || !destinationCode) continue;
+        const destination = resolveShenyangStacardDestination(
+          destinationCode,
+          line,
+          input.stationName,
+        );
+        const summer = normalizeStacardHours(entry.summer);
+        const winter = normalizeStacardHours(entry.winter);
+        if (!summer && !winter) continue;
+        const firstSummer = summer?.first;
+        const firstWinter = winter?.first;
+        const lastSummer = summer?.last;
+        const lastWinter = winter?.last;
+        const splitFirst = Boolean(firstSummer && firstWinter && firstSummer !== firstWinter);
+        const splitLast = Boolean(lastSummer && lastWinter && lastSummer !== lastWinter);
+        const first =
+          (season === 'summer' ? (firstSummer ?? firstWinter) : (firstWinter ?? firstSummer)) ?? '';
+        const last =
+          (season === 'summer' ? (lastSummer ?? lastWinter) : (lastWinter ?? lastSummer)) ?? '';
+        records.push({
+          lineId,
+          lineName: line.name,
+          destination,
+          first,
+          last,
+          ...(splitFirst ? { firstSummer, firstWinter } : {}),
+          ...(splitLast ? { lastSummer, lastWinter } : {}),
+          ...(splitFirst || splitLast ? { serviceLabel: '夏季/冬季' } : {}),
+        });
+      }
+      if (records.length) entriesByStationLine.set(`${stationId}|${lineId}`, records);
+    }
+  }
+  if (!entriesByStationLine.size) return undefined;
+  const seasonLabel = season === 'summer' ? '夏季' : '冬季';
+  return {
+    entriesByStationLine,
+    season,
+    source: '沈阳地铁官网车站卡片数据（CGo OpenMap Shenyang stacard，AGPL-3.0 / ODbL）',
+    note: `沈阳车站卡片按夏季/冬季分别给出首末班；当前按北京时间季节口径（4–10 月夏季、其余月份冬季）展示${seasonLabel}时刻，响应同时保留 firstSummer/firstWinter/lastSummer/lastWinter 供切换查看；官网站点查询入口继续保留。`,
+  };
+}
+
+function normalizeStacardHours(value: unknown): { first?: string; last?: string } | undefined {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  const first = normalizeTimetableTime(record.first);
+  const last = normalizeTimetableTime(record.last);
+  if (!first && !last) return undefined;
+  return { ...(first ? { first } : {}), ...(last ? { last } : {}) };
+}
+
+function resolveShenyangStacardDestination(
+  code: string,
+  line: { stationIds: readonly string[] },
+  stationName: (stationId: string) => string | undefined,
+): string {
+  if (code === 'line-first') {
+    const firstId = line.stationIds[0];
+    return (firstId ? stationName(firstId) : undefined) ?? firstId ?? code;
+  }
+  if (code === 'line-last') {
+    const lastId = line.stationIds[line.stationIds.length - 1];
+    return (lastId ? stationName(lastId) : undefined) ?? lastId ?? code;
+  }
+  return stationName(code) ?? code;
+}
+
+function mergeShenyangStacardTimetable(
+  base: MetroCityTimetableDataset,
+  stacard: ShenyangStacardTimetable,
+): MetroCityTimetableDataset {
+  return {
+    available: true,
+    format: 'shenyang-stacard',
+    source: stacard.source,
+    note: stacard.note,
+    entriesByStationLine: new Map([...base.entriesByStationLine, ...stacard.entriesByStationLine]),
+    officialQueryUrlByStationId: base.officialQueryUrlByStationId,
+    throughGroups: [],
+    unavailableNote: 'OpenMap 未收录本站首末班数据。',
   };
 }
 
@@ -1348,6 +1514,7 @@ function buildLineTimetableInfo(
     noteParts.push('仅收录下行方向首末班。');
   }
   noteParts.push('由线路两端站（首站/末站）的首末班生成；区间车、小交路未列入。');
+  if (dataset.timetable.note) noteParts.push(dataset.timetable.note);
   return {
     available: true,
     timetable: {
@@ -1387,8 +1554,9 @@ export interface LoadMetroCityDatasetOptions {
  * 加载一个城市的查询数据集。
  *
  * 复用 `loadOpenMapCityBundle`（1 小时缓存、可选文件降级、当前状态口径），另外用
- * `fetchOpenMapFile` 拉原始 `data_stations.js` / `data_lines.js`（同样带 1 小时
- * Next data cache）；结果再按「数据源根 + 城市」进程内缓存 1 小时。
+ * `fetchOpenMapFile` 拉原始 `data_stations.js` / `data_lines.js`、可选首末班文件
+ * `data_timetable.js` 与沈阳车站卡片 `stacard/data.js`（同样带 1 小时 Next data cache）；
+ * 结果再按「数据源根 + 城市」进程内缓存 1 小时。`options.now` 同时用于开通口径与首末班季节判定。
  */
 export async function loadMetroCityDataset(
   cityIdInput: string,
@@ -1407,12 +1575,14 @@ export async function loadMetroCityDataset(
     ...(options.now ? { now: options.now } : {}),
   };
   const fetchOptions = options.baseUrl ? { baseUrl: options.baseUrl } : {};
-  const [bundle, stationsFile, linesFile, timetableFile] = await Promise.all([
+  const [bundle, stationsFile, linesFile, timetableFile, stacardFile] = await Promise.all([
     loadOpenMapCityBundle(cityId, sourceOptions),
     fetchOpenMapFile(`city/${cityId}/data_stations.js`, fetchOptions),
     fetchOpenMapFile(`city/${cityId}/data_lines.js`, fetchOptions),
     // 可选文件：城市没有首末班数据时 404 属正常（按「该城市未收录」处理），不报错。
     fetchOpenMapFile(`city/${cityId}/data_timetable.js`, fetchOptions),
+    // 可选文件：沈阳等城市的车站卡片（逐站夏/冬季首末班）；其他城市 404 属正常。
+    fetchOpenMapFile(`city/${cityId}/stacard/data.js`, fetchOptions),
   ]);
   if (!stationsFile.file || !linesFile.file) {
     throw new Error(
@@ -1432,6 +1602,9 @@ export async function loadMetroCityDataset(
     stationsSource: stationsFile.file.text,
     linesSource: linesFile.file.text,
     ...(timetableFile.file ? { timetableSource: timetableFile.file.text } : {}),
+    ...(stacardFile.file ? { stacardSource: stacardFile.file.text } : {}),
+    // 季节判定（夏/冬季首末班）与 bundle 的「当前时刻」保持一致。
+    ...(options.now ? { now: options.now } : {}),
     bundle,
   });
   if (!options.now) {

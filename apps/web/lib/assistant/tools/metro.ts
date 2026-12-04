@@ -16,14 +16,15 @@ import type { AssistantTool, AssistantToolReference, AssistantToolResult } from 
  * 数据与 `/api/metro/query` 同一份 CGo OpenMap 城市数据（AGPL-3.0 / ODbL）：
  * - 车站：所属线路/颜色、换乘线路、出入口、无障碍电梯、运营单位、开通状态、首末班；
  * - 线路：交路站序（支持多交路支线）、换乘站、首末站、运营单位、未开通区段、首末班；
- * - 首末班只在部分城市收录（大连 / 长春 / 呼和浩特等），沈阳、哈尔滨等城市如实返回
+ * - 首末班只在部分城市收录（大连 / 长春 / 呼和浩特 / 沈阳等）；沈阳来自车站卡片
+ *   `stacard/data.js`，按夏季/冬季分别给出首末班；哈尔滨等城市如实返回
  *   `timetableAvailable=false`，**不推算、不编造**；
  * - 不含班次（车次号/发车间隔）、票价与实时运营状态；直通/共线关系来自 OpenMap
  *   源码外的人工白名单，只以提示文案出现。
  *
  * scope 是 `reality`（现实查询）；城市用中文名或 OpenMap 城市 id，例如「沈阳」「shenyang」。
  */
-const METRO_TOOL_SOURCE_NOTE = `${OPENMAP_METRO_QUERY_SOURCE_NAME}（AGPL-3.0 / ODbL）：线网拓扑不含班次与票价；首末班只在部分城市收录（大连/长春/呼和浩特等），沈阳/哈尔滨等城市暂未收录；直通/共线以车内报站和当地官方信息为准。`;
+const METRO_TOOL_SOURCE_NOTE = `${OPENMAP_METRO_QUERY_SOURCE_NAME}（AGPL-3.0 / ODbL）：线网拓扑不含班次与票价；首末班在部分城市（大连/长春/呼和浩特/沈阳等）收录，其中沈阳按夏季/冬季给出；哈尔滨等城市暂未收录；直通/共线以车内报站和当地官方信息为准。`;
 
 interface MetroStationToolInput {
   city: string;
@@ -72,10 +73,19 @@ function formatTimetableDirectionText(
       `工作日末 ${direction.lastWorkday ?? '—'} / 休息日末 ${direction.lastRestday ?? '—'}`,
     );
   }
+  if (direction.firstSummer || direction.firstWinter) {
+    parts.push(`夏季首 ${direction.firstSummer ?? '—'} / 冬季首 ${direction.firstWinter ?? '—'}`);
+  }
   if (direction.lastSummer || direction.lastWinter) {
     parts.push(`夏季末 ${direction.lastSummer ?? '—'} / 冬季末 ${direction.lastWinter ?? '—'}`);
   }
-  if (direction.serviceLabel) parts.push(direction.serviceLabel);
+  // 季节分列已经表达了标签时，不再重复输出「夏季/冬季」这个 serviceLabel。
+  const hasSeasonFields = Boolean(
+    direction.firstSummer || direction.firstWinter || direction.lastSummer || direction.lastWinter,
+  );
+  if (direction.serviceLabel && !(hasSeasonFields && direction.serviceLabel === '夏季/冬季')) {
+    parts.push(direction.serviceLabel);
+  }
   return parts.join('，');
 }
 
@@ -326,7 +336,7 @@ export const metroStationTool: AssistantTool<MetroStationToolInput> = {
   title: '城市地铁车站',
   scope: 'reality',
   description:
-    '查询真实城市的地铁车站：所属线路与线路色、换乘线路、出入口与无障碍电梯、运营单位、开通状态、首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班只在部分城市收录（大连/长春/呼和浩特等），沈阳/哈尔滨等城市会明确返回暂未收录。城市可传中文名或 OpenMap 城市 id（如“沈阳”“shenyang”）。',
+    '查询真实城市的地铁车站：所属线路与线路色、换乘线路、出入口与无障碍电梯、运营单位、开通状态、首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班在大连/长春/呼和浩特/沈阳等城市收录（沈阳按夏季/冬季分列），哈尔滨等城市会明确返回暂未收录。城市可传中文名或 OpenMap 城市 id（如“沈阳”“shenyang”）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -362,7 +372,7 @@ export const metroLineTool: AssistantTool<MetroLineToolInput> = {
   title: '城市地铁线路',
   scope: 'reality',
   description:
-    '查询真实城市的地铁线路：站序（含多交路/支线的每条交路）、换乘站、首末站、运营单位、线路颜色、未开通区段与首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班只在部分城市收录，沈阳/哈尔滨等城市会明确返回暂未收录。线路名支持“1号线”“一号线”“地铁1号线”或线路 id（如 M1）。',
+    '查询真实城市的地铁线路：站序（含多交路/支线的每条交路）、换乘站、首末站、运营单位、线路颜色、未开通区段与首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班在大连/长春/呼和浩特/沈阳等城市收录（沈阳按夏季/冬季分列），哈尔滨等城市会明确返回暂未收录。线路名支持“1号线”“一号线”“地铁1号线”或线路 id（如 M1）。',
   inputSchema: {
     type: 'object',
     properties: {
