@@ -5,7 +5,7 @@
     {
       "version": "2.31.0",
       "releasedAt": "2026-12-04T01:24:23.494Z",
-      "sourceFingerprint": "3e6a485a2553b8f6c53ed22cebb18eefea96b8fd25b4142f65795aa71c8835fb",
+      "sourceFingerprint": "840e8901a38ec9428b38898ba4fbc74c97adde1113e30763073b45679d0bac48",
       "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
       "changes": [
         {
@@ -67,6 +67,16 @@
           "category": "feat",
           "breaking": false,
           "summary": "贯通/共线线路卡用两种颜色标出各自覆盖范围（含延伸区段与图例）"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地铁线路卡配图优先使用线路列车照片（无本线实拍时用城市地铁列车图并标注示意）"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "贯通区段改为站序列表头/尾的线路图延伸标注，替代原独立区块"
         }
       ],
       "bump": "minor"
