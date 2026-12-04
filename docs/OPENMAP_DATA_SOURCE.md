@@ -176,6 +176,136 @@ GET /api/materials/openmap-cities/<cityId>     → 单城市线网 + 运营单�
   `http://127.0.0.1:3000`（`localhost` 在部分系统会先解析到 `::1` 导致连不上）；
   离线校验脚本用注入 fetch 覆盖这条链路，不联网。
 
+### 2.4 城市地铁查询接口（`/api/metro/query`，2026-12）
+
+给 QQ 机器人「/地铁查询」与网页问一问「现实查询」共用的**轻量只读接口**。机器人不需要自己解析
+OpenMap 原始 `.js`，也不再受「交路线路被投影丢掉」影响：
+
+```
+GET /api/metro/query                                   → 可用城市目录（40 城）
+GET /api/metro/query?city=shenyang                     → 城市概览（线路清单/站数）
+GET /api/metro/query?city=shenyang&station=青年大街     → 车站：线路/换乘/出入口/无障碍/运营单位/开通状态
+GET /api/metro/query?city=shenyang&line=1号线           → 线路：交路站序/换乘站/首末站/未开通区段
+GET /api/metro/query?city=shenyang&q=青年               → 站名/线路名模糊搜索（返回候选，不替用户猜）
+```
+
+- `city` 支持 OpenMap 城市 id（`shenyang`）或中文名（`沈阳`/`沈阳市`）；省略且目录只有一个城市时自动使用，
+  多城市返回 400 并附城市列表；`station` / `line` / `q` **三选一**（同时传返回 400）；
+- 线路结果的站序字段：`ways[].stations` 是**每条交路**的完整站序，`stations` 是按交路顺序去重后的
+  完整站序，`firstStation`/`lastStation` 取主交路（第一条 way）两端、`terminals` 列各交路端点；
+  未开通车站 `opened: false`，未开通区段汇总在 `unopenedSections`（字符串数组，按交路连续未开通站合并）；
+- 参数长度 ≤ 40，拒绝控制字符与 `<>`；错误码：
+  `invalid_request`（400）/ `ambiguous`（400，附 `candidates`）/ `not_found`（404）/
+  `city_not_found`（404）/ `city_unavailable`（502，数据源不可达）；
+- 成功响应统一带 `source`（`name: CGo OpenMap` / `url` / `site` / `license: AGPL-3.0 / ODbL` /
+  `licenseUrl` / `sourceUrl` / `fetchedAt`）与 `disclaimer`（不含时刻表、直通以官方为准）；
+- 缓存与物料接口一致：`loadOpenMapCityBundle` + `fetchOpenMapFile` 的 1 小时 Next data cache，
+  数据集另有 1 小时进程内缓存（按「数据源根 + 城市」隔离）；本地管理员联调源生效时响应 `no-store`。
+
+**响应契约（2026-12 定稿，机器人侧按此对接；类型见 `apps/web/lib/openmap-metro-query.ts`）**
+
+所有成功响应都带 `city`（城市列表除外）、`source`、`disclaimer`、`notes`（数据集说明 + 本站/本线提示，
+机器人可直接把第一条当「备注」展示）：
+
+```jsonc
+// 城市列表：GET /api/metro/query
+{ "ok": true, "kind": "cities", "count": 40,
+  "cities": [{ "id": "shenyang", "name": "沈阳", "status": "active", "stationCount": 224, "available": true }],
+  "source": { "name": "CGo OpenMap", "url": "https://github.com/CGo-Project/CGo-OpenMap",
+              "site": "https://centralgo.site/dev/openmap/", "license": "AGPL-3.0 / ODbL",
+              "licenseUrl": "https://github.com/CGo-Project/CGo-OpenMap/blob/main/LICENSE",
+              "sourceUrl": "https://centralgo.site/dev/openmap", "fetchedAt": "2026-12-04T…" },
+  "disclaimer": "…不含时刻表、班次…直通/共线以车内报站和当地官方信息为准。" }
+
+// 城市概览：?city=shenyang
+{ "ok": true, "kind": "city", "city": { "id": "shenyang", "name": "沈阳" },
+  "lineCount": 5, "stationCount": 224, "openedStationCount": 219,
+  "lines": [{ "id": "SYM01", "name": "1号线", "color": "#CF3517", "operator": "沈阳地铁…",
+              "status": "open", "stationCount": 24, "unopenedStationCount": 0 }],
+  "source": {}, "disclaimer": "…", "notes": [] }
+
+// 车站：?city=shenyang&station=青年大街
+{ "ok": true, "kind": "station", "city": { "id": "shenyang", "name": "沈阳" },
+  "station": {
+    "id": "0103", "name": "青年大街", "enName": "QINGNIANDAJIE", "opened": true, "status": "open",
+    "lines": [{ "id": "SYM01", "name": "1号线", "color": "#CF3517", "operator": "沈阳地铁…",
+                "status": "open", "opened": true }],
+    "isTransfer": true, "transfer": ["1号线", "2号线"],
+    "exits": [{ "code": "A", "description": "青年大街 路东", "landmarks": ["…"],
+                "orientation": "E", "status": "open", "accessible": false }],
+    "exitsAvailable": true, "accessible": false, "accessibilityKnown": true,
+    "operators": ["沈阳地铁…"], "note": "可选：跨城/未开通等提示" },
+  "source": {}, "disclaimer": "…", "notes": [] }
+
+// 线路：?city=shenyang&line=11号线（多交路时 ways 有多条；单交路也保留 ways[{key:'main'}]）
+{ "ok": true, "kind": "line", "city": { "id": "shanghai", "name": "上海" },
+  "line": {
+    "id": "SH11", "name": "11号线", "color": "#871C2B", "operator": "上海轨道交通",
+    "status": "open", "opened": true, "isLoop": false,
+    "stationCount": 39, "unopenedStationCount": 0,
+    "firstStation": "花桥", "lastStation": "迪士尼", "terminals": ["花桥", "迪士尼", "嘉定北"],
+    "ways": [{ "key": "way1", "name": "花桥—迪士尼",
+               "stations": [{ "id": "SH_1114", "name": "花桥", "opened": true, "transfer": true }],
+               "firstStation": "花桥", "lastStation": "迪士尼" }],
+    "stations": [{ "id": "SH_1114", "name": "花桥", "opened": true, "transfer": true }],
+    "transferStations": ["花桥"],
+    "unopenedSections": [],
+    "notes": ["…"],
+    "throughServices": [{ "id": "shanghai-suzhou-line11-transfer", "kind": "cross-city-transfer",
+                          "relatedLines": ["上海地铁11号线", "苏州轨道交通11号线"],
+                          "note": "…", "source": "…", "sourceUrl": "https://…" }] },
+  "source": {}, "disclaimer": "…", "notes": [] }
+
+// 模糊搜索：?city=shenyang&q=青年
+{ "ok": true, "kind": "search", "city": {}, "query": "青年",
+  "candidates": [{ "type": "station", "id": "0103", "name": "青年大街",
+                   "lines": ["1号线", "2号线"], "opened": true }],
+  "total": 1, "source": {}, "disclaimer": "…", "notes": [] }
+```
+
+错误响应统一为 `{ ok: false, error, message }`：`ambiguous` 额外带 `candidates`；
+`city_not_found` / `invalid_request`（缺城市）额外带 `cities` 便于机器人提示补城市。
+注意 `station` / `line` / `q` 的 HTTP 状态分别为 200/404/400/502，机器人按 `error` 码分流即可。
+
+**关键实现：交路（`stationIds-wayN`）**
+
+OpenMap 的线路有两种站序写法：单站序 `stationIds`，和多交路 `stationIds-way1…N` + `wayNames`
+（分支/贯通交路，每条 way 是一条完整运营交路）。**现有快照投影只读 `stationIds`，会把后者整条丢掉**
+——实测北京 1 号线（`M1`，北京地铁与八通线贯通的多交路）、上海 5/10/11 号线（`SH5`/`SH10`/`SH11`）
+在投影后的 `stationIds` 都为空。因此 `apps/web/lib/openmap-metro-query.ts` 会额外拉原始
+`city/<id>/data_lines.js`（同样走 1 小时缓存）自行解析交路，再与投影的「当前状态」口径对齐：
+
+- 已关闭/拆除/仅沿革演示的车站与线路（`dataStatus.excluded*`）不进入查询索引（与物料投影一致）；
+- 装饰性线路（`isPointOnly`，如沈阳/北京的 `Rwy` 中国铁路散点）不进入索引；只在装饰线里出现的车站
+  （如沈阳站）也就不会被当成地铁站回答；
+- 跨城示意线路（`foreign`，如上海图里的苏州 11 号线、苏州图里的上海 11 号线）**不计入本城线路**，
+  只在车站结果里以 `foreign: true` 标注（例如花桥站会看到「苏州轨道交通11号线（跨城示意）」）；
+- 未开通车站/区段保留但**显式标注**（车站 `opened: false`、线路 `status: 'unopened'|'partial'`），
+  回答里必须说清「OpenMap 标记为未开通」，不能把规划数据当成已运营线路；
+- 「只用交路、投影里没有」的车站（如北京 M1 苹果园）无法用 `bundle.snapshot.nodes` 判断开通状态，
+  回退到 `data_stations.js` 的 `type: "no"` + `dataStatus.heldStationIds`；这类车站如果被
+  `data_opening.js` 补开，状态可能滞后（见第 7 节数据缺口）。
+
+**直通 / 共线运行（人工白名单，OpenMap 无此字段）**
+
+OpenMap 没有直通/共线字段，接口**不推断**。已确认的少量关系放
+`apps/web/lib/openmap-metro-query.ts` 的 `OPENMAP_METRO_THROUGH_SERVICE_NOTES`，只作为降级提示附在响应里
+（`line.notes` 文案 + `line.throughServices` 结构化字段，含 `kind` / `relatedLines` / `source` / `sourceUrl` /
+`effectiveFrom`），不改写任何线路数据：
+
+| 关系                                | 类型     | 说明                                 |
+| ----------------------------------- | -------- | ------------------------------------ |
+| 北京 1 号线 ↔ 八通线                | 直通运行 | 2021-08-29 起贯通运营，部分列车直通  |
+| 北京 4 号线 ↔ 大兴线                | 直通运行 | 2010-12-30 起贯通运营，部分列车直通  |
+| 上海 3 号线 ↔ 4 号线                | 共线运行 | 宝山路—宜山路区段共用轨道            |
+| 上海 11 号线 ↔ 苏州 11 号线（花桥） | 跨城换乘 | 双向换乘对接，**不是**同一条线路直通 |
+
+其余线路统一附「若列车为直通/共线运行，线路归属以车内报站和当地官方信息为准」。这些关系是
+2026-12 人工核对的公开运营信息（来源 URL 见白名单条目），如有调整以当地运营方公告为准。
+
+**数据边界**：接口不提供（OpenMap 也没有）时刻表、班次、首末班时间、票价与实时运营状态；
+出入口数据著作权归高德与各城市地铁官方（OpenMap 仅二次整理），详情见第 7 节。
+
 ## 3. 工作台怎么用
 
 ### 3.1 从官方源加载城市
@@ -333,6 +463,7 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 | 运营单位品牌组装                              | `apps/web/lib/metro-operator-brand.ts`、`apps/web/lib/data/metro-operator-brands.ts`                            |
 | CGoUI 城市图标 path 数据                      | `apps/web/lib/data/cgo-city-logo-paths.ts`                                                                      |
 | 城市接口                                      | `apps/web/app/api/materials/openmap-cities/route.ts`、`[cityId]/route.ts`                                       |
+| 地铁查询（交路/车站/线路/直通提示，2026-12）  | `apps/web/lib/openmap-metro-query.ts`、`app/api/metro/query/route.ts`、`lib/assistant/tools/metro.ts`           |
 | 工作台数据源 / 运营单位面板                   | `apps/web/components/transit-network-source-control.tsx`、`transit-network-operator-panel.tsx`                  |
 | 未开通拓扑视图 / 合并 helper                  | `apps/web/lib/material-transit-network-view.ts`                                                                 |
 | 机器人数据源                                  | `apps/web/lib/qq-bot-material.ts`、`integrations/qq-bot/src/material-sources.mjs`、`signage.mjs`                |
@@ -341,6 +472,7 @@ OpenMap Editor「导出工程 JSON」得到的 `openmap_project.json` 可以直�
 
 ```powershell
 node_modules\.bin\tsx.CMD scripts\checks\verify-openmap-transit-network.ts
+node_modules\.bin\tsx.CMD scripts\checks\verify-metro-query.ts
 node_modules\.bin\tsx.CMD scripts\checks\verify-material-unopened-sections.ts
 node_modules\.bin\tsx.CMD scripts\checks\verify-transit-network-profiles.ts
 node_modules\.bin\tsx.CMD scripts\checks\verify-material-server-source.ts
@@ -351,6 +483,12 @@ node_modules\.bin\tsc.CMD -p apps\web\tsconfig.json --noEmit
 不联网的 fixture：`scripts/checks/fixtures/openmap-city-fixtures.ts`（精简真实数据，来源与裁剪原则见
 `scripts/checks/fixtures/README.md`）。`verify-openmap-transit-network.ts` 里另有一段「真实数据可选核对」，
 只在本地存在 `tmp/openmap-data/` 时运行（CI 自动跳过）。
+
+`verify-metro-query.ts` 用同一批城市 fixture **外加脚本内联的「交路 / foreign / 同名站 / 已关闭站 /
+北京直通」样本**，离线覆盖：`stationIds-wayN` 多交路解析、投影丢失的交路线路被还原、
+装饰线与跨城线过滤、未开通/已关闭口径、站名中英文/前缀/歧义匹配、线路名归一化
+（`1号线`/`一号线`/`地铁1号线`/`1`/`M1`）、直通白名单与降级文案、`/api/metro/query` 参数校验与
+HTTP 状态、问一问 `metro_*` 工具注册/scope/格式化、以及本文档的接口与许可说明是否仍在。**不联网。**
 
 同一脚本还覆盖**本地管理员 localhost:3000 联调**（不联网）：注入 fetch 断言 `baseUrl` 进入请求 URL、
 按数据源根隔离缓存、本地源 `cache: 'no-store'`、官方源保持 `next.revalidate`；用临时 session store
@@ -382,6 +520,17 @@ node_modules\.bin\tsx.CMD -e "import('./apps/web/lib/openmap-city-source.ts').th
 `data_facilities.js` 的 `location` 用「地面-站厅 X出入口」明确到出口编号；`data_opening.js` 统一到点语义；
 关闭/拆除状态首选在 `data_opening_history.js` 用终态 `removed`/`suspended` 表达，或后续新增
 `data_station_status.js`（`status` / `historyOnly` / `closedAt`）。
+
+与地铁查询相关的新增缺口（2026-12）：
+
+- **交路线路不进入快照投影**：`stationIds-wayN` 线路在 `material-transit-network.ts` 的投影里整条丢失，
+  查询接口靠重新解析原始 `data_lines.js` 绕过；物料工作台「从官方源加载城市」仍缺少这些线路。
+  建议城市项目同时提供 `stationIds` 汇总站序，或后续把投影层升级为读交路；
+- **交路线路上被 `data_opening.js` 补开的车站**：投影快照里没有这些站，查询接口只能用
+  `data_stations.js` 的 `type: "no"` + `heldStationIds` 判断，可能滞后；建议城市项目在补开时同步改
+  `data_stations.js` 站型，或后续把 `data_opening.js` 的站型映射暴露给查询层；
+- **直通/共线/跨城关系**：OpenMap 无字段，目前靠 `OPENMAP_METRO_THROUGH_SERVICE_NOTES` 人工维护；
+  新增关系请补白名单并注明来源与生效日期，不要写进线路站序。
 
 ## 8. 暂未做 / 后续
 
