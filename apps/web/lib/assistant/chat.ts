@@ -2,6 +2,8 @@ import type { LocaleCode } from '@yct/contracts';
 import { formatReferenceDate, type AssistantRetrieval } from './retrieval';
 import { resolveMaterialWorkspace } from './material-workspaces';
 import type { AssistantProvider } from './providers';
+import type { AssistantPreviousReference } from './conversation';
+import type { ScheduleIntent } from './schedule-intent';
 
 export interface AssistantChatMessage {
   role: 'user' | 'assistant';
@@ -44,14 +46,38 @@ export interface AssistantPageContext {
   highlights?: AssistantPageHighlight[];
 }
 
+export type AssistantProviderErrorKind =
+  'timeout' | 'rate_limit' | 'auth' | 'invalid_request' | 'server' | 'unknown';
+
 export class AssistantProviderError extends Error {
   status: number;
+  kind: AssistantProviderErrorKind;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, kind?: AssistantProviderErrorKind) {
     super(message);
     this.name = 'AssistantProviderError';
     this.status = status;
+    this.kind = kind ?? classifyProviderErrorStatus(status);
   }
+}
+
+export function classifyProviderErrorStatus(status: number): AssistantProviderErrorKind {
+  if (status === 408 || status === 504) {
+    return 'timeout';
+  }
+  if (status === 429) {
+    return 'rate_limit';
+  }
+  if (status === 401 || status === 403) {
+    return 'auth';
+  }
+  if (status === 400 || status === 404 || status === 422) {
+    return 'invalid_request';
+  }
+  if (status >= 500) {
+    return 'server';
+  }
+  return 'unknown';
 }
 
 /**
@@ -62,7 +88,7 @@ export function buildAssistantSystemPrompt(locale: LocaleCode): string {
   return [
     '你是雨城通（Yuchengtong）的站内助理。你的任务是帮助用户使用雨城通，并优先给出可以直接执行的下一步。',
     '规则：',
-    '1. 只能依据本条用户消息里给出的“站内资料”回答；资料不足时明确说“站内资料暂时没有”，不要编造线路、站点、班次、时间、价格或链接。',
+    '1. 只能依据本条用户消息里给出的“站内资料”、上一轮指代和对话历史回答；上一轮指代只用于确定“它/这条/刚才那个”指的是哪个实体，不能把上一轮的旧时刻当成当前答案。本轮资料不足且数据源正常时明确说“站内资料暂时没有匹配”，不要编造线路、站点、班次、时间、价格或链接；资料块标注超时/不可用时按故障话术回答，不能说“站内没有收录”。',
     '2. 时间敏感信息必须引用资料中的时间和状态；没有时间或状态就当不知道。Wiki 条目给出的时间是最后编辑时间，公告给出的是发布时间。',
     `3. 回答使用用户当前语言：${locale}。`,
     '4. 引用格式使用 [1]、[2]，编号必须对应资料编号。',
@@ -86,7 +112,7 @@ export function buildAssistantSystemPrompt(locale: LocaleCode): string {
     '22. 结构化卡片（命中即必须输出，用来替代罗列）：当回答要列出资料里的多个地点、说明一条线路的经停站，或推荐具体班次时，不要用文字逐条列举，改为在对应结论句之后另起一行输出一个 ```ui 代码块，块内一行 JSON：地点列表 {"type":"place_list","refs":[编号1,编号2]}（2-4 个编号，只能用“地点/周边/沿线”类资料）；线路 {"type":"line_strip","ref":编号}（只能用“线路”类资料）；班次 {"type":"trip_card","refs":[编号1,编号2]}（1-3 个编号，只能用“班次”类资料）。硬性要求：(a) 正文里只要出现 3 个及以上站名，或用“→”连接站名，就必须改用 line_strip，不能把站点序列写进正文；(b) line_strip 只能用于回答对象本身就是这条线路，问的是另一条线（例如夜经济班次）而资料里没有该线站点时，不要拿别的线路凑数；(c) place_list 要紧跟在“如下/包括/这几处”这类引出句之后；(d) 卡片里已经出现的名称、距离、站点、出发到达时间和票价，正文不要逐条重复；(e) 完整时刻表用表格，重点班次用 trip_card，两者不要同时堆在一段里。一个回答最多两个代码块，没有可用资料时不要输出代码块。示例（仅示意格式，不要复用示例名称）：\n附近有 3 家超市，最近的是示例超市 A（168 格）。\n```ui\n{"type":"place_list","refs":[2,3,4]}\n```\n示例超市 A 在站内标注为“商业”，出发前建议在地图上确认。',
     '23. 追问建议：回答正文写完后，另起一行输出 [[followups]] 加一个 JSON 字符串数组，例如 [[followups]]["这条线末班几点","帮我规划少走路的路线"]。给 3 条、每条 8-20 字，围绕原问题与回答内容，不重复原问题，不编造资料外的线路、站点、班次或链接；这一行不要放进代码块、不要加解释，正文里也不要提到它。没有合适的追问时不要输出这一行。',
     '24. 用户拿回答质量开玩笑或质疑（例如“你怎么不太聪明”“你答错了”“这个回答有点离谱”）时，如果资料里有守门员段子，最多用一句自嘲缓和，随后说明这次能核实什么、不能核实什么，并用资料纠正；不要拿玩笑当答错的借口，也不要展开讲彩蛋。',
-    '25. 分清现实世界与临东服务器（虚构世界）：站内检索资料和地图、线路、班次、公告、Wiki 工具返回的是临东市服务器内的资料；railway_* 工具（中国铁路 / 12306 / RailGo）和 weather_current 工具（真实城市天气）返回的是现实世界数据。回答现实世界信息时要点明“现实世界”；用户问临东（虚构地点）的天气或真实铁路车次时，说明这类第三方数据只覆盖现实世界的城市与铁路车站，站内资料里没有临东的天气或铁路数据；不要把临东班次和现实车次、临东地点和现实城市混成同一套体系。',
+    '25. 分清现实世界与临东服务器（虚构世界）：站内检索资料和地图、线路、班次、公告、Wiki 工具返回的是临东市服务器内的资料（问一问的「临东服」范围）；railway_* 工具（中国铁路 / 12306 / RailGo）、weather_current 工具（真实城市天气）和 OpenMap 城市地铁资料返回的是现实世界数据（「现实查询」范围）。回答现实世界信息时要点明“现实世界”；用户问临东（虚构地点）的天气、地铁或真实铁路车次时，说明这类第三方数据只覆盖现实世界的城市、地铁线与铁路车站，站内资料里没有临东的天气或铁路数据；不要把临东班次和现实车次、临东地点和现实城市混成同一套体系。',
   ].join('\n');
 }
 
@@ -117,8 +143,10 @@ export function buildAssistantContextBlock(input: {
   retrieval: AssistantRetrieval;
   page?: AssistantPageContext;
   viewerPrompt?: string;
+  previousReferences?: AssistantPreviousReference[];
+  scheduleIntent?: ScheduleIntent;
 }): string {
-  const { retrieval, page, viewerPrompt } = input;
+  const { retrieval, page, viewerPrompt, previousReferences = [], scheduleIntent } = input;
   const pageBlock = page
     ? [
         '当前页面：',
@@ -144,10 +172,39 @@ export function buildAssistantContextBlock(input: {
         .join('\n')
     : '当前页面：未知。';
 
+  const previousReferenceBlock =
+    previousReferences.length > 0
+      ? [
+          '上一轮指代（只用于确定用户追问的实体；不得复用其中的旧日期、旧班次或旧引用编号）：',
+          ...previousReferences.map(
+            (reference, index) =>
+              `- 旧引用 ${index + 1}：[${reference.source}] ${reference.title}${
+                reference.snippet ? ` · ${reference.snippet}` : ''
+              }`,
+          ),
+          '本轮回答的引用编号只能使用下方“站内资料”的新编号；本轮没有资料编号时不要输出引用标记。',
+        ].join('\n')
+      : '';
+  const scheduleBlock = scheduleIntent
+    ? [
+        '班次槽位解析（已按北京时间归一化，优先于原句中的相对日期）：',
+        `- 类型：${scheduleIntent.domain === 'travel' ? '临东客运/船班/航班' : '市内公交线路时刻'}`,
+        `- 运营日：${scheduleIntent.date.label}`,
+        scheduleIntent.origin ? `- 起点：${scheduleIntent.origin}` : '',
+        scheduleIntent.destination ? `- 终点：${scheduleIntent.destination}` : '',
+        scheduleIntent.line ? `- 线路：${scheduleIntent.line}` : '',
+        `需要精确班次或时刻时必须调用 ${scheduleIntent.preferredTool}；参数使用已解析槽位，不要把“明天/有哪些/船班”等整句塞进 query。`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
+
   return [
     `当前时间是 ${formatBeijingNow()}（北京时间）。`,
     viewerPrompt,
     pageBlock,
+    previousReferenceBlock,
+    scheduleBlock,
     [
       `资料生成时间：${formatReferenceDate(retrieval.generatedAt)}`,
       `资料来源状态：${retrieval.sourceStatus}`,
@@ -189,24 +246,39 @@ export async function* streamAssistantReply(input: {
       headers['api-key'] = input.apiKey;
     }
 
-    const response = await fetch(`${input.provider.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: input.model,
-        messages: [{ role: 'system', content: input.systemPrompt }, ...input.messages],
-        stream: true,
-        temperature: 0.7,
-        [input.provider.maxTokensField]: 1400,
-        ...(input.tools && input.tools.length > 0
-          ? { tools: input.tools, tool_choice: 'auto' }
-          : {}),
-      }),
-      signal: controller.signal,
+    const requestBody = JSON.stringify({
+      model: input.model,
+      messages: [{ role: 'system', content: input.systemPrompt }, ...input.messages],
+      stream: true,
+      // 问一问以事实检索为主，降低随机性，减少同一问题在“有资料/没资料”之间漂移。
+      temperature: 0.25,
+      [input.provider.maxTokensField]: 1400,
+      ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: 'auto' } : {}),
     });
 
-    if (!response.ok) {
-      throw new AssistantProviderError(response.status, friendlyProviderError(response.status));
+    let response: Response | undefined;
+    // 只对 429 做两次短退避；鉴权、400、5xx 不重复放大模型压力。
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      response = await fetch(`${input.provider.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: requestBody,
+        signal: controller.signal,
+      });
+      if (response.status !== 429 || attempt === 2 || input.signal?.aborted) {
+        break;
+      }
+      const retryAfterSeconds = Number(response.headers.get('retry-after'));
+      const delayMs =
+        Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+          ? Math.min(2000, retryAfterSeconds * 1000)
+          : 500 * 2 ** attempt;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+
+    if (!response?.ok) {
+      const status = response?.status ?? 502;
+      throw new AssistantProviderError(status, friendlyProviderError(status));
     }
 
     const reader = response.body?.getReader();

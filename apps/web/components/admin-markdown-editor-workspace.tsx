@@ -39,6 +39,7 @@ import { MarkdownBlockInspector, MarkdownInlineBlockEditor } from './markdown-bl
 import { MarkdownDocumentInspector, MarkdownHeaderFields } from './markdown-document-inspector';
 import { ContentCoverColorPicker } from './content-cover-color-picker';
 import { SegmentedControl } from './segmented-control';
+import { SmartQaGlyph } from './smart-qa-icon';
 import { Field, Input } from './ui/field';
 import { IconButton } from './ui/button';
 
@@ -693,9 +694,7 @@ export function AdminMarkdownEditorWorkspace({
             }
             renderUiBlock={(body) => (
               <div className="markdown-ui-placeholder">
-                <span className="material-symbols-outlined" aria-hidden="true">
-                  smart_toy
-                </span>
+                <SmartQaGlyph size={18} />
                 <span>{`AI 卡片 · ${body.length} 字符`}</span>
               </div>
             )}
@@ -917,9 +916,13 @@ function BlockTree({
                 onClick={() => onSelect(index)}
                 onDoubleClick={() => onDoubleClick(index)}
               >
-                <span className="material-symbols-outlined" aria-hidden="true">
-                  {markdownBlockIcon(block)}
-                </span>
+                {block.type === 'ui' ? (
+                  <SmartQaGlyph size={16} className="markdown-block-kind-icon" />
+                ) : (
+                  <span className="material-symbols-outlined" aria-hidden="true">
+                    {markdownBlockIcon(block)}
+                  </span>
+                )}
                 <span
                   className={isHeading ? 'poi-visual-layer-label' : 'poi-visual-layer-coordinate'}
                 >
@@ -1039,7 +1042,7 @@ function describeMarkdownBlockMeta(block: MarkdownBlock): string {
 }
 
 function markdownBlockIcon(block: MarkdownBlock): string {
-  const icons: Record<MarkdownBlock['type'], string> = {
+  const icons: Record<Exclude<MarkdownBlock['type'], 'ui'>, string> = {
     heading: 'title',
     paragraph: 'notes',
     divider: 'horizontal_rule',
@@ -1048,9 +1051,8 @@ function markdownBlockIcon(block: MarkdownBlock): string {
     quote: 'format_quote',
     image: 'image',
     code: 'code',
-    ui: 'smart_toy',
   };
-  return icons[block.type];
+  return block.type === 'ui' ? '' : icons[block.type];
 }
 
 function markdownBlockTypeLabel(block: MarkdownBlock): string {

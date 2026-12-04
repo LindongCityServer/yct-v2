@@ -6,7 +6,9 @@ import {
   buildNetworkHealthSummaryReference,
 } from '../extra-retrieval';
 import { buildStationSnippet, rankSearchMatches } from '../retrieval';
+import { normalizeLineName } from '../entity-normalize';
 import { emptyToolResult, type AssistantTool, type AssistantToolResult } from './types';
+import { normalizeToolServiceDate, parseServiceDate } from '../service-date';
 
 interface SearchTransitInput {
   query: string;
@@ -124,6 +126,7 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
 
 interface LineTimetableInput {
   line: string;
+  serviceDate?: string;
 }
 
 export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
@@ -136,6 +139,10 @@ export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
     type: 'object',
     properties: {
       line: { type: 'string', description: '线路名称，例如“3 路”。' },
+      serviceDate: {
+        type: 'string',
+        description: '运营日：今天/明天/后天/周X/YYYY-MM-DD；留空表示今天。',
+      },
     },
     required: ['line'],
     additionalProperties: false,
@@ -163,7 +170,11 @@ export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
     // 但用户明确写“181路”时，精确匹配会优先，不会混入支线。
     const bestScore = matches[0]!.score;
     const bestMatches = matches.filter((entry) => entry.score === bestScore).slice(0, 4);
-    const references = bestMatches.map((entry) => buildLineTimetableReference(entry.line));
+    const today = parseServiceDate('今天').serviceDate;
+    const serviceDate = normalizeToolServiceDate(input.serviceDate) ?? today;
+    const references = bestMatches.map((entry) =>
+      buildLineTimetableReference(entry.line, undefined, { serviceDate, today }),
+    );
     return {
       summary: [
         bestMatches.length > 1
@@ -181,21 +192,54 @@ export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
   },
 };
 
+/**
+ * 线路名归一：中文数字转阿拉伯数字（三号线→3号线、十二路→12路）、去空白、统一小写。
+ * 模型可能把用户原话“三号线”直接作为 line 参数传入，不归一化会误报“站内没有收录”。
+ */
 function normalizeTransitLineName(value: string): string {
-  return value.replace(/[\s\u3000]+/g, '').toLocaleLowerCase();
+  return normalizeLineName(value);
 }
 
-function getTransitLineMatchScore(name: string, query: string): number {
+export function getTransitLineMatchScore(name: string, query: string): number {
   if (!name || !query) {
     return 0;
   }
   if (name === query) {
     return 3;
   }
-  if (name.startsWith(query) || query.startsWith(name)) {
+  if (name.startsWith(query)) {
     return 2;
   }
-  return name.includes(query) || query.includes(name) ? 1 : 0;
+  // 数字/字母编号线路不能让“包含”关系越界：881 路不能命中 K881 路，70 路不能命中 170 路。
+  return containsWithLineBoundary(name, query) || containsWithLineBoundary(query, name) ? 1 : 0;
+}
+
+/**
+ * 判断 needle 是否以完整编号边界出现在 haystack 中。
+ * 编号线路的字符集是数字、字母和“路/号线”等后缀，因此出现位置的前一个字符不能是字母数字，
+ * 且 needle 以数字结尾时后一个字符不能继续是数字（881 不匹配 K881，70 不匹配 170）。
+ */
+function containsWithLineBoundary(haystack: string, needle: string): boolean {
+  if (!needle) {
+    return false;
+  }
+  let from = 0;
+  for (;;) {
+    const index = haystack.indexOf(needle, from);
+    if (index < 0) {
+      return false;
+    }
+    const before = index > 0 ? haystack[index - 1]! : '';
+    const afterIndex = index + needle.length;
+    const after = afterIndex < haystack.length ? haystack[afterIndex]! : '';
+    const beforeOk = !before || !/[a-z0-9]/iu.test(before);
+    const endsWithDigit = /[0-9]$/u.test(needle);
+    const afterOk = !after || !(endsWithDigit && /[0-9]/u.test(after));
+    if (beforeOk && afterOk) {
+      return true;
+    }
+    from = index + 1;
+  }
 }
 
 interface JourneyPlanInput {
@@ -225,7 +269,7 @@ export const journeyPlanTool: AssistantTool<JourneyPlanInput> = {
   },
   async run(input): Promise<AssistantToolResult> {
     const references = await buildJourneyPlanReferences(input.origin, input.destination, {
-      serviceDate: input.serviceDate,
+      serviceDate: normalizeToolServiceDate(input.serviceDate),
     });
     if (references.length === 0) {
       return emptyToolResult(

@@ -22,6 +22,10 @@ export interface FaqItem {
 export interface FaqGroup {
   id: string;
   title: string;
+  /**
+   * Material Symbols 图标名；`assistant` 是问一问内联图标（SmartQaGlyph）的专用标记，
+   * 不加载 Material Symbols 字体。
+   */
   icon: string;
   items: FaqItem[];
 }
@@ -97,7 +101,7 @@ export const faqGroups: FaqGroup[] = [
   {
     id: 'assistant-and-qq',
     title: '问一问与 QQ 机器人',
-    icon: 'smart_toy',
+    icon: 'assistant',
     items: [
       {
         id: 'assistant-answer-accuracy',

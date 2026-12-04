@@ -12,6 +12,7 @@ import { fetchWeatherReport } from './weather.mjs';
 import { getBotVersion } from './version.mjs';
 import { QqLinkClient } from './ldpass-link.mjs';
 import { handleSignageCommand, signageCommands, fetchOpenMapCityDirectory } from './signage.mjs';
+import { handleMetroCommand, metroCommands, routeMetroQueryArgs } from './metro.mjs';
 import { handleRailwayCommand, railwayCommands, railwayHelpLine } from './railway.mjs';
 import { handleJourneyCommand, journeyCommands, journeyHelpLine } from './railjourney.mjs';
 import {
@@ -140,6 +141,17 @@ const commandAliases = new Map([
   ['地铁物料', 'metro'],
   ['地铁盲盒', 'metro'],
   ['metro', 'metro'],
+  ['地铁查询', 'metroquery'],
+  ['地铁站', 'metrostation'],
+  ['地铁线路', 'metroline'],
+  ['地铁线', 'metroline'],
+  ['随机地铁站', 'randometrostation'],
+  ['地铁随机站', 'randometrostation'],
+  ['抽地铁站', 'randometrostation'],
+  ['metroquery', 'metroquery'],
+  ['metrostation', 'metrostation'],
+  ['metroline', 'metroline'],
+  ['randometrostation', 'randometrostation'],
   ['数据源', 'materialsource'],
   ['物料数据源', 'materialsource'],
   ['materialsource', 'materialsource'],
@@ -207,13 +219,16 @@ const commandAliases = new Map([
 export const materialHelpLine =
   '物料盲盒：/物料 查看玩法；/盲盒、/路牌、/楼牌、/站牌、/地铁 抽一张；/数据源 查看或切换本群线网（服务器 / 沈阳示例 / 官方城市：直接写城市名，如 /数据源 苏州）';
 
+export const metroHelpLine =
+  '地铁查询：/地铁 站 沈阳 青年大街、/地铁 线路 沈阳 1号线、/地铁 出口 沈阳 青年大街 A；带城市和站名可直接 /地铁 沈阳 青年大街（自动识别），/地铁站、/地铁线、/地铁查询 也可以；/随机地铁站 随机抽一个站。城市可省略（本群 /数据源 唯一 OpenMap 城市优先）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），部分城市有首末班，直通/共线以官方信息为准。';
+
 export function commandHelpText() {
   const lines = helpText.split('\n');
   const note = lines.pop() ?? '';
   while (lines.length > 0 && lines.at(-1) === '') {
     lines.pop();
   }
-  lines.push('', materialHelpLine, railwayHelpLine, journeyHelpLine, '', note);
+  lines.push('', materialHelpLine, metroHelpLine, railwayHelpLine, journeyHelpLine, '', note);
   return lines.join('\n');
 }
 
@@ -240,9 +255,11 @@ export async function handleCommand({
   materialSourceStore,
   signage = handleSignageCommand,
   railway = handleRailwayCommand,
+  metro = handleMetroCommand,
   journey = handleJourneyCommand,
+  commandOverride,
 }) {
-  const parsed = parseIncomingCommand(text);
+  const parsed = commandOverride ?? parseIncomingCommand(text);
   if (!parsed) {
     return { handled: false };
   }
@@ -279,6 +296,19 @@ export async function handleCommand({
         context,
         fetchImpl,
         logger,
+      });
+    }
+    // 地铁查询交给 metro.mjs：/地铁查询、/地铁站、/地铁线路（注意 /地铁 仍是物料盲盒）。
+    if (metroCommands.includes(command)) {
+      return await metro({
+        text,
+        args,
+        command,
+        config,
+        context,
+        fetchImpl,
+        logger,
+        materialSourceStore,
       });
     }
     // 铁路旅行：全群共享旅程，基地城市复用天气默认城市解析。
@@ -1464,6 +1494,34 @@ export function parseIncomingCommand(text) {
   return raw.startsWith('/') ? parseSlashCommand(raw) : parseNaturalCommand(raw);
 }
 
+/**
+ * 一条消息多条指令：按换行或中英文分号拆分。
+ * 至少一段以斜杠开头才视为批量输入；保留未知段，由事件层单独交给问答兜底。
+ * 普通多行聊天不拆分，已执行的指令不得随兜底文本再次执行。
+ */
+export function splitMultiCommandText(text) {
+  const segments = String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split(/[\n；;]+/u)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (segments.length < 2) {
+    return null;
+  }
+  return segments.some(isSlashCommandText) ? segments : null;
+}
+
+/** 允许 `@机器人 /随机` 这样的前缀，只认以斜杠（含全角）开头的段。 */
+function isSlashCommandText(segment) {
+  const cleaned = String(segment ?? '')
+    .trim()
+    .replace(/^(?:<@[^>]*>\s*)+/u, '')
+    .replace(/^(?:(?:<@[^>]*>|@[^\s/]+)\s*)+/u, '')
+    .trim()
+    .replace(/／/gu, '/');
+  return cleaned.startsWith('/');
+}
+
 function parseSlashCommand(raw) {
   const match = /^\/([a-zA-Z0-9\u4e00-\u9fff]+)\s*([\s\S]*)$/u.exec(raw);
   if (!match) {
@@ -1475,9 +1533,18 @@ function parseSlashCommand(raw) {
   }
   const name = match[1].toLowerCase();
   const command = commandAliases.get(name) ?? (/^\d*d\d+$/u.test(name) ? 'dice' : undefined);
+  const args = match[2].trim();
+  // `/地铁 <参数>` 在保留物料语义的前提下分流到地铁查询：
+  // 无参数仍是随机物料；物料/随机等参数保持原物料行为。
+  if (command === 'metro') {
+    const routed = routeMetroQueryArgs(args);
+    if (routed) {
+      return { ...routed, unknown: false };
+    }
+  }
   return {
     command,
-    args: match[2].trim(),
+    args,
     label: `/${match[1]}`,
     unknown: !command,
   };
@@ -1635,6 +1702,11 @@ function parseNaturalCommand(raw) {
     return material;
   }
 
+  const metro = parseMetroNatural(input);
+  if (metro) {
+    return metro;
+  }
+
   const railway = parseRailwayNatural(input);
   if (railway) {
     return railway;
@@ -1695,6 +1767,43 @@ function parseJourneyNatural(input) {
   return null;
 }
 
+/**
+ * 地铁查询自然触发词：只接管「地铁站 <城市> <站名>」「地铁线路 <城市> <线路名>」
+ * 「地铁查询 站 …」这类明确句式；带问法时交给问一问。
+ * 注意「地铁」「地铁盲盒」仍是物料盲盒指令，不能被这里截走。
+ */
+function parseMetroNatural(input) {
+  // 这里不能用通用 isQuestion：「地铁查询」自身就带“查询”两个字。
+  if (/(?:怎么|如何|什么|为什么|吗|呢|多少|几点|用法|怎么用)/u.test(input)) {
+    return null;
+  }
+  let match = /^地铁站(?:\s+([\s\S]+))?$/u.exec(input);
+  if (match) {
+    return { command: 'metrostation', args: cleanArgs(match[1] ?? ''), label: '地铁站' };
+  }
+  match = /^地铁线路(?:\s+([\s\S]+))?$/u.exec(input);
+  if (match) {
+    return { command: 'metroline', args: cleanArgs(match[1] ?? ''), label: '地铁线路' };
+  }
+  match = /^地铁查询(?:\s+([\s\S]+))?$/u.exec(input);
+  if (match) {
+    return { command: 'metroquery', args: cleanArgs(match[1] ?? ''), label: '地铁查询' };
+  }
+  // 「地铁 沈阳 青年大街」「地铁 线路 沈阳 1号线」：带参数时复用 /地铁 的分流规则。
+  match = /^地铁\s+([\s\S]+)$/u.exec(input);
+  if (match) {
+    const routed = routeMetroQueryArgs(match[1]);
+    if (routed) {
+      return {
+        command: routed.command,
+        args: routed.args,
+        label: routed.label.replace(/^\//u, ''),
+      };
+    }
+  }
+  return null;
+}
+
 function parseRailwayNatural(input) {
   if (/^(?:铁路|铁路查询|铁路介绍|铁路帮助|铁路指令)$/u.test(input)) {
     return { command: 'railwayguide', args: '', label: '铁路介绍' };
@@ -1723,6 +1832,10 @@ function parseRailwayNatural(input) {
       args: [match[1], match[2]].filter(Boolean).join(' '),
       label: '同城车站',
     };
+  }
+  match = /^(?:随机地铁站|地铁随机站|抽(?:一)?个?地铁站)$/u.exec(input);
+  if (match) {
+    return { command: 'randometrostation', args: '', label: '随机地铁站' };
   }
   match = /^(?:随机车站|随机站|抽车站)(?:\s+([\u4e00-\u9fa5A-Za-z0-9]{1,20}))?$/u.exec(input);
   if (match) {
@@ -2142,9 +2255,7 @@ function buildWeatherCardFromReport(report, date) {
               : undefined,
         }
       : undefined,
-    footer: report?.yesterday
-      ? '数据来自公开天气服务 · 昨日 Open-Meteo'
-      : '数据来自公开天气服务',
+    footer: report?.yesterday ? '数据来自公开天气服务 · 昨日 Open-Meteo' : '数据来自公开天气服务',
   };
 }
 

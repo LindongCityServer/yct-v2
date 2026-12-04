@@ -4,6 +4,7 @@ import { getLocalizedFaqContent } from '../../faq-translations';
 import { readOperationDetail, readOperationsFeed } from '../../operations-content';
 import { readServiceEntryGroups } from '../../service-entries';
 import { readTravelScheduleQuery } from '../../travel-schedules';
+import { normalizeToolServiceDate, parseServiceDate } from '../service-date';
 import { rankSearchMatches } from '../retrieval';
 import { emptyToolResult, type AssistantTool, type AssistantToolResult } from './types';
 
@@ -247,24 +248,33 @@ export const queryTravelSchedulesTool: AssistantTool<QueryTravelSchedulesInput> 
   },
   async run(input): Promise<AssistantToolResult> {
     const limit = input.limit ?? 8;
-    const result = await readTravelScheduleQuery({
-      query: input.query,
-      originStationName: input.origin,
-      destinationStationName: input.destination,
-      serviceDate: input.serviceDate,
-      serviceKind: input.serviceKind,
-      timeScope: input.timeScope ?? 'all',
-    });
+    const serviceDate = normalizeToolServiceDate(input.serviceDate);
+    const result = await readTravelScheduleQuery(
+      {
+        query: input.query,
+        originStationName: input.origin,
+        destinationStationName: input.destination,
+        serviceDate,
+        serviceKind: input.serviceKind,
+        timeScope: input.timeScope ?? 'all',
+      },
+      { defaultServiceDate: parseServiceDate('今天').serviceDate },
+    );
     const trips = result.item?.trips ?? [];
     if (trips.length === 0) {
+      const sourceFailure = result.meta.sourceStatus === 'unavailable';
       return emptyToolResult(
-        result.item?.notice ?? '没有查到符合条件的客运班次，可能是站名不匹配或当日无班次。',
+        sourceFailure
+          ? '班次数据源暂时不可用或请求超时，这次不能据此判断站内没有收录或当日无班次；请稍后重试。'
+          : (result.item?.notice ??
+              `已按 ${serviceDate ?? parseServiceDate('今天').serviceDate ?? '今天'} 的运营日查询，没有查到符合条件的客运班次；可能是站名不匹配或当日无班次。`),
       );
     }
 
     const limited = trips.slice(0, limit);
     return {
       summary: [
+        `运营日：${result.item?.serviceDate ?? serviceDate ?? '未指定'}。`,
         `找到 ${trips.length} 个班次${limited.length < trips.length ? `（列出前 ${limited.length} 个）` : ''}：`,
         ...limited.map((trip) => {
           const route = [

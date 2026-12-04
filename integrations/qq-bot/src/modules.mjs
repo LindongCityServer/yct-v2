@@ -58,6 +58,10 @@ export const commandLabels = {
   buildingsign: '楼牌',
   stopsign: '站牌',
   metro: '地铁',
+  metroquery: '地铁查询',
+  metrostation: '地铁站',
+  metroline: '地铁线路',
+  randometrostation: '随机地铁站',
   materialsource: '数据源',
   railwayguide: '铁路介绍',
   station: '车站',
@@ -95,7 +99,7 @@ const askScopeDefinitions = [
     editable: true,
     defaultEnabled: true,
     description: 'Wiki、服务器在线状态、进服和规则',
-    aliases: ['临东服', '临东服资料', '服务器', '服资料', 'wiki', 'server'],
+    aliases: ['临东服资料', '服务器', '服资料', 'wiki', 'server'],
   },
   {
     id: 'ask.transit',
@@ -122,6 +126,14 @@ const askScopeDefinitions = [
     aliases: ['地图', '地图与地点', '地点', '附近', 'map'],
   },
   {
+    id: 'ask.reality',
+    label: '现实查询',
+    editable: true,
+    defaultEnabled: true,
+    description: '中国铁路、城市天气、OpenMap 地铁和真实城市信息',
+    aliases: ['现实', '现实查询', 'real', 'reality'],
+  },
+  {
     id: 'ask.general',
     label: '通用问答',
     editable: true,
@@ -130,6 +142,37 @@ const askScopeDefinitions = [
     aliases: ['通用', '通用问答', '闲聊', '问答', 'general'],
   },
 ];
+
+/**
+ * 问一问范围的展示分组：临东服一组，现实查询单独一组，通用问答单列。
+ * 只影响 /模块 与帮助的排版；锁定和批量解析仍按模块 id。
+ */
+export const askScopeSections = [
+  { id: 'basics', label: ASK_GROUP_LABEL, scopeIds: ['ask.basics'] },
+  {
+    id: 'lindong',
+    label: '临东服',
+    scopeIds: ['ask.server', 'ask.transit', 'ask.operations', 'ask.map'],
+  },
+  { id: 'reality', label: '现实', scopeIds: ['ask.reality'] },
+  { id: 'general', label: '通用问答', scopeIds: ['ask.general'] },
+];
+
+/** 临东服批量开关只动这四个范围，不碰现实查询和通用问答。 */
+export const LINDONG_SCOPE_IDS = ['ask.server', 'ask.transit', 'ask.operations', 'ask.map'];
+
+/**
+ * 机器人加入新群时写入的预设：临东服四个范围关闭，只保留现实查询和通用问答。
+ * 已有的群和已有配置不会被这段预设覆盖，写入见 GroupModuleStore.applyNewGroupDefaults。
+ */
+export const newGroupModuleDefaults = {
+  'ask.server': false,
+  'ask.transit': false,
+  'ask.operations': false,
+  'ask.map': false,
+  'ask.reality': true,
+  'ask.general': true,
+};
 
 const commandModuleDefinitions = [
   // optIn 模块默认关闭，只作为按群可选项：不在帮助里列成“未开启”，由群管理员用 /模块 开启。
@@ -156,6 +199,14 @@ const commandModuleDefinitions = [
     description: '随机地点、在线人数',
     aliases: ['查询', '查询指令', 'query'],
     commands: ['randomplace', 'serverplayers'],
+  },
+  {
+    id: 'metroQuery',
+    label: '地铁查询',
+    defaultEnabled: true,
+    description: '按城市查询 OpenMap 地铁车站和线路（站序、换乘、出入口、运营单位）',
+    aliases: ['地铁查询', '地铁查询指令', 'metroquery', 'metro-query'],
+    commands: ['metroquery', 'metrostation', 'metroline', 'randometrostation'],
   },
   {
     id: 'link',
@@ -329,6 +380,24 @@ export function resolveTarget(raw) {
         .map((definition) => definition.id),
     };
   }
+  // 临东服批量组：只关临东服四个范围，现实查询和通用问答保持不动。
+  if (['临东服', '临东', '临东服范围', 'lindong'].includes(key)) {
+    return {
+      type: 'group',
+      group: 'ask.lindong',
+      label: '临东服',
+      moduleIds: [...LINDONG_SCOPE_IDS],
+    };
+  }
+  // 全开/全关：只处理可编辑模块，常开项不在这里。
+  if (['全部', '所有', 'all', '全部功能'].includes(key)) {
+    return {
+      type: 'group',
+      group: 'all',
+      label: '全部',
+      moduleIds: [...editableModuleIds],
+    };
+  }
 
   const module = moduleAliasIndex.get(key);
   if (module) {
@@ -389,9 +458,16 @@ export function isEditableModule(moduleId) {
  * policy 由 GroupModuleStore.resolve() 返回。
  */
 export function describePolicy(policy) {
-  const lines = ['本群功能', ASK_GROUP_LABEL];
-  for (const scope of askScopes) {
-    lines.push(`  · ${scope.label} ${stateText(policy, scope.id, policy.locked)}`);
+  const lines = ['本群功能'];
+  for (const section of askScopeSections) {
+    lines.push(section.label);
+    for (const scopeId of section.scopeIds) {
+      const scope = moduleById.get(scopeId);
+      if (!scope) {
+        continue;
+      }
+      lines.push(`  · ${scope.label} ${stateText(policy, scope.id, policy.locked)}`);
+    }
   }
   lines.push('指令');
   for (const definition of moduleDefinitions.filter((item) => item.group === 'commands')) {
@@ -404,7 +480,10 @@ export function describePolicy(policy) {
       }`,
     );
   }
-  lines.push('群主或管理员可发送「/模块 关 天气」「/模块 开 公交」调整。');
+  lines.push('群主或管理员可发送「/模块 关 天气」「/模块 开 公交」调整；');
+  lines.push(
+    '一次改多个用空格分隔（如「/模块 关 天气 铁路」），「/模块 全关」「/模块 全开」批量切换。',
+  );
   return lines.join('\n');
 }
 

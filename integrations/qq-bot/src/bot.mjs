@@ -1,15 +1,21 @@
 import { askAssistant } from './assistant-client.mjs';
-import { composeAnswer, prepareAnswerText } from './answer.mjs';
+import { composeAnswer, prepareAnswerText, splitText } from './answer.mjs';
 import { renderCardPng } from './card-render.mjs';
 import { extractBilibiliUrl, fetchBilibiliVideo, formatBilibiliVideo } from './bilibili.mjs';
 import { condenseWithModel } from './condense.mjs';
-import { commandHelpText, handleCommand, parseIncomingCommand } from './commands.mjs';
+import {
+  commandHelpText,
+  handleCommand,
+  parseIncomingCommand,
+  splitMultiCommandText,
+} from './commands.mjs';
 import { CommunityStore, shanghaiDateKey } from './community.mjs';
 import { GroupModuleStore } from './group-modules.mjs';
 import { HintThrottle } from './hints.mjs';
 import { pickReferenceImage } from './images.mjs';
 import { MaterialSourceStore } from './material-sources.mjs';
 import { handleModuleCommand } from './module-command.mjs';
+import { hasPendingMetroChoice } from './metro.mjs';
 import { buildHelpText, commandLabel, moduleById, moduleLabel } from './modules.mjs';
 import { loadGroupNotices, resolveGroupNotice } from './notices.mjs';
 import { OpsRecipientStore, OpsReminder, OpsReminderStore } from './ops-reminder.mjs';
@@ -31,6 +37,8 @@ import {
 /** 被动回复上限：群聊 5 次、单聊 4 次，包含先发的那条提示。 */
 const MAX_GROUP_REPLIES = 5;
 const MAX_C2C_REPLIES = 4;
+/** 一条消息最多合并执行的斜杠指令数；超过时整条提示拆开发送，避免回复又长又乱。 */
+const MAX_MULTI_COMMANDS = 5;
 
 /**
  * 事件处理层：把 QQ 群 @ 消息和单聊消息翻译成一次问一问请求，再把回答切段回复。
@@ -219,6 +227,30 @@ export class QQBot {
   }
 
   /**
+   * 机器人加入新群时写入一次新群预设（临东服四个范围关闭、现实查询和通用问答保留）。
+   * 已有配置的群不覆盖；写入失败只记日志，不影响入群事件本身。
+   */
+  seedNewGroupPolicy(groupId) {
+    if (!groupId) {
+      return;
+    }
+    try {
+      this.moduleStore.reloadIfChanged();
+      const result = this.moduleStore.applyNewGroupDefaults(groupId, {
+        role: 'system',
+        name: 'GROUP_ADD_ROBOT',
+      });
+      if (result?.changed) {
+        this.logger.info(`群 ${maskOpenId(groupId)} 已写入新群默认开关。`);
+      } else if (result?.reason === 'configured') {
+        this.logger.info(`群 ${maskOpenId(groupId)} 已有配置，加入事件不覆盖本群开关。`);
+      }
+    } catch (error) {
+      this.logger.warn(`写入新群默认开关失败（群 ${maskOpenId(groupId)}）：`, error);
+    }
+  }
+
+  /**
    * 事件广播目标：只取显式开启模块的群（含群里 /模块 开的）。
    * 环境变量里的旧群列表已废弃，避免“模块显示关但仍在发消息”。
    */
@@ -234,6 +266,7 @@ export class QQBot {
       transit: true,
       operations: true,
       map: true,
+      reality: true,
       general: true,
     };
     for (const capability of Object.keys(capabilities)) {
@@ -348,12 +381,18 @@ export class QQBot {
           );
         }
         return;
-      case 'GROUP_ADD_ROBOT':
+      case 'GROUP_ADD_ROBOT': {
+        const addedGroupId =
+          (typeof data.group_openid === 'string' && data.group_openid) ||
+          (typeof data.group_id === 'string' && data.group_id) ||
+          '';
         this.logger.info(
-          `机器人被添加到群 ${maskOpenId(data.group_openid)}；` +
+          `机器人被添加到群 ${maskOpenId(addedGroupId)}；` +
             '如需限制范围，请从开放平台复制该群 group_openid 写入 QQ_BOT_GROUP_ALLOWLIST。',
         );
+        this.seedNewGroupPolicy(addedGroupId);
         return;
+      }
       case 'GROUP_MEMBER_ADD':
         await this.sendMemberNotice('welcome', data);
         return;
@@ -743,6 +782,31 @@ export class QQBot {
       }
     }
 
+    // 批量输入逐段处理；未知段单独问答兜底，不重跑已经执行的指令。
+    const multiCommands = target.kind === 'group' ? this.splitMultiCommands(data) : null;
+    if (multiCommands) {
+      const batch = await this.handleMultiCommands({
+        segments: multiCommands,
+        target,
+        messageId,
+        context,
+        maxReplies,
+      });
+      if (batch?.fallback.length && batch.sent < maxReplies) {
+        await this.enqueueAsk({
+          target,
+          messageId,
+          userId,
+          conversationKey,
+          maxReplies,
+          incoming: batch.fallback.join('\n'),
+          policy: this.policyFor(context),
+          startSeq: batch.sent,
+        });
+      }
+      return;
+    }
+
     const command = classifyCommand(incoming);
     if (command === 'reset') {
       this.store.reset(conversationKey);
@@ -751,7 +815,11 @@ export class QQBot {
     }
 
     // 帮助常开且按本群开关生成；/模块 只改本群配置，不进入问一问。
-    const parsed = parseIncomingCommand(incoming);
+    // 纯数字消息只在地铁跨城 pending 存在时交给地铁选择逻辑，避免劫持普通聊天。
+    const numericMetroChoice = /^\d{1,2}$/u.test(incoming) && hasPendingMetroChoice(context);
+    const parsed = numericMetroChoice
+      ? { command: 'metroquery', args: incoming, label: incoming }
+      : parseIncomingCommand(incoming);
     if (parsed && !parsed.unknown) {
       if (parsed.command === 'help') {
         await this.safeReply(target, messageId, 1, buildHelpText(policy, commandHelpText()));
@@ -781,18 +849,11 @@ export class QQBot {
 
     // 本地快捷指令（随机数、算式、电码、天气、对联、签到、统计）不经过问一问。
     const commandStartedAt = Date.now();
-    const local = await this.command({
-      text: incoming,
-      config: this.config,
-      logger: this.logger,
-      community: this.community,
+    const local = await this.runLocalCommand(
+      incoming,
       context,
-      groupTokens: this.groupLinkTokens,
-      linkClient: this.linkClient,
-      moduleStore: this.moduleStore,
-      materialSourceStore: this.materialSourceStore,
-      signage: this.signage,
-    });
+      numericMetroChoice ? { commandOverride: parsed } : undefined,
+    );
     const commandMs = Date.now() - commandStartedAt;
     if (local?.handled) {
       this.logger.info(`指令处理完成：${commandMs}ms${local.card ? '（含卡片）' : ''}。`);
@@ -834,12 +895,34 @@ export class QQBot {
       return;
     }
 
+    await this.enqueueAsk({
+      target,
+      messageId,
+      userId,
+      conversationKey,
+      maxReplies,
+      incoming,
+      policy,
+    });
+  }
+
+  /** 单条聊天与批量未知段共用限流、队列及 ask scope 检查。 */
+  async enqueueAsk({
+    target,
+    messageId,
+    userId,
+    conversationKey,
+    maxReplies,
+    incoming,
+    policy,
+    startSeq = 0,
+  }) {
     const userLimit = this.userLimiter.take(`user:${userId}`);
     if (!userLimit.allowed) {
       await this.safeReply(
         target,
         messageId,
-        1,
+        startSeq + 1,
         `问得有点快，请 ${userLimit.retryAfterSec} 秒后再试。`,
       );
       return;
@@ -850,7 +933,7 @@ export class QQBot {
         await this.safeReply(
           target,
           messageId,
-          1,
+          startSeq + 1,
           `本群问一问提问较多，请 ${groupLimit.retryAfterSec} 秒后再试。`,
         );
         return;
@@ -869,11 +952,148 @@ export class QQBot {
         maxReplies,
         policy,
         enqueuedAt,
+        startSeq,
       }),
     );
     if (!accepted) {
-      await this.safeReply(target, messageId, 1, '排队的问题有点多，请稍后再试。');
+      await this.safeReply(target, messageId, startSeq + 1, '排队的问题有点多，请稍后再试。');
     }
+  }
+
+  /** 本地快捷指令的公共依赖集中在这里，单条指令和一条消息多指令共用同一条执行路径。 */
+  async runLocalCommand(text, context, overrides = {}) {
+    return this.command({
+      text,
+      config: this.config,
+      logger: this.logger,
+      community: this.community,
+      context,
+      groupTokens: this.groupLinkTokens,
+      linkClient: this.linkClient,
+      moduleStore: this.moduleStore,
+      materialSourceStore: this.materialSourceStore,
+      signage: this.signage,
+      ...overrides,
+    });
+  }
+
+  /**
+   * 群里一条消息 @ 我 连发多个斜杠指令：按换行或中英文分号拆分。
+   * 至少一段带斜杠才拆分；保留未知段供现有问答流程处理。
+   */
+  splitMultiCommands(data) {
+    return splitMultiCommandText(rawQuestionText(data));
+  }
+
+  /**
+   * 一条消息多个指令：按顺序执行，每条都重新读取本群策略，结果合并成一条回复。
+   * 超过被动回复上限时按现有分段机制截断并说明；多条指令卡片只发第一张，避免刷屏。
+   */
+  async handleMultiCommands({ segments, target, messageId, context, maxReplies }) {
+    if (segments.length > MAX_MULTI_COMMANDS) {
+      await this.safeReply(
+        target,
+        messageId,
+        1,
+        `一条消息最多处理 ${MAX_MULTI_COMMANDS} 条指令，请拆成几条消息再发。`,
+      );
+      return;
+    }
+
+    const startedAt = Date.now();
+    const replies = [];
+    const cards = [];
+    const fallback = [];
+    for (const segment of segments) {
+      const parsed = parseIncomingCommand(segment);
+      if (!parsed || parsed.unknown) {
+        fallback.push(segment);
+        continue;
+      }
+      // 每条指令都重新取一次策略：前一条可能刚用 /模块 改了本群开关。
+      const policy = this.policyFor(context);
+      if (parsed.command === 'help') {
+        replies.push(buildHelpText(policy, commandHelpText()));
+        continue;
+      }
+      if (parsed.command === 'modules') {
+        const result = handleModuleCommand({
+          args: parsed.args,
+          context,
+          store: this.moduleStore,
+          config: this.config,
+          limiter: this.toggleLimiter,
+        });
+        replies.push(clipCommandReply(result.reply));
+        continue;
+      }
+      if (!this.canUseCommand(policy, parsed.command)) {
+        replies.push(
+          `「${commandLabel(parsed.command)}」在本群未开启。群主或管理员可以 @我 发送 /模块 开启。`,
+        );
+        continue;
+      }
+      const local = await this.runLocalCommand(segment, context);
+      if (!local?.handled) {
+        fallback.push(segment);
+        continue;
+      }
+      replies.push(clipCommandReply(local.reply));
+      if (local.card && cards.length === 0) {
+        cards.push(local.card);
+      }
+    }
+
+    if (replies.length === 0) {
+      return { fallback, sent: 0 };
+    }
+    // 为兜底至少保留一个被动回复序号，已执行结果不能挤掉问答。
+    const replyBudget = fallback.length ? Math.max(1, maxReplies - 1) : maxReplies;
+    const segmentChars = this.config.reply.segmentChars ?? 900;
+    let outSegments = splitText(replies.join('\n\n'), segmentChars);
+    if (outSegments.length > replyBudget) {
+      // 与 composeAnswer 一致：超出被动回复次数时保留前面的段，并在末段说明已截断。
+      const note = '（回答较长，已截断）';
+      outSegments = outSegments.slice(0, Math.max(1, replyBudget));
+      const lastIndex = outSegments.length - 1;
+      const last = outSegments[lastIndex];
+      const head =
+        last.length + note.length <= segmentChars
+          ? last
+          : last.slice(0, Math.max(1, segmentChars - note.length));
+      outSegments[lastIndex] = `${head}${note}`;
+    }
+
+    const card = cards[0] ? decorateCommandCard(cards[0], context, target) : null;
+    let activeCardSent = false;
+    if (card) {
+      activeCardSent = await this.sendCommandCard({
+        target,
+        messageId,
+        card,
+        seq: 1,
+        active: true,
+      });
+    }
+    let sent = 0;
+    for (let index = 0; index < outSegments.length; index += 1) {
+      try {
+        await this.safeReply(target, messageId, index + 1, outSegments[index]);
+        sent += 1;
+      } catch (error) {
+        this.logger.warn('批量指令结果发送失败：', error);
+        break;
+      }
+    }
+    if (card && !activeCardSent && sent < replyBudget) {
+      const cardSent = await this.sendCommandCard({ target, messageId, card, seq: sent + 1 });
+      if (cardSent) sent += 1;
+    }
+    this.logger.info(
+      `批量指令完成：${replies.length} 条，合并 ${outSegments.length} 段，发送 ${sent} 段，` +
+        `用时 ${Date.now() - startedAt}ms${card ? '（含卡片）' : ''}。`,
+    );
+    return { fallback, sent };
   }
 
   async answer({
@@ -885,6 +1105,7 @@ export class QQBot {
     maxReplies,
     policy,
     enqueuedAt,
+    startSeq = 0,
   }) {
     const startedAt = Date.now();
     // 排队时间不在 startedAt 里：排在队列里时还没进这个方法，用户感知的等待比日志大。
@@ -938,7 +1159,7 @@ export class QQBot {
         });
     };
     const activePolicy = policy ?? this.moduleStore.resolve('');
-    let seq = 0;
+    let seq = startSeq;
     let ackSent = false;
     let ackTask = null;
     let ackTimer = null;
@@ -962,10 +1183,10 @@ export class QQBot {
       if (ackSent) {
         return null;
       }
-      // 先发提示固定占用 msg_seq=1；即使发送失败也不复用该序号，避免触发平台去重。
+      // 提示接续批量结果的序号；即使发送失败也不复用。
       ackSent = true;
-      seq = Math.max(seq, 1);
-      ackTask = this.sendAck(target, messageId, 1);
+      seq += 1;
+      ackTask = this.sendAck(target, messageId, seq);
       return ackTask;
     };
     const settleAck = async () => {
@@ -978,7 +1199,7 @@ export class QQBot {
       }
     };
 
-    if (this.config.reply.ack) {
+    if (this.config.reply.ack && maxReplies - seq > 1) {
       if (target.kind === 'group' && this.shouldDeferAck(activePolicy)) {
         // 有问一问范围被关闭时延后提示：被拦截的回复是秒回的，
         // 先发「正在查资料」再没有下文会让成员以为机器人坏了。
@@ -1421,6 +1642,19 @@ function normalizeQuestion(data) {
     return '';
   }
   return '';
+}
+
+/**
+ * 识别“一条消息多条指令”用的原始文本：去掉 @ 标记和零宽字符，但保留换行和分号。
+ * 普通问答仍然走 normalizeQuestion 把空白收成一行。
+ */
+function rawQuestionText(data) {
+  const raw = typeof data.content === 'string' ? data.content : '';
+  return raw
+    .replace(/<@[!&]?\w+>/g, '')
+    .replace(/[\u200b-\u200d\ufeff\u2060]/gu, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
 }
 
 function isOpsStatusCommand(text) {

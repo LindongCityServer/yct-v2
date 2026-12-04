@@ -20,6 +20,7 @@ const maximumWeatherDays = 7;
  */
 export const weatherCurrentTool: AssistantTool<WeatherCurrentInput> = {
   name: 'weather_current',
+  scope: 'reality',
   title: '城市天气',
   // 会调用高德 / wttr.in / Open-Meteo / 中央气象台等第三方接口，仅登录用户可用。
   requiresAuth: true,

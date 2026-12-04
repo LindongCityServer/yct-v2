@@ -74,7 +74,7 @@ function isAllowedHost(host, allowedHosts) {
   });
 }
 
-async function createQrDataUrl(text) {
+export async function createQrDataUrl(text) {
   if (!text) {
     return null;
   }

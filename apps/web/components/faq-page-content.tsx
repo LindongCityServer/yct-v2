@@ -6,6 +6,7 @@ import { appPath } from '../lib/app-paths';
 import type { FaqAnswer } from '../lib/faq-content';
 import { formatFaqMessage, getLocalizedFaqContent } from '../lib/faq-translations';
 import { useI18n } from '../lib/client-i18n';
+import { SmartQaGlyph } from './smart-qa-icon';
 
 export function FaqPageContent() {
   const { locale } = useI18n();
@@ -57,9 +58,13 @@ export function FaqPageContent() {
             key={group.id}
           >
             <div className="faq-group-heading">
-              <span className="material-symbols-outlined" aria-hidden="true">
-                {group.icon}
-              </span>
+              {group.icon === 'assistant' ? (
+                <SmartQaGlyph size={22} className="faq-group-icon" />
+              ) : (
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  {group.icon}
+                </span>
+              )}
               <h2 id={`faq-group-${group.id}`}>{group.title}</h2>
               <span className="muted">
                 {formatFaqMessage(content.groupItemCount, { count: group.items.length })}

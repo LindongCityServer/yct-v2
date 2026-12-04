@@ -11,6 +11,8 @@ import { readTravelScheduleQuery } from '../travel-schedules';
 import { planTravelJourneys } from '../travel-journey-planner';
 import { getBeijingClockMinutes, getTransitClockMinutes } from '../transit-realtime';
 import { resolveDirectionalDepartureTimes } from '../transit-departure-editor';
+import { matchEntityNames } from './entity-normalize';
+import { parseServiceDate } from './service-date';
 
 export interface ExtraReference {
   title: string;
@@ -27,6 +29,10 @@ const journeyPatternWithoutFrom =
 const serviceNoticePattern = /(停运|停开|调整|班次|客运|班车|航班|船班)/u;
 const healthPattern = /(线网|线路数据|数据不全|为什么.*(不显示|没有|缺)|健康检查)/u;
 
+export function hasExplicitJourneyIntent(query: string): boolean {
+  return journeyPattern.test(query) || journeyPatternWithoutFrom.test(query);
+}
+
 /** 起终点换乘方案：复用班次规划器，给出可执行的乘车方案。 */
 export async function buildJourneyReferences(query: string): Promise<ExtraReference[]> {
   const match = query.match(journeyPattern) ?? query.match(journeyPatternWithoutFrom);
@@ -36,7 +42,8 @@ export async function buildJourneyReferences(query: string): Promise<ExtraRefere
 
   const originText = cleanPlaceText(match[1] ?? '');
   const destinationText = cleanPlaceText(match[2] ?? '');
-  return buildJourneyPlanReferences(originText, destinationText);
+  const serviceDate = parseServiceDate(query).serviceDate;
+  return buildJourneyPlanReferences(originText, destinationText, { serviceDate });
 }
 
 /** 起终点明确的换乘方案；问一问与工具调用共用，避免各算一套。 */
@@ -423,14 +430,24 @@ export function buildLineTimetableReferences(
     return [];
   }
 
-  const line = lines
-    .filter((entry) => query.includes(entry.name))
-    .sort((left, right) => right.name.length - left.name.length)[0];
+  // 直接复用排序层同一套实体匹配：只有边界完整的直名（或没有直名时的单条兜底）
+  // 才能命中线路，不能再用“名字更长优先”去挑 170路 / K881路 这类假候选。
+  const matched = matchEntityNames(
+    query,
+    lines.map((line) => ({ line, name: line.name })),
+  );
+  const line = matched[0]?.line;
   if (!line) {
     return [];
   }
 
-  return [buildLineTimetableReference(line)];
+  const parsedDate = parseServiceDate(query);
+  return [
+    buildLineTimetableReference(line, undefined, {
+      serviceDate: parsedDate.serviceDate,
+      today: parseServiceDate('今天').serviceDate,
+    }),
+  ];
 }
 
 export interface TimetableLine {
@@ -450,19 +467,25 @@ export interface TimetableLine {
 export function buildLineTimetableReference(
   line: TimetableLine,
   now = getBeijingClockMinutes(),
+  options: { serviceDate?: string; today?: string } = {},
 ): ExtraReference {
   const { down, up } = resolveDirectionalDepartureTimes(line);
   const downTimes = down
     .map(toClockMinutes)
     .filter((value): value is number => value !== undefined);
   const upTimes = up.map(toClockMinutes).filter((value): value is number => value !== undefined);
-  const nextDown = nextDeparture(downTimes, now);
-  const nextUp = nextDeparture(upTimes, now);
+  const serviceDate = options.serviceDate ?? options.today ?? parseServiceDate('今天').serviceDate;
+  const today = options.today ?? parseServiceDate('今天').serviceDate;
+  const isToday = !serviceDate || !today || serviceDate === today;
+  // 非今天不能拿当前钟点判断“末班已过”，也不能把明天的首班说成今天的下一班。
+  const nextDown = isToday ? nextDeparture(downTimes, now) : undefined;
+  const nextUp = isToday ? nextDeparture(upTimes, now) : undefined;
   const downLast = downTimes.at(-1);
   const upLast = upTimes.at(-1);
   const knownLast = toClockMinutes(line.firstLastBus?.last ?? '');
-  const currentStatus =
-    knownLast === undefined
+  const currentStatus = !isToday
+    ? `运营日 ${serviceDate}；以下为该日计划首末班与发车时刻，不按当前钟点判断是否已发车`
+    : knownLast === undefined
       ? `当前 ${formatClock(now)}`
       : now > knownLast
         ? `当前 ${formatClock(now)}，今日末班已过`
@@ -470,15 +493,19 @@ export function buildLineTimetableReference(
   const downStatus =
     downTimes.length === 0
       ? undefined
-      : nextDown === undefined
-        ? `下行末班 ${formatClock(downLast ?? 0)} 已过`
-        : `下行下一班 ${formatClock(nextDown)}`;
+      : !isToday
+        ? `下行首班 ${formatClock(downTimes[0] ?? 0)}，末班 ${formatClock(downLast ?? 0)}；共 ${downTimes.length} 个计划发车时刻`
+        : nextDown === undefined
+          ? `下行末班 ${formatClock(downLast ?? 0)} 已过`
+          : `下行下一班 ${formatClock(nextDown)}`;
   const upStatus =
     upTimes.length === 0
       ? undefined
-      : nextUp === undefined
-        ? `上行末班 ${formatClock(upLast ?? 0)} 已过`
-        : `上行下一班 ${formatClock(nextUp)}`;
+      : !isToday
+        ? `上行首班 ${formatClock(upTimes[0] ?? 0)}，末班 ${formatClock(upLast ?? 0)}；共 ${upTimes.length} 个计划发车时刻`
+        : nextUp === undefined
+          ? `上行末班 ${formatClock(upLast ?? 0)} 已过`
+          : `上行下一班 ${formatClock(nextUp)}`;
   const specialTrips = describeSpecialTrips(line);
 
   return {
@@ -486,10 +513,14 @@ export function buildLineTimetableReference(
     source: '时刻',
     href: `/map?line=${encodeURIComponent(line.id ?? line.name)}`,
     snippet: [
+      serviceDate ? `运营日 ${serviceDate}` : undefined,
       line.firstLastBus?.first || line.firstLastBus?.last
         ? `首末班 ${line.firstLastBus?.first ?? '—'} - ${line.firstLastBus?.last ?? '—'}`
         : undefined,
       currentStatus,
+      !isToday
+        ? '该日运营日历未在校验结果中确认；计划时刻不等于当日实际开行，需结合运营公告确认'
+        : undefined,
       downTimes.length > 0 ? `下行 ${downTimes.length} 班` : undefined,
       downStatus,
       upTimes.length > 0 ? `上行 ${upTimes.length} 班` : undefined,

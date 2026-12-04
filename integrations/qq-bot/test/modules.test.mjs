@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { helpText } from '../src/answer.mjs';
-import { buildHelpText, describePolicy, moduleById, resolveTarget } from '../src/modules.mjs';
+import {
+  buildHelpText,
+  describePolicy,
+  moduleById,
+  newGroupModuleDefaults,
+  resolveTarget,
+} from '../src/modules.mjs';
 
 test('模块和指令别名都能解析', () => {
   assert.equal(resolveTarget('公交')?.module?.id, 'ask.transit');
@@ -22,9 +28,106 @@ test('模块和指令别名都能解析', () => {
   assert.equal(resolveTarget('菜单')?.type, 'always');
   assert.equal(resolveTarget('铁路介绍')?.type, 'always');
   assert.equal(resolveTarget('漫游介绍')?.type, 'always');
-  assert.equal(resolveTarget('问一问')?.moduleIds?.length, 5);
-  assert.equal(resolveTarget('指令')?.moduleIds?.length, 11);
+  assert.equal(resolveTarget('问一问')?.moduleIds?.length, 6);
+  assert.equal(resolveTarget('指令')?.moduleIds?.length, 12);
   assert.equal(resolveTarget('不存在的功能'), null);
+});
+
+test('地铁查询注册为独立模块，默认开、可关，/地铁 仍是物料指令', () => {
+  const definition = moduleById.get('metroQuery');
+  assert.equal(definition?.label, '地铁查询');
+  assert.equal(definition?.defaultEnabled, true);
+  assert.equal(definition?.group, 'commands');
+  assert.deepEqual(definition?.commands, [
+    'metroquery',
+    'metrostation',
+    'metroline',
+    'randometrostation',
+  ]);
+  assert.equal(resolveTarget('地铁查询')?.module?.id, 'metroQuery');
+  assert.equal(resolveTarget('地铁站')?.commandId, 'metrostation');
+  assert.equal(resolveTarget('地铁线路')?.commandId, 'metroline');
+  // 物料盲盒的 /地铁 指令不能被地铁查询覆盖。
+  assert.equal(resolveTarget('地铁')?.module?.id, 'materials');
+  assert.equal(resolveTarget('地铁')?.module?.id === 'metroQuery', false);
+});
+
+test('问一问新增现实查询范围，默认开、可关、别名可解析', () => {
+  const definition = moduleById.get('ask.reality');
+  assert.equal(definition?.label, '现实查询');
+  assert.equal(definition?.editable, true);
+  assert.equal(definition?.defaultEnabled, true);
+  assert.equal(definition?.group, 'ask');
+  for (const alias of ['现实', '现实查询', 'real', 'reality']) {
+    assert.equal(resolveTarget(alias)?.module?.id, 'ask.reality', alias);
+  }
+  // 通用问答不能被“现实”别名误伤。
+  assert.equal(resolveTarget('通用问答')?.module?.id, 'ask.general');
+});
+
+test('临东服分组只包含四个临东范围，现实和通用问答单列', () => {
+  const group = resolveTarget('临东服');
+  assert.equal(group?.type, 'group');
+  assert.equal(group?.group, 'ask.lindong');
+  assert.deepEqual([...group.moduleIds].sort(), [
+    'ask.map',
+    'ask.operations',
+    'ask.server',
+    'ask.transit',
+  ]);
+  assert.equal(resolveTarget('临东服资料')?.module?.id, 'ask.server');
+  assert.equal(resolveTarget('现实')?.module?.id, 'ask.reality');
+});
+
+test('全部批量组只包含可编辑模块，常驻项不在里面', () => {
+  const group = resolveTarget('全部');
+  assert.equal(group?.type, 'group');
+  assert.equal(group?.group, 'all');
+  assert.equal(group.moduleIds.length, 18);
+  assert.equal(group.moduleIds.includes('ask.basics'), false);
+  assert.equal(group.moduleIds.includes('ask.reality'), true);
+  assert.equal(group.moduleIds.includes('tools'), true);
+  assert.equal(group.moduleIds.includes('playerEvents'), true);
+});
+
+test('问一问默认六个范围都可关（使用说明除外）', () => {
+  assert.equal(moduleById.get('ask.basics')?.editable, false);
+  for (const id of [
+    'ask.server',
+    'ask.transit',
+    'ask.operations',
+    'ask.map',
+    'ask.reality',
+    'ask.general',
+  ]) {
+    assert.equal(moduleById.get(id)?.editable, true, id);
+    assert.equal(moduleById.get(id)?.defaultEnabled, true, id);
+  }
+});
+
+test('新群预设关闭临东服四个范围，保留现实查询和通用问答', () => {
+  assert.deepEqual(newGroupModuleDefaults, {
+    'ask.server': false,
+    'ask.transit': false,
+    'ask.operations': false,
+    'ask.map': false,
+    'ask.reality': true,
+    'ask.general': true,
+  });
+});
+
+test('/模块 列表按临东服、现实、通用问答分组展示', () => {
+  const policy = {
+    modules: Object.fromEntries([...moduleById.keys()].map((id) => [id, true])),
+    commands: {},
+    locked: new Set(),
+  };
+  const text = describePolicy(policy);
+  assert.match(text, /问一问\n {2}· 使用说明 常开/u);
+  assert.match(text, /临东服\n {2}· 临东服资料 开/u);
+  assert.match(text, /现实\n {2}· 现实查询 开/u);
+  assert.match(text, /通用问答\n {2}· 通用问答 开/u);
+  assert.match(text, /全关/);
 });
 
 test('玩家进出和服务器消息默认关闭、按群开启', () => {

@@ -56,6 +56,12 @@ import {
   findPlayerMatch,
 } from '../../apps/web/lib/assistant/player-retrieval';
 import { parsePlayerListWikitext } from '../../apps/web/lib/wiki-player-aliases';
+import { classifyAssistantIntent } from '../../apps/web/lib/assistant/intent';
+import {
+  allowedScopesFor,
+  normalizeAssistantCapabilities,
+  scopeForIntent,
+} from '../../apps/web/lib/assistant/scope';
 
 let passed = 0;
 let failed = 0;
@@ -1008,6 +1014,67 @@ console.log('── 17. 彩蛋与“守门员”自嘲 ────────�
 
   const teaseResult = await buildAssistantRetrieval('你答错了', 'zh-CN');
   check('检索层会把守门员资料带进回答质量玩笑的上下文', teaseResult.contextText.includes('守门员'));
+}
+
+console.log('── 18. 现实查询范围拆分 ───────────────────────────');
+
+{
+  const classify = (query: string) =>
+    classifyAssistantIntent({ query, channel: 'qq-group', hasAccountContext: false });
+
+  const realityCases: Array<[string, string]> = [
+    ['G123 次列车明天几点到', '现实铁路'],
+    ['从北京南到上海虹桥的高铁车次', '现实铁路'],
+    ['北京天气怎么样', '真实城市天气'],
+    ['上海地铁 10 号线经过哪些站', '真实城市地铁'],
+    ['OpenMap 沈阳地铁线网图', 'OpenMap 数据'],
+  ];
+  for (const [query, label] of realityCases) {
+    const result = classify(query);
+    check(
+      `${label}场景映射到现实的 reality 范围`,
+      result.intent === 'public_info' &&
+        result.reasonCode === 'public_info.reality' &&
+        scopeForIntent(result) === 'reality',
+      `${query} → ${result.reasonCode}/${scopeForIntent(result) ?? 'none'}`,
+    );
+  }
+
+  const lindongTransit = classify('临东地铁 1 号线首班几点');
+  check(
+    '临东公交场景仍映射到 transit',
+    lindongTransit.reasonCode === 'public_info.transit' &&
+      scopeForIntent(lindongTransit) === 'transit',
+    `${lindongTransit.reasonCode}/${scopeForIntent(lindongTransit) ?? 'none'}`,
+  );
+
+  const oldBotCaps = normalizeAssistantCapabilities({ transit: false });
+  check(
+    '旧机器人能力位缺 reality 时按 transit 兼容',
+    oldBotCaps?.reality === false && oldBotCaps?.transit === false,
+  );
+  const oldBotToolNames = buildOpenAiToolDefinitions([], allowedScopesFor(oldBotCaps!)).map(
+    (definition) => definition.function.name,
+  );
+  check(
+    '旧机器人关公交时铁路与天气工具一并关闭',
+    !oldBotToolNames.includes('railway_train') &&
+      !oldBotToolNames.includes('weather_current') &&
+      !oldBotToolNames.includes('search_transit'),
+    oldBotToolNames.join('、'),
+  );
+
+  const newBotToolNames = buildOpenAiToolDefinitions(
+    [],
+    allowedScopesFor(normalizeAssistantCapabilities({ transit: false, reality: true })!),
+  ).map((definition) => definition.function.name);
+  check(
+    '新机器人可只开现实：铁路 / 天气工具保留，临东公交工具关闭',
+    newBotToolNames.includes('railway_train') &&
+      newBotToolNames.includes('weather_current') &&
+      !newBotToolNames.includes('search_transit'),
+    newBotToolNames.join('、'),
+  );
 }
 
 console.log('');

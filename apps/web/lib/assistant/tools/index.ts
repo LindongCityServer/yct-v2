@@ -1,4 +1,5 @@
 import { materialTemplatesTool, wikiSearchTool } from './content';
+import { metroLineTool, metroStationTool } from './metro';
 import { poiNoticesTool, serviceNoticesTool } from './notices';
 import { alongLinePlacesTool, nearbyPlacesTool, searchPlacesTool } from './places';
 import { planRouteTool } from './routes';
@@ -65,6 +66,8 @@ export const assistantTools: AssistantTool<never>[] = [
   railwayEmuTool,
   railwayPrefixTool,
   weatherCurrentTool,
+  metroStationTool,
+  metroLineTool,
 ];
 
 const maximumSummaryLength = 4000;

@@ -35,6 +35,7 @@ import {
 } from './operating-calendar';
 import { buildHolidayCalendarStates, readHolidayCalendarYears } from './holiday-calendar-store';
 import { ensureHolidayCalendarFreshness, shouldPreloadNextYear } from './holiday-calendar-fetcher';
+import { getBeijingClockMinutes } from './transit-realtime';
 
 const targetFlightAirport = '临东金桦';
 const targetFlightOperator = '临东航空';
@@ -64,21 +65,28 @@ type TravelScheduleReadSource = 'published_or_live' | 'live';
 
 export async function readTravelScheduleQuery(
   query: TravelScheduleQuery = {},
-  options: { source?: TravelScheduleReadSource } = {},
+  options: { source?: TravelScheduleReadSource; defaultServiceDate?: string } = {},
 ): Promise<ApiItemResponse<TravelScheduleQueryResult>> {
   const config = readRuntimeConfig();
   const source = options.source ?? 'published_or_live';
+  // 只有问一问等自然语言入口传 defaultServiceDate；票务/订单缺省查询保持历史行为，
+  // 避免用“今天”过滤掉调用方稍后按 tripInstanceId 查找的其他日期班次。
+  const defaultServiceDate = normalizeServiceDate(options.defaultServiceDate);
+  const effectiveQuery =
+    !query.serviceDate && defaultServiceDate
+      ? { ...query, serviceDate: defaultServiceDate }
+      : query;
   const publishedRevision =
     source === 'published_or_live' ? await readPublishedTravelScheduleEntitySnapshot() : undefined;
   return travelScheduleQueryCache.read(
-    buildTravelScheduleQueryCacheKey(query, config, {
+    buildTravelScheduleQueryCacheKey(effectiveQuery, config, {
       publishedRevision,
       source,
     }),
     () =>
       publishedRevision
-        ? readPublishedTravelScheduleQueryUncached(query, publishedRevision)
-        : readLiveTravelScheduleQueryUncached(query),
+        ? readPublishedTravelScheduleQueryUncached(effectiveQuery, publishedRevision)
+        : readLiveTravelScheduleQueryUncached(effectiveQuery),
   );
 }
 
@@ -868,8 +876,9 @@ function parseAdjustedTime(value: string): number {
 }
 
 function getCurrentAdjustedMinutes(): number {
-  const now = new Date();
-  return getAdjustedMinutes(now.getHours(), now.getMinutes());
+  // 与运营日判断保持同一北京时间口径，不能随部署服务器时区漂移。
+  const beijingMinutes = getBeijingClockMinutes();
+  return getAdjustedMinutes(Math.floor(beijingMinutes / 60), beijingMinutes % 60);
 }
 
 function getAdjustedMinutes(hours: number, minutes: number): number {

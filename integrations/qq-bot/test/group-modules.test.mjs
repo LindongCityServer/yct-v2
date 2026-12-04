@@ -227,6 +227,81 @@ test('开关变更写入审计，群号和 openid 打码', (t) => {
   assert.equal(line.includes('group-1'), false);
 });
 
+test('新群预设只写新群：临东服四个范围关闭，现实和通用问答开启', (t) => {
+  const setup = createStore();
+  t.after(setup.cleanup);
+  const result = setup.store.applyNewGroupDefaults('new-group', { role: 'system' });
+  assert.equal(result.ok, true);
+  assert.equal(result.changed, true);
+  assert.equal(result.reason, undefined);
+  assert.deepEqual(result.modules.sort(), [
+    'ask.general',
+    'ask.map',
+    'ask.operations',
+    'ask.reality',
+    'ask.server',
+    'ask.transit',
+  ]);
+
+  const policy = setup.store.resolve('new-group');
+  assert.equal(policy.modules['ask.server'], false);
+  assert.equal(policy.modules['ask.transit'], false);
+  assert.equal(policy.modules['ask.operations'], false);
+  assert.equal(policy.modules['ask.map'], false);
+  assert.equal(policy.modules['ask.reality'], true);
+  assert.equal(policy.modules['ask.general'], true);
+  // 指令类模块不写，继续走注册表默认值。
+  assert.equal(policy.modules.tools, true);
+  assert.equal(policy.modules.railway, true);
+  assert.equal(policy.modules['ask.basics'], true);
+
+  const raw = JSON.parse(readFileSync(setup.path, 'utf8'));
+  assert.equal(raw.groups['new-group'].modules['ask.server'], false);
+  assert.equal(raw.groups['new-group'].modules['ask.reality'], true);
+  assert.equal(raw.groups['new-group'].modules.tools, undefined);
+  assert.equal(raw.groups['new-group'].updatedBy, 'role:system');
+
+  // 审计逐项记录，群号打码。
+  const audit = readFileSync(join(setup.dir, 'module-audit.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.equal(audit.length, 6);
+  const serverAudit = audit.find((entry) => entry.target === 'ask.server');
+  assert.equal(serverAudit.from, true);
+  assert.equal(serverAudit.to, false);
+  assert.equal(serverAudit.group, 'new-…up');
+});
+
+test('新群预设不覆盖已有配置的群，重复触发保持幂等', (t) => {
+  const setup = createStore();
+  t.after(setup.cleanup);
+  setup.store.setModule('group-1', 'ask.transit', false, { role: 'admin' });
+  setup.store.setModule('group-1', 'ask.reality', false, { role: 'admin' });
+
+  const result = setup.store.applyNewGroupDefaults('group-1', { role: 'system' });
+  assert.equal(result.ok, true);
+  assert.equal(result.changed, false);
+  assert.equal(result.reason, 'configured');
+  const policy = setup.store.resolve('group-1');
+  assert.equal(policy.modules['ask.reality'], false);
+  // 预设里的 ask.server 关闭不会误覆盖已有群（它仍是注册表默认开）。
+  assert.equal(policy.modules['ask.server'], true);
+
+  const second = setup.store.applyNewGroupDefaults('group-1', { role: 'system' });
+  assert.equal(second.changed, false);
+  assert.equal(second.reason, 'configured');
+});
+
+test('新群预设忽略空群号', (t) => {
+  const setup = createStore();
+  t.after(setup.cleanup);
+  const result = setup.store.applyNewGroupDefaults('  ', { role: 'system' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'unknown');
+  assert.equal(setup.store.describeGroups().length, 0);
+});
+
 test('未知模块和指令不会写进配置', (t) => {
   const setup = createStore();
   t.after(setup.cleanup);

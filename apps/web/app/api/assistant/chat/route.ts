@@ -43,7 +43,20 @@ import {
   createEmptyAssistantRetrieval,
   type AssistantReference,
 } from '../../../../lib/assistant/retrieval';
-import { createAssistantTextFilter } from '../../../../lib/assistant/tool-syntax-filter';
+import {
+  buildGroundedRetrievalQuery,
+  normalizeMessages,
+  normalizePreviousReferences,
+} from '../../../../lib/assistant/conversation';
+import {
+  detectScheduleIntent,
+  shouldForceScheduleTool,
+} from '../../../../lib/assistant/schedule-intent';
+import {
+  createAssistantTextFilter,
+  hasAssistantToolSyntax,
+} from '../../../../lib/assistant/tool-syntax-filter';
+import { parseDsmlToolCalls } from '../../../../lib/assistant/dsml-tool-calls';
 import {
   buildAssistantToolPrompt,
   buildOpenAiToolDefinitions,
@@ -61,9 +74,6 @@ import {
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-const maximumMessages = 8;
-const maximumMessageLength = 2000;
-const maximumTotalLength = 8000;
 const maximumKeyLength = 512;
 const maximumToolRounds = 2;
 // 引用 chip 过多会挤占回答区域，也会放大模型引用编号出错的概率。
@@ -90,6 +100,8 @@ interface ChatRequestBody {
   channel?: unknown;
   /** 按群范围；网页端不传，表示所有范围都开启。 */
   capabilities?: unknown;
+  /** 上一轮回答使用的引用，仅用于“它/这条/刚才那个”的实体接地。 */
+  previousReferences?: unknown;
 }
 
 export async function POST(request: NextRequest) {
@@ -170,6 +182,7 @@ export async function POST(request: NextRequest) {
 
   const locale = normalizeLocale(body.locale);
   const messages = normalizeMessages(body.messages);
+  const previousReferences = normalizePreviousReferences(body.previousReferences);
   const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
   if (!latestUserMessage) {
     return errorResponse(400, 'invalid_request', '请先输入问题。');
@@ -225,11 +238,11 @@ export async function POST(request: NextRequest) {
   }
 
   // 页面标题只用于提示词，不参与检索，避免“这个页面怎么用”召回同名的无关地点。
-  const retrievalQuery = messages
-    .filter((message) => message.role === 'user')
-    .slice(-2)
-    .map((message) => message.content)
-    .join(' ');
+  const retrievalQuery = buildGroundedRetrievalQuery(messages, previousReferences);
+  const scheduleIntent = detectScheduleIntent(latestUserMessage.content, { previousReferences });
+  // 只有关键槽位（起终点/班次号/线路）确定时才把结构化槽位写进提示词与强制调用；
+  // 只命中“机场/船票”等泛词时交给模型正常判断，避免抢答成班次查询。
+  const actionableScheduleIntent = scheduleIntent?.actionable ? scheduleIntent : undefined;
   const includeCurrentLocation = shouldInjectCurrentLocation(intent, channel);
   const includePageContext = shouldInjectPageContext(intent);
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
@@ -242,6 +255,7 @@ export async function POST(request: NextRequest) {
         currentLocation: includeCurrentLocation ? currentLocation : undefined,
         currentLocationIntent: includeCurrentLocation,
         nearbyIntent: isNearbyIntent(intent),
+        scheduleIntent,
       })
     : createEmptyAssistantRetrieval();
   const baseSystemPrompt = buildAssistantSystemPrompt(locale);
@@ -280,6 +294,8 @@ export async function POST(request: NextRequest) {
     retrieval,
     page: includePageContext ? page : undefined,
     viewerPrompt: [viewerPrompt, currentLocationPrompt].filter(Boolean).join('\n'),
+    previousReferences,
+    scheduleIntent: actionableScheduleIntent,
   });
   const encoder = new TextEncoder();
   const abortController = new AbortController();
@@ -376,14 +392,53 @@ export async function POST(request: NextRequest) {
       );
       let toolsEnabled = shouldEnableTools(intent);
       let round = 0;
+      let toolRounds = 0;
       let finalFollowUps: string[] = [];
+      // 强制班次查询只在槽位确定且意图确实是班次类问题时启用；
+      // 周边/路线/站内帮助/反馈类问法即使夹带“机场/船票”也交给模型正常调用工具。
+      let forcedScheduleToolPending = shouldForceScheduleTool({
+        scheduleIntent,
+        intent,
+        query: latestUserMessage.content,
+      });
+      let toolSyntaxRetried = false;
 
       try {
         while (true) {
           let roundText = '';
           let visibleText = '';
           let toolCalls: AssistantToolCall[] = [];
-          const useTools = toolsEnabled && round < maximumToolRounds;
+          const useTools = toolsEnabled && toolRounds < maximumToolRounds;
+          if (forcedScheduleToolPending && useTools) {
+            const toolName = scheduleIntent!.preferredTool;
+            const outcome = await runAssistantTool(toolName, scheduleIntent!.toolInput, {
+              locale,
+              pathname: page?.pathname,
+              allowedScopes,
+              authenticated,
+            });
+            const addedReferences = addToolReferences(outcome.result.references);
+            addToolCards(outcome.result.cards);
+            providerMessages.push({
+              role: 'user',
+              content: [
+                `已按确定性槽位强制调用 ${toolName}，不要再用自然语言日期猜测或重复整句检索。`,
+                outcome.result.summary,
+                addedReferences ? `可直接引用的条目：\n${addedReferences}` : '',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            });
+            if (mergedReferences.length > 0) {
+              send('references', { references: mergedReferences });
+            }
+            if (mergedCards.length > 0) {
+              send('cards', { cards: mergedCards });
+            }
+            forcedScheduleToolPending = false;
+            // 工具结果已经写入 providerMessages；再让模型基于结果直接组织最终回答。
+            continue;
+          }
           const textFilter = createAssistantTextFilter();
           const followUpSplitter = createFollowUpSplitter();
           let roundFollowUps: string[] = [];
@@ -411,8 +466,13 @@ export async function POST(request: NextRequest) {
             }
           } catch (error) {
             // 部分模型服务不认 tools 字段，退回纯资料回答。
-            if (toolsEnabled && round === 0 && isToolsUnsupported(error)) {
+            if (toolsEnabled && toolRounds === 0 && isToolsUnsupported(error)) {
               toolsEnabled = false;
+              providerMessages.splice(
+                0,
+                providerMessages.length,
+                ...flattenToolHistory(providerMessages),
+              );
               send('reset', { reason: 'tools_unsupported' });
               continue;
             }
@@ -427,24 +487,66 @@ export async function POST(request: NextRequest) {
             send('delta', { text: tail });
           }
 
-          // 模型把工具调用语法当成文本吐出来：关掉工具重答一次，并清掉已显示的残片。
-          if (toolsEnabled && round === 0 && textFilter.sawToolSyntax) {
-            toolsEnabled = false;
+          // 模型把工具调用语法当成正文吐出来时，这一轮的文字整体作废：
+          // 只做行级清洗会留下 `东港`、`2026-12-05` 这类参数残片，比报错更伤体验。
+          // 首轮先关掉工具重答一次；重答仍出现标记或工具已关闭时直接报错。
+          const sawToolSyntax = textFilter.sawToolSyntax || hasAssistantToolSyntax(visibleText);
+          if (process.env.YCT_ASSISTANT_DEBUG_TOOLSYNTAX === '1' && sawToolSyntax) {
+            console.warn(
+              '[assistant-toolsyntax]',
+              JSON.stringify({
+                round,
+                toolsEnabled,
+                useTools,
+                roundText: roundText.slice(0, 600),
+                visibleText: visibleText.slice(0, 300),
+              }),
+            );
+          }
+          if (sawToolSyntax) {
+            const recoveredCalls = toolsEnabled ? parseDsmlToolCalls(roundText) : [];
             send('reset', { reason: 'tool_syntax' });
-            continue;
+            if (recoveredCalls.length > 0 && toolRounds < maximumToolRounds) {
+              // 模型把工具调用写成了正文：把 DSML 解析回正常的工具调用继续执行，
+              // 既避免泄漏标记，也不会白白丢掉这次工具查询。
+              toolCalls = recoveredCalls;
+              roundText = '';
+              visibleText = '';
+            } else if (toolsEnabled && !toolSyntaxRetried) {
+              toolSyntaxRetried = true;
+              toolsEnabled = false;
+              // 关掉工具后必须把历史里的 tool_calls/tool 消息摊平成普通文本：
+              // DeepSeek 看到“有工具调用历史但本次没给 tools”时会继续把 DSML 当正文输出。
+              const flattened = flattenToolHistory(providerMessages);
+              providerMessages.splice(0, providerMessages.length, ...flattened);
+              providerMessages.push({
+                role: 'user',
+                content:
+                  '（系统提示：上一次输出把工具调用标记当成了正文，已作废。本轮不要输出任何工具调用标记或计划，直接依据已有资料给出最终回答。）',
+              });
+              continue;
+            } else {
+              throw new AssistantProviderError(502, '模型回答里混入了工具调用标记，请重试。');
+            }
           }
 
-          // 清洗后只剩符号（例如 `<<<<<<</`）时当作空回答：先关工具重答一次，再明确报错。
-          if (round === 0 && toolCalls.length === 0 && !isMeaningfulAssistantText(visibleText)) {
+          // 清洗后没有可读内容（例如 `<<<<<<</` 或只剩符号）时：
+          // 先关掉工具重答一次，仍为空再明确报错，避免把原始标记发给用户。
+          if (toolCalls.length === 0 && !isMeaningfulAssistantText(visibleText)) {
             if (toolsEnabled) {
               toolsEnabled = false;
+              providerMessages.splice(
+                0,
+                providerMessages.length,
+                ...flattenToolHistory(providerMessages),
+              );
               send('reset', { reason: 'empty_answer' });
               continue;
             }
             throw new AssistantProviderError(502, '模型没有返回可读内容，请重试。');
           }
 
-          if (toolCalls.length === 0 || round >= maximumToolRounds) {
+          if (toolCalls.length === 0 || toolRounds >= maximumToolRounds) {
             finalFollowUps = roundFollowUps;
             break;
           }
@@ -486,17 +588,18 @@ export async function POST(request: NextRequest) {
           }
 
           round += 1;
+          toolRounds += 1;
         }
         if (finalFollowUps.length > 0) {
           send('followups', { items: finalFollowUps });
         }
         send('done', { ok: true });
       } catch (error) {
-        const message =
-          error instanceof AssistantProviderError
-            ? error.message
-            : '问一问暂时不可用，请稍后再试。';
+        const providerError = error instanceof AssistantProviderError ? error : undefined;
+        const message = providerError?.message ?? '问一问暂时不可用，请稍后再试。';
         send('error', {
+          code: providerError?.kind ?? 'unknown',
+          status: providerError?.status ?? 500,
           message,
           references: mergedReferences,
         });
@@ -656,46 +759,41 @@ function sanitizeString(value: unknown, maximumLength: number): string {
     : '';
 }
 
-function normalizeMessages(value: unknown): AssistantChatMessage[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const messages: AssistantChatMessage[] = [];
-  let totalLength = 0;
-  for (const item of value.slice(-maximumMessages)) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-
-    const role = (item as { role?: unknown }).role;
-    const content = (item as { content?: unknown }).content;
-    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') {
-      continue;
-    }
-
-    const normalizedContent = content.trim().slice(0, maximumMessageLength);
-    if (!normalizedContent) {
-      continue;
-    }
-
-    if (totalLength + normalizedContent.length > maximumTotalLength) {
-      break;
-    }
-
-    totalLength += normalizedContent.length;
-    messages.push({ role, content: normalizedContent });
-  }
-
-  return messages;
-}
-
 function parseToolArguments(value: string): unknown {
   try {
     return JSON.parse(value);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * 关掉工具重答前，把历史里的 `tool_calls` / `tool` 消息摊平成普通文本。
+ *
+ * 部分模型（实测 DeepSeek V4）在「历史里有工具调用、本次请求却没给 tools」时，
+ * 会继续按训练格式输出 `<｜｜DSML｜｜ invoke ...>` 文本，清洗后仍可能留下参数残片。
+ * 把工具结果改成普通的 user 文本，既保留资料，又避免这种“半工具态”请求。
+ */
+function flattenToolHistory(messages: AssistantProviderMessage[]): AssistantProviderMessage[] {
+  const flattened: AssistantProviderMessage[] = [];
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      const content = typeof message.content === 'string' ? message.content.trim() : '';
+      if (content) {
+        flattened.push({ role: 'user', content: `（已有工具查询结果：${content}）` });
+      }
+      continue;
+    }
+    if (message.role === 'assistant' && message.tool_calls?.length) {
+      const content = typeof message.content === 'string' ? message.content.trim() : '';
+      if (content) {
+        flattened.push({ role: 'assistant', content });
+      }
+      continue;
+    }
+    flattened.push(message);
+  }
+  return flattened;
 }
 
 /** 部分服务商不接受 tools 字段，用 4xx 区分“参数不支持”和额度/鉴权问题。 */

@@ -3,6 +3,45 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.31.0",
+      "releasedAt": "2026-12-04T01:24:23.494Z",
+      "sourceFingerprint": "33fc23073704d0d1216b86a97b1d1a6b254283fe71244557be5d0e451f9c9ee9",
+      "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人支持 /模块 批量开关（多目标、全开/全关、临东服整组）与一条消息多条指令合并回复，未识别片段单独走问答兜底"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人新增 CGo OpenMap 地铁查询与随机地铁站，支持跨城搜索、车站与单出口详情、适用日期首末班、全线及支线站序、换乘与贯通展示；提供百科配图、长线多栏及环线闭环卡片"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问范围拆分为临东服、现实查询与通用问答，新群默认关闭临东服范围，保留现实查询与通用问答"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "问一问修复工具调用标记泄漏、线路编号误匹配、班次日期与追问接地等问题"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "常见问题等页面的机器人图标统一替换为问一问图标"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "百科封面优先显示图片元数据中的拍摄或创建日期，统一地铁及铁路各类卡片口径，修复跨城同名站图片缓存混用并校验地铁与国铁实体归属"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
       "version": "2.30.5",
       "releasedAt": "2026-12-03T08:17:31.723Z",
       "sourceFingerprint": "b47e5fc54df956ec5e7181ccbd01b273f31278ab775e4f28aae087b00f8299d3",
@@ -415,7 +454,7 @@
     },
     {
       "version": "2.28.1",
-      "releasedAt": "2026-11-25T12:36:54.240Z",
+      "releasedAt": "2026-11-25T12:36:54.24Z",
       "sourceFingerprint": "a4e6e01a39eeaee782a4401c74cc9ff7dfaeb0fe3db241430d42860edd71f85c",
       "themes": ["materials", "transit", "qqbot"],
       "changes": [
@@ -933,7 +972,7 @@
     },
     {
       "version": "2.22.0",
-      "releasedAt": "2026-11-18T09:29:26.290Z",
+      "releasedAt": "2026-11-18T09:29:26.29Z",
       "sourceFingerprint": "e35004ca04989f9593a5e4a14f7ca927793a09269547781e066f5ff11db9c241",
       "themes": ["qqbot"],
       "changes": [
@@ -1120,7 +1159,7 @@
     },
     {
       "version": "2.21.0",
-      "releasedAt": "2026-11-13T13:20:59.290Z",
+      "releasedAt": "2026-11-13T13:20:59.29Z",
       "sourceFingerprint": "ded6eb46caba847435cf8d9d90257c38b30c940473251c948d27ad3ef44cf357",
       "themes": ["materials", "web"],
       "changes": [
@@ -1661,7 +1700,7 @@
     },
     {
       "version": "2.14.0",
-      "releasedAt": "2026-10-27T08:21:26.760Z",
+      "releasedAt": "2026-10-27T08:21:26.76Z",
       "sourceFingerprint": "b34bb4c7c9e7faafc6d1fd0518ef1ba198123db8c4ff5306034235e2d84e1c71",
       "themes": ["map", "transit", "search"],
       "changes": [
@@ -1764,7 +1803,7 @@
     },
     {
       "version": "2.12.9",
-      "releasedAt": "2026-10-24T16:58:09.890Z",
+      "releasedAt": "2026-10-24T16:58:09.89Z",
       "sourceFingerprint": "9bfc8dd409cc2d813d27a2f0a6fb305db9f598c49545a27c0fc9bee7a5fd5e14",
       "themes": ["materials", "map"],
       "changes": [
@@ -1987,7 +2026,7 @@
     },
     {
       "version": "2.12.1",
-      "releasedAt": "2026-08-29T09:15:26.430Z",
+      "releasedAt": "2026-08-29T09:15:26.43Z",
       "sourceFingerprint": "abdda6cdd18493fadcbb953a9ded581640df784aad32f4389a8ab220838b6228",
       "themes": ["telegraph", "portal", "icons"],
       "changes": [
@@ -2118,7 +2157,7 @@
     },
     {
       "version": "2.10.0",
-      "releasedAt": "2026-08-17T11:14:48.100Z",
+      "releasedAt": "2026-08-17T11:14:48.1Z",
       "sourceFingerprint": "3b636beed7c390e2271ddecddd51b0dd50295fcc256900acc8070c969635fbad",
       "themes": ["icons", "admin", "web"],
       "changes": [

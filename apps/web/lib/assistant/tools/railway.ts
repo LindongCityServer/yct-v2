@@ -25,7 +25,7 @@ interface RailwayStationInput {
  */
 export const railwayStationTool: AssistantTool<RailwayStationInput> = {
   name: 'railway_station',
-  scope: 'transit',
+  scope: 'reality',
   title: '铁路车站档案',
   description:
     '查询中国铁路车站档案：站名、电报码、拼音、铁路局、城市、TMIS 与同城车站数量。支持站名、电报码（如 VNP）或拼音（如 bjn）查询。',
@@ -155,7 +155,7 @@ interface RailwayBigscreenInput {
  */
 export const railwayTrainTool: AssistantTool<RailwayTrainInput> = {
   name: 'railway_train',
-  scope: 'transit',
+  scope: 'reality',
   title: '全国铁路车次',
   description:
     '查询中国铁路车次的完整经停、到发时刻、正晚点、车型与担当。支持车次号（G1、D7、K53）和可选日期（今天、明天、YYYY-MM-DD）。不是城市公交班次。',
@@ -259,7 +259,7 @@ export const railwayTrainTool: AssistantTool<RailwayTrainInput> = {
  */
 export const railwayBigscreenTool: AssistantTool<RailwayBigscreenInput> = {
   name: 'railway_bigscreen',
-  scope: 'transit',
+  scope: 'reality',
   title: '车站大屏',
   description:
     '查询中国铁路车站当日出发或到达大屏（12306 车站大屏），返回车次、时刻、始发/终到、站台和正晚点状态。需要车站名或电报码。',
@@ -398,7 +398,7 @@ interface RailwayEmuInput {
  */
 export const railwayEmuTool: AssistantTool<RailwayEmuInput> = {
   name: 'railway_emu',
-  scope: 'transit',
+  scope: 'reality',
   title: '动车组车组查询',
   description:
     '查询中国铁路动车组车组（如“CR400BF-A-5057”“CR400BFA5066”）的配属路局、动车所、车型和近期担当车次（含重联标记）。不是车次时刻；查车次请用 railway_train。',
@@ -521,7 +521,7 @@ const RAILWAY_PREFIX_UNKNOWN =
  */
 export const railwayPrefixTool: AssistantTool<RailwayPrefixInput> = {
   name: 'railway_prefix',
-  scope: 'transit',
+  scope: 'reality',
   title: '车次字头',
   description:
     '查询中国铁路车次字头的含义与编号规则（G 高速动车组、D 动车组、C 城际、V 快速等），或解读一个车次号属于哪个字头（如 G1、V547、Z21）。留空则列出全部已收录字头。不是车次时刻；查实时时刻请用 railway_train。',

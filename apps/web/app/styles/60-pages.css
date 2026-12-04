@@ -1265,6 +1265,11 @@
   font-size: var(--yct-font-size-22);
 }
 
+.faq-group-heading > .faq-group-icon {
+  flex: none;
+  color: var(--yct-color-primary);
+}
+
 .faq-group-heading h2 {
   font-size: var(--yct-font-size-17);
   line-height: 1.4;

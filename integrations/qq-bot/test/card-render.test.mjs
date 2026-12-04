@@ -769,3 +769,442 @@ test('车次卡 / 行程卡支持车型百科封面，缺封面时保持原样',
   });
   assert.doesNotMatch(withoutCover, /train-cover-clip/u);
 });
+
+test('metro-station 卡片：normalizeCard 清洗字段并回退非法颜色', () => {
+  const card = normalizeCard({
+    type: 'metro-station',
+    city: '沈阳',
+    name: '青年大街',
+    color: 'not-a-color',
+    status: '已开通',
+    lines: [
+      { name: '1号线', color: '#CF3517', operator: '沈阳地铁集团有限公司运营一分公司' },
+      { name: '2号线', color: 'bad-color' },
+    ],
+    transfer: ['3号线', '4号线'],
+    operators: ['沈阳地铁集团有限公司运营一分公司'],
+    exits: { count: 4, codes: ['A', 'B', 'C', 'D'] },
+    dataSource: 'CGo OpenMap',
+    updatedAt: '采集 2026-12-04',
+    timetableAvailable: true,
+    timetableSource: '沈阳地铁官网',
+    timetableNote: 'x'.repeat(200),
+    directions: Array.from({ length: 8 }, (_, index) => ({
+      lineName: '1号线',
+      destination: `方向${index}`,
+      first: index === 7 ? 'bad' : '06:00',
+      last: '22:00',
+      lastSummer: '23:00',
+      lastWinter: '22:20',
+      firstWorkday: '06:00',
+      firstRestday: '06:10',
+    })),
+  });
+  assert.equal(card?.type, 'metro-station');
+  assert.equal(card.city, '沈阳');
+  assert.equal(card.name, '青年大街');
+  assert.equal(card.color, '#168F78');
+  assert.equal(card.lines.length, 2);
+  assert.equal(card.lines[0]?.color, '#CF3517');
+  assert.equal(card.lines[1]?.color, '#168F78');
+  assert.deepEqual(card.transfer, ['3号线', '4号线']);
+  assert.equal(card.exits?.count, 4);
+  assert.deepEqual(card.exits?.codes, ['A', 'B', 'C', 'D']);
+  // 最多 6 条方向，时间字段清洗、季节/工作日字段保留。
+  assert.equal(card.directions?.length, 6);
+  assert.equal(card.directions?.[0]?.lastSummer, '23:00');
+  assert.equal(card.directions?.[0]?.lastWinter, '22:20');
+  assert.equal(card.directions?.[0]?.firstWorkday, '06:00');
+  assert.equal(card.directions?.[0]?.firstRestday, '06:10');
+  assert.equal(card.timetableNote?.length, 120);
+});
+
+test('metro-line 卡片：normalizeCard 清洗站序/方向并兼容旧 terminals', () => {
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '沈阳',
+    name: '1号线',
+    color: 'not-a-color',
+    status: '已开通',
+    terminals: ['十三号街', '双马'],
+    stations: Array.from({ length: 70 }, (_, index) => ({
+      name: `站${index}`,
+      transfer: index === 1 ? ['2号线', '3号线'] : [],
+      isTransfer: index === 2,
+      opened: index !== 3,
+    })),
+    directions: Array.from({ length: 6 }, (_, index) => ({
+      destination: `终点${index}`,
+      first: '06:00',
+      last: '22:00',
+      lastSummer: '23:00',
+      lastWinter: '22:20',
+    })),
+    notes: ['第一条说明', '第二条说明', '第三条不应展示'],
+  });
+  assert.equal(card?.type, 'metro-line');
+  assert.equal(card.color, '#168F78');
+  assert.equal(card.firstStation, '十三号街');
+  assert.equal(card.lastStation, '双马');
+  assert.equal(card.stations.length, 70);
+  assert.equal(card.directions?.length, 4);
+  assert.equal(card.directions?.[0]?.lastSummer, '23:00');
+  assert.deepEqual(card.notes, ['第一条说明', '第二条说明']);
+});
+
+test('metro-station 卡片 SVG 渲染线路 chips、档案网格与首末班标签', () => {
+  const card = normalizeCard({
+    type: 'metro-station',
+    city: '沈阳',
+    name: '青年大街',
+    color: '#CF3517',
+    status: '已开通',
+    lines: [
+      { name: '1号线', color: '#CF3517', operator: '沈阳地铁集团有限公司运营一分公司' },
+      { name: '2号线', color: '#EE782D' },
+    ],
+    transfer: ['3号线'],
+    operators: ['沈阳地铁集团有限公司运营一分公司'],
+    exits: { count: 4, codes: ['A', 'B', 'C', 'D'] },
+    dataSource: 'CGo OpenMap',
+    updatedAt: '采集 2026-12-04',
+    timetableAvailable: true,
+    timetableSource: '沈阳地铁官网（采集 2026-12-04）',
+    directions: [
+      {
+        lineName: '1号线',
+        destination: '双马',
+        first: '06:00',
+        last: '22:30',
+        lastSummer: '23:00',
+        lastWinter: '22:20',
+      },
+      {
+        lineName: '2号线',
+        destination: '十三号街',
+        first: '06:10',
+        last: '22:20',
+        firstWorkday: '06:10',
+        firstRestday: '06:20',
+      },
+    ],
+    footer: 'CGo OpenMap · AGPL-3.0 / ODbL',
+  });
+  const svg = buildQqBotCardSvg(card);
+  assert.match(svg, /width="720"/u);
+  assert.match(svg, />青年大街</u);
+  assert.match(svg, /沈阳 · 地铁站 · 已开通/u);
+  assert.match(svg, />2 条线路</u);
+  assert.match(svg, />可换乘 1 条</u);
+  assert.match(svg, />所属线路</u);
+  assert.match(svg, />1号线</u);
+  assert.match(svg, />2号线</u);
+  assert.match(svg, />车站档案</u);
+  assert.match(svg, />出入口</u);
+  // 出入口改为列表：A/B/C/D 各占一行，不再压成「4 个 · A/B/C/D」。
+  assert.match(svg, />A</u);
+  assert.match(svg, />B</u);
+  assert.match(svg, />C</u);
+  assert.match(svg, />D</u);
+  assert.match(svg, />OpenMap 数据</u);
+  assert.match(svg, />首末班</u);
+  assert.match(svg, /末班 夏季23:00 \/ 冬季22:20/u);
+  assert.match(svg, /首班 工作日06:10 \/ 休息日06:20/u);
+  assert.match(svg, /首末班来源：沈阳地铁官网/u);
+  assert.match(svg, /CGo OpenMap · AGPL-3.0 \/ ODbL/u);
+  assert.doesNotMatch(svg, /href="https?:/u);
+  const height = Number(/<svg[^>]*height="(\d+)"/u.exec(svg)?.[1] ?? 0);
+  assert.ok(height > 500, `车站卡应随内容自适应高度（实际 ${height}）`);
+});
+
+test('metro-line 卡片 SVG 完整分栏渲染长站序及换乘/未开通标记', () => {
+  const stations = Array.from({ length: 40 }, (_, index) => ({
+    name: `站${index + 1}`,
+    isTransfer: index === 5 || index === 20,
+    opened: index !== 7,
+  }));
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '沈阳',
+    name: '1号线',
+    color: '#CF3517',
+    status: '部分区段未开通',
+    firstStation: '站1',
+    lastStation: '站40',
+    stationCount: 40,
+    operator: '沈阳地铁集团有限公司运营一分公司',
+    stations,
+    timetableAvailable: true,
+    timetableSource: '沈阳地铁官网',
+    directions: [
+      { lineName: '1号线', direction: 'up', destination: '站40', first: '06:00', last: '22:30' },
+      { lineName: '1号线', direction: 'down', destination: '站1', first: '06:10', last: '22:20' },
+    ],
+    notes: ['直通/共线：贯通运行 · 1号线、八通线'],
+    footer: 'CGo OpenMap · AGPL-3.0 / ODbL',
+  });
+  const svg = buildQqBotCardSvg(card);
+  assert.match(svg, /width="720"/u);
+  assert.match(svg, />1号线</u);
+  assert.match(svg, /沈阳 · 地铁线路/u);
+  assert.match(svg, />40 站</u);
+  assert.match(svg, />站序</u);
+  assert.match(svg, />站1</u);
+  assert.match(svg, />站40</u);
+  assert.doesNotMatch(svg, /中间.*站略|首末班|06:00|22:30/u);
+  for (const station of stations) assert.ok(svg.includes(`>${station.name}</text>`));
+  // 换乘站：白色圆点灰色描边（不再写「换乘站」文字）。
+  assert.match(svg, /stroke="#6F7775"/u);
+  assert.match(svg, /未开通/u);
+  assert.match(svg, /始发/u);
+  assert.match(svg, /终到/u);
+  assert.match(svg, /直通\/共线：贯通运行/u);
+  assert.match(svg, /CGo OpenMap · AGPL-3.0 \/ ODbL/u);
+  assert.doesNotMatch(svg, /href="https?:/u);
+  const height = Number(/<svg[^>]*height="(\d+)"/u.exec(svg)?.[1] ?? 0);
+  assert.ok(height > 600 && height < 1000, `40 站线路卡应以双栏完整展示（实际 ${height}）`);
+});
+
+test('metro-station / metro-line 卡片可以渲染 PNG', async () => {
+  const stationCard = normalizeCard({
+    type: 'metro-station',
+    city: '大连',
+    name: '九里',
+    color: '#FDD000',
+    status: '已开通',
+    lines: [
+      { name: '3号线支线', color: '#E4007F' },
+      { name: '13号线', color: '#FDD000' },
+    ],
+    transfer: [],
+    operators: ['大连交通集团大连地铁公司三号线分公司'],
+    exits: { count: 2, codes: ['A', 'B'] },
+    dataSource: 'CGo OpenMap',
+    updatedAt: '采集 2026-12-04',
+    timetableAvailable: true,
+    timetableSource: '大连公共交通建设投资集团「站点查询」公开接口（采集 2026-09-28）',
+    directions: [
+      { lineName: '3号线支线', destination: '开发区', first: '05:55', last: '20:15' },
+      { lineName: '13号线', destination: '普兰店振兴街', first: '06:46', last: '20:11' },
+    ],
+  });
+  const lineCard = normalizeCard({
+    type: 'metro-line',
+    city: '大连',
+    name: '13号线',
+    color: '#FDD000',
+    status: '已开通',
+    firstStation: '九里',
+    lastStation: '普兰店振兴街',
+    stationCount: 12,
+    operator: '大连交通集团大连地铁公司十三号线分公司',
+    stations: Array.from({ length: 12 }, (_, index) => ({ name: `站${index + 1}` })),
+    notes: ['直通/共线：贯通运行 · 大连地铁13号线、大连地铁3号线支线'],
+  });
+  for (const card of [stationCard, lineCard]) {
+    assert.ok(card);
+    const png = await renderCardPng(card);
+    assert.ok(png.length > 10_000);
+    assert.equal(png.subarray(0, 4).toString('hex'), '89504e47');
+  }
+});
+
+test('地铁卡片无首末班数据时隐藏标题与占位说明', () => {
+  const station = normalizeCard({
+    type: 'metro-station',
+    city: '沈阳',
+    name: '青年大街',
+    color: '#CF3517',
+    lines: [{ name: '1号线', color: '#CF3517' }],
+    timetableAvailable: false,
+    timetableNote: '沈阳地铁暂未收录逐站首末班数据。',
+  });
+  const stationSvg = buildQqBotCardSvg(station);
+  assert.doesNotMatch(stationSvg, /沈阳地铁暂未收录逐站首末班数据|首末班/u);
+
+  const line = normalizeCard({
+    type: 'metro-line',
+    city: '上海',
+    name: '11号线',
+    color: '#871C2B',
+    stations: [{ name: '花桥' }, { name: '迪士尼' }],
+    timetableAvailable: false,
+    timetableNote: '该城市暂未收录首末班数据。',
+  });
+  const lineSvg = buildQqBotCardSvg(line);
+  assert.doesNotMatch(lineSvg, /首末班|该城市暂未收录首末班数据/u);
+});
+
+const TINY_PNG_URI =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('metro-station 卡片：有百科图时渲染 image 标签和图片署名', () => {
+  const card = normalizeCard({
+    type: 'metro-station',
+    city: '大连',
+    name: '九里',
+    color: '#FDD000',
+    status: '已开通',
+    lines: [{ name: '13号线', color: '#FDD000' }],
+    exits: { count: 2, codes: ['A', 'B'] },
+    dataSource: 'CGo OpenMap',
+    timetableAvailable: false,
+    timetableNote: '该城市暂未收录首末班数据。',
+    imageDataUri: TINY_PNG_URI,
+    imageCredit: '图 测试作者（CC BY-SA 4.0）',
+    imageCaption: '沿线车站：九里站',
+    imageSourceUrl: 'https://www.qiuwenbaike.cn/wiki/Test',
+  });
+  const svg = buildQqBotCardSvg(card);
+  assert.match(
+    svg,
+    /<image x="40" y="150" width="640" height="200" href="data:image\/png;base64,/u,
+  );
+  assert.match(svg, /沿线车站：九里站/u);
+  assert.match(svg, /测试作者/u);
+  assert.doesNotMatch(svg, /href="https?:/u);
+});
+
+test('metro-line 卡片：有百科图 + 贯通覆盖时渲染双色时间轴与图例', () => {
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '大连',
+    name: '13号线',
+    color: '#FDD000',
+    status: '已开通',
+    firstStation: '九里',
+    lastStation: '普兰店振兴街',
+    stationCount: 4,
+    stations: [
+      { name: '九里' },
+      { name: '十三里' },
+      { name: '二十里堡' },
+      { name: '普兰店振兴街' },
+    ],
+    timetableAvailable: false,
+    timetableNote: '该城市暂未收录首末班数据。',
+    coverage: [
+      {
+        lineName: '3号线支线',
+        color: '#E4007F',
+        stations: ['九里', '十三里'],
+        extensionStations: ['十九局', '和平路', '东山路', '鸿玮澜山', '通世泰', '开发区'],
+        junction: '十三里',
+        terminal: '开发区',
+        note: '九里—十三里（13号线↔3号线支线）；3号线支线 延伸 十三里—开发区',
+      },
+    ],
+    imageDataUri: TINY_PNG_URI,
+    imageCredit: '图 Chihyuen（CC BY-SA 4.0）',
+    imageCaption: '沿线车站：石河黄旗站',
+  });
+  const svg = buildQqBotCardSvg(card);
+  assert.match(
+    svg,
+    /<image x="40" y="150" width="640" height="200" href="data:image\/png;base64,/u,
+  );
+  // 主竖线用本线色，覆盖线用相关线路色。
+  assert.match(svg, /stroke="#FDD000"/u);
+  assert.match(svg, /stroke="#E4007F"/u);
+  // 贯通区段：左列「贯通·3支」只标一次 + 相关线路颜色的延伸段（图例已去掉）。
+  assert.match(svg, /贯通·3支/u);
+  assert.match(svg, /十九局/u);
+  assert.match(svg, /开发区/u);
+  assert.doesNotMatch(svg, /3号线支线（十三里—开发区）/u);
+  assert.match(svg, /沿线车站：石河黄旗站/u);
+  assert.doesNotMatch(svg, /href="https?:/u);
+});
+
+test('贯通段头尾均连接本线且先画线后画白色站点', () => {
+  for (const side of ['head', 'tail']) {
+    const svg = buildQqBotCardSvg(
+      normalizeCard({
+        type: 'metro-line',
+        city: '测试',
+        name: '本线',
+        color: '#FDD000',
+        stations: [{ name: '首站' }, { name: '末站' }],
+        coverage: [
+          {
+            lineName: '支线',
+            color: '#E4007F',
+            side,
+            stations: [side === 'head' ? '首站' : '末站'],
+            extensionStations: ['延伸一', '延伸二'],
+          },
+        ],
+      }),
+    );
+    const extension =
+      /<line x1="([\d.]+)" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)" stroke="#E4007F"/u.exec(svg);
+    const main = /<line x1="[\d.]+" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)" stroke="#FDD000"/u.exec(
+      svg,
+    );
+    assert.ok(extension && main);
+    assert.equal(
+      side === 'head' ? extension[3] : extension[2],
+      side === 'head' ? main[1] : main[2],
+    );
+    const nodes = [
+      ...svg.matchAll(
+        /<circle cx="[\d.]+" cy="[\d.]+" r="[\d.]+" fill="#FFFFFF" stroke="#E4007F"/gu,
+      ),
+    ];
+    assert.equal(nodes.length, 2);
+    assert.ok(
+      nodes.every((node) => node.index > extension.index),
+      '延伸圆点必须覆盖色线',
+    );
+  }
+});
+
+test('metro-line coverage 清洗：最多 3 条、站名/线路名截断、非法色回退', () => {
+  const card = normalizeCard({
+    type: 'metro-line',
+    city: '大连',
+    name: '13号线',
+    color: '#FDD000',
+    stations: [{ name: '九里' }],
+    coverage: Array.from({ length: 5 }, (_, index) => ({
+      lineName: index === 0 ? '线'.repeat(40) : `相关线路${index}`,
+      color: 'bad-color',
+      stations: Array.from({ length: 70 }, (_, stationIndex) => `站${stationIndex}`),
+      extensionStations: Array.from({ length: 70 }, (_, stationIndex) => `延伸站${stationIndex}`),
+      junction: '接'.repeat(40),
+      terminal: '终'.repeat(40),
+      note: 'x'.repeat(200),
+    })),
+  });
+  assert.equal(card?.coverage?.length, 3);
+  assert.equal(card.coverage[0]?.lineName.length, 24);
+  assert.equal(card.coverage[0]?.color, '#168F78');
+  assert.equal(card.coverage[0]?.stations.length, 70);
+  assert.equal(card.coverage[0]?.extensionStations?.length, 70);
+  assert.equal(card.coverage[0]?.junction?.length, 24);
+  assert.equal(card.coverage[0]?.terminal?.length, 24);
+  assert.equal(card.coverage[0]?.note.length, 60);
+  const svg = buildQqBotCardSvg(card);
+  assert.match(svg, /fill="#168F78"/u);
+});
+
+test('无图无覆盖的地铁卡片不渲染 image 与覆盖线，PNG 正常', async () => {
+  const station = normalizeCard({
+    type: 'metro-station',
+    city: '沈阳',
+    name: '青年大街',
+    lines: [{ name: '1号线', color: '#CF3517' }],
+  });
+  const line = normalizeCard({
+    type: 'metro-line',
+    city: '沈阳',
+    name: '1号线',
+    stations: [{ name: '十三号街' }, { name: '黎明广场' }],
+  });
+  for (const card of [station, line]) {
+    const svg = buildQqBotCardSvg(card);
+    assert.doesNotMatch(svg, /<image x="40" y="150" width="640" height="200"/u);
+  }
+  const png = await renderCardPng(line);
+  assert.ok(png.length > 10_000);
+  assert.equal(png.subarray(0, 4).toString('hex'), '89504e47');
+});

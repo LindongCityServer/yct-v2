@@ -4,6 +4,7 @@ import { commandHelpText } from '../src/commands.mjs';
 import { QQBot } from '../src/bot.mjs';
 import { shanghaiDateKey } from '../src/community.mjs';
 import { GroupModuleStore } from '../src/group-modules.mjs';
+import { handleMetroCommand } from '../src/metro.mjs';
 
 function createConfig(overrides = {}) {
   return {
@@ -67,6 +68,8 @@ function createSetup({
   condenseImpl,
   cardRenderer,
   moduleStore,
+  signage,
+  command,
 } = {}) {
   const sends = [];
   const uploads = [];
@@ -146,6 +149,8 @@ function createSetup({
     queue,
     cardRenderer: renderer,
     moduleStore,
+    ...(signage ? { signage } : {}),
+    ...(command ? { command } : {}),
   });
   return {
     bot,
@@ -1222,4 +1227,482 @@ test('事件桥的玩家进服按群过滤，服务聊天不受影响', async ()
   sends.length = 0;
   await bot.handleServerEvent({ type: 'chat', player: '小红', message: '晚上好' });
   assert.deepEqual(sends.map((item) => item.openid).sort(), ['group-1', 'group-2']);
+});
+
+test('机器人被拉进新群时写入新群预设，已有群不覆盖', async () => {
+  const store = new GroupModuleStore({});
+  store.setModule('group-old', 'ask.transit', false, { role: 'admin' });
+  const { bot, sends } = createSetup({ moduleStore: store });
+
+  await bot.handleEvent('GROUP_ADD_ROBOT', { group_openid: 'group-new' });
+  assert.equal(sends.length, 0);
+  const policy = store.resolve('group-new');
+  assert.equal(policy.modules['ask.server'], false);
+  assert.equal(policy.modules['ask.transit'], false);
+  assert.equal(policy.modules['ask.operations'], false);
+  assert.equal(policy.modules['ask.map'], false);
+  assert.equal(policy.modules['ask.reality'], true);
+  assert.equal(policy.modules['ask.general'], true);
+  assert.equal(policy.modules.tools, true);
+
+  // 已有配置的群不会被加入事件改动。
+  await bot.handleEvent('GROUP_ADD_ROBOT', { group_openid: 'group-old' });
+  const oldPolicy = store.resolve('group-old');
+  assert.equal(oldPolicy.modules['ask.reality'], true);
+  assert.equal(oldPolicy.modules['ask.server'], true);
+  assert.equal(store.resolve('group-old').modules['ask.server'], true);
+});
+
+test('问一问能力位包含 reality，六个范围都按群传递', async () => {
+  const store = new GroupModuleStore({});
+  store.setModule('group-1', 'ask.reality', false, { role: 'admin' });
+  const { bot, sends, queue, getLastOptions } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-cap-reality',
+    content: 'G1 车次时刻',
+  });
+  await queue.settle();
+
+  const capabilities = getLastOptions().capabilities;
+  assert.deepEqual(capabilities, {
+    server: true,
+    transit: true,
+    operations: true,
+    map: true,
+    reality: false,
+    general: true,
+  });
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /答案/);
+});
+
+test('一条消息多个斜杠指令按顺序执行并合并成一条回复', async () => {
+  const { bot, sends, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-1',
+    content: '/算 1+2\n/算 3+4',
+  });
+
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].payload.content, '= 3\n\n= 7');
+  assert.equal(sends[0].payload.msg_seq, 1);
+
+  // 分号分隔同样生效。
+  sends.length = 0;
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-2',
+    content: '/骰子 d20；/算 5+6',
+  });
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /= 11/);
+});
+
+test('多指令里被关闭的指令逐条提示，不影响其它指令', async () => {
+  const store = new GroupModuleStore({});
+  store.setCommand('group-1', 'weather', false, { role: 'admin' });
+  const { bot, sends, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-disabled',
+    content: '/天气 北京\n/算 1+2',
+  });
+
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /「天气」在本群未开启/);
+  assert.match(sends[0].payload.content, /= 3/);
+});
+
+test('一条消息超过 5 条指令时提示拆开发送，不执行任何一条', async () => {
+  const { bot, sends, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-limit',
+    content: '/算 1+1\n/算 1+2\n/算 1+3\n/算 1+4\n/算 1+5\n/算 1+6',
+  });
+
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /最多处理 5 条指令/);
+});
+
+test('多指令只把未识别段交给问答，已执行指令不重复', async () => {
+  const { bot, sends, queue, getCalls, getLastOptions } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-fallback',
+    content: '/算 1+2\n这不是斜杠指令',
+  });
+  await queue.settle();
+
+  assert.equal(getCalls(), 1);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[0].payload.content, '= 3');
+  assert.match(sends[1].payload.content, /答案/);
+  assert.deepEqual(
+    sends.map((item) => item.payload.msg_seq),
+    [1, 2],
+  );
+  assert.equal(getLastOptions().messages.at(-1).content, '这不是斜杠指令');
+});
+
+test('未知斜杠与自然问句合并兜底，模块权限和最新 scope 保持生效', async () => {
+  const store = new GroupModuleStore({});
+  store.setCommand('group-1', 'calc', false, { role: 'admin' });
+  store.setModule('group-1', 'ask.reality', false, { role: 'admin' });
+  const { bot, sends, queue, getCalls, getLastOptions } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'multi-scope',
+    content: '/算 1+2\n/未知 帮我解释\n这是什么意思',
+  });
+  await queue.settle();
+  assert.equal(getCalls(), 1);
+  assert.match(sends[0].payload.content, /在本群未开启/);
+  assert.equal(getLastOptions().messages.at(-1).content, '/未知 帮我解释\n这是什么意思');
+  assert.equal(getLastOptions().capabilities.reality, false);
+  assert.deepEqual(
+    sends.map((item) => item.payload.msg_seq),
+    [1, 2],
+  );
+});
+
+test('批量模块命令保留管理员校验，未知段不重跑有副作用的指令', async () => {
+  let executed = 0;
+  const { handleCommand } = await import('../src/commands.mjs');
+  const store = new GroupModuleStore({});
+  const { bot, sends, queue, getLastOptions } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+    command: async (options) => {
+      executed += 1;
+      return handleCommand(options);
+    },
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'multi-permission',
+    content: '/模块 关 通用问答\n/算 1+2\n/未知 问题',
+  });
+  await queue.settle();
+  assert.equal(executed, 1);
+  assert.match(sends[0].payload.content, /管理员|群主/);
+  assert.match(sends[0].payload.content, /= 3/);
+  assert.equal(getLastOptions().capabilities.general, true);
+  assert.equal(getLastOptions().messages.at(-1).content, '/未知 问题');
+});
+
+test('同条消息修改问答 scope 后，兜底读取新策略并沿用范围拦截', async () => {
+  const store = new GroupModuleStore({});
+  const { bot, sends, queue, getLastOptions } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+    assistantImpl: async () => ({
+      text: '',
+      reasonCode: 'group_scope.general_disabled',
+      references: [],
+      followups: [],
+    }),
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'multi-new-scope',
+    author: { member_openid: 'user-1', member_role: 'admin' },
+    content: '/模块 关 通用问答\n/未知 问题',
+  });
+  await queue.settle();
+  assert.equal(getLastOptions().capabilities.general, false);
+  assert.equal(getLastOptions().messages.at(-1).content, '/未知 问题');
+  assert.match(sends[1].payload.content, /通用问答.*未开启|未开启.*通用问答/);
+});
+
+test('全未知多指令直接问答，保留未知文本且不输出不存在指令提示', async () => {
+  const { bot, sends, queue, getCalls, getLastOptions } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'multi-all-unknown',
+    content: '/未知 问题\n另一个问题',
+  });
+  await queue.settle();
+  assert.equal(getCalls(), 1);
+  assert.equal(getLastOptions().messages.at(-1).content, '/未知 问题\n另一个问题');
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /答案/);
+});
+
+test('批量兜底限流提示接续 msg_seq，模型异常由现有 catch 处理', async () => {
+  for (const limited of [true, false]) {
+    const { bot, sends, queue, getCalls } = createSetup({
+      config: createConfig({ reply: { ack: true } }),
+      assistantImpl: async () => {
+        throw new Error('capture failure');
+      },
+    });
+    if (limited) bot.userLimiter = { take: () => ({ allowed: false, retryAfterSec: 5 }) };
+    await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+      ...groupEvent,
+      id: `multi-error-${limited}`,
+      content: '/算 1+2\n/未知 问题',
+    });
+    await queue.settle();
+    assert.equal(getCalls(), limited ? 0 : 1);
+    assert.equal(sends[0].payload.content, '= 3');
+    assert.deepEqual(
+      sends.map((item) => item.payload.msg_seq),
+      limited ? [1, 2] : [1, 2, 3],
+    );
+  }
+});
+
+test('多指令结果只发第一张卡片，文字合并为一条', async () => {
+  const { bot, sends, renderedCards } = createSetup({
+    config: createConfig({ reply: { ack: false, cards: true } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-card',
+    content: '/骰子\n/2d6',
+  });
+
+  assert.equal(renderedCards.length, 1);
+  assert.equal(sends.filter((item) => item.kind === 'image').length, 1);
+  assert.equal(sends.filter((item) => item.kind === 'group').length, 1);
+});
+
+test('多指令合并后超过被动回复次数时截断并说明', async () => {
+  const { bot, sends } = createSetup({
+    config: createConfig({ reply: { ack: false, segmentChars: 80 } }),
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-multi-long',
+    content: '/帮助\n/帮助',
+  });
+
+  assert.equal(sends.length, 5);
+  assert.match(sends.at(-1).payload.content, /已截断/);
+});
+
+test('按群关闭地铁查询后，指令只提示未开启', async () => {
+  const store = new GroupModuleStore({});
+  store.setModule('group-1', 'metroQuery', false, { role: 'admin' });
+  const { bot, sends } = createSetup({ moduleStore: store });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    id: 'msg-metro-disabled',
+    group_openid: 'group-1',
+    author: { member_openid: 'user-1', member_role: 'member' },
+    content: '/地铁查询 站 沈阳 青年大街',
+  });
+
+  assert.equal(sends.length, 1);
+  assert.match(sends.at(-1).payload.content, /「地铁查询」在本群未开启/);
+});
+
+test('/地铁 无参数仍是物料盲盒，带查询参数走地铁查询', async () => {
+  const signageCalls = [];
+  const signage = async ({ command, args }) => {
+    signageCalls.push({ command, args });
+    return { handled: true, reply: '随机地铁物料占位' };
+  };
+  const { bot, sends } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    signage,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-material',
+    content: '/地铁',
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-material-arg',
+    content: '/地铁 物料',
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-random-arg',
+    content: '/地铁 随机',
+  });
+  assert.deepEqual(
+    signageCalls.map((item) => item.command),
+    ['metro', 'metro', 'metro'],
+  );
+  assert.equal(sends.length, 3);
+  assert.match(sends[0].payload.content, /随机地铁物料占位/);
+});
+
+test('/地铁 站/线路 参数经模块开关后进入地铁查询，不再走物料', async () => {
+  const signageCalls = [];
+  const signage = async () => {
+    signageCalls.push('signage');
+    return { handled: true, reply: '不应出现' };
+  };
+  const store = new GroupModuleStore({});
+  store.setModule('group-1', 'metroQuery', false, { role: 'admin' });
+  const { bot, sends } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    moduleStore: store,
+    signage,
+  });
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-query-short',
+    content: '/地铁 站 沈阳 青年大街',
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-metro-query-auto',
+    content: '/地铁 沈阳 1号线',
+  });
+
+  assert.equal(signageCalls.length, 0);
+  assert.equal(sends.length, 2);
+  assert.match(sends[0].payload.content, /在本群未开启/);
+  assert.match(sends[1].payload.content, /在本群未开启/);
+});
+
+test('纯数字回复：有地铁跨城 pending 时交给地铁选择逻辑', async () => {
+  const crossPayload = {
+    ok: true,
+    kind: 'cross-city',
+    query: '人民广场',
+    total: 2,
+    scannedCityCount: 40,
+    partial: false,
+    source: { name: 'CGo OpenMap', license: 'AGPL-3.0 / ODbL' },
+    disclaimer: '',
+    candidates: [
+      {
+        city: { id: 'shenyang', name: '沈阳' },
+        type: 'station',
+        id: 's1',
+        name: '人民广场',
+        lines: [{ name: '1号线' }],
+        opened: true,
+        match: 'exact',
+      },
+      {
+        city: { id: 'changchun', name: '长春' },
+        type: 'station',
+        id: 'c1',
+        name: '人民广场',
+        lines: [{ name: '1号线' }],
+        opened: true,
+        match: 'exact',
+      },
+    ],
+  };
+  const context = { kind: 'group', groupId: 'group-numeric', userId: 'u1', userName: '测试' };
+  const seedFetch = async (url) => {
+    const text = String(url);
+    if (text.includes('city=')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            kind: 'station',
+            city: { id: 'shenyang', name: '沈阳' },
+            source: { name: 'CGo OpenMap', license: 'AGPL-3.0 / ODbL' },
+            notes: [],
+            station: { name: '人民广场', lines: [{ name: '1号线' }] },
+          };
+        },
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return crossPayload;
+      },
+    };
+  };
+  await handleMetroCommand({
+    command: 'metroquery',
+    args: '人民广场',
+    config: { yct: { baseUrl: 'http://metro.test' } },
+    context,
+    fetchImpl: seedFetch,
+  });
+
+  const commandCalls = [];
+  const command = async (options) => {
+    commandCalls.push(options);
+    return { handled: true, reply: '数字选择已处理' };
+  };
+  const { bot, sends, queue } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    command,
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-numeric-pending',
+    group_openid: 'group-numeric',
+    content: '1',
+  });
+  await queue.settle();
+  assert.equal(commandCalls.length, 1);
+  assert.deepEqual(commandCalls[0].commandOverride, {
+    command: 'metroquery',
+    args: '1',
+    label: '1',
+  });
+  assert.match(sends.at(-1).payload.content, /数字选择已处理/);
+});
+
+test('纯数字消息：没有地铁 pending 时不劫持普通聊天', async () => {
+  const commandCalls = [];
+  const command = async (options) => {
+    commandCalls.push(options);
+    return { handled: false };
+  };
+  const { bot, sends, queue, getCalls } = createSetup({
+    config: createConfig({ reply: { ack: false } }),
+    command,
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-numeric-no-pending',
+    group_openid: 'group-numeric-none',
+    content: '1',
+  });
+  await queue.settle();
+  assert.equal(commandCalls.length, 1);
+  assert.equal(commandCalls[0].commandOverride, undefined);
+  assert.equal(getCalls(), 1);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.content, /答案/);
 });

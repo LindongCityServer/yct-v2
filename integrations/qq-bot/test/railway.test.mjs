@@ -5,6 +5,11 @@ import {
   clearRailwayCache,
   filterQiuwenPhotos,
   handleRailwayCommand,
+  loadQiuwenSubjectMedia,
+  formatQiuwenDate,
+  formatQiuwenImageDate,
+  normalizeQiuwenCaptureDate,
+  parseQiuwenCaptureMetadata,
   normalizeCoachTypeKey,
   resolveTrainCoverTarget,
   selectQiuwenPhoto,
@@ -402,7 +407,7 @@ test('车站卡片：配图与简介来自求闻百科', async () => {
   assert.match(result.card.mediaCredit ?? '', /N509FZ/);
   assert.match(result.card.mediaCredit ?? '', /CC BY-SA 4\.0/);
   assert.match(result.card.mediaUpdated ?? '', /百科页更新 2026-05-30/u);
-  assert.match(result.card.mediaUpdated ?? '', /图片更新 2025-12-22/u);
+  assert.match(result.card.mediaUpdated ?? '', /上传\/版本 2025-12-22/u);
   assert.match(result.reply, /求闻百科/);
   assert.match(result.reply, /百科页更新 2026-05-30/u);
 });
@@ -495,7 +500,7 @@ test('车站卡片：选段更新时间按连续未变的版本计算（渲染�
   // 首段源文本在 2023-09-16 的版本仍相同；2022-06-19 版本渲染后与当前选段逐字相同，
   // 因此选段自 2022-06-19 起未变，而不是页面 touched 的 2026-11-23。
   assert.match(result.card.mediaUpdated ?? '', /选段自 2022-06-19 起未变/u);
-  assert.match(result.card.mediaUpdated ?? '', /图片更新 2025-12-22/u);
+  assert.match(result.card.mediaUpdated ?? '', /上传\/版本 2025-12-22/u);
   assert.match(result.reply, /选段自 2022-06-19 起未变/u);
   assert.match(result.card.mediaCredit ?? '', /N509FZ/u);
 });
@@ -1986,4 +1991,124 @@ test('车型封面目标：CJ1 车组覆盖、澜沧号/动感号页面与普速
   assert.equal(normalizeCoachTypeKey('25G型'), '25G');
   assert.equal(resolveTrainCoverTarget('', ''), null);
   assert.equal(resolveTrainCoverTarget('CR400BF', 'CR400BF-5033').kind, 'emu');
+});
+
+test('图片拍摄元数据优先、缺失时准确回退上传日期并保持纯日期时区', () => {
+  assert.equal(normalizeQiuwenCaptureDate('2024:01:02 23:30:00'), '2024-01-02');
+  assert.equal(normalizeQiuwenCaptureDate('2024-01-02T23:30:00-08:00'), '2024-01-02');
+  assert.equal(formatQiuwenDate('2024-01-02'), '2024-01-02');
+  assert.equal(
+    formatQiuwenImageDate({
+      imageCaptureDate: '2024-01-02',
+      imageUpdatedAt: '2025-03-04T00:00:00Z',
+    }).text,
+    '拍摄/创建 2024-01-02',
+  );
+  assert.equal(
+    formatQiuwenImageDate({ imageUpdatedAt: '2025-03-04T00:00:00Z' }).text,
+    '上传/版本 2025-03-04',
+  );
+  assert.equal(
+    parseQiuwenCaptureMetadata({
+      extmetadata: { DateTimeOriginal: { value: '2020:06:07 08:09:10' } },
+    }).captureDate,
+    '2020-06-07',
+  );
+});
+
+test('loadQiuwenSubjectMedia：地铁车站消歧义条目取图，开关关闭返回 null', async () => {
+  const image = Buffer.from('89504e470d0a1a0a', 'hex');
+  const fetchImpl = async (url) => {
+    const text = String(url);
+    const parsed = new URL(text);
+    if (text.includes('/tu.test/')) {
+      return response(image, { headers: { 'content-type': 'image/png' } });
+    }
+    if (parsed.searchParams.get('list') === 'search') {
+      return response({ query: { search: [] } });
+    }
+    if (parsed.searchParams.get('generator') === 'images') {
+      const title = parsed.searchParams.get('titles');
+      if (title === '九里站（大连市）') {
+        return response({
+          query: {
+            pages: [
+              {
+                title: 'File:Jiuli.jpg',
+                imageinfo: [
+                  {
+                    url: 'https://tu.test/Jiuli.jpg',
+                    thumburl: 'https://tu.test/thumb/Jiuli.jpg',
+                    descriptionurl: 'https://www.qiuwenbaike.cn/wiki/File:Jiuli.jpg',
+                    width: 800,
+                    height: 600,
+                    mime: 'image/jpeg',
+                    size: 1000,
+                  },
+                ],
+                categories: [],
+              },
+            ],
+          },
+        });
+      }
+      return response({ query: { pages: [] } });
+    }
+    if (parsed.searchParams.get('prop') === 'imageinfo') {
+      return response({
+        query: {
+          pages: [
+            {
+              imageinfo: [
+                {
+                  extmetadata: {
+                    Artist: { value: '测试作者' },
+                    LicenseShortName: { value: 'CC BY-SA 4.0' },
+                  },
+                  timestamp: '2026-12-01T00:00:00Z',
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    const titles = (parsed.searchParams.get('titles') ?? '').split('|');
+    return response({
+      query: {
+        pages: titles.map((title) =>
+          title === '九里站（大连市）'
+            ? {
+                title,
+                extract: '九里站是位于大连市的地铁车站。',
+                fullurl: 'https://www.qiuwenbaike.cn/wiki/Jiuli',
+                touched: '2026-12-01T00:00:00Z',
+                categories: [],
+              }
+            : { title, missing: true },
+        ),
+      },
+    });
+  };
+
+  const media = await loadQiuwenSubjectMedia({
+    config: {
+      railway: { stationMedia: true, qiuwenBase: 'https://qiuwenbaike.cn', timeoutMs: 2000 },
+    },
+    fetchImpl,
+    subjectKind: 'station',
+    name: '九里',
+    city: '大连',
+  });
+  assert.match(media?.imageDataUri ?? '', /^data:image\/png;base64,/u);
+  assert.match(media?.credit ?? '', /测试作者/u);
+  assert.equal(media?.sourceUrl, 'https://www.qiuwenbaike.cn/wiki/Jiuli');
+
+  const disabled = await loadQiuwenSubjectMedia({
+    config: {},
+    fetchImpl,
+    subjectKind: 'station',
+    name: '九里',
+  });
+  assert.equal(disabled, null);
 });

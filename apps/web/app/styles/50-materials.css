@@ -3968,6 +3968,10 @@
   font-size: var(--yct-font-size-18);
 }
 
+.markdown-ui-placeholder > .smart-qa-icon {
+  flex: none;
+}
+
 .markdown-code-block {
   margin: 0;
   padding: var(--yct-space-3) var(--yct-space-4);
@@ -4021,6 +4025,11 @@
   flex: 0 0 auto;
   color: var(--yct-color-text-muted);
   font-size: var(--yct-font-size-16);
+}
+
+.markdown-visual-workspace .poi-visual-layer-point > .markdown-block-kind-icon {
+  flex: 0 0 auto;
+  color: var(--yct-color-text-muted);
 }
 
 .markdown-add-block-label {
