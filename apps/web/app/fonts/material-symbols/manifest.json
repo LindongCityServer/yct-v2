@@ -37,6 +37,7 @@
     "arrow_upward",
     "article",
     "assignment",
+    "assistant",
     "audio_file",
     "auto_awesome",
     "badge",
@@ -263,7 +264,6 @@
     "shopping_bag",
     "short_text",
     "signpost",
-    "smart_toy",
     "smartphone",
     "smoking_rooms",
     "south",
@@ -341,5 +341,5 @@
     "wifi_off",
     "woman"
   ],
-  "fontBytes": 307276
+  "fontBytes": 307068
 }

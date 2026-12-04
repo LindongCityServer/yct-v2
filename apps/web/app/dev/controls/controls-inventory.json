@@ -5168,7 +5168,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [430]
+          "lines": [431]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5178,7 +5178,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [445]
+          "lines": [446]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5188,7 +5188,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [457, 464]
+          "lines": [458, 465]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5198,7 +5198,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [485]
+          "lines": [486]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5208,7 +5208,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [490]
+          "lines": [491]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5218,7 +5218,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [491]
+          "lines": [492]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5228,7 +5228,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [492]
+          "lines": [493]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5238,7 +5238,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [496]
+          "lines": [497]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5248,7 +5248,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [506]
+          "lines": [507]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5258,7 +5258,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [512]
+          "lines": [513]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5268,7 +5268,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [555]
+          "lines": [556]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5278,7 +5278,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [566]
+          "lines": [567]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5288,7 +5288,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [575]
+          "lines": [576]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5298,7 +5298,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [578]
+          "lines": [579]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5308,7 +5308,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [584]
+          "lines": [585]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5318,7 +5318,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [590]
+          "lines": [591]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5328,7 +5328,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [591]
+          "lines": [592]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5338,7 +5338,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [603]
+          "lines": [604]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5348,7 +5348,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [605]
+          "lines": [606]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5358,7 +5358,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [635]
+          "lines": [636]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5368,7 +5368,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [655]
+          "lines": [656]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5378,7 +5378,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [671]
+          "lines": [672]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5388,7 +5388,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [677]
+          "lines": [678]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5398,7 +5398,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [685]
+          "lines": [686]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5408,17 +5408,17 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [695]
+          "lines": [696]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
-          "element": "span",
-          "kind": "surface",
-          "classes": ["material-symbols-outlined"],
+          "element": "SmartQaGlyph",
+          "kind": "component",
+          "classes": [],
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [696, 777, 790]
+          "lines": [697]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5428,7 +5428,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [706]
+          "lines": [705]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5438,7 +5438,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [723]
+          "lines": [722]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5448,7 +5448,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [724, 768]
+          "lines": [723, 767]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5458,7 +5458,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [728]
+          "lines": [727]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5468,7 +5468,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [730]
+          "lines": [729]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5478,7 +5478,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [731]
+          "lines": [730]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5488,7 +5488,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [746, 799]
+          "lines": [745, 798]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5498,7 +5498,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [749]
+          "lines": [748]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5508,7 +5508,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [750]
+          "lines": [749]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5518,7 +5518,7 @@
           "roles": ["group"],
           "types": [],
           "states": [],
-          "lines": [751]
+          "lines": [750]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5528,7 +5528,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [753]
+          "lines": [752]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5538,7 +5538,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [767]
+          "lines": [766]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5548,7 +5548,17 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [770, 783]
+          "lines": [769, 782]
+        },
+        {
+          "owner": "AdminMarkdownEditorWorkspace",
+          "element": "span",
+          "kind": "surface",
+          "classes": ["material-symbols-outlined"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [776, 789]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5558,7 +5568,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [796]
+          "lines": [795]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5568,7 +5578,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [798]
+          "lines": [797]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5578,7 +5588,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [802]
+          "lines": [801]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5588,7 +5598,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [812]
+          "lines": [811]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5598,7 +5608,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [828]
+          "lines": [827]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5608,7 +5618,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [840]
+          "lines": [839]
         },
         {
           "owner": "AdminMarkdownEditorWorkspace",
@@ -5618,7 +5628,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [841]
+          "lines": [840]
         },
         {
           "owner": "BlockTree",
@@ -5628,7 +5638,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [879]
+          "lines": [878]
         },
         {
           "owner": "BlockTree",
@@ -5638,7 +5648,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [881, 907]
+          "lines": [880, 906]
         },
         {
           "owner": "BlockTree",
@@ -5648,7 +5658,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["aria-pressed"],
-          "lines": [882]
+          "lines": [881]
         },
         {
           "owner": "BlockTree",
@@ -5658,7 +5668,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [889, 920]
+          "lines": [888, 922]
         },
         {
           "owner": "BlockTree",
@@ -5668,7 +5678,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [892]
+          "lines": [891]
         },
         {
           "owner": "BlockTree",
@@ -5678,7 +5688,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [893, 928]
+          "lines": [892, 931]
         },
         {
           "owner": "BlockTree",
@@ -5688,7 +5698,17 @@
           "roles": [],
           "types": ["button"],
           "states": ["aria-pressed"],
-          "lines": [908]
+          "lines": [907]
+        },
+        {
+          "owner": "BlockTree",
+          "element": "SmartQaGlyph",
+          "kind": "component",
+          "classes": ["markdown-block-kind-icon"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [920]
         },
         {
           "owner": "BlockTree",
@@ -5698,7 +5718,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [923]
+          "lines": [926]
         },
         {
           "owner": "BlockTree",
@@ -5708,7 +5728,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [930]
+          "lines": [933]
         }
       ]
     },
@@ -20880,7 +20900,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [36]
+          "lines": [37]
         },
         {
           "owner": "FaqPageContent",
@@ -20890,7 +20910,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [37]
+          "lines": [38]
         },
         {
           "owner": "FaqPageContent",
@@ -20900,7 +20920,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [38, 60]
+          "lines": [39, 64]
         },
         {
           "owner": "FaqPageContent",
@@ -20910,7 +20930,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [51]
+          "lines": [52]
         },
         {
           "owner": "FaqPageContent",
@@ -20920,7 +20940,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [53]
+          "lines": [54]
         },
         {
           "owner": "FaqPageContent",
@@ -20930,7 +20950,17 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [59]
+          "lines": [60]
+        },
+        {
+          "owner": "FaqPageContent",
+          "element": "SmartQaGlyph",
+          "kind": "component",
+          "classes": ["faq-group-icon"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [62]
         },
         {
           "owner": "FaqPageContent",
@@ -20940,7 +20970,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [64]
+          "lines": [69]
         },
         {
           "owner": "FaqPageContent",
@@ -20950,7 +20980,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [68]
+          "lines": [73]
         },
         {
           "owner": "FaqPageContent",
@@ -20960,7 +20990,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [70]
+          "lines": [75]
         },
         {
           "owner": "FaqPageContent",
@@ -20970,7 +21000,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [71]
+          "lines": [76]
         },
         {
           "owner": "FaqPageContent",
@@ -20980,7 +21010,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [73]
+          "lines": [78]
         },
         {
           "owner": "FaqPageContent",
@@ -20990,7 +21020,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [77]
+          "lines": [82]
         },
         {
           "owner": "renderAnswer",
@@ -21000,7 +21030,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [99]
+          "lines": [104]
         },
         {
           "owner": "renderAnswer",
@@ -21010,7 +21040,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [101, 109]
+          "lines": [106, 114]
         },
         {
           "owner": "renderAnswer",
@@ -21020,7 +21050,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [105]
+          "lines": [110]
         },
         {
           "owner": "renderAnswer",
@@ -21030,7 +21060,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [108]
+          "lines": [113]
         }
       ]
     },

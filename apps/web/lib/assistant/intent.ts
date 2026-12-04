@@ -1,3 +1,4 @@
+import { metroAnnouncementNetworks } from '../data/metro-announcement-networks';
 import type { AssistantPageContext, AssistantPageHighlight } from './chat';
 import type { AssistantReference } from './retrieval';
 
@@ -136,6 +137,33 @@ const operationPublicPattern = /公告|停运|调整|施工|绕行|限行|活动
 const weatherPublicPattern =
   /天气|气温|温度|下雨|降雨|降水|雨夹雪|下雪|降雪|预报|降温|升温|高温|寒潮|台风|大风|暴雨|暴雪|雾霾|空气质量|预警/u;
 
+/**
+ * 现实世界查询：中国铁路、真实城市天气、OpenMap 城市地铁与真实城市事实。
+ *
+ * 这些数据不属于「临东服」（虚构世界）的公交、地图和 Wiki，范围上单独算「现实查询」。
+ * 只有明确指向现实数据源的问法才归入现实查询；「临东地铁 1 号线」这类问题
+ * 仍按临东公交与线路处理，不能被下面的规则抢走。
+ */
+const realityExplicitPattern = /现实(?:世界|中|里|生活)|openmap|open\s*map/iu;
+
+/** 中国铁路：车站档案、车次、车组、字头、大屏与 12306 / RailGo 数据源。 */
+const railwayRealityPattern =
+  /铁路|火车(?!站)|高铁|动车|普速|车次|车组|动车所|电报码|车站大屏|12306|railgo|rail\.re|(?:[GDCZTKV]\d{1,4})\s*(?:次|列车)/iu;
+
+const realCityMetroNames = [
+  ...new Set(
+    metroAnnouncementNetworks.flatMap((network) => [network.cityNameZh, network.networkNameZh]),
+  ),
+];
+
+const realCityMetroPattern = new RegExp(
+  [
+    `(?:${realCityMetroNames.map(escapeRegExp).join('|')})[^，。！？?]{0,10}(?:地铁|轨道交通|线网|线路图|地铁线路|首末班|换乘)`,
+    `(?:${metroAnnouncementNetworks.map((network) => escapeRegExp(network.networkNameZh)).join('|')})`,
+  ].join('|'),
+  'u',
+);
+
 /** 这些“地点”其实是用户身边的模糊指代，不能当成显式地名。 */
 const selfAnchorPattern =
   /^(?:我|我家|家|我公司|公司|单位|学校|宿舍|这边|这里|这儿|这|本地|附近|周围|周边)$/u;
@@ -147,7 +175,7 @@ const anchorPrefixPattern = /^(?:请问|问一下|我想问|想问|想问问|麻
  * 纯函数分类入口。
  *
  * 规则按“越具体越先判断”的顺序排列：
- * 账号数据 → 路线 → 自身位置 → 周边 → 服务器状态 → 反馈 → 站内帮助 → 身份 → 寒暄 → 公开信息。
+ * 账号数据 → 现实查询 → 路线 → 自身位置 → 周边 → 服务器状态 → 反馈 → 站内帮助 → 身份 → 寒暄 → 公开信息。
  * 没有命中时返回 unknown，不拦截现有检索和工具。
  */
 export function classifyAssistantIntent(input: AssistantIntentInput): AssistantIntentResult {
@@ -169,6 +197,14 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
       // 预检会直接回答“暂未接入”，不能让模型自由发挥。
       toolHints: [],
     });
+  }
+
+  // 现实世界查询（中国铁路、真实城市地铁、OpenMap）优先于路线分类：
+  // “从北京南到上海虹桥的高铁车次”同时命中起终点槽位，但问的是现实铁路数据；
+  // 「临东火车站」这类虚构世界地名已在规则里排除，仍按临东公交 / 路线处理。
+  const realityWorld = detectRealityWorldResult(query);
+  if (realityWorld) {
+    return realityWorld;
   }
 
   const routeAction = routeActionPattern.test(query);
@@ -493,12 +529,36 @@ function detectAccountDataKind(query: string): AssistantAccountDataKind | undefi
   return undefined;
 }
 
+/**
+ * 现实世界查询（不含天气）：中国铁路、OpenMap / CGo 真实城市地铁和显式“现实世界”问法。
+ *
+ * 天气单独在 detectPublicInfo 里处理，避免把“下雨了怎么走”这类路线问题抢成现实查询。
+ */
+function detectRealityWorldResult(
+  query: string,
+  toolHints = buildPublicInfoToolHints(query),
+): AssistantIntentResult | undefined {
+  if (
+    !realityExplicitPattern.test(query) &&
+    !railwayRealityPattern.test(query) &&
+    !realCityMetroPattern.test(query)
+  ) {
+    return undefined;
+  }
+  return createResult('public_info', 'medium', 'public_info.reality', { toolHints });
+}
+
 function detectPublicInfo(query: string): AssistantIntentResult | undefined {
   const toolHints = buildPublicInfoToolHints(query);
+  const realityWorld = detectRealityWorldResult(query, toolHints);
+  if (realityWorld) {
+    return realityWorld;
+  }
   // 天气优先于其他公开信息分类：台风 / 降雨这类问法常夹带“公告”“停运”等词，
   // 但用户要的是天气本身；toolHints 里仍会同时带出运营公告工具。
+  // 天气工具只覆盖现实世界的城市，因此归「现实查询」而不是临东公告 / 线路。
   if (weatherPublicPattern.test(query)) {
-    return createResult('public_info', 'medium', 'public_info.weather', { toolHints });
+    return createResult('public_info', 'medium', 'public_info.reality', { toolHints });
   }
   // 公告/停运/调整这类运营信息优先归到 operations：
   // 它们和线路、站点共用一些词，但按群范围关闭时应该跟着「公告与运营」走。
@@ -535,7 +595,7 @@ function buildPublicInfoToolHints(query: string): string[] {
     hints.push('search_transit');
   }
   // 中国铁路车站档案 / 车次 / 大屏：站名、电报码、拼音、车次号与车站大屏。
-  if (/电报码|铁路|火车|高铁|动车|车次|普速|站名|车底|交路/u.test(query)) {
+  if (railwayRealityPattern.test(query)) {
     hints.push('railway_station', 'railway_train');
   }
   if (/大屏|到发屏|车站大屏|出发大屏|到达大屏/u.test(query)) {
@@ -629,4 +689,8 @@ function createResult(
 
 function normalizeQuery(value: string): string {
   return value.replace(/[\s\u3000]+/g, ' ').trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }

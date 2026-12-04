@@ -249,6 +249,52 @@ console.log('── 2. 关键区分 ──────────────�
   );
 }
 
+console.log('── 2b. 现实查询（铁路 / 天气 / 真实城市地铁）─────');
+
+{
+  const realityCases: Array<[string, string[]]> = [
+    ['G123 次列车明天几点到', ['railway_train', 'railway_station']],
+    ['从北京南到上海虹桥的高铁车次', ['railway_train', 'railway_station']],
+    ['北京天气怎么样', ['weather_current']],
+    ['上海地铁 10 号线经过哪些站', ['search_transit']],
+    ['OpenMap 沈阳地铁线网图', []],
+    ['北京南站的车站大屏', ['railway_bigscreen']],
+  ];
+  for (const [query, expectedHints] of realityCases) {
+    const result = intent(query);
+    check(
+      `“${query}” = public_info.reality`,
+      result.intent === 'public_info' &&
+        result.reasonCode === 'public_info.reality' &&
+        !result.needsAccount &&
+        !result.needsLocation &&
+        !result.privateOnly,
+      JSON.stringify(result),
+    );
+    check(
+      `“${query}” 带出对应现实工具提示`,
+      expectedHints.every((name) => result.toolHints.includes(name)),
+      result.toolHints.join('、'),
+    );
+  }
+
+  // 临东（虚构世界）的公交、地图与 Wiki 不能被现实查询抢走。
+  const lindongCases: Array<[string, string, string]> = [
+    ['临东地铁 1 号线首班几点', 'public_info', '临东地铁仍按公交与线路'],
+    ['临东火车站有哪些线路', 'public_info', '「临东火车站」不是中国铁路'],
+    ['从临东站到市政府怎么走', 'route', '临东路线规划不受影响'],
+    ['临东火车站的历史', 'public_info', '「临东火车站」的历史仍按公交与线路'],
+  ];
+  for (const [query, expectedIntent, label] of lindongCases) {
+    const result = intent(query);
+    check(
+      label,
+      result.intent === expectedIntent,
+      `${query} → ${result.intent}/${result.reasonCode}`,
+    );
+  }
+}
+
 console.log('── 3. 账号数据预检 ───────────────────────────────');
 
 {
@@ -381,6 +427,8 @@ console.log('── 5. toolHints 与注册工具一致 ────────�
     intent('服务器在线吗'),
     intent('怎么绑定临东通'),
     intent('从临东站到市政府怎么走'),
+    intent('G123 次列车明天几点到'),
+    intent('北京天气怎么样'),
   ];
   const knownTools = new Set(assistantTools.map((tool) => tool.name));
   const hints = results.flatMap((result) => result.toolHints);

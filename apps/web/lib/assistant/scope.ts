@@ -5,14 +5,21 @@ import type { AssistantIntentResult } from './intent';
  *
  * 网页 `/ask` 不传 capabilities，所有范围都开着；QQ 群聊由机器人按群配置传入，
  * 服务端在检索和模型调用之前就能拦截被关闭的范围，不产生检索和 token 成本。
+ *
+ * 范围按两个来源分组：
+ * - 「临东服」：临东服务器（虚构世界）的资料、公交、公告与地图；
+ * - 「现实」：中国铁路、真实城市天气、OpenMap 地铁与真实城市事实。
+ * 通用问答单列，不属于临东服。
  */
-export type AssistantScope = 'basics' | 'server' | 'transit' | 'operations' | 'map' | 'general';
+export type AssistantScope =
+  'basics' | 'server' | 'transit' | 'operations' | 'map' | 'reality' | 'general';
 
 export interface AssistantCapabilities {
   server: boolean;
   transit: boolean;
   operations: boolean;
   map: boolean;
+  reality: boolean;
   general: boolean;
 }
 
@@ -22,12 +29,55 @@ export const assistantScopeLabels: Record<AssistantScope, string> = {
   transit: '公交与线路',
   operations: '公告与运营',
   map: '地图与地点',
+  reality: '现实查询',
   general: '通用问答',
 };
 
-const capabilityKeys = ['server', 'transit', 'operations', 'map', 'general'] as const;
+/** 可被群配置开关的能力位；basics（使用说明）始终开放，不在这里。 */
+export type AssistantCapabilityKey = Exclude<AssistantScope, 'basics'>;
 
-/** 兼容旧版机器人：字段缺失或不是布尔值时不启用范围控制。 */
+export const assistantCapabilityKeys = [
+  'server',
+  'transit',
+  'operations',
+  'map',
+  'reality',
+  'general',
+] as const satisfies readonly AssistantCapabilityKey[];
+
+/** 「临东服」范围组：机器人 `/模块 关 临东服` 只批量关闭这四个范围。 */
+export const lindongAssistantScopes = [
+  'server',
+  'transit',
+  'operations',
+  'map',
+] as const satisfies readonly AssistantCapabilityKey[];
+
+/** 「现实」范围组：中国铁路、真实城市天气、OpenMap 地铁与真实城市事实。 */
+export const realityAssistantScopes = [
+  'reality',
+] as const satisfies readonly AssistantCapabilityKey[];
+
+export interface AssistantScopeGroup {
+  id: 'lindong' | 'reality' | 'general';
+  label: string;
+  scopes: readonly AssistantCapabilityKey[];
+}
+
+/** 范围分组；机器人帮助文案、`/模块` 批量开关和范围提示词共用这一份口径。 */
+export const assistantScopeGroups: readonly AssistantScopeGroup[] = [
+  { id: 'lindong', label: '临东服', scopes: lindongAssistantScopes },
+  { id: 'reality', label: '现实', scopes: realityAssistantScopes },
+  { id: 'general', label: '通用问答', scopes: ['general'] },
+];
+
+/**
+ * 兼容旧版机器人：字段缺失或不是布尔值时不启用范围控制。
+ *
+ * `reality` 是后加的能力位。旧版机器人把铁路工具算在「公交与线路」范围里，
+ * 请求里没有 `reality` 字段时取 `transit` 的值，保持旧版的启停行为；
+ * 新机器人显式传 `reality` 后以它为准。
+ */
 export function normalizeAssistantCapabilities(value: unknown): AssistantCapabilities | undefined {
   if (!value || typeof value !== 'object') {
     return undefined;
@@ -38,20 +88,24 @@ export function normalizeAssistantCapabilities(value: unknown): AssistantCapabil
     transit: true,
     operations: true,
     map: true,
+    reality: true,
     general: true,
   };
   let seen = false;
-  for (const key of capabilityKeys) {
+  for (const key of assistantCapabilityKeys) {
     if (typeof record[key] === 'boolean') {
       capabilities[key] = record[key] as boolean;
       seen = true;
     }
   }
+  if (typeof record.reality !== 'boolean' && typeof record.transit === 'boolean') {
+    capabilities.reality = capabilities.transit;
+  }
   return seen ? capabilities : undefined;
 }
 
 export function allowedScopesFor(capabilities: AssistantCapabilities): AssistantScope[] {
-  return ['basics', ...capabilityKeys.filter((key) => capabilities[key] === true)];
+  return ['basics', ...assistantCapabilityKeys.filter((key) => capabilities[key] === true)];
 }
 
 /**
@@ -65,6 +119,10 @@ export function scopeForIntent(intent: AssistantIntentResult): AssistantScope | 
           return 'transit';
         case 'public_info.operations':
           return 'operations';
+        // 旧版分析结果里天气走独立的 reasonCode；旧映射同样归到现实查询。
+        case 'public_info.reality':
+        case 'public_info.weather':
+          return 'reality';
         case 'public_info.place':
         case 'public_info.place_nearby':
         case 'public_info.page_anchor':
@@ -135,20 +193,32 @@ export function buildAssistantScopePrecheck({
   };
 }
 
+/** 整组范围都被关闭时，提示词里额外点明分组口径（目前只有临东服是多范围组）。 */
+function findFullyClosedScopeGroups(capabilities: AssistantCapabilities): AssistantScopeGroup[] {
+  return assistantScopeGroups.filter(
+    (group) =>
+      group.scopes.length > 1 && group.scopes.every((scope) => capabilities[scope] === false),
+  );
+}
+
 /** 提示词里的范围声明；全部开启时不额外增加内容。 */
 export function buildAssistantScopePrompt(capabilities?: AssistantCapabilities): string {
   if (!capabilities) {
     return '';
   }
-  const disabled = capabilityKeys.filter((key) => capabilities[key] === false);
+  const disabled = assistantCapabilityKeys.filter((key) => capabilities[key] === false);
   if (disabled.length === 0) {
     return '';
   }
   const enabledLabels = allowedScopesFor(capabilities).map((scope) => assistantScopeLabels[scope]);
   const disabledLabels = disabled.map((key) => assistantScopeLabels[key]);
+  const fullyClosedGroups = findFullyClosedScopeGroups(capabilities);
   return [
     `本群只开放以下问一问范围：${enabledLabels.join('、')}。`,
     `${disabledLabels.join('、')}在本群未开启。`,
+    fullyClosedGroups.length > 0
+      ? `${fullyClosedGroups.map((group) => `「${group.label}」`).join('、')}整组范围在本群都未开启。`
+      : '',
     '属于未开启范围的问题，直接说明本群未开启该范围，不要用常识、推测或别处的资料代答。',
   ].join('');
 }
