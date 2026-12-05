@@ -25,8 +25,8 @@ import type { OpenMapLineRecord, OpenMapStationRecord } from './openmap-transit-
  * - `suspended` 是「当前状态」而非历史镜头：终态 suspended 视为关闭；项目里没有
  *   「同站一条线停运、另一条线照常」的现行数据，若将来出现，应由城市数据用
  *   `line-state` 的 `except` 或补 `station-state{open}` 表达（本口径偏保守，宁可少算）；
- * - 呼和浩特 `data_opening_history.js` 使用了字符串拼接（`"a" + "b"`），安全字面量解析器
- *   不支持该语法 → 解析失败时**降级为空沿革**（不阻断城市加载），由 `degradedInputs` 记录。
+ * - 安全解析器支持纯字符串/数字字面量拼接（含呼和浩特沿革描述），不读取变量或执行函数。
+ *   遇到不可安全解析的沿革时降级为空沿革，不阻断城市加载，并由 `degradedInputs` 记录。
  */
 
 /** `data_opening.js` 里的一条开通时刻。 */

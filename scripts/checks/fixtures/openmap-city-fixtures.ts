@@ -300,7 +300,7 @@ const HARBIN_STATION_EXITS = {
 };
 
 export const hohhotFixture: OpenMapCityFixture = {
-  // 截取自 tmp/openmap-data/city__hohhot__data_*.js；沿革文件用了字符串拼接（安全解析器不支持）。
+  // 截取自 tmp/openmap-data/city__hohhot__data_*.js；沿革描述包含可安全解析的纯字面量拼接。
   city: {
     id: 'hohhot',
     name: '呼和浩特',

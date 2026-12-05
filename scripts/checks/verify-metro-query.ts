@@ -142,7 +142,7 @@ function buildDataset(
         : {}),
     },
     sourceUrl: 'https://centralgo.site/dev/openmap',
-    ...(options.now ? { now: options.now } : {}),
+    now: options.now ?? new Date('2026-07-15T08:00:00+08:00'),
   });
   return buildMetroCityDataset({
     city: {
@@ -155,7 +155,7 @@ function buildDataset(
     linesSource: fixture.files.lines,
     ...(options.timetableSource ? { timetableSource: options.timetableSource } : {}),
     ...(options.stacardSource ? { stacardSource: options.stacardSource } : {}),
-    ...(options.now ? { now: options.now } : {}),
+    now: options.now ?? new Date('2026-07-15T08:00:00+08:00'),
     bundle,
   });
 }
@@ -2765,7 +2765,19 @@ const linesData = [
     cacheKey: 'test-cross-limit',
   });
   checkEqual('跨城候选 total 为全量', manyResult.total, 25);
-  checkEqual('跨城候选最多返回 20 条', manyResult.candidates.length, 20);
+  checkEqual('跨城候选默认完整返回 25 条', manyResult.candidates.length, 25);
+  const limitedResult = await searchMetroAcrossCities({
+    query: '人民广场',
+    cities: manyCities,
+    loadDataset: async (cityId) => manyDatasets.get(cityId)!,
+    cacheKey: 'test-cross-limit',
+    limit: 7,
+  });
+  checkEqual(
+    '显式 limit 只限制返回数，total 保持全量',
+    [limitedResult.candidates.length, limitedResult.total],
+    [7, 25],
+  );
   checkEqual('跨城扫描 25 城', manyResult.scannedCityCount, 25);
 
   // 9) 轻量索引：只从 data_stations/data_lines 两文件构建（不依赖 bundle/全量 dataset）。
@@ -2896,7 +2908,7 @@ const linesData = [
   check('40 城冷启动 ≤5 秒', coldElapsedMs <= 5000, `${coldElapsedMs}ms`);
   check('40 城冷启动并发 ≤10', coldMaxConcurrent <= 10, coldMaxConcurrent);
   checkEqual('40 城同名站候选 total', coldResult.total, 40);
-  checkEqual('40 城候选仍限 20 条', coldResult.candidates.length, 20);
+  checkEqual('40 城候选完整返回', coldResult.candidates.length, 40);
 
   // 11) 单城超时快速跳过（慢城市不拖住整批）。
   clearMetroCrossCityIndexCache();

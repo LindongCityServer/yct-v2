@@ -52,7 +52,7 @@ const USAGE = [
   '/地铁 沈阳 青年大街          带城市和站名时自动识别（出现 1号线/S2 等按线路查）',
   '/地铁查询 …、/地铁站 …、/地铁线 … 也可以',
   '/随机地铁站                    从 OpenMap 可用城市随机抽一个地铁站',
-  '城市可省略：本群「/数据源」只启用 1 个 OpenMap 城市时自动使用；否则跨城搜索，同名冲突时回编号选择。',
+  '城市可省略：本群「/数据源」只启用 1 个 OpenMap 城市时自动使用；否则跨城搜索，出现多个候选时请补充城市查询。',
   '首末班只在部分城市（大连、长春、沈阳、呼和浩特等）收录；不含班次/票价，直通/共线以官方信息为准。',
 ].join('\n');
 
@@ -889,27 +889,30 @@ function formatCrossCityCandidate(candidate, index) {
 }
 
 /**
- * 跨城搜索结果处理：唯一候选直接查详情；多个同名候选列编号并保存 pending；
- * 0 个候选给现有“没有匹配”话术；partial 标注部分城市未加载完。
+ * 跨城搜索结果处理：展示 API 返回的全部候选（含近似匹配），不在 bot 再过滤/截断；
+ * 唯一候选直接查详情，partial 始终标注部分城市未加载完。
  */
 async function handleCrossCityResult(data, { parsed, client, context, config, fetchImpl, logger }) {
   const candidates = normalizeCrossCityCandidates(data);
-  // 有完全匹配时只列完全匹配：避免「人民广场」冲突列表里混进「吴江人民广场」这类近似名；
-  // 没有完全匹配时才回退展示前缀/包含候选。
-  const exactCandidates = candidates.filter((candidate) => candidate.match === 'exact');
-  const effectiveCandidates = exactCandidates.length > 0 ? exactCandidates : candidates;
-  const omittedApproximate = candidates.length - effectiveCandidates.length;
   const totalFromApi = Number(data?.total);
-  const total = Number.isFinite(totalFromApi) ? totalFromApi : candidates.length;
+  const total = Number.isFinite(totalFromApi)
+    ? Math.max(candidates.length, Math.floor(totalFromApi))
+    : candidates.length;
   const partialNote = data?.partial ? '（部分城市尚未加载完，先列出已找到的结果）' : '';
-  if (effectiveCandidates.length === 0) {
+  const missingNote =
+    total > candidates.length
+      ? `接口共匹配 ${total} 个候选，本次仅返回 ${candidates.length} 个；其余候选尚未返回，可补充城市查询。`
+      : '';
+  if (candidates.length === 0) {
     return {
       handled: true,
-      reply: `没有找到「${truncateText(parsed.name, 20)}」相关的地铁车站或线路${partialNote}。可以补城市再查，例如「/地铁 站 沈阳 青年大街」。`,
+      reply: missingNote
+        ? `「${truncateText(parsed.name, 20)}」${partialNote}：${missingNote}`
+        : `没有找到「${truncateText(parsed.name, 20)}」相关的地铁车站或线路${partialNote}。可以补城市再查，例如「/地铁 站 沈阳 青年大街」。`,
     };
   }
-  if (effectiveCandidates.length === 1) {
-    const candidate = effectiveCandidates[0];
+  if (candidates.length === 1 && !missingNote) {
+    const candidate = candidates[0];
     const detail = await loadCandidateDetail(
       client,
       candidate.city.id || candidate.city.name,
@@ -935,26 +938,24 @@ async function handleCrossCityResult(data, { parsed, client, context, config, fe
     }
   }
 
-  const kinds = new Set(effectiveCandidates.map((candidate) => candidate.type));
+  const kinds = new Set(candidates.map((candidate) => candidate.type));
   const kindLabel = kinds.size > 1 ? '地铁站或线路' : kinds.has('line') ? '地铁线路' : '地铁站';
-  const shown = effectiveCandidates.slice(0, 10);
+  const cityCount = new Set(candidates.map((candidate) => candidate.city.id || candidate.city.name))
+    .size;
   const lines = [
-    `「${truncateText(parsed.name, 20)}」在 ${Math.min(effectiveCandidates.length, 20)} 个城市匹配到${kindLabel}${partialNote}：`,
-    ...shown.map((candidate, index) => formatCrossCityCandidate(candidate, index)),
+    `「${truncateText(parsed.name, 20)}」在 ${cityCount} 个城市匹配到${kindLabel}（${candidates.length} 个候选）${partialNote}：`,
+    ...candidates.map((candidate, index) => formatCrossCityCandidate(candidate, index)),
   ];
-  const remaining = effectiveCandidates.length - shown.length;
-  if (remaining > 0) {
-    lines.push(`……还有 ${remaining} 个候选，请补城市缩小范围。`);
-  }
-  if (omittedApproximate > 0) {
-    lines.push(`（另有 ${omittedApproximate} 个名称相近的候选未列出，可补城市或写完整站名。）`);
+  if (missingNote) {
+    lines.push(missingNote);
   }
   lines.push('请补充城市查询，例如「/地铁 沈阳 人民广场」。');
   saveMetroPendingChoice(context, {
     query: parsed.name,
-    candidates: effectiveCandidates.slice(0, 10),
+    candidates,
   });
-  return { handled: true, reply: lines.join('\n') };
+  // 显式告知 QQ 发送层这是完整候选列表，不能再走普通本地回复的 800 字摘要裁剪。
+  return { handled: true, reply: lines.join('\n'), replyMode: 'metro-candidates' };
 }
 
 /** 跨城冲突后的选择消息：纯数字/「选择 1」按编号，城市名匹配候选城市。 */
@@ -1446,13 +1447,23 @@ function renderLine(data, media, coverage = [], transferNames = new Map(), lineC
       (value) => value !== name && !coverage.some((item) => item.lineName === value),
     );
     const annotations = transfers.length ? [`换乘${transfers.join('、')}`] : [];
+    const prefixes = [];
     for (const item of coverage.filter((item) => item.junction === stationName)) {
       const extension = item.extensionStations?.length
         ? item.extensionStations
         : item.stations?.filter((value) => value !== stationName) || [];
-      if (extension.length) annotations.push(`→贯通·${item.lineName}：${extension.join('→')}`);
+      if (!extension.length) continue;
+      // coverage 的延伸站按接轨站向外排列；head 在文字中反向前置，和卡片走廊顺序一致。
+      // 只复制反转，不改 coverage（卡片仍依赖原站序）；tail 延伸继续留在接轨站之后。
+      if (item.side === 'head') {
+        prefixes.push(`（贯通·${item.lineName}：${[...extension].reverse().join('→')}→）`);
+      } else {
+        annotations.push(`→贯通·${item.lineName}：${extension.join('→')}`);
+      }
     }
-    return stationName + (annotations.length ? `（${annotations.join('；')}）` : '');
+    return (
+      prefixes.join('') + stationName + (annotations.length ? `（${annotations.join('；')}）` : '')
+    );
   };
   const stationNames = unique(stations.map((station) => station.name).filter(Boolean));
   const transferStations = stations.filter((station) => station.transfer);
@@ -1516,7 +1527,7 @@ function renderLine(data, media, coverage = [], transferNames = new Map(), lineC
   };
 }
 
-/** 把接口首末班方向清洗成卡片字段（时间只保留 HH:MM，兼容 task-11 的新季节字段）。 */
+/** 只消费 API 已按查询日期选定的 first/last，bot 不按本地时间重算季节或工作休息日。 */
 function mapTimetableDirections(value, limit) {
   const list = Array.isArray(value) ? value : [];
   const mapped = [];
@@ -1531,16 +1542,8 @@ function mapTimetableDirections(value, limit) {
     if (direction.direction === 'up' || direction.direction === 'down') {
       item.direction = direction.direction;
     }
-    const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
-    const summer = now.getUTCMonth() + 1 >= 4 && now.getUTCMonth() + 1 <= 10;
-    const workday = now.getUTCDay() >= 1 && now.getUTCDay() <= 5;
     for (const key of ['first', 'last']) {
-      const dayTime = direction[key + (workday ? 'Workday' : 'Restday')];
-      const seasonTime = direction[key + (summer ? 'Summer' : 'Winter')];
-      const time =
-        normalizeTimetableTime(dayTime) ||
-        normalizeTimetableTime(seasonTime) ||
-        normalizeTimetableTime(direction[key]);
+      const time = normalizeTimetableTime(direction[key]);
       if (time) item[key] = time;
     }
     if (!item.first && !item.last) continue;

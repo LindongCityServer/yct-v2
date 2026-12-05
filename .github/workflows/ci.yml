@@ -35,6 +35,12 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Metro query and OpenMap date regressions
+        run: pnpm metro:query:check
+
+      - name: QQ bot regressions
+        run: pnpm qqbot:test
+
       - name: UI controls inventory
         run: pnpm ui:controls:check
 

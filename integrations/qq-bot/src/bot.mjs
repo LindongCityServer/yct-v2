@@ -857,6 +857,17 @@ export class QQBot {
     const commandMs = Date.now() - commandStartedAt;
     if (local?.handled) {
       this.logger.info(`指令处理完成：${commandMs}ms${local.card ? '（含卡片）' : ''}。`);
+      if (local.replyMode === 'metro-candidates') {
+        const segments = splitMetroCandidateReply(
+          local.reply,
+          this.config.reply.segmentChars,
+          maxReplies,
+        );
+        for (let index = 0; index < segments.length; index += 1) {
+          await this.safeReply(target, messageId, index + 1, segments[index]);
+        }
+        return;
+      }
       const reply = clipCommandReply(local.reply);
       const card = local.card ? decorateCommandCard(local.card, context, target) : null;
       // 手机 QQ 不渲染 Markdown 图片。群聊先主动发卡片、再发被动文字：
@@ -1004,6 +1015,7 @@ export class QQBot {
     const replies = [];
     const cards = [];
     const fallback = [];
+    let hasMetroCandidates = false;
     for (const segment of segments) {
       const parsed = parseIncomingCommand(segment);
       if (!parsed || parsed.unknown) {
@@ -1038,7 +1050,11 @@ export class QQBot {
         fallback.push(segment);
         continue;
       }
-      replies.push(clipCommandReply(local.reply));
+      const completeCandidates = local.replyMode === 'metro-candidates';
+      hasMetroCandidates ||= completeCandidates;
+      replies.push(
+        completeCandidates ? String(local.reply ?? '').trim() : clipCommandReply(local.reply),
+      );
       if (local.card && cards.length === 0) {
         cards.push(local.card);
       }
@@ -1050,7 +1066,9 @@ export class QQBot {
     // 为兜底至少保留一个被动回复序号，已执行结果不能挤掉问答。
     const replyBudget = fallback.length ? Math.max(1, maxReplies - 1) : maxReplies;
     const segmentChars = this.config.reply.segmentChars ?? 900;
-    let outSegments = splitText(replies.join('\n\n'), segmentChars);
+    let outSegments = hasMetroCandidates
+      ? splitMetroCandidateReply(replies.join('\n\n'), segmentChars, replyBudget)
+      : splitText(replies.join('\n\n'), segmentChars);
     if (outSegments.length > replyBudget) {
       // 与 composeAnswer 一致：超出被动回复次数时保留前面的段，并在末段说明已截断。
       const note = '（回答较长，已截断）';
@@ -1622,6 +1640,27 @@ function sentenceCutIndex(text, minChars, maxChars) {
     }
   }
   return 0;
+}
+
+/**
+ * 跨城候选不能用普通指令的 800 字摘要。优先沿用配置分段，超预算时增大单段，
+ * 仍限制群 5 / 私聊 4 次被动回复；3500 字保守低于 QQ 4k 单条上限。
+ */
+function splitMetroCandidateReply(value, configuredChars, maxReplies) {
+  const text = String(value ?? '').trim();
+  const budget = Math.max(1, maxReplies);
+  const preferredChars = Math.max(100, Math.min(Number(configuredChars) || 900, 3500));
+  let segments = [];
+  for (const limit of new Set([preferredChars, Math.max(preferredChars, 1500), 3500])) {
+    segments = splitText(text, limit);
+    if (segments.length <= budget) return segments;
+  }
+  // 不能无限增加 msg_seq，也不能静默丢候选、假称完整；只在平台单次容量确实不足时提示。
+  const note = '（候选列表超过QQ单次回复容量，未能完整发送；请补充城市缩小范围。）';
+  const kept = segments.slice(0, budget);
+  const last = kept.length - 1;
+  kept[last] = `${kept[last].slice(0, 3500 - note.length)}${note}`;
+  return kept;
 }
 
 function clipCommandReply(value) {

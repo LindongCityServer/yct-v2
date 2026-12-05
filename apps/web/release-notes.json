@@ -5,7 +5,7 @@
     {
       "version": "2.31.0",
       "releasedAt": "2026-12-04T01:24:23.494Z",
-      "sourceFingerprint": "dc50ef1cc40ae4576de8ad28432ba2cff59aa679d3094adc4a011315b6a3c227",
+      "sourceFingerprint": "41b4876405ef7903f335ac51690d09faa9a0a95050b98960f75d5d49f815d367",
       "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
       "changes": [
         {

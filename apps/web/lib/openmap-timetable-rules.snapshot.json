@@ -1,0 +1,111 @@
+{
+  "source": "CGo OpenMap",
+  "ruleRevision": "a498702a3a9fe6fc539bb6ea8818c3822b67a4f3",
+  "auditedAt": "2026-12-05",
+  "license": "AGPL-3.0 / ODbL",
+  "repository": "https://github.com/CGo-Project/CGo-OpenMap",
+  "nationalCalendar": {
+    "path": "core/shared/station/timetable-renderer.js",
+    "variable": "NATIONAL_HOLIDAY_CALENDAR",
+    "upstreamSha256": "6713774d7995fbc6fd2bd07ebabe2fe1c0115d61ead37665eecad9edafd48472",
+    "holidayDates": {
+      "2027": [
+        "2027-01-01",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-02-05",
+        "2027-02-06",
+        "2027-02-07",
+        "2027-02-08",
+        "2027-02-09",
+        "2027-02-10",
+        "2027-02-11",
+        "2027-02-12",
+        "2027-02-13",
+        "2027-04-03",
+        "2027-04-04",
+        "2027-04-05",
+        "2027-05-01",
+        "2027-05-02",
+        "2027-05-03",
+        "2027-05-04",
+        "2027-05-05",
+        "2027-06-09",
+        "2027-09-15",
+        "2027-10-01",
+        "2027-10-02",
+        "2027-10-03",
+        "2027-10-04",
+        "2027-10-05",
+        "2027-10-06",
+        "2027-10-07"
+      ]
+    },
+    "workdayDates": {
+      "2027": ["2027-01-31", "2027-02-14", "2027-05-08", "2027-09-26", "2027-10-09"]
+    }
+  },
+  "cityCalendars": {
+    "dalian": {
+      "path": "city/dalian/data_timetable.js",
+      "variable": "DALIAN_TIMETABLE_CALENDAR",
+      "upstreamSha256": "08109eaa6a2b1be4cc8d84d25a28c558a3b2e9adefdb4daff4638334474d780e",
+      "holidayDates": {
+        "2026": [
+          "2026-01-01",
+          "2026-01-02",
+          "2026-01-03",
+          "2026-02-15",
+          "2026-02-16",
+          "2026-02-17",
+          "2026-02-18",
+          "2026-02-19",
+          "2026-02-20",
+          "2026-02-21",
+          "2026-02-22",
+          "2026-02-23",
+          "2026-04-04",
+          "2026-04-05",
+          "2026-04-06",
+          "2026-05-01",
+          "2026-05-02",
+          "2026-05-03",
+          "2026-05-04",
+          "2026-05-05",
+          "2026-06-19",
+          "2026-06-20",
+          "2026-06-21",
+          "2026-09-25",
+          "2026-09-26",
+          "2026-09-27",
+          "2026-10-01",
+          "2026-10-02",
+          "2026-10-03",
+          "2026-10-04",
+          "2026-10-05",
+          "2026-10-06",
+          "2026-10-07"
+        ]
+      },
+      "workdayDates": {
+        "2026": ["2026-01-04", "2026-02-14", "2026-02-28", "2026-05-09", "2026-09-20", "2026-10-10"]
+      }
+    }
+  },
+  "seasonConfigs": {
+    "changchun": {
+      "path": "city/changchun/modules/changchun_service_info.js",
+      "variable": "SEASON_CONFIG",
+      "upstreamSha256": "9feeb5491c5af35ea706d83a367f278ddfd4c31924b451e680ffbb4c09926749",
+      "summerFrom": 5,
+      "summerTo": 10
+    },
+    "shenyang": {
+      "path": "city/shenyang/modules/shenyang_service_info.js",
+      "variable": "SEASON_CONFIG",
+      "upstreamSha256": "5f401f6bd14cbd8ced114862981506ebc1d680cb23e92c8a885cbe685181d3a1",
+      "summerFrom": 4,
+      "summerTo": 10
+    }
+  }
+}

@@ -1081,7 +1081,7 @@ check(
     ),
 );
 
-// 8d. 哈尔滨 / 呼和浩特 fixture：缺文件不报错、沿革解析失败降级。
+// 8d. 哈尔滨 / 呼和浩特 fixture：缺文件不报错、纯字面量拼接可解析、执行表达式仍降级。
 const harbinBundle = buildFixtureBundle('harbin');
 check(
   '缺文件城市：哈尔滨没有 facilities/opening/notopen/history 也不报错',
@@ -1100,10 +1100,45 @@ check(
     ),
 );
 const hohhotBundle = buildFixtureBundle('hohhot');
+const hohhotHistorySource = openMapCityFixtures.hohhot!.files.openingHistory!;
+const hohhotHistoryLiteral = parseJsAssignmentLiteral(
+  hohhotHistorySource,
+  'CGO_OPENING_HISTORY',
+) as Array<Record<string, unknown>>;
+const hohhotHistory = parseOpenMapOpeningHistory(hohhotHistorySource);
 check(
-  '沿革解析失败降级：呼和浩特字符串拼接沿革不阻断城市加载',
-  hohhotBundle.snapshot.nodes.length === 2 &&
-    hohhotBundle.dataStatus.degradedInputs.some((item) => item.includes('无法解析')),
+  '沿革字面量拼接：呼和浩特说明完整解析，更名沿革不改变当前两站与排除口径',
+  hohhotHistoryLiteral[0]?.desc === '地铁集团 2023-10-25 公告，2023-11-01 生效' &&
+    hohhotHistory.error === undefined &&
+    hohhotHistory.events.length === 1 &&
+    hohhotHistory.events[0]?.date === '2023-11-01' &&
+    hohhotHistory.events[0]?.kind === 'rename' &&
+    JSON.stringify(sortedIds(hohhotBundle.snapshot.nodes.map((node) => node.id))) ===
+      JSON.stringify(['M101', 'M102']) &&
+    hohhotBundle.dataStatus.excludedStationIds.length === 0 &&
+    hohhotBundle.dataStatus.degradedInputs.length === 0,
+);
+const unsafeHistorySource = `const CGO_OPENING_HISTORY = [{
+  date: "2023-11-01", kind: "rename", desc: "a" + (globalThis.__openmapUnsafeHistory = true)
+}];`;
+const unsafeHistoryGlobal = globalThis as typeof globalThis & { __openmapUnsafeHistory?: boolean };
+delete unsafeHistoryGlobal.__openmapUnsafeHistory;
+const unsafeHohhotHistory = parseOpenMapOpeningHistory(unsafeHistorySource);
+const unsafeHohhotBundle = buildOpenMapCityBundleFromSources({
+  city: openMapCityFixtures.hohhot!.city,
+  files: { ...openMapCityFixtures.hohhot!.files, openingHistory: unsafeHistorySource },
+  sourceUrl: FIXTURE_SOURCE_URL,
+  now: FIXTURE_NOW,
+  fetchedAt: '2026-11-29T04:00:00.000Z',
+});
+check(
+  '沿革解析失败降级：真正执行表达式拒绝执行并记录降级，城市仍可加载',
+  unsafeHistoryGlobal.__openmapUnsafeHistory === undefined &&
+    unsafeHohhotHistory.events.length === 0 &&
+    typeof unsafeHohhotHistory.error === 'string' &&
+    unsafeHohhotBundle.dataStatus.degradedInputs.some((item) => item.includes('无法解析')) &&
+    JSON.stringify(sortedIds(unsafeHohhotBundle.snapshot.nodes.map((node) => node.id))) ===
+      JSON.stringify(['M101', 'M102']),
 );
 check(
   '五城 fixture 都能构建 bundle（不抛异常）',
@@ -1306,10 +1341,41 @@ if (!fs.existsSync(realDataDir)) {
       realHarbinBundle.snapshot.nodes.length === 73,
   );
   const realHohhotBundle = buildRealCityBundle('hohhot');
+  const realHohhotHistorySource = readRealCityFile('hohhot', 'data_opening_history.js')!;
+  const realHohhotHistoryLiteral = parseJsAssignmentLiteral(
+    realHohhotHistorySource,
+    'CGO_OPENING_HISTORY',
+  ) as Array<Record<string, unknown>>;
+  const realHohhotHistory = parseOpenMapOpeningHistory(realHohhotHistorySource);
+  const realHohhotWithoutHistory = buildOpenMapCityBundleFromSources({
+    city: { id: 'hohhot', name: '呼和浩特' },
+    files: {
+      stations: readRealCityFile('hohhot', 'data_stations.js')!,
+      lines: readRealCityFile('hohhot', 'data_lines.js')!,
+      exits: readRealCityFile('hohhot', 'data_exits.js'),
+      facilities: readRealCityFile('hohhot', 'data_facilities.js'),
+    },
+    sourceUrl: FIXTURE_SOURCE_URL,
+    now: FIXTURE_NOW,
+    fetchedAt: '2026-11-29T04:00:00.000Z',
+  });
   check(
-    '真实数据：呼和浩特沿革文件语法超出安全解析器能力 → 降级为空沿革、城市仍可用（43 站）',
-    realHohhotBundle.snapshot.nodes.length === 43 &&
-      realHohhotBundle.dataStatus.degradedInputs.some((item) => item.includes('无法解析')),
+    '真实数据：呼和浩特4条沿革与拼接说明正确解析，现行43站及排除口径不变',
+    realHohhotHistoryLiteral[3]?.desc ===
+      '博物院迁址、白塔机场 11-25 24:00 关闭转场盛乐机场，两站随之更名；' +
+        '站牌与站内线网图 11-17 已换新名，官方后台 11-20 仍返回旧名，' +
+        '官方「自 X 日起」公告未发布，按招标上限与转场日记录' &&
+      realHohhotHistory.error === undefined &&
+      realHohhotHistory.events.length === 4 &&
+      realHohhotHistory.events[0]?.kind === 'line-state' &&
+      realHohhotHistory.events[3]?.kind === 'rename' &&
+      realHohhotHistory.events[3]?.date === '2026-11-26' &&
+      realHohhotBundle.snapshot.nodes.length === 43 &&
+      realHohhotBundle.dataStatus.degradedInputs.length === 0 &&
+      JSON.stringify(realHohhotBundle.dataStatus.excludedStationIds) ===
+        JSON.stringify(realHohhotWithoutHistory.dataStatus.excludedStationIds) &&
+      JSON.stringify(sortedIds(realHohhotBundle.snapshot.nodes.map((node) => node.id))) ===
+        JSON.stringify(sortedIds(realHohhotWithoutHistory.snapshot.nodes.map((node) => node.id))),
   );
 }
 

@@ -212,8 +212,9 @@ GET /api/metro/query?line=1号线                         → 跨城搜索（只
   `licenseUrl` / `sourceUrl` / `fetchedAt`）与 `disclaimer`（不含班次/票价；首末班仅部分城市收录；
   直通以官方为准）；
 - 缓存与物料接口一致：`loadOpenMapCityBundle` + `fetchOpenMapFile`（含可选的 `data_timetable.js` /
-  `stacard/data.js`）的 1 小时 Next data cache，数据集另有 1 小时进程内缓存（按「数据源根 + 城市」隔离）；
-  本地管理员联调源生效时响应 `no-store`。
+  `stacard/data.js`，以及共享日期渲染器与支持季节的城市服务模块）的 1 小时 Next data cache；
+  数据集进程内缓存按「数据源根 + 城市」隔离，至多 1 小时且最迟在下一个北京时间午夜失效，
+  避免跨日后继续返回前一天的日期类型或季节。本地管理员联调源生效时响应 `no-store`。
 
 **响应契约（2026-12 定稿，机器人侧按此对接；类型见 `apps/web/lib/openmap-metro-query.ts`）**
 
@@ -324,13 +325,14 @@ station.timetable?: {
   source: string; // 必须展示来源（见上表）
   note?: string; // 贯通区段合并、工作日/休息日、夏/冬季等说明
   retrievedAt?: string; // 源文件提供时
+  context: OpenMapTimetableContext; // 当前北京时间日期、日期类型、季节（可选）与上游规则来源，见下文
   directions: Array<{
     lineId: string;
     lineName: string;
     direction?: 'up' | 'down'; // 大连/线路响应带方向；呼和浩特等源数据不标方向的省略
     destination: string;
-    first: string;
-    last: string;
+    first: string; // 已按 context 选择当前适用值；不要求调用方重复按星期或季节猜选
+    last: string; // 同上；下列分日/分季字段仍保留供审计
     firstWorkday?: string;
     firstRestday?: string; // 大连：首班分工作日/休息日
     firstSummer?: string;
@@ -351,8 +353,11 @@ station.officialQueryUrl?: string; // 官网站点查询入口（沈阳按官网
 
 - 大连 13 号线与 3 号线支线在**九里—开发区**贯通运营：贯通区段车站会**同时展示两条线路**的时刻
   （由 `data_timetable.js` 的 `DALIAN_TIMETABLE_THROUGH_GROUPS` 合并），不会把缺失数据当官方时刻补齐；
-- 长春首班分工作日/休息日、末班分夏季/冬季：`first`/`last` 给默认值（工作日/夏季），同时保留分日/分季字段；
-  `ccLine` 行数必须与 OpenMap 站序一致；不一致（数据版本不同步）时该方向**不展示**并在 `note` 说明，避免时刻错位；
+- 长春首班分工作日/休息日、末班分夏季/冬季：`first`/`last` 按当前日期类型与季节选择，同时保留分日/分季字段；
+  `ccLine` 优先按完整站序匹配；若数据只覆盖已运营部分，只接受行数精确对应的连续已运营区段，
+  不按长度猜测或将未知行补位。长春 1 号线上游线网为 21 站（含 6 个规划站），15 行时刻正好对应
+  连续已运营区段，因此返回该 15 站的真实时刻，线路图仍保留全线 21 站；既无法匹配完整站序也无法
+  严格匹配运营区段时，该方向**不展示**并在 `note` 说明，避免时刻错位；
 - 沈阳车站卡片按 `summer`/`winter` 两组给出首末班：**夏/冬不同才写 `firstSummer/firstWinter/lastSummer/lastWinter`**，
   `first`/`last` 按**北京时间季节口径（4–10 月为夏季，其余为冬季）**取当前值，`serviceLabel` 标「夏季/冬季」；
   `destination` 的 `line-first`/`line-last` 解析为线路首/末站名，显式站点 ID（如 0310 甘官）解析为站名；
@@ -361,6 +366,44 @@ station.officialQueryUrl?: string; // 官网站点查询入口（沈阳按官网
 - 车站响应会过滤「往本站」的伪方向；线路响应方向与端点车站首末班保持一致（校验脚本断言）；
 - 无数据城市（哈尔滨等）**不推算、不编造**，只返回稳定说明；沈阳同时保留 `officialQueryUrl` 可打开官网查询；
 - 数据来源与时效必须随响应展示（`timetable.source`，大连接口另有 `retrievedAt`）。
+
+**首末班日期规则（2026-12-05 对齐上游）**
+
+`apps/web/lib/openmap-timetable-context.ts` 安全移植上游 `CGoDayType.resolve` 与
+`CGoTimetable.getSeason` 的纯日期逻辑，规则审核版本为
+[`a498702a3a9fe6fc539bb6ea8818c3822b67a4f3`](https://github.com/CGo-Project/CGo-OpenMap/tree/a498702a3a9fe6fc539bb6ea8818c3822b67a4f3)。
+日期、星期与月份统一在 `Asia/Shanghai` 计算：北京时间跨午夜即切换日期，不使用服务端本地时区。
+
+- 日期类型按**城市日历 → 全国日历 → 星期**依次判断；每份日历内 `workdayDates` 优先于
+  `holidayDates`。两字段均支持扁平日期数组或按年份分组的数组。大连城市日历包含上游收录的
+  2026 年放假与调休，全国共享日历目前仅收录 2027 年；城市显式覆盖先于全国安排。
+- 未被日历列出的日期，按周一至周五 `workday`、周六日 `restday` 回退。
+  **日历并不覆盖所有年份，不会把未知年份的节假日或调休安排补造出来**；例如非大连城市的
+  2026 年日期不会自动借用大连日历。日期类型不是生产环境接入全国完整节假日服务的承诺。
+- 季节阈值来自城市服务模块的 `SEASON_CONFIG`：**长春 5–10 月为夏季、沈阳 4–10 月为夏季**，
+  其余月份为冬季；区间含首尾月，`summerFrom > summerTo` 时支持跨年。未支持季节维度的城市
+  不返回 `season`，不能统一套用沈阳的 4–10 月阈值。
+- 可用的共享渲染器、城市服务模块与时刻表源码，仅通过 `parseJsAssignmentLiteral` 提取
+  `NATIONAL_HOLIDAY_CALENDAR`、`SEASON_CONFIG` 和 `DALIAN_TIMETABLE_CALENDAR` 数据字面量；
+  不执行远端 JavaScript、函数或模块。缺失、解析失败或无效配置回退到
+  `apps/web/lib/openmap-timetable-rules.snapshot.json` 中上述审核版本的精简快照，快照记录四份
+  上游文件的 SHA-256。可解析的运行时字面量整体替换对应快照，不混入旧快照的日期。
+- 日期上下文带 `source:'CGo OpenMap'`、`ruleRevision`、`dayTypeSource`
+  （`city-calendar` / `national-calendar` / `weekday`）与 `calendarSource`；日历或季节来源使用
+  `runtime:<上游路径>#<变量>` 或 `pinned:<审核版本>:<上游路径>#<变量>` 区分，按星期回退时
+  `calendarSource:'weekday'`。`nationalCalendarSource`、`cityCalendarSource` 和 `seasonSource`
+  保留加载来源；`ruleRevision` 表示本地移植规则及兜底快照的审核版本，不声称实时源也属于该提交。
+- `selectOpenMapTimetableTimes` 只选择当前 `first` / `last`：先应用工作日/休息日字段，再应用
+  夏/冬季字段；没有该维度值时保留前一步值。原对象及各 `*Workday/*Restday/*Summer/*Winter`
+  字段保留，供 API 返回差异审计；不会因选择当前值删掉原始分档。
+- 含日期首末班或 `partial:true` 的接口响应使用 HTTP `Cache-Control: no-store`，避免缓存将
+  昨日时刻带过午夜，或将尚未补齐的候选固定十分钟；底层源文件与已完整的跨城索引仍复用数据缓存。
+
+离线聚焦回归：`pnpm exec tsx scripts/checks/verify-openmap-timetable-context.ts`，覆盖上海时区跨日、
+两城四月季节差异、2027 年元旦与 1 月 31 日调休、大连 2026 日历、城市覆盖优先、跨年季节及安全解析。
+本地存在已下载的四份审核上游文件时，还会比对数据字面量和 SHA-256，并断言真实源码经适配器得到
+`runtime:` 来源，避免以兜底掩盖解析失败；也可显式传 `--upstream tmp/demo` 指定下载目录并要求四文件齐全。
+CI 不依赖这些临时文件。
 
 **跨城搜索（不带 `city`，2026-12 新增）**
 
@@ -399,7 +442,10 @@ station.officialQueryUrl?: string; // 官网站点查询入口（沈阳按官网
   数字线路只精确匹配（避免「1号线」命中「11号线」）；排序为 **完全匹配 > 前缀 > 包含**，同档按车站优先、
   已开通优先、城市状态（active→updating→demo）与城市名稳定排序；
 - **合并**：同一城市同名车站合并为一条 candidate（`lines` 合并并带颜色）；不同城市同名返回多条；
-- **上限**：`total` 是合并后全量，`candidates` 最多 20 条；
+- **候选数量**：默认返回本次已扫描城市匹配到的全部 `candidates`，不再静默截断为 20 条；
+  `searchMetroAcrossCities` 的调用方若显式传 `limit`（或搜索选项 `maxCandidates`）仍可限量，
+  `total` 始终保留合并后的候选总量。是否完成所有城市由 `partial` / `pendingCityCount` 表达，
+  不因取消候选上限改变这些字段的含义；
 - **性能设计**：进程内轻量跨城索引（只存城市/站名/英文名/线路名/颜色/开通状态，不缓存出入口/首末班等重数据），
   城市数据按需加载、**并发上限 6**、单次请求**总 deadline 8 秒**；索引缓存 **10 分钟**（按数据源根隔离），
   失败城市负缓存 60 秒；超时返回已完成部分并带 `partial:true` + `pendingCityCount`（首查冷启动可能 partial，
@@ -639,7 +685,7 @@ HTTP 状态、问一问 `metro_*` 工具注册/scope/格式化、**首末班**�
 哈尔滨空骨架；季节注入/边界、线路端点首末班与车站一致；无数据城市不出现空对象/不编造）、
 **跨城搜索**（多城同名冲突、同城同名站合并、exact>prefix>contains 排序、线路名归一化、
 offline/规划城市跳过、`station=`/`line=` 类型限定、合法空结果、partial deadline、
-并发上限、10 分钟缓存/TTL/clear、候选 20 条上限），以及本文档与 `tmp/feature-interface.md`
+并发上限、10 分钟缓存/TTL/clear、默认全量候选与显式限量时 `total` 保留），以及本文档与 `tmp/feature-interface.md`
 的契约是否同步。**不联网。**
 
 同一脚本还覆盖**本地管理员 localhost:3000 联调**（不联网）：注入 fetch 断言 `baseUrl` 进入请求 URL、

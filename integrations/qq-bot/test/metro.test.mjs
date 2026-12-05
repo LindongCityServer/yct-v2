@@ -1889,7 +1889,7 @@ test('跨城冲突：列编号候选并保存 pending，回复数字继续查询
   assert.equal(hasPendingMetroChoice(context), false);
 });
 
-test('跨城候选：有完全匹配时只列完全匹配，近似候选单独提示数量', async () => {
+test('跨城候选：完全匹配和近似候选均完整列出', async () => {
   const cross = crossCityPayload([
     crossCityCandidate({ city: { id: 'shenyang', name: '沈阳' }, lines: ['1号线', '2号线'] }),
     crossCityCandidate({ city: { id: 'changchun', name: '长春' }, lines: ['1号线', '5号线'] }),
@@ -1909,9 +1909,9 @@ test('跨城候选：有完全匹配时只列完全匹配，近似候选单独�
     context,
     fetchImpl,
   });
-  assert.match(result.reply, /在 2 个城市匹配到地铁站/u);
-  assert.doesNotMatch(result.reply, /吴江人民广场/u);
-  assert.match(result.reply, /另有 1 个名称相近的候选未列出/u);
+  assert.match(result.reply, /在 3 个城市匹配到地铁站（3 个候选）/u);
+  assert.match(result.reply, /3\. 苏州 · 吴江人民广场（4号线）/u);
+  assert.doesNotMatch(result.reply, /候选未列出/u);
   assert.equal(hasPendingMetroChoice(context), true);
   clearMetroPendingChoice(context);
 });
@@ -2048,7 +2048,7 @@ test('跨城查询：0 个候选提示补城市；partial 标注部分城市未�
   assert.match(partial.reply, /部分城市尚未加载完/u);
 });
 
-test('跨城冲突：线路候选按线路展示，候选超过 10 条提示补城市', async () => {
+test('跨城冲突：线路候选按线路展示，超过 10 条仍完整展示', async () => {
   const candidates = Array.from({ length: 12 }, (_, index) =>
     crossCityCandidate({
       city: { id: `city${index}`, name: `城市${index}` },
@@ -2071,6 +2071,7 @@ test('跨城冲突：线路候选按线路展示，候选超过 10 条提示补�
   assert.match(result.reply, /匹配到地铁线路/u);
   assert.match(result.reply, /1\. 城市0 · 1号线/u);
   assert.match(result.reply, /10\. 城市9 · 1号线/u);
-  assert.doesNotMatch(result.reply, /11\. 城市10/u);
-  assert.match(result.reply, /还有 2 个候选/u);
+  assert.match(result.reply, /11\. 城市10 · 1号线/u);
+  assert.match(result.reply, /12\. 城市11 · 1号线/u);
+  assert.doesNotMatch(result.reply, /还有 \d+ 个候选|回复「\/地铁 1」/u);
 });
