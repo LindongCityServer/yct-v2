@@ -28,8 +28,8 @@ import {
  * ```
  *
  * - `city` 支持城市中文名或 OpenMap 城市 id；**不带 `city` 但带 station/line/q 时走跨城搜索**：
- *   轻量索引按需加载城市（并发 6、总 deadline 8 秒、索引缓存 10 分钟），超时返回已完成部分并带
- *   `partial:true`；同城同名站合并、跨城同名返回多条候选（最多 20 条）；
+ *   轻量索引按需加载城市（并发 10、总 deadline 8 秒、索引缓存 10 分钟），超时返回已完成部分并带
+ *   `partial:true`；同城同名站合并、跨城同名默认返回全部候选；
  * - `station` / `line` / `q` 三选一，同时传多个返回 400；
  * - 成功响应统一带 `source`（CGo OpenMap / AGPL-3.0 / ODbL / sourceUrl / fetchedAt）与
  *   `disclaimer`（不含班次/票价；首末班仅部分城市收录；直通/共线以官方为准）；
@@ -64,9 +64,17 @@ export async function GET(request: Request) {
         headers: openMapSourceErrorHeaders(),
       });
     }
+    // 已选定日期的首末班不能被 HTTP 缓存带过午夜；partial 候选也须允许立即补齐。
+    const timeSensitive =
+      (response.kind === 'station' && Boolean(response.station.timetable?.context)) ||
+      (response.kind === 'line' && Boolean(response.line.timetable?.context)) ||
+      (response.kind === 'cross-city' && response.partial);
     return NextResponse.json(response, {
       status: 200,
-      headers: resolveOpenMapSourceResponseHeaders(source.sourceKind),
+      headers: {
+        ...resolveOpenMapSourceResponseHeaders(source.sourceKind),
+        ...(timeSensitive ? { 'Cache-Control': 'no-store' } : {}),
+      },
     });
   } catch (error) {
     const payload: MetroQueryErrorResponse = {

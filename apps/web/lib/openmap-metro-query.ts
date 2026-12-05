@@ -11,6 +11,11 @@ import {
 } from './openmap-city-source';
 import { parseOpenMapCityStations, type OpenMapStationRecord } from './openmap-transit-network';
 import { inferOpenMapLoopDirection, type OpenMapLoopDirection } from './openmap-loop-direction';
+import {
+  resolveOpenMapTimetableContext,
+  selectOpenMapTimetableTimes,
+  type OpenMapTimetableContext,
+} from './openmap-timetable-context';
 
 /**
  * CGo OpenMap 城市数据的「地铁查询」只读层（车站 / 线路 / 城市目录）。
@@ -78,9 +83,6 @@ export const METRO_QUERY_MAX_PARAM_LENGTH = 40;
 
 /** 候选列表最多返回条数（歧义/模糊搜索）。 */
 export const METRO_QUERY_MAX_CANDIDATES = 10;
-
-/** 跨城搜索最多返回的候选数。 */
-export const METRO_CROSS_CITY_MAX_CANDIDATES = 20;
 
 /** 跨城索引默认并发加载城市数（8–10 之间；轻量两文件加载，默认 10）。 */
 export const METRO_CROSS_CITY_CONCURRENCY = 10;
@@ -317,6 +319,8 @@ export interface MetroCityDataset {
   exitsByStationId: ReadonlyMap<string, readonly MaterialTransitStationExit[]>;
   /** 首末班数据索引（`data_timetable.js`；城市没有或未适配时 available=false）。 */
   timetable: MetroCityTimetableDataset;
+  /** 按 CGo OpenMap 规则判定的本次查询日期；缓存不得跨北京时间午夜。 */
+  timetableContext: OpenMapTimetableContext;
   /** 城市是否提供 `data_exits.js`（false = 该城市没有出入口数据，不是「没有出口」）。 */
   hasExitData: boolean;
   /** 是否检测到「只用交路描述、投影会丢」的线路（用于响应备注与文档）。 */
@@ -334,7 +338,10 @@ export interface BuildMetroCityDatasetInput {
   timetableSource?: string;
   /** 可选：`city/<id>/stacard/data.js` 原始文本（目前只有沈阳有，逐站夏/冬季首末班）。 */
   stacardSource?: string;
-  /** 判定季节的「当前时刻」（北京时间 4–10 月为夏季）；缺省 `new Date()`，离线测试可注入。 */
+  /** 上游共享日期日历与城市季节配置（仅解析字面量，不执行脚本）。 */
+  timetableRendererSource?: string;
+  timetableServiceSource?: string;
+  /** 日期类型与城市季节规则采用的查询时刻；缺省 `new Date()`，离线测试可注入。 */
   now?: Date;
   /** 同一城市的 bundle（提供当前状态排除口径、出入口资料、来源与拉取时间）。 */
   bundle: OpenMapCityBundle;
@@ -559,6 +566,7 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
     ...(input.now ? { now: input.now } : {}),
     cityId: input.city.id,
     lines: lines.map((line) => ({ id: line.id, name: line.name, stationIds: line.stationIds })),
+    stationOpened: (stationId) => resolveStationState(stationId) === 'open',
     stationName: (stationId) => {
       const station = rawStationById.get(stationId);
       return station?.cn?.trim() || station?.en?.trim();
@@ -594,6 +602,13 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
     foreignLineById,
     exitsByStationId,
     timetable,
+    timetableContext: resolveOpenMapTimetableContext({
+      cityId: input.city.id,
+      now: input.now,
+      rendererSource: input.timetableRendererSource,
+      serviceSource: input.timetableServiceSource,
+      timetableSource: input.timetableSource,
+    }),
     hasExitData: input.bundle.dataFiles.exits,
     hasWayOnlyLines,
     source: buildMetroSourceInfo({
@@ -667,6 +682,7 @@ interface TimetableBuildInput {
   cityId: string;
   lines: ReadonlyArray<{ id: string; name: string; stationIds: string[] }>;
   stationName: (stationId: string) => string | undefined;
+  stationOpened?: (stationId: string) => boolean;
 }
 
 const DALIAN_WORKDAY_CODES: readonly number[] = [2, 3, 4, 5, 6];
@@ -980,7 +996,17 @@ function buildChangchunTimetable(
   for (const call of calls) {
     const line = lineById.get(call.lineId);
     if (!line) continue;
-    const stationIds = line.stationIds.filter((id) => !skippedStationIds.has(id));
+    const allStationIds = line.stationIds.filter((id) => !skippedStationIds.has(id));
+    // 未开通的末端延伸保留在线路图，但尚未占首末班行。仅在时刻行数恰好等于
+    // 连续已开通区段长度时对齐；不截取任意前 N 站，以免中间缺行造成时刻错位。
+    const operatingIds = allStationIds.filter((id) => input.stationOpened?.(id) !== false);
+    const firstOperatingIndex = allStationIds.indexOf(operatingIds[0] ?? '');
+    const contiguousOperating = operatingIds.every(
+      (id, index) => allStationIds[firstOperatingIndex + index] === id,
+    );
+    const rowsMatchOperating =
+      call.firstRows.length === operatingIds.length && call.lastRows.length === operatingIds.length;
+    const stationIds = rowsMatchOperating && contiguousOperating ? operatingIds : allStationIds;
     if (!stationIds.length) continue;
     const firstDestination = resolveDestination(call.firstDestination, stationIds);
     const lastDestination = resolveDestination(call.lastDestination, stationIds);
@@ -1474,7 +1500,10 @@ function buildStationTimetableInfo(
       source: dataset.timetable.source ?? 'CGo OpenMap',
       ...(dataset.timetable.retrievedAt ? { retrievedAt: dataset.timetable.retrievedAt } : {}),
       ...(noteParts.length ? { note: noteParts.join(' ') } : {}),
-      directions: entries.map((entry) => ({ ...entry })),
+      context: dataset.timetableContext,
+      directions: entries.map((entry) =>
+        selectOpenMapTimetableTimes(entry, dataset.timetableContext),
+      ),
     },
   };
 }
@@ -1577,7 +1606,10 @@ function buildLineTimetableInfo(
       source: dataset.timetable.source ?? 'CGo OpenMap',
       ...(dataset.timetable.retrievedAt ? { retrievedAt: dataset.timetable.retrievedAt } : {}),
       note: noteParts.join(' '),
-      directions,
+      context: dataset.timetableContext,
+      directions: directions.map((entry) =>
+        selectOpenMapTimetableTimes(entry, dataset.timetableContext),
+      ),
     },
   };
 }
@@ -1611,7 +1643,8 @@ export interface LoadMetroCityDatasetOptions {
  * 复用 `loadOpenMapCityBundle`（1 小时缓存、可选文件降级、当前状态口径），另外用
  * `fetchOpenMapFile` 拉原始 `data_stations.js` / `data_lines.js`、可选首末班文件
  * `data_timetable.js` 与沈阳车站卡片 `stacard/data.js`（同样带 1 小时 Next data cache）；
- * 结果再按「数据源根 + 城市」进程内缓存 1 小时。`options.now` 同时用于开通口径与首末班季节判定。
+ * 结果按「数据源根 + 城市 + 北京日期」缓存至多 1 小时并在午夜过期。
+ * `options.now` 同时用于开通口径与首末班日期/季节判定。
  */
 export async function loadMetroCityDataset(
   cityIdInput: string,
@@ -1619,7 +1652,9 @@ export async function loadMetroCityDataset(
 ): Promise<MetroCityDataset> {
   const cityId = cityIdInput.trim().toLowerCase();
   if (!cityId) throw new Error('城市标识不能为空。');
-  const cacheKey = `${options.baseUrl ?? 'official'}::${cityId}`;
+  const queryNow = options.now ?? new Date();
+  const dateKey = new Date(queryNow.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const cacheKey = `${options.baseUrl ?? 'official'}::${cityId}::${dateKey}`;
   if (!options.now) {
     const cached = metroDatasetCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
@@ -1630,15 +1665,21 @@ export async function loadMetroCityDataset(
     ...(options.now ? { now: options.now } : {}),
   };
   const fetchOptions = options.baseUrl ? { baseUrl: options.baseUrl } : {};
-  const [bundle, stationsFile, linesFile, timetableFile, stacardFile] = await Promise.all([
-    loadOpenMapCityBundle(cityId, sourceOptions),
-    fetchOpenMapFile(`city/${cityId}/data_stations.js`, fetchOptions),
-    fetchOpenMapFile(`city/${cityId}/data_lines.js`, fetchOptions),
-    // 可选文件：城市没有首末班数据时 404 属正常（按「该城市未收录」处理），不报错。
-    fetchOpenMapFile(`city/${cityId}/data_timetable.js`, fetchOptions),
-    // 可选文件：沈阳等城市的车站卡片（逐站夏/冬季首末班）；其他城市 404 属正常。
-    fetchOpenMapFile(`city/${cityId}/stacard/data.js`, fetchOptions),
-  ]);
+  const [bundle, stationsFile, linesFile, timetableFile, stacardFile, rendererFile, serviceFile] =
+    await Promise.all([
+      loadOpenMapCityBundle(cityId, sourceOptions),
+      fetchOpenMapFile(`city/${cityId}/data_stations.js`, fetchOptions),
+      fetchOpenMapFile(`city/${cityId}/data_lines.js`, fetchOptions),
+      // 可选文件：城市没有首末班数据时 404 属正常（按「该城市未收录」处理），不报错。
+      fetchOpenMapFile(`city/${cityId}/data_timetable.js`, fetchOptions),
+      // 可选文件：沈阳等城市的车站卡片（逐站夏/冬季首末班）；其他城市 404 属正常。
+      fetchOpenMapFile(`city/${cityId}/stacard/data.js`, fetchOptions),
+      // 安全解析共享日历和城市季节阈值；网络缺失时使用已审阅的上游快照并标注来源。
+      fetchOpenMapFile('core/shared/station/timetable-renderer.js', fetchOptions),
+      ['shenyang', 'changchun'].includes(cityId)
+        ? fetchOpenMapFile(`city/${cityId}/modules/${cityId}_service_info.js`, fetchOptions)
+        : Promise.resolve({ file: null }),
+    ]);
   if (!stationsFile.file || !linesFile.file) {
     throw new Error(
       `无法读取 CGo OpenMap 城市「${cityId}」的原始站点/线路数据文件：${[
@@ -1658,13 +1699,18 @@ export async function loadMetroCityDataset(
     linesSource: linesFile.file.text,
     ...(timetableFile.file ? { timetableSource: timetableFile.file.text } : {}),
     ...(stacardFile.file ? { stacardSource: stacardFile.file.text } : {}),
-    // 季节判定（夏/冬季首末班）与 bundle 的「当前时刻」保持一致。
-    ...(options.now ? { now: options.now } : {}),
+    ...(rendererFile.file ? { timetableRendererSource: rendererFile.file.text } : {}),
+    ...(serviceFile.file ? { timetableServiceSource: serviceFile.file.text } : {}),
+    // 上游规则对同一查询时刻进行日期/季节判定。
+    now: queryNow,
     bundle,
   });
   if (!options.now) {
     metroDatasetCache.set(cacheKey, {
-      expiresAt: Date.now() + METRO_DATASET_CACHE_TTL_MS,
+      expiresAt: Math.min(
+        Date.now() + METRO_DATASET_CACHE_TTL_MS,
+        Date.parse(`${dateKey}T00:00:00+08:00`) + 24 * 60 * 60 * 1000,
+      ),
       value: dataset,
     });
   }
@@ -2001,7 +2047,7 @@ export interface MetroCrossCityResponse {
   kind: 'cross-city';
   query: string;
   candidates: MetroCrossCityCandidate[];
-  /** 合并后的候选总数（可能大于 `candidates.length`，最多返回 20 条）。 */
+  /** 合并后的候选总数；显式指定 limit 时可能大于 candidates.length。 */
   total: number;
   /** 本次搜索实际扫描（已建索引）的城市数。 */
   scannedCityCount: number;
@@ -2057,6 +2103,8 @@ export interface MetroTimetableInfo {
   note?: string;
   /** 数据采集时间（源文件提供时）。 */
   retrievedAt?: string;
+  /** 已由上游规则选定 first/last；变体字段只供审计，不由调用方重新判定。 */
+  context: OpenMapTimetableContext;
   directions: MetroTimetableDirectionInfo[];
 }
 
@@ -3215,7 +3263,7 @@ export interface SearchMetroAcrossCitiesInput {
 
 /**
  * 跨城搜索：不带 city 时在 OpenMap 城市目录里按站名/线路名找候选。
- * 返回 `kind:'cross-city'`；同城同名车站合并、跨城同名返回多条；最多 20 条候选。
+ * 返回 `kind:'cross-city'`；同城同名车站合并，默认完整返回跨城候选；可显式传 limit。
  */
 export async function searchMetroAcrossCities(
   input: SearchMetroAcrossCitiesInput,
@@ -3335,10 +3383,10 @@ export async function searchMetroAcrossCities(
     );
   });
 
-  const limit = Math.max(
-    1,
-    Math.min(input.limit ?? METRO_CROSS_CITY_MAX_CANDIDATES, METRO_CROSS_CITY_MAX_CANDIDATES),
-  );
+  const limit =
+    input.limit === undefined || !Number.isFinite(input.limit)
+      ? candidates.length
+      : Math.max(1, Math.floor(input.limit));
   return {
     ok: true,
     kind: 'cross-city',
@@ -3441,7 +3489,7 @@ export interface MetroQueryDependencies {
 
 /** 跨城搜索（无 city 参数）的可调参数；默认值面向线上，离线测试可注入小 deadline / now。 */
 export interface MetroCrossCityOptions {
-  /** 最多返回候选数（上限 20，默认 20）。 */
+  /** 显式限制返回候选数；默认返回全部候选。 */
   maxCandidates?: number;
   /** 并发加载城市数（默认 10，可调 8–10）。 */
   concurrency?: number;
@@ -3506,7 +3554,7 @@ function defaultMetroQueryDependencies(options: RunMetroQueryOptions): MetroQuer
  * - **不带 `city` 但带 `station`/`line`/`q` → 跨城搜索**（`kind:'cross-city'`）：只拉
  *   data_stations/data_lines 建轻量索引、并发 10、总 deadline 8 秒、10 分钟缓存；
  *   超时返回已完成部分并标 `partial:true`（后台继续补齐，不阻塞响应）；
- *   同一城市同名站合并、跨城同名返回多条候选（最多 20 条），由机器人决定是否歧义。
+ *   同一城市同名站合并、跨城同名返回全部候选，由机器人决定是否歧义。
  */
 export async function runMetroQuery(
   request: MetroQueryRequest,

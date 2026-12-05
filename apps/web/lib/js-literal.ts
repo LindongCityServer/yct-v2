@@ -105,15 +105,17 @@ class JsLiteralParser {
     }
     if (character === '{') return this.parseObject();
     if (character === '[') return this.parseArray();
-    if (character === '"' || character === "'" || character === '`') return this.parseString();
     if (
+      character === '"' ||
+      character === "'" ||
+      character === '`' ||
       character === '-' ||
       character === '+' ||
       character === '.' ||
       character === '(' ||
       isDigit(character)
     ) {
-      return this.parseNumericExpression();
+      return this.parseScalarExpression();
     }
     if (this.source.startsWith('true', this.index)) {
       this.index += 4;
@@ -249,6 +251,9 @@ class JsLiteralParser {
         }
         continue;
       }
+      if (quote === '`' && character === '$' && this.source[this.index + 1] === '{') {
+        throw new JsLiteralParseError('不支持模板字符串插值', this.index);
+      }
       if (character === '\n') {
         throw new JsLiteralParseError('字符串中不能出现未转义的换行', this.index);
       }
@@ -259,70 +264,73 @@ class JsLiteralParser {
   }
 
   /**
-   * 数字表达式：`7 / 5.4`、`1.5 * 2`、`7 / 5.4` 这类在数据文件里作为
-   * 地图缩放比例出现的小算式，按四则运算优先级求值。只允许数字与
-   * `+ - * / % ( )`，不会执行任意代码。
+   * 只读字符串/数字字面量表达式：保留 `7 / 5.4` 等数字四则优先级，
+   * `+` 还支持兰州距离里的 `"约" + 10 + "千"`（按 JS 左结合拼接）。
+   * 不支持标识符、调用、属性访问或模板插值，不执行远端代码。
    */
-  private parseNumericExpression(): number {
+  private parseScalarExpression(): string | number {
     return this.parseAdditive();
   }
 
-  private parseAdditive(): number {
+  private parseAdditive(): string | number {
     let value = this.parseMultiplicative();
     while (true) {
-      this.skipWhitespaceOnly();
+      this.skipWhitespaceAndComments();
       const operator = this.source[this.index];
       if (operator !== '+' && operator !== '-') return value;
       this.index += 1;
       const right = this.parseMultiplicative();
-      value = operator === '+' ? value + right : value - right;
+      if (operator === '+' && (typeof value === 'string' || typeof right === 'string')) {
+        value = String(value) + String(right);
+      } else {
+        if (typeof value !== 'number' || typeof right !== 'number') {
+          throw new JsLiteralParseError('数字运算只能使用数字字面量', this.index);
+        }
+        value = operator === '+' ? value + right : value - right;
+      }
     }
   }
 
-  private parseMultiplicative(): number {
+  private parseMultiplicative(): string | number {
     let value = this.parseUnary();
     while (true) {
-      this.skipWhitespaceOnly();
+      this.skipWhitespaceAndComments();
       const operator = this.source[this.index];
       if (operator !== '*' && operator !== '/' && operator !== '%') return value;
       this.index += 1;
       const right = this.parseUnary();
+      if (typeof value !== 'number' || typeof right !== 'number') {
+        throw new JsLiteralParseError('数字运算只能使用数字字面量', this.index);
+      }
       if (operator === '*') value *= right;
       else if (operator === '/') value /= right;
       else value %= right;
     }
   }
 
-  private parseUnary(): number {
-    this.skipWhitespaceOnly();
+  private parseUnary(): string | number {
+    this.skipWhitespaceAndComments();
     const character = this.source[this.index];
     if (character === '+' || character === '-') {
       this.index += 1;
       const value = this.parseUnary();
+      if (typeof value !== 'number') {
+        throw new JsLiteralParseError('数字运算只能使用数字字面量', this.index);
+      }
       return character === '-' ? -value : value;
     }
     if (character === '(') {
       this.index += 1;
       const value = this.parseAdditive();
-      this.skipWhitespaceOnly();
+      this.skipWhitespaceAndComments();
       if (this.source[this.index] !== ')') {
-        throw new JsLiteralParseError('数字表达式缺少右括号', this.index);
+        throw new JsLiteralParseError('字面量表达式缺少右括号', this.index);
       }
       this.index += 1;
       return value;
     }
+    if (character === '"' || character === "'" || character === '`') return this.parseString();
     return this.parseNumber();
-  }
-
-  private skipWhitespaceOnly(): void {
-    while (this.index < this.source.length) {
-      const character = this.source[this.index]!;
-      if (character === ' ' || character === '\t' || character === '\n' || character === '\r') {
-        this.index += 1;
-      } else {
-        return;
-      }
-    }
   }
 
   private parseNumber(): number {
