@@ -7,11 +7,15 @@
 
 <!-- changelog:unreleased:start -->
 
-区间：2026-12-04T01:24:23.494Z → 当前时间；已合并 PR 1 个。
+区间：2026-12-04T01:24:23.494Z → 当前时间；已合并 PR 2 个。
 
 ### 新功能
 
 - 发布 2.31.0 问一问修复与 QQ 地铁查询（[#55](https://github.com/LindongCityServer/yct-v2/pull/55)，@WangKai-878787，关闭 [#54](https://github.com/LindongCityServer/yct-v2/issues/54)）
+
+### 修复
+
+- 修正2.31验收中的站序、候选与适用时刻（[#56](https://github.com/LindongCityServer/yct-v2/pull/56)，@beepingflijo）
 
 <!-- changelog:unreleased:end -->
 
