@@ -10,7 +10,23 @@ import {
   type OpenMapCityBundle,
 } from './openmap-city-source';
 import { parseOpenMapCityStations, type OpenMapStationRecord } from './openmap-transit-network';
+import {
+  buildOpenMapCityStatusModel,
+  parseOpenMapOpeningHistory,
+  parseOpenMapOffStationPlatformIds,
+} from './openmap-opening-schedule';
 import { inferOpenMapLoopDirection, type OpenMapLoopDirection } from './openmap-loop-direction';
+import {
+  buildMetroStationTransferInfo,
+  parseOpenMapVirtualTransfers,
+  type MetroStationTransferInfo,
+  type OpenMapVirtualTransferIndex,
+} from './openmap-metro-transfer-policy';
+import {
+  groupMetroStations,
+  isOpenMapRailwayLine,
+  isOpenMapRailwayStation,
+} from './openmap-metro-station-groups';
 import {
   resolveOpenMapTimetableContext,
   selectOpenMapTimetableTimes,
@@ -84,7 +100,7 @@ export const METRO_QUERY_MAX_PARAM_LENGTH = 40;
 /** 候选列表最多返回条数（歧义/模糊搜索）。 */
 export const METRO_QUERY_MAX_CANDIDATES = 10;
 
-/** 跨城索引默认并发加载城市数（8–10 之间；轻量两文件加载，默认 10）。 */
+/** 跨城索引默认并发加载城市数（8–10 之间；轻量站点/线路/沿革加载，默认 10）。 */
 export const METRO_CROSS_CITY_CONCURRENCY = 10;
 
 /** 跨城搜索单次请求的总 deadline（毫秒）；超时返回已完成部分并标 `partial:true`。 */
@@ -131,6 +147,8 @@ export interface OpenMapMetroLineSource {
   name?: string;
   color?: string;
   company?: string;
+  mode?: string;
+  type?: string;
   isLoop: boolean;
   isPointOnly: boolean;
   /** 跨城示意线路的来源城市 id（如上海数据里的苏州 11 号线是 `suzhou`）。 */
@@ -192,6 +210,8 @@ export function parseOpenMapMetroLineSource(source: string): OpenMapMetroLineSou
       ...(name ? { name } : {}),
       ...(color ? { color } : {}),
       ...(company ? { company } : {}),
+      ...(readString(record.mode) ? { mode: readString(record.mode) } : {}),
+      ...(readString(record.type) ? { type: readString(record.type) } : {}),
       isLoop: record.isLoop === true,
       isPointOnly: record.isPointOnly === true,
       ...(foreign ? { foreign } : {}),
@@ -306,6 +326,8 @@ export interface MetroStationEntry {
   lineIds: string[];
   /** 经过本站的跨城示意线路 id。 */
   foreignLineIds: string[];
+  /** 同一换乘站的原始站区，供合并出口/首末班；原始线路站序仍使用各自 ID。 */
+  members?: MetroStationEntry[];
 }
 
 export interface MetroCityDataset {
@@ -321,6 +343,12 @@ export interface MetroCityDataset {
   timetable: MetroCityTimetableDataset;
   /** 按 CGo OpenMap 规则判定的本次查询日期；缓存不得跨北京时间午夜。 */
   timetableContext: OpenMapTimetableContext;
+  /** 上游 `data_virtual_transfers.js` 的免费/付费站外换乘表；城市未收录时为空表。 */
+  virtualTransfers: OpenMapVirtualTransferIndex;
+  /** 原始站点名（含国铁徽标与已关闭站），用于按站名展示虚拟换乘对端站。 */
+  stationNamesById: ReadonlyMap<string, string>;
+  /** 原始数据里带铁路接驳图标的站点 id；未进地铁索引时按国铁对端展示。 */
+  railwayStationIds: ReadonlySet<string>;
   /** 城市是否提供 `data_exits.js`（false = 该城市没有出入口数据，不是「没有出口」）。 */
   hasExitData: boolean;
   /** 是否检测到「只用交路描述、投影会丢」的线路（用于响应备注与文档）。 */
@@ -338,6 +366,8 @@ export interface BuildMetroCityDatasetInput {
   timetableSource?: string;
   /** 可选：`city/<id>/stacard/data.js` 原始文本（目前只有沈阳有，逐站夏/冬季首末班）。 */
   stacardSource?: string;
+  /** 可选：`city/<id>/data_virtual_transfers.js` 原始文本（免费/付费站外换乘分类）。 */
+  virtualTransfersSource?: string;
   /** 上游共享日期日历与城市季节配置（仅解析字面量，不执行脚本）。 */
   timetableRendererSource?: string;
   timetableServiceSource?: string;
@@ -357,6 +387,16 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
   for (const station of rawStations) {
     const id = station.id.trim();
     if (id) rawStationById.set(id, station);
+  }
+  const stationNamesById = new Map<string, string>();
+  const railwayStationIds = new Set<string>();
+  for (const [id, station] of rawStationById) {
+    const name = station.cn?.trim() || station.en?.trim();
+    if (name) stationNamesById.set(id, name);
+    // rdot/rtsf 也用于真实地铁站的铁路接驳图标；只有未进入地铁索引时才按国铁对端展示。
+    if (isOpenMapRailwayStation(station) || /^(?:rdot|rtsf)$/iu.test(station.type ?? '')) {
+      railwayStationIds.add(id);
+    }
   }
   const sourceLines = parseOpenMapMetroLineSource(input.linesSource);
 
@@ -439,7 +479,7 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
   let hasWayOnlyLines = false;
   for (const source of sourceLines) {
     // 装饰线（国铁徽标散点）与已关闭/已拆除线路不进入查询索引。
-    if (source.isPointOnly) continue;
+    if (isOpenMapRailwayLine(source)) continue;
     if (excludedLineIds.has(source.id)) continue;
     if (!source.stationIds.length && source.ways.some((way) => way.key !== 'main')) {
       hasWayOnlyLines = true;
@@ -455,12 +495,12 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
     const existing = stationEntries.get(stationId);
     if (existing) return existing;
     const raw = rawStationById.get(stationId);
-    if (!raw) return undefined;
+    if (!raw || isOpenMapRailwayStation(raw)) return undefined;
     const names = uniqueStrings(
-      [raw.cn, raw.en, raw.mn].filter(
+      [raw.cn, raw.en, raw.mn, ...(raw.aliases ?? [])].filter(
         (value): value is string => typeof value === 'string' && value.trim().length > 0,
       ),
-    ).slice(0, 8);
+    );
     if (!names.length) return undefined;
     const entry: MetroStationEntry = {
       id: stationId,
@@ -575,7 +615,11 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
 
   // 可选文件的解析/读取失败只作为内部降级信息，不把文件 URL、错误偏移等细节
   // 直接放进用户可见的 notes（机器人会把 notes 原样发到群里）。
+  const virtualTransfers = parseOpenMapVirtualTransfers(input.virtualTransfersSource);
   const notes = dataStatus.degradedInputs.map(toUserFacingDataQualityNote);
+  if (virtualTransfers.error) {
+    notes.push('OpenMap 虚拟换乘配置无法解析，车站换乘方式暂不展示免费/付费分类。');
+  }
   if (input.city.status && input.city.status !== 'active') {
     notes.push(
       `CGo OpenMap 注册表把该城市标记为「${input.city.status}」，线网数据可能不完整，仅供参考。`,
@@ -587,6 +631,35 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
     );
   }
 
+  const stationGroups = groupMetroStations(
+    [...stationEntries.values()].map((station) => ({
+      id: station.id,
+      name: primaryStationName(station),
+      lineIds: station.lineIds,
+    })),
+    lines,
+  );
+  const groupedStations = stationGroups.map((group): MetroStationEntry => {
+    const members = group.memberIds.map((id) => stationEntries.get(id)!);
+    const first = members[0]!;
+    if (members.length === 1) return first;
+    const names = uniqueStrings([group.name, ...members.flatMap((member) => member.names)]);
+    return {
+      ...first,
+      ...(first.cn ? { cn: group.name } : { en: group.name }),
+      names,
+      normalizedNames: uniqueStrings(names.map(normalizeMetroStationName)),
+      opened: members.some((member) => member.opened),
+      lineIds: uniqueStrings(members.flatMap((member) => member.lineIds)),
+      foreignLineIds: uniqueStrings(members.flatMap((member) => member.foreignLineIds)),
+      members,
+    };
+  });
+  const groupedStationById = new Map<string, MetroStationEntry>();
+  for (const station of groupedStations) {
+    for (const member of station.members ?? [station]) groupedStationById.set(member.id, station);
+  }
+
   return {
     city: {
       id: input.city.id,
@@ -594,8 +667,8 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
       ...(input.city.status ? { status: input.city.status } : {}),
       ...(input.city.themeColor ? { themeColor: input.city.themeColor } : {}),
     },
-    stations: [...stationEntries.values()],
-    stationById: stationEntries,
+    stations: groupedStations,
+    stationById: groupedStationById,
     lines,
     foreignLines,
     lineById,
@@ -610,6 +683,9 @@ export function buildMetroCityDataset(input: BuildMetroCityDatasetInput): MetroC
       timetableSource: input.timetableSource,
     }),
     hasExitData: input.bundle.dataFiles.exits,
+    virtualTransfers,
+    stationNamesById,
+    railwayStationIds,
     hasWayOnlyLines,
     source: buildMetroSourceInfo({
       sourceUrl: input.bundle.sourceUrl,
@@ -1151,12 +1227,12 @@ function buildHohhotTimetable(
       }
     }
   }
-  const sourceLabel = sources.size ? [...sources].join('；') : '呼和浩特地铁官网「列车时刻表」';
+  const sourceLabel = sources.size ? [...sources].join('；') : 'CGo OpenMap 首末班数据';
   return {
     available: true,
     format: 'hohhot',
     source: sourceLabel,
-    note: '数据来自呼和浩特地铁官网「列车时刻表」；官网未提供服务的方向不写入（例如终点站“朝向本站”方向无班次）。',
+    note: `数据来自${sourceLabel}；源数据未提供服务的方向不写入（例如终点站“朝向本站”方向无班次）。`,
     entriesByStationLine,
     officialQueryUrlByStationId,
     throughGroups: [],
@@ -1470,6 +1546,43 @@ function buildStationTimetableInfo(
   timetable?: MetroTimetableInfo;
   officialQueryUrl?: string;
 } {
+  if (station.members?.length) {
+    const parts = station.members.map((member) => ({
+      member,
+      result: buildStationTimetableInfo(dataset, member),
+    }));
+    const timetables = parts.flatMap(({ result }) => (result.timetable ? [result.timetable] : []));
+    const notes = uniqueStrings(
+      parts.flatMap(({ member, result }) => {
+        if (result.timetable?.note) return [result.timetable.note];
+        if (!result.note) return [];
+        const label = stationLines(dataset, member)
+          .map((line) => line.name)
+          .join('、');
+        return [`${label || primaryStationName(member)}：${result.note}`];
+      }),
+    );
+    const urls = uniqueStrings(parts.map(({ result }) => result.officialQueryUrl ?? ''));
+    const directions = new Map(
+      timetables.flatMap((timetable) =>
+        timetable.directions.map((entry) => [JSON.stringify(entry), entry] as const),
+      ),
+    );
+    return {
+      available: timetables.length > 0,
+      ...(urls.length === 1 ? { officialQueryUrl: urls[0] } : {}),
+      ...(timetables.length
+        ? {
+            timetable: {
+              ...timetables[0]!,
+              source: uniqueStrings(timetables.map((timetable) => timetable.source)).join('；'),
+              ...(notes.length ? { note: notes.join(' ') } : {}),
+              directions: [...directions.values()],
+            },
+          }
+        : { note: notes.join(' ') || dataset.timetable.unavailableNote }),
+    };
+  }
   const officialQueryUrl = dataset.timetable.officialQueryUrlByStationId.get(station.id);
   const { entries, throughLineNames } = collectStationTimetableRecords(dataset, station);
   if (!entries.length) {
@@ -1665,21 +1778,31 @@ export async function loadMetroCityDataset(
     ...(options.now ? { now: options.now } : {}),
   };
   const fetchOptions = options.baseUrl ? { baseUrl: options.baseUrl } : {};
-  const [bundle, stationsFile, linesFile, timetableFile, stacardFile, rendererFile, serviceFile] =
-    await Promise.all([
-      loadOpenMapCityBundle(cityId, sourceOptions),
-      fetchOpenMapFile(`city/${cityId}/data_stations.js`, fetchOptions),
-      fetchOpenMapFile(`city/${cityId}/data_lines.js`, fetchOptions),
-      // 可选文件：城市没有首末班数据时 404 属正常（按「该城市未收录」处理），不报错。
-      fetchOpenMapFile(`city/${cityId}/data_timetable.js`, fetchOptions),
-      // 可选文件：沈阳等城市的车站卡片（逐站夏/冬季首末班）；其他城市 404 属正常。
-      fetchOpenMapFile(`city/${cityId}/stacard/data.js`, fetchOptions),
-      // 安全解析共享日历和城市季节阈值；网络缺失时使用已审阅的上游快照并标注来源。
-      fetchOpenMapFile('core/shared/station/timetable-renderer.js', fetchOptions),
-      ['shenyang', 'changchun'].includes(cityId)
-        ? fetchOpenMapFile(`city/${cityId}/modules/${cityId}_service_info.js`, fetchOptions)
-        : Promise.resolve({ file: null }),
-    ]);
+  const [
+    bundle,
+    stationsFile,
+    linesFile,
+    timetableFile,
+    stacardFile,
+    rendererFile,
+    serviceFile,
+    virtualTransfersFile,
+  ] = await Promise.all([
+    loadOpenMapCityBundle(cityId, sourceOptions),
+    fetchOpenMapFile(`city/${cityId}/data_stations.js`, fetchOptions),
+    fetchOpenMapFile(`city/${cityId}/data_lines.js`, fetchOptions),
+    // 可选文件：城市没有首末班数据时 404 属正常（按「该城市未收录」处理），不报错。
+    fetchOpenMapFile(`city/${cityId}/data_timetable.js`, fetchOptions),
+    // 可选文件：沈阳等城市的车站卡片（逐站夏/冬季首末班）；其他城市 404 属正常。
+    fetchOpenMapFile(`city/${cityId}/stacard/data.js`, fetchOptions),
+    // 安全解析共享日历和城市季节阈值；网络缺失时使用已审阅的上游快照并标注来源。
+    fetchOpenMapFile('core/shared/station/timetable-renderer.js', fetchOptions),
+    ['shenyang', 'changchun'].includes(cityId)
+      ? fetchOpenMapFile(`city/${cityId}/modules/${cityId}_service_info.js`, fetchOptions)
+      : Promise.resolve({ file: null }),
+    // 可选文件：免费/付费站外换乘分类；城市未收录时 404 属正常。
+    fetchOpenMapFile(`city/${cityId}/data_virtual_transfers.js`, fetchOptions),
+  ]);
   if (!stationsFile.file || !linesFile.file) {
     throw new Error(
       `无法读取 CGo OpenMap 城市「${cityId}」的原始站点/线路数据文件：${[
@@ -1701,6 +1824,9 @@ export async function loadMetroCityDataset(
     ...(stacardFile.file ? { stacardSource: stacardFile.file.text } : {}),
     ...(rendererFile.file ? { timetableRendererSource: rendererFile.file.text } : {}),
     ...(serviceFile.file ? { timetableServiceSource: serviceFile.file.text } : {}),
+    ...(virtualTransfersFile.file
+      ? { virtualTransfersSource: virtualTransfersFile.file.text }
+      : {}),
     // 上游规则对同一查询时刻进行日期/季节判定。
     now: queryNow,
     bundle,
@@ -1926,6 +2052,9 @@ interface StationMatchResult {
 
 /** 车站匹配：精确（含「XX站」去尾）→ 前缀 → 包含；每一级内部按名字长度排序。 */
 function matchMetroStations(dataset: MetroCityDataset, query: string): StationMatchResult {
+  // 候选续选使用实体 ID，避免同城同名站再次按名称查询仍然歧义。
+  const byId = dataset.stationById.get(query.normalize('NFKC').trim());
+  if (byId) return { stage: 'exact', entries: [byId] };
   const normalized = normalizeMetroStationName(query);
   const withoutSuffix = normalized.replace(/站$/u, '');
   const compare = (left: MetroStationEntry, right: MetroStationEntry): number =>
@@ -2089,6 +2218,13 @@ export interface MetroStationExitInfo {
   status?: 'open' | 'closed' | 'reserved';
   accessible: boolean;
   facilities?: MaterialTransitStationExit['facilities'];
+  /** 合并站区保留原出口资料；相同出口编号不能覆盖另一站区。 */
+  areas?: Array<{
+    stationId: string;
+    stationName: string;
+    lines: string[];
+    exit: Omit<MetroStationExitInfo, 'areas'>;
+  }>;
 }
 
 /** 首末班方向（车站与线路响应共用同一形状）。 */
@@ -2111,6 +2247,14 @@ export interface MetroTimetableInfo {
 export interface MetroStationInfo {
   id: string;
   name: string;
+  aliases?: string[];
+  stationAreas?: Array<{
+    id: string;
+    name: string;
+    lineIds: string[];
+    opened: boolean;
+    officialQueryUrl?: string;
+  }>;
   enName?: string;
   mn?: string;
   opened: boolean;
@@ -2119,6 +2263,10 @@ export interface MetroStationInfo {
   isTransfer: boolean;
   /** 换乘线路名（仅换乘站非空；与 `lines` 同口径，含跨城示意线路）。 */
   transfer: string[];
+  /** 可换乘线路总数（含上游虚拟换乘的对端线路）；单线站为 0。 */
+  transferCount: number;
+  /** 经公开规则核对的站外换乘与收费条件；未知站组不从同名推断免费。 */
+  transferInfo?: MetroStationTransferInfo[];
   exits: MetroStationExitInfo[];
   /** 城市是否提供出入口数据（false = 没有数据，不等于没有出口）。 */
   exitsAvailable: boolean;
@@ -2342,7 +2490,16 @@ function operatingStationLines(
   dataset: MetroCityDataset,
   station: MetroStationEntry,
 ): MetroLineIndex[] {
-  return stationLines(dataset, station).filter((line) => line.status !== 'unopened');
+  return stationLines(dataset, station).filter((line) => {
+    if (line.status === 'unopened') return false;
+    return (
+      (!station.members && station.opened) ||
+      station.members?.some(
+        (member) =>
+          member.opened && [...member.lineIds, ...member.foreignLineIds].includes(line.id),
+      )
+    );
+  });
 }
 
 function buildStationExitInfos(
@@ -2359,15 +2516,112 @@ function buildStationExitInfos(
   }));
 }
 
+function buildGroupedStationExits(
+  dataset: MetroCityDataset,
+  station: MetroStationEntry,
+): MetroStationExitInfo[] {
+  if (!station.members?.length) {
+    return buildStationExitInfos(dataset.exitsByStationId.get(station.id) ?? []);
+  }
+  const byCode = new Map<string, NonNullable<MetroStationExitInfo['areas']>>();
+  for (const member of station.members) {
+    const lines = stationLines(dataset, member).map((line) => line.name);
+    for (const exit of buildStationExitInfos(dataset.exitsByStationId.get(member.id) ?? [])) {
+      const key = exit.code.normalize('NFKC').trim().toUpperCase();
+      const areas = byCode.get(key) ?? [];
+      areas.push({ stationId: member.id, stationName: primaryStationName(member), lines, exit });
+      byCode.set(key, areas);
+    }
+  }
+  return [...byCode.values()].map((areas) => {
+    const first = areas[0]!.exit;
+    const orientations = uniqueStrings(areas.map(({ exit }) => exit.orientation ?? ''));
+    const statuses = new Set(areas.map(({ exit }) => exit.status));
+    const facilities = new Map(
+      areas.flatMap(({ exit }) =>
+        (exit.facilities ?? []).map((facility) => [JSON.stringify(facility), facility] as const),
+      ),
+    );
+    return {
+      code: first.code,
+      description: areas
+        .map(({ stationName, lines, exit }) => {
+          const label = lines.length ? `${lines.join('、')}站区` : stationName;
+          const details = exit.description || exit.landmarks?.join('、') || '未收录位置说明';
+          const status =
+            exit.status === 'closed'
+              ? '（暂时关闭）'
+              : exit.status === 'reserved'
+                ? '（预留）'
+                : '';
+          return `${label}：${details}${status}`;
+        })
+        .join('；'),
+      landmarks: uniqueStrings(areas.flatMap(({ exit }) => exit.landmarks ?? [])),
+      accessible: areas.some(({ exit }) => exit.accessible),
+      ...(orientations.length === 1 && areas.every(({ exit }) => exit.orientation)
+        ? { orientation: orientations[0] }
+        : {}),
+      ...(statuses.size === 1 && first.status ? { status: first.status } : {}),
+      ...(facilities.size ? { facilities: [...facilities.values()] } : {}),
+      areas,
+    };
+  });
+}
+
 function buildStationInfo(dataset: MetroCityDataset, station: MetroStationEntry): MetroStationInfo {
+  const members = station.members ?? [station];
   const lines = stationLines(dataset, station);
   const lineInfos = lines.map(lineInfoForStation);
-  const operatingLines = lines.filter((line) => line.status !== 'unopened');
+  const operatingLines = operatingStationLines(dataset, station);
   const isTransfer = operatingLines.length >= 2;
-  const exits = dataset.exitsByStationId.get(station.id) ?? [];
-  const exitInfos = buildStationExitInfos(exits);
+  const exitInfos = buildGroupedStationExits(dataset, station);
+  const exitsAvailable = members.some((member) => dataset.exitsByStationId.has(member.id));
   const operators = uniqueStrings(lines.map((line) => line.company ?? ''));
+  const operatingLineNames = operatingLines
+    .filter((line) => !line.isForeign)
+    .map((line) => line.name);
+  // 虚拟换乘表按原始站区 id 记录；对端站可能被过滤、属于国铁或没有线路名。
+  const resolveCounterpart = (stationId: string) => {
+    const counterpart = dataset.stationById.get(stationId);
+    const counterpartLines = counterpart
+      ? stationLines(dataset, counterpart)
+          .filter((line) => !line.isForeign)
+          .map((line) => line.name)
+      : [];
+    const name = dataset.stationNamesById.get(stationId);
+    const railway = !counterpart && dataset.railwayStationIds.has(stationId);
+    if (!name && !counterpartLines.length) return undefined;
+    return {
+      ...(name ? { name } : {}),
+      lines: counterpartLines,
+      ...(railway ? { railway: true } : {}),
+    };
+  };
+  const transferInfo = buildMetroStationTransferInfo({
+    cityId: dataset.city.id,
+    stationNames: [primaryStationName(station), ...members.flatMap((member) => member.names)],
+    stationIds: members.map((member) => member.id),
+    operatingLineNames,
+    merged: members.length > 1,
+    virtualTransfers: dataset.virtualTransfers,
+    resolveCounterpart,
+  });
+  const counterpartLineNames = uniqueStrings(
+    members
+      .flatMap((member) => [
+        ...(dataset.virtualTransfers.free.get(member.id) ?? []),
+        ...(dataset.virtualTransfers.paid.get(member.id) ?? []),
+      ])
+      .flatMap((id) => resolveCounterpart(id)?.lines ?? []),
+  );
+  const transferCount = station.opened
+    ? Math.max(0, uniqueStrings([...operatingLineNames, ...counterpartLineNames]).length - 1)
+    : 0;
   const noteParts: string[] = [];
+  for (const info of transferInfo) {
+    noteParts.push(`${info.lineNames.join(' ↔ ')}：${info.summary}。${info.conditions.join('')}`);
+  }
   const throughServiceNotes = findMetroThroughServiceNotes({
     cityId: dataset.city.id,
     stationName: primaryStationName(station),
@@ -2384,7 +2638,17 @@ function buildStationInfo(dataset: MetroCityDataset, station: MetroStationEntry)
   if (!station.opened) {
     noteParts.push('OpenMap 把该站标记为未开通，实际以当地运营信息为准。');
   }
-  if (!dataset.exitsByStationId.has(station.id)) {
+  if (station.members?.length) {
+    noteParts.push('合并展示同名或线路别名站区；换乘安排以已核实规则及现场指引为准。');
+    const missing = members.filter((member) => !dataset.exitsByStationId.has(member.id));
+    if (exitsAvailable && missing.length) {
+      const labels = uniqueStrings(
+        missing.flatMap((member) => stationLines(dataset, member).map((line) => line.name)),
+      );
+      noteParts.push(`${labels.join('、')}站区未收录出入口资料。`);
+    }
+  }
+  if (!exitsAvailable) {
     noteParts.push(
       dataset.hasExitData
         ? 'OpenMap 未收录本站出入口。'
@@ -2395,6 +2659,22 @@ function buildStationInfo(dataset: MetroCityDataset, station: MetroStationEntry)
   return {
     id: station.id,
     name: primaryStationName(station),
+    ...(station.members?.length
+      ? {
+          aliases: uniqueStrings(members.flatMap((member) => member.names)),
+          stationAreas: members.map((member) => ({
+            id: member.id,
+            name: primaryStationName(member),
+            lineIds: [...member.lineIds, ...member.foreignLineIds],
+            opened: member.opened,
+            ...(dataset.timetable.officialQueryUrlByStationId.has(member.id)
+              ? {
+                  officialQueryUrl: dataset.timetable.officialQueryUrlByStationId.get(member.id),
+                }
+              : {}),
+          })),
+        }
+      : {}),
     ...(station.en ? { enName: station.en } : {}),
     ...(station.mn ? { mn: station.mn } : {}),
     opened: station.opened,
@@ -2402,10 +2682,13 @@ function buildStationInfo(dataset: MetroCityDataset, station: MetroStationEntry)
     lines: lineInfos,
     isTransfer,
     transfer: isTransfer ? operatingLines.map((line) => line.name) : [],
+    transferCount,
+    ...(transferInfo.length ? { transferInfo } : {}),
     exits: exitInfos,
-    exitsAvailable: dataset.exitsByStationId.has(station.id),
+    exitsAvailable,
     accessible: exitInfos.some((exit) => exit.accessible),
-    accessibilityKnown: dataset.hasExitData && dataset.exitsByStationId.has(station.id),
+    accessibilityKnown:
+      dataset.hasExitData && members.every((member) => dataset.exitsByStationId.has(member.id)),
     operators,
     timetableAvailable: stationTimetable.available,
     ...(stationTimetable.available && stationTimetable.timetable
@@ -2426,10 +2709,11 @@ function stationIsTransfer(dataset: MetroCityDataset, station: MetroStationEntry
 
 function buildLineStationInfo(dataset: MetroCityDataset, stationId: string): MetroLineStationInfo {
   const station = dataset.stationById.get(stationId);
+  const member = station?.members?.find((entry) => entry.id === stationId) ?? station;
   return {
     id: stationId,
     name: station ? primaryStationName(station) : stationId,
-    opened: station?.opened ?? false,
+    opened: member?.opened ?? false,
     transfer: station ? stationIsTransfer(dataset, station) : false,
   };
 }
@@ -2789,8 +3073,8 @@ export function searchMetro(
 // 跨城搜索（不带 city）：轻量索引 + 并发上限 + 总 deadline + 10 分钟缓存
 //
 // 性能设计：
-// - 跨城索引**只拉 `city/<id>/data_stations.js` + `data_lines.js` 两个文件**（fetch cache 1 小时），
-//   用 `parseOpenMapCityStations` / `parseOpenMapMetroLineSource` 直接建轻量索引；
+// - 跨城索引只拉 `data_stations.js`、`data_lines.js` 与可选 `data_opening_history.js`
+//   （fetch cache 1 小时），直接建轻量索引并排除历史关闭/拆除站与幽灵点；
 //   **不再走 `loadMetroCityDataset`/`loadOpenMapCityBundle`**（那条链路会拉 exits/facilities/opening
 //   等可选文件并构建站内资料/首末班，单城就要几百毫秒到数秒）。
 // - 索引只保留跨城匹配需要的字段（城市 id/名称/状态、站名中英文、线路名/颜色/首末站、开通近似状态），
@@ -2803,6 +3087,8 @@ export function searchMetro(
 
 interface MetroCrossCityStationIndexEntry {
   id: string;
+  /** 已按共享归组规则处理，防止搜索阶段再次按名称错误合并同线独立站。 */
+  groupKey?: string;
   name: string;
   enName?: string;
   normalizedNames: string[];
@@ -2860,16 +3146,19 @@ export function isMetroCrossCitySearchableCity(city: MetroCitySummary): boolean 
 }
 
 /**
- * 只从 `data_stations.js` + `data_lines.js` 两文件构建跨城轻量索引（不加载 bundle / 可选文件）。
+ * 从站点、线路与可选沿革构建跨城轻量索引，不加载 bundle / 出入口 / 首末班。
  *
- * - 站名中英文、所属线路（含 `stationIds-wayN` 交路合并）、线路名/颜色/首末站；
- * - `opened` 为近似值（源站型 `type !== "no"`），不应用 `data_opening` / `data_notopen` / 沿革排除；
- * - 详情查询（带 city）仍走全量数据集，跨城候选只用于「城市/线路定位」，避免索引阶段拉重数据。
+ * - 站名中英文/旧名、所属线路（含 `stationIds-wayN` 交路合并）、线路名/颜色/首末站；
+ * - 沿革里的关闭/拆除线路、车站及幽灵站台点不进入索引；解析失败拒绝构建，避免旧站复活；
+ * - `opened` 仍是近似值（源站型 `type !== "no"`），不应用 `data_opening` / `data_notopen`；
+ * - 详情查询（带 city）仍走全量数据集，跨城候选只用于「城市/线路定位」。
  */
 export function buildMetroCrossCityCityIndexFromSources(input: {
   city: MetroCitySummary;
   stationsSource: string;
   linesSource: string;
+  openingHistorySource?: string;
+  now?: Date;
 }): MetroCrossCityCityIndex {
   const rawStations = parseOpenMapCityStations(input.stationsSource);
   const rawStationById = new Map<string, OpenMapStationRecord>();
@@ -2883,11 +3172,33 @@ export function buildMetroCrossCityCityIndexFromSources(input: {
     return station?.cn?.trim() || station?.en?.trim();
   };
   const sourceLines = parseOpenMapMetroLineSource(input.linesSource);
+  const openingHistory = parseOpenMapOpeningHistory(input.openingHistorySource);
+  if (openingHistory.error) throw new Error(openingHistory.error);
+  // 幽灵站台表可以缺省，但已提供的非法表不能静默降级为空。
+  const offStationPlatforms = parseJsAssignmentLiteral(
+    input.openingHistorySource ?? '',
+    'CGO_OFFSTATION_PLATFORMS',
+  );
+  if (offStationPlatforms !== undefined && !Array.isArray(offStationPlatforms)) {
+    throw new Error('data_opening_history.js 的 CGO_OFFSTATION_PLATFORMS 不是数组。');
+  }
+  const status = buildOpenMapCityStatusModel({
+    now: input.now ?? new Date(),
+    stations: rawStations,
+    lines: sourceLines.map((line) => ({
+      ...line,
+      // 沿革区段端点也能在仅交路线路里解析；查询本身仍保留原始各条交路。
+      stationIds: uniqueStrings(line.ways.flatMap((way) => way.stationIds)),
+    })),
+    openingHistory: openingHistory.events,
+    offStationPlatformIds: parseOpenMapOffStationPlatformIds(input.openingHistorySource),
+  });
   const stationLinesById = new Map<string, MetroCrossCityCandidateLine[]>();
+  const stationLineIdsById = new Map<string, string[]>();
   const lines: MetroCrossCityLineIndexEntry[] = [];
   for (const line of sourceLines) {
     // 装饰线（国铁散点）与跨城示意线路不进入本城索引（与全量数据集口径一致）。
-    if (line.isPointOnly || line.foreign) continue;
+    if (isOpenMapRailwayLine(line) || line.foreign || status.excludedLineIds.has(line.id)) continue;
     const lineId = line.id.trim();
     if (!lineId) continue;
     const stationIds: string[] = [];
@@ -2895,7 +3206,12 @@ export function buildMetroCrossCityCityIndexFromSources(input: {
     for (const way of line.ways) {
       for (const rawId of way.stationIds) {
         const stationId = rawId.trim();
-        if (!stationId || seenStationIds.has(stationId) || !rawStationById.has(stationId)) {
+        if (
+          !stationId ||
+          seenStationIds.has(stationId) ||
+          !rawStationById.has(stationId) ||
+          status.excludedStationIds.has(stationId)
+        ) {
           continue;
         }
         seenStationIds.add(stationId);
@@ -2924,53 +3240,90 @@ export function buildMetroCrossCityCityIndexFromSources(input: {
       const stationLines = stationLinesById.get(stationId) ?? [];
       if (!stationLines.some((item) => item.name === name)) stationLines.push(lineCandidate);
       stationLinesById.set(stationId, stationLines);
+      const ids = stationLineIdsById.get(stationId) ?? [];
+      if (!ids.includes(lineId)) ids.push(lineId);
+      stationLineIdsById.set(stationId, ids);
     }
   }
   const stations: MetroCrossCityStationIndexEntry[] = [];
   for (const station of rawStations) {
     const stationId = station.id.trim();
-    if (!stationId) continue;
+    if (!stationId || isOpenMapRailwayStation(station) || status.excludedStationIds.has(stationId))
+      continue;
     const linesOfStation = stationLinesById.get(stationId);
     if (!linesOfStation?.length) continue;
-    const names = uniqueStrings([station.cn?.trim() ?? '', station.en?.trim() ?? '']);
-    if (!names.length) continue;
+    const name = stationName(stationId);
+    if (!name) continue;
+    const names = uniqueStrings([name, station.en?.trim() ?? '', ...(station.aliases ?? [])]);
     stations.push({
       id: stationId,
-      name: names[0]!,
-      ...(names[1] ? { enName: names[1] } : {}),
+      name,
+      ...(station.en?.trim() ? { enName: station.en.trim() } : {}),
       normalizedNames: uniqueStrings(names.map(normalizeMetroStationName)),
       lines: linesOfStation,
       opened: station.type !== 'no',
     });
   }
+  const stationById = new Map(stations.map((station) => [station.id, station]));
+  const groupedStations = groupMetroStations(
+    stations.map((station) => ({
+      id: station.id,
+      name: station.name,
+      lineIds: stationLineIdsById.get(station.id) ?? [],
+    })),
+    lines,
+  ).map((group): MetroCrossCityStationIndexEntry => {
+    const members = group.memberIds.map((id) => stationById.get(id)!);
+    const first = members[0]!;
+    const memberLines = new Map(
+      members.flatMap((member) => member.lines.map((line) => [line.name, line] as const)),
+    );
+    return {
+      ...first,
+      groupKey: group.id,
+      name: group.name,
+      normalizedNames: uniqueStrings([
+        normalizeMetroStationName(group.name),
+        ...members.flatMap((member) => member.normalizedNames),
+      ]),
+      lines: [...memberLines.values()],
+      opened: members.some((member) => member.opened),
+    };
+  });
   return {
     city: {
       id: input.city.id,
       name: input.city.name,
       ...(input.city.status ? { status: input.city.status } : {}),
     },
-    stations,
+    stations: groupedStations,
     lines,
   };
 }
 
-/** 轻量 loader：只拉 `data_stations.js` + `data_lines.js` 两文件（fetch cache 1 小时）。 */
+/** 轻量 loader：只拉站点、线路与沿革（fetch cache 1 小时），不构建完整 bundle。 */
 async function fetchMetroCrossCityCityIndex(
   city: MetroCitySummary,
   baseUrl?: string,
 ): Promise<MetroCrossCityCityIndex> {
   const fetchOptions = baseUrl ? { baseUrl } : {};
-  const [stationsFile, linesFile] = await Promise.all([
+  const [stationsFile, linesFile, historyFile] = await Promise.all([
     fetchOpenMapFile(`city/${city.id}/data_stations.js`, fetchOptions),
     fetchOpenMapFile(`city/${city.id}/data_lines.js`, fetchOptions),
+    fetchOpenMapFile(`city/${city.id}/data_opening_history.js`, fetchOptions),
   ]);
   if (!stationsFile.file || !linesFile.file) {
     throw new Error(`无法读取 CGo OpenMap 城市「${city.id}」的 data_stations/data_lines。`);
+  }
+  // 404 表示城市没有沿革；网络失败不能退回基础站型，否则历史老站会被误报为已开通。
+  if (!historyFile.file && !historyFile.missing) {
+    throw new Error(`无法读取 CGo OpenMap 城市「${city.id}」的 data_opening_history。`);
   }
   return buildMetroCrossCityCityIndexFromSources({
     city,
     stationsSource: stationsFile.file.text,
     linesSource: linesFile.file.text,
+    openingHistorySource: historyFile.file?.text,
   });
 }
 
@@ -2988,6 +3341,7 @@ function buildMetroCrossCityCityIndexFromDataset(
     }
     return {
       id: station.id,
+      groupKey: station.id,
       name: primaryStationName(station),
       ...(station.en ? { enName: station.en } : {}),
       normalizedNames: station.normalizedNames,
@@ -3022,7 +3376,7 @@ function buildMetroCrossCityCityIndexFromDataset(
 
 export interface BuildMetroCrossCityIndexOptions {
   cities: MetroCitySummary[];
-  /** 轻量索引 loader（只拉 data_stations/data_lines）；默认实现见 defaultMetroQueryDependencies。 */
+  /** 轻量索引 loader（只拉站点/线路/沿革）；默认实现见 defaultMetroQueryDependencies。 */
   loadCityIndex: (city: MetroCitySummary) => Promise<MetroCrossCityCityIndex>;
   /** 并发加载城市数（默认 10）。 */
   concurrency?: number;
@@ -3063,7 +3417,7 @@ function getMetroCrossCityIndexState(
   return fresh;
 }
 
-/** 加载单个城市：用轻量 loader（只拉 data_stations/data_lines），超时/失败都按「未完成」处理。 */
+/** 加载单个城市：用轻量 loader（只拉站点/线路/沿革），超时/失败都按「未完成」处理。 */
 async function loadMetroCrossCityCity(
   city: MetroCitySummary,
   state: MetroCrossCityIndexState,
@@ -3242,7 +3596,7 @@ export interface SearchMetroAcrossCitiesInput {
   query: string;
   /** 城市目录（通常来自 listMetroCities / deps.listCities）。 */
   cities: MetroCitySummary[];
-  /** 轻量索引 loader（生产路径：只拉 data_stations/data_lines 两文件）。 */
+  /** 轻量索引 loader（生产路径：只拉站点/线路与可选沿革）。 */
   loadCityIndex?: (city: MetroCitySummary) => Promise<MetroCrossCityCityIndex>;
   /** 兼容旧注入/离线 fixture：无轻量 loader 时按全量 dataset 建索引（生产不走这里）。 */
   loadDataset?: (cityId: string) => Promise<MetroCityDataset>;
@@ -3320,7 +3674,8 @@ export async function searchMetroAcrossCities(
       for (const station of entry.stations) {
         const stage = matchMetroCrossCityStationStage(station, normalizedQuery, withoutSuffix);
         if (!stage) continue;
-        const groupKey = station.normalizedNames[0] ?? normalizeMetroStationName(station.name);
+        const groupKey =
+          station.groupKey ?? station.normalizedNames[0] ?? normalizeMetroStationName(station.name);
         const existing = merged.get(groupKey);
         if (existing) {
           for (const line of station.lines) {
@@ -3481,7 +3836,7 @@ export interface MetroQueryDependencies {
   listCities: () => Promise<MetroCitySummary[]>;
   loadDataset: (cityId: string) => Promise<MetroCityDataset>;
   /**
-   * 跨城轻量索引 loader：只拉 `data_stations.js` + `data_lines.js` 两文件。
+   * 跨城轻量索引 loader：只拉站点、线路与可选沿革文件。
    * 缺省时跨城搜索退回全量 dataset（仅兼容旧注入/测试；生产默认走轻量 loader）。
    */
   loadCityIndex?: (city: MetroCitySummary) => Promise<MetroCrossCityCityIndex>;
@@ -3540,7 +3895,7 @@ function defaultMetroQueryDependencies(options: RunMetroQueryOptions): MetroQuer
   return {
     listCities: () => listMetroCities(baseUrl ? { baseUrl } : {}),
     loadDataset: (cityId) => loadMetroCityDataset(cityId, baseUrl ? { baseUrl } : {}),
-    // 跨城索引只拉两文件；不要走 loadMetroCityDataset（它会拉 exits/facilities/opening 等）。
+    // 跨城索引读取站点/线路/沿革；不要走 loadMetroCityDataset（它会拉 exits/facilities 等）。
     loadCityIndex: (city) => fetchMetroCrossCityCityIndex(city, baseUrl),
   };
 }
@@ -3552,7 +3907,7 @@ function defaultMetroQueryDependencies(options: RunMetroQueryOptions): MetroQuer
  * - 只有 `city` → 城市概览（线路清单 + 站数）；
  * - 带 `city` 时：`station` / `line` / `q` 三选一 → 对应查询；
  * - **不带 `city` 但带 `station`/`line`/`q` → 跨城搜索**（`kind:'cross-city'`）：只拉
- *   data_stations/data_lines 建轻量索引、并发 10、总 deadline 8 秒、10 分钟缓存；
+ *   站点/线路/沿革建轻量索引、并发 10、总 deadline 8 秒、10 分钟缓存；
  *   超时返回已完成部分并标 `partial:true`（后台继续补齐，不阻塞响应）；
  *   同一城市同名站合并、跨城同名返回全部候选，由机器人决定是否歧义。
  */

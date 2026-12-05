@@ -92,6 +92,7 @@ import {
   type MaterialTransitLineOption,
   type MaterialTransitStationLineOption,
   type MaterialTransitStationOption,
+  type MaterialTransitStationSourceContext,
   type MaterialTransitTerminalRole,
 } from './material-transit-source';
 import {
@@ -124,6 +125,7 @@ import {
   summarizeMetroWayfindingLayout,
   type MetroWayfindingTemplateStyle,
 } from './metro-wayfinding';
+import { readMaterialTransitOverview } from './transit-data';
 import { readTransitStationDetails } from './transit-station-details';
 import {
   getShenyangSampleStationProfile,
@@ -1196,6 +1198,8 @@ interface ServerMaterialDataSet {
   transitLines?: MaterialTransitLineOption[];
   transitLinesError?: string;
   transitStations?: MaterialTransitStationOption[];
+  /** 与 transitStations 同批加载，prepare 不再重新拉地图、构造站表或换用实时线网。 */
+  transitStationContext?: MaterialTransitStationSourceContext;
   transitStationsError?: string;
   stationDetails?: TransitStationDetailSnapshot[];
   stationDetailsError?: string;
@@ -1324,14 +1328,15 @@ async function loadServerMaterialDataSet(needs: {
   }
   if (needs.transitStations) {
     tasks.push(
-      listMaterialTransitStations().then(
-        (value) => {
-          data.transitStations = value;
-        },
-        (error: unknown) => {
+      readMaterialTransitOverview()
+        .then(async (overview) => {
+          const stations = await listMaterialTransitStations({ overview });
+          data.transitStations = stations;
+          data.transitStationContext = { stations, overview };
+        })
+        .catch((error: unknown) => {
           data.transitStationsError = describeError(error);
-        },
-      ),
+        }),
     );
   }
   if (needs.stationDetails) {
@@ -1686,6 +1691,7 @@ function createServerBusStopCandidates(
   if (!stations.length) {
     return { candidates: [], reason: '没有已发布的公交线路与站点' };
   }
+  const sourceContext = data.transitStationContext;
   const groups = buildBusStopDirectionGroups(stations);
   const terminalGroups = groups.filter((group) =>
     group.lines.some((line) => line.isOriginAtStation || line.isTerminalAtStation),
@@ -1713,13 +1719,16 @@ function createServerBusStopCandidates(
         const terminalRole: MaterialTransitTerminalRole = line.isOriginAtStation
           ? 'origin'
           : 'terminal';
-        const resolved = await resolveTransitStationMaterialInput({
-          stationMarkerId: group.station.markerId,
-          direction: group.direction,
-          lineIds: [line.id],
-          terminalRole,
-          fields: template.fields,
-        });
+        const resolved = await resolveTransitStationMaterialInput(
+          {
+            stationMarkerId: group.station.markerId,
+            direction: group.direction,
+            lineIds: [line.id],
+            terminalRole,
+            fields: template.fields,
+          },
+          sourceContext,
+        );
         return {
           values: resolved.values,
           summary: {
@@ -1758,12 +1767,15 @@ function createServerBusStopCandidates(
       ...resolveQqBotMaterialSamplingKeys(templateId),
       async prepare(): Promise<PreparedMaterial> {
         const selectedLines = group.lines.slice(0, 6);
-        const resolved = await resolveTransitStationMaterialInput({
-          stationMarkerId: group.station.markerId,
-          direction: group.direction,
-          lineIds: selectedLines.map((line) => line.id),
-          fields: template.fields,
-        });
+        const resolved = await resolveTransitStationMaterialInput(
+          {
+            stationMarkerId: group.station.markerId,
+            direction: group.direction,
+            lineIds: selectedLines.map((line) => line.id),
+            fields: template.fields,
+          },
+          sourceContext,
+        );
         const routeNumbers = selectedLines
           .map((_line, index) => resolved.values[`route${index + 1}Number`] ?? '')
           .filter(Boolean);
@@ -1792,12 +1804,15 @@ function createServerBusStopCandidates(
     ...resolveQqBotMaterialSamplingKeys(templateId),
     async prepare(rng: QqBotMaterialRandom): Promise<PreparedMaterial> {
       const line = pickSeeded(rng, group.lines);
-      const resolved = await resolveTransitStationMaterialInput({
-        stationMarkerId: group.station.markerId,
-        direction: group.direction,
-        lineIds: [line.id],
-        fields: template.fields,
-      });
+      const resolved = await resolveTransitStationMaterialInput(
+        {
+          stationMarkerId: group.station.markerId,
+          direction: group.direction,
+          lineIds: [line.id],
+          fields: template.fields,
+        },
+        sourceContext,
+      );
       return {
         values: resolved.values,
         summary: {
@@ -3347,9 +3362,18 @@ function shuffleWithRandom<T>(values: readonly T[], rng: QqBotMaterialRandom): T
   return list;
 }
 
+export interface QqBotMaterialRenderProgress {
+  stage: 'data' | 'select' | 'prepare' | 'render' | 'postprocess';
+  seed: string;
+  templateId?: QqBotMaterialTemplateId;
+  attempt?: number;
+}
+
 export interface QqBotMaterialRenderOptions {
   /** 服务端/机器人断开时中止渲染；超时映射成 render_timeout。 */
   signal?: AbortSignal;
+  /** 仅记录阶段与模板，不包含 QQ 身份或字段原文；失败时也能定位等待位置。 */
+  onProgress?: (progress: QqBotMaterialRenderProgress) => void;
 }
 
 /** `pnpm qqbot:material:preview` 用的抽样预览结果（不渲染图片）。 */
@@ -3528,10 +3552,12 @@ export async function warmQqBotMaterialData(): Promise<void> {
   for (const dataSource of ['server', 'sample'] as const) {
     const startedAt = Date.now();
     try {
-      const pool = await buildQqBotMaterialCandidatePool({
-        templateIds: qqBotMaterialTemplateIds,
+      // 预热键必须与真实 /盲盒 归一化后的模板集合一致；sample 只含地铁模板。
+      const { templateIds } = resolveQqBotMaterialRequestTemplateScope({
+        kind: 'random',
         dataSource,
       });
+      const pool = await buildQqBotMaterialCandidatePool({ templateIds, dataSource });
       console.info(
         '[qq-bot-material]',
         JSON.stringify({
@@ -3588,6 +3614,7 @@ export async function renderQqBotMaterial(
   const normalized = normalizeQqBotMaterialRequest(request);
   const seed = normalized.seed ?? normalizeQqBotMaterialSeed();
   const rng = createQqBotMaterialRandom(seed, normalized.kind);
+  options.onProgress?.({ stage: 'data', seed });
   const poolStartedAt = Date.now();
   const pool = await buildQqBotMaterialCandidatePool(
     {
@@ -3626,6 +3653,7 @@ export async function renderQqBotMaterial(
   }
 
   // 先按真实对象、版式、样式分层打乱，避免候选多的模板在 /盲盒 里占掉额外概率。
+  options.onProgress?.({ stage: 'select', seed });
   const orderedCandidates = orderQqBotMaterialCandidates(pool.candidates, rng);
   let lastRejection: unknown;
   let renderError: unknown;
@@ -3633,6 +3661,8 @@ export async function renderQqBotMaterial(
   for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
     throwIfMaterialAborted(signal);
     const candidate = orderedCandidates[attempt]!;
+    const progress = { seed, templateId: candidate.templateId, attempt: attempt + 1 };
+    options.onProgress?.({ ...progress, stage: 'prepare' });
     let prepared: PreparedMaterial;
     try {
       // prepare 里可能含同步网络请求（例如港铁站台号）；请求超时/断开时不再等它，
@@ -3651,6 +3681,7 @@ export async function renderQqBotMaterial(
     throwIfMaterialAborted(signal);
     try {
       const canvas = resolveQqBotMaterialCanvas(candidate.template, prepared.canvasBase);
+      options.onProgress?.({ ...progress, stage: 'render' });
       const renderStartedAt = Date.now();
       const rendered = await renderMaterialTemplateToPng({
         template: candidate.template,
@@ -3673,6 +3704,7 @@ export async function renderQqBotMaterial(
         );
       }
       throwIfMaterialAborted(signal);
+      options.onProgress?.({ ...progress, stage: 'postprocess' });
       const final = await postProcessQqBotMaterialPng({
         templateId: candidate.templateId,
         png: rendered.png,

@@ -783,13 +783,14 @@ export class QQBot {
     }
 
     // 批量输入逐段处理；未知段单独问答兜底，不重跑已经执行的指令。
-    const multiCommands = target.kind === 'group' ? this.splitMultiCommands(data) : null;
+    const multiCommands = this.splitMultiCommands(data);
     if (multiCommands) {
       const batch = await this.handleMultiCommands({
         segments: multiCommands,
         target,
         messageId,
         context,
+        conversationKey,
         maxReplies,
       });
       if (batch?.fallback.length && batch.sent < maxReplies) {
@@ -816,7 +817,7 @@ export class QQBot {
 
     // 帮助常开且按本群开关生成；/模块 只改本群配置，不进入问一问。
     // 纯数字消息只在地铁跨城 pending 存在时交给地铁选择逻辑，避免劫持普通聊天。
-    const numericMetroChoice = /^\d{1,2}$/u.test(incoming) && hasPendingMetroChoice(context);
+    const numericMetroChoice = /^\d+$/u.test(incoming) && hasPendingMetroChoice(context);
     const parsed = numericMetroChoice
       ? { command: 'metroquery', args: incoming, label: incoming }
       : parseIncomingCommand(incoming);
@@ -989,8 +990,8 @@ export class QQBot {
   }
 
   /**
-   * 群里一条消息 @ 我 连发多个斜杠指令：按换行或中英文分号拆分。
-   * 至少一段带斜杠才拆分；保留未知段供现有问答流程处理。
+   * 群聊和单聊共用批量入口：按换行或中英文分号拆分。
+   * 至少一段带斜杠，或每段都是明确的自然指令时拆分；未知段交给问答。
    */
   splitMultiCommands(data) {
     return splitMultiCommandText(rawQuestionText(data));
@@ -1000,7 +1001,7 @@ export class QQBot {
    * 一条消息多个指令：按顺序执行，每条都重新读取本群策略，结果合并成一条回复。
    * 超过被动回复上限时按现有分段机制截断并说明；多条指令卡片只发第一张，避免刷屏。
    */
-  async handleMultiCommands({ segments, target, messageId, context, maxReplies }) {
+  async handleMultiCommands({ segments, target, messageId, context, conversationKey, maxReplies }) {
     if (segments.length > MAX_MULTI_COMMANDS) {
       await this.safeReply(
         target,
@@ -1017,7 +1018,15 @@ export class QQBot {
     const fallback = [];
     let hasMetroCandidates = false;
     for (const segment of segments) {
-      const parsed = parseIncomingCommand(segment);
+      if (classifyCommand(normalizeQuestion({ content: segment })) === 'reset') {
+        this.store.reset(conversationKey);
+        replies.push('上下文已清空，可以开始新问题了。');
+        continue;
+      }
+      const numericMetroChoice = /^\d+$/u.test(segment.trim()) && hasPendingMetroChoice(context);
+      const parsed = numericMetroChoice
+        ? { command: 'metroquery', args: segment.trim(), label: segment.trim() }
+        : parseIncomingCommand(segment);
       if (!parsed || parsed.unknown) {
         fallback.push(segment);
         continue;
@@ -1045,7 +1054,11 @@ export class QQBot {
         );
         continue;
       }
-      const local = await this.runLocalCommand(segment, context);
+      const local = await this.runLocalCommand(
+        segment,
+        context,
+        numericMetroChoice ? { commandOverride: parsed } : undefined,
+      );
       if (!local?.handled) {
         fallback.push(segment);
         continue;
@@ -1084,7 +1097,7 @@ export class QQBot {
 
     const card = cards[0] ? decorateCommandCard(cards[0], context, target) : null;
     let activeCardSent = false;
-    if (card) {
+    if (card && target.kind === 'group') {
       activeCardSent = await this.sendCommandCard({
         target,
         messageId,

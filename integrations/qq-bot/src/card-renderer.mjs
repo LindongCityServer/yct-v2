@@ -422,7 +422,7 @@ function normalizeCard(input) {
           999
         ) ?? []
       } : void 0;
-      const directions = normalizeMetroDirections(card.directions, 6);
+      const directions = normalizeMetroDirections(card.directions, Number.POSITIVE_INFINITY);
       return {
         type: "metro-station",
         city: cleanText(card.city, 24) || "\u57CE\u5E02",
@@ -431,6 +431,30 @@ function normalizeCard(input) {
         status: cleanText(card.status, 20),
         lines,
         transfer: normalizeTextArray(card.transfer, 6, 20),
+        ...typeof card.transferCount === "number" ? { transferCount: clampInt(card.transferCount, 0, 99, 0) } : {},
+        transferInfo: normalizeRows(
+          card.transferInfo,
+          (row) => {
+            const counterparts = normalizeRows(
+              row.counterparts,
+              (item) => ({
+                name: cleanText(item.name, 30),
+                lines: normalizeTextArray(item.lines, 4, 20),
+                ...item.railway === true ? { railway: true } : {}
+              }),
+              8
+            )?.filter((item) => item.name) ?? [];
+            return {
+              summary: cleanText(row.summary, 80),
+              lineNames: normalizeTextArray(row.lineNames, 8, 20),
+              ...counterparts.length ? { counterparts } : {},
+              conditions: normalizeTextArray(row.conditions, 8, 240),
+              source: cleanText(row.source, 100),
+              publishedAt: cleanText(row.publishedAt, 20)
+            };
+          },
+          8
+        ) ?? [],
         operators: normalizeTextArray(card.operators, 4, 30),
         ...exits ? { exits } : {},
         dataSource: cleanText(card.dataSource, 30),
@@ -1305,7 +1329,7 @@ function buildMetroStationCard(card) {
   ].join("") : "";
   const metaItems = [
     `${lines.length} \u6761\u7EBF\u8DEF`,
-    `\u53EF\u6362\u4E58 ${Math.max(transfer.length, Math.max(0, lines.length - 1))} \u6761`,
+    `\u53EF\u6362\u4E58 ${card.transferCount ?? (card.status === "\u672A\u5F00\u901A" ? 0 : Math.max(transfer.length, Math.max(0, lines.length - 1)))} \u6761`,
     "OpenMap \u6570\u636E",
     card.status || ""
   ].filter(Boolean);
@@ -1353,6 +1377,48 @@ function buildMetroStationCard(card) {
     )}</text>`;
   }).join("");
   const archiveSvg = `<text x="40" y="${gridLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u8F66\u7AD9\u6863\u6848</text>` + gridSvg;
+  const transferRows = (card.transferInfo ?? []).filter((info) => info.summary);
+  let transferBottom = gridBottom;
+  const transferSvgParts = [];
+  if (transferRows.length) {
+    transferSvgParts.push(
+      `<text x="40" y="${gridBottom + 26}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">\u6362\u4E58\u65B9\u5F0F</text>`
+    );
+    let cursorY = gridBottom + 52;
+    for (const info of transferRows) {
+      transferSvgParts.push(
+        `<text x="40" y="${cursorY}" font-size="15" font-weight="700" fill="${colors.text}">${escapeXml(info.summary)}</text>`
+      );
+      cursorY += 25;
+      const counterpartText = (info.counterparts ?? []).map(
+        (counterpart) => `${counterpart.railway ? "\u56FD\u94C1" : ""}${counterpart.name}${counterpart.lines.length ? `\uFF08${counterpart.lines.join("/")}\uFF09` : ""}`
+      ).join("\u3001");
+      for (const paragraph of [
+        info.lineNames.join(" \u4E0E "),
+        counterpartText ? `\u51FA\u7AD9\u6362\u4E58\u7AD9\uFF1A${counterpartText}` : "",
+        ...info.conditions
+      ].filter(Boolean)) {
+        for (const line of wrapPlainText(paragraph, 43, 20)) {
+          transferSvgParts.push(
+            `<text x="40" y="${cursorY}" font-size="13" fill="${colors.textSecondary}">${escapeXml(line)}</text>`
+          );
+          cursorY += 22;
+        }
+      }
+      const source = [info.source, info.publishedAt ? `\u53D1\u5E03 ${info.publishedAt}` : ""].filter(Boolean).join(" \xB7 ");
+      if (source) {
+        for (const line of wrapPlainText(source, 52, 6)) {
+          transferSvgParts.push(
+            `<text x="40" y="${cursorY}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(line)}</text>`
+          );
+          cursorY += 18;
+        }
+      }
+      cursorY += 10;
+    }
+    transferBottom = cursorY - 10;
+  }
+  const transferSvg = transferSvgParts.join("");
   const exitItems = (card.exits?.items ?? []).filter(Boolean).length > 0 ? (card.exits?.items ?? []).filter(Boolean) : (card.exits?.codes ?? []).filter(Boolean).map((code) => ({
     code,
     description: "",
@@ -1363,7 +1429,7 @@ function buildMetroStationCard(card) {
     status: ""
   }));
   const showExits = card.exits?.available !== false && exitItems.length > 0;
-  const exitsLabelY = gridBottom + 26;
+  const exitsLabelY = transferBottom + 26;
   const exitsTop = exitsLabelY + 24;
   let exitRowsHeight = 0;
   const chips = [];
@@ -1387,8 +1453,8 @@ function buildMetroStationCard(card) {
   exitRowsHeight = exitItems.length ? exitY - exitsTop + 34 : 0;
   const exitHint = "/\u5730\u94C1 \u51FA\u53E3 " + card.city + " " + card.name + " " + (exitItems[0]?.code || "A");
   const exitsSvg = showExits ? '<text x="40" y="' + exitsLabelY + '" font-size="12" font-weight="700" fill="' + color + '">\u51FA\u5165\u53E3</text>' + chips.join("") + '<text x="40" y="' + (exitsTop + exitRowsHeight + 4) + '" font-size="11" fill="' + colors.textMuted + '">\u51FA\u53E3\u8BE6\u60C5\uFF1A' + escapeXml(exitHint) + "</text>" : "";
-  const exitsBottom = showExits ? exitsTop + exitRowsHeight + 22 : gridBottom;
-  const directions = normalizeMetroDirections(card.directions, 6).filter(
+  const exitsBottom = showExits ? exitsTop + exitRowsHeight + 22 : transferBottom;
+  const directions = normalizeMetroDirections(card.directions, Number.POSITIVE_INFINITY).filter(
     (direction) => Boolean(metroDirectionTimes(direction))
   );
   const timetableLabelY = exitsBottom + 26;
@@ -1444,6 +1510,7 @@ function buildMetroStationCard(card) {
       meta.svg,
       lineChipsSvg,
       archiveSvg,
+      transferSvg,
       exitsSvg,
       timetableSvg,
       sourceQrSvg

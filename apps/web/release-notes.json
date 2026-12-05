@@ -3,6 +3,40 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.31.1",
+      "releasedAt": "2026-12-05T14:34:47.118Z",
+      "sourceFingerprint": "82b1f851980973d250f7725660971a945d93dc480fe4a8a55a358143661af965",
+      "themes": ["metro", "qqbot", "web", "api"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地铁同名站区合并并标注免费/付费出站换乘，列出具名对端站与国铁接驳"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人支持私聊批量指令、自然语句批量拆分与批量新对话重置"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "地铁查询支持旧站名查找现站，已拆除或停用站不再返回候选"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复随机物料连续超时：全链路截止、分阶段请求编号日志与候选缓存复用"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "解释性问句不再误触发天气、计算、骰子快捷指令"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.31.0",
       "releasedAt": "2026-12-04T01:24:23.494Z",
       "sourceFingerprint": "53568c296946df7b0a28ed3631d61ef8b84258db478da394851a0ac15fa1e6fa",

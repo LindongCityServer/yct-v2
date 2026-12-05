@@ -347,25 +347,17 @@ async function runMetroQuery({
   return { handled: true, ...rendered };
 }
 
-/** 模糊查询唯一候选时补一次详情请求；失败就退回候选摘要。 */
+/** 按候选 ID 补详情（合并站的每个成员 ID 都指向同一站组），旧 API 不识别 ID 时回退名称。 */
 async function loadCandidateDetail(client, cityId, candidate, fallbackName) {
   const name = candidate.name || fallbackName;
-  if (!name) {
-    return null;
+  const id = String(candidate.id ?? '').trim();
+  const key = candidate.type === 'line' ? 'line' : candidate.type === 'station' ? 'station' : '';
+  if (!key || (!id && !name)) return null;
+  let result = await client.query({ city: cityId, [key]: id || name });
+  if (!result.ok && result.error === 'not_found' && id && name && id !== name) {
+    result = await client.query({ city: cityId, [key]: name });
   }
-  const params = { city: cityId };
-  if (candidate.type === 'line') {
-    params.line = name;
-  } else if (candidate.type === 'station') {
-    params.station = name;
-  } else {
-    return null;
-  }
-  const result = await client.query(params);
-  if (!result.ok) {
-    return null;
-  }
-  return result.data;
+  return result.ok ? result.data : null;
 }
 
 /**
@@ -865,6 +857,7 @@ function normalizeCrossCityCandidates(data) {
     candidates.push({
       city,
       type,
+      id: String(item.id ?? '').trim(),
       name,
       lines: normalizeStringList(item.lines),
       opened: item.opened !== false,
@@ -916,7 +909,7 @@ async function handleCrossCityResult(data, { parsed, client, context, config, fe
     const detail = await loadCandidateDetail(
       client,
       candidate.city.id || candidate.city.name,
-      { type: candidate.type, name: candidate.name },
+      candidate,
       parsed.name,
     );
     if (detail && (detail.station || detail.line)) {
@@ -976,16 +969,20 @@ async function resolveMetroPendingSelection({
     return null;
   }
   let index = -1;
-  const numeric = /^(?:选择\s*|选\s*)?(\d{1,2})$/u.exec(raw);
+  const numeric = /^(?:选择\s*|选\s*)?(\d+)$/u.exec(raw);
   if (numeric) {
     index = Number(numeric[1]) - 1;
   } else {
-    index = entry.candidates.findIndex(
+    const matching = entry.candidates.filter(
       (candidate) =>
         candidate.city.name === raw ||
         candidate.city.id === raw ||
         `${candidate.city.name}市` === raw,
     );
+    if (matching.length > 1) {
+      return { handled: true, reply: `「${raw}」有多个候选，请用「/地铁 选择 编号」明确选择。` };
+    }
+    index = matching.length ? entry.candidates.indexOf(matching[0]) : -1;
   }
   if (index < 0) {
     return null;
@@ -1000,7 +997,7 @@ async function resolveMetroPendingSelection({
   const detail = await loadCandidateDetail(
     client,
     candidate.city.id || candidate.city.name,
-    { type: candidate.type, name: candidate.name },
+    candidate,
     entry.query,
   );
   if (!detail || (!detail.station && !detail.line)) {
@@ -1346,13 +1343,17 @@ function normalizeCandidates(data) {
       continue;
     }
     const name = String(item?.name ?? item?.lineName ?? item?.stationName ?? '').trim();
-    if (!name || seen.has(name)) {
+    const id = String(item?.id ?? '').trim();
+    const type = String(item?.type ?? item?.kind ?? '').toLowerCase();
+    const key = `${type}:${id || name}`;
+    if (!name || seen.has(key)) {
       continue;
     }
-    seen.add(name);
+    seen.add(key);
     list.push({
+      id,
       name,
-      type: String(item?.type ?? item?.kind ?? '').toLowerCase(),
+      type,
       lines: normalizeStringList(item?.lines),
     });
   }
@@ -1409,6 +1410,17 @@ function renderStation(data, media, qr = null) {
   if (operators.length > 0) {
     out.push(`运营单位：${operators.join('；')}`);
   }
+  const transferInfo = normalizeStationTransferInfo(station);
+  for (const info of transferInfo) {
+    out.push(
+      `换乘方式：${info.summary}${info.lineNames.length ? `（${info.lineNames.join(' ↔ ')}）` : ''}`,
+    );
+    const counterpartText = formatTransferCounterparts(info.counterparts);
+    if (counterpartText) out.push(`出站换乘站：${counterpartText}`);
+    out.push(...info.conditions);
+    if (info.source)
+      out.push(`换乘依据：${info.source}${info.publishedAt ? `（${info.publishedAt}）` : ''}`);
+  }
   if (exits.length > 0) {
     const shown = exits.map((exit) => exit.code).filter(Boolean);
     if (shown.length) out.push(`出入口：${shown.join('、')}`);
@@ -1419,6 +1431,8 @@ function renderStation(data, media, qr = null) {
     note: station.timetableNote,
     officialQueryUrl: station.officialQueryUrl,
     includeLineName: true,
+    maxDirections:
+      station.stationAreas?.length > 1 ? Number.POSITIVE_INFINITY : MAX_TIMETABLE_DIRECTIONS,
   });
   // accessibilityKnown=false 表示 OpenMap 没有该城市的无障碍字段，不能写成“没有无障碍设施”。
   if (station.accessible === true) {
@@ -1568,6 +1582,54 @@ function formatCardUpdatedAt(value) {
  * 车站卡（metro-station）：参照铁路车站档案卡版式。
  * 线路色图标块 + 色带 + meta + 所属线路色点 + 车站档案网格 + 首末班方向表。
  */
+/** 不同名出站换乘对端站：国铁站名加「国铁」前缀，其余附所属线路。 */
+function formatTransferCounterparts(counterparts) {
+  if (!Array.isArray(counterparts)) return '';
+  return counterparts
+    .map((counterpart) => {
+      if (!counterpart || typeof counterpart !== 'object') return '';
+      const name = String(counterpart.name ?? '').trim();
+      if (!name) return '';
+      const lines = normalizeStringList(counterpart.lines);
+      return `${counterpart.railway ? '国铁' : ''}${name}${lines.length ? `（${lines.join('/')}）` : ''}`;
+    })
+    .filter(Boolean)
+    .join('、');
+}
+
+function normalizeStationTransferInfo(station) {
+  const rows = Array.isArray(station.transferInfo) ? station.transferInfo : [];
+  const info = rows
+    .filter((row) => row && typeof row === 'object' && row.summary)
+    .map((row) => {
+      const counterparts = Array.isArray(row.counterparts)
+        ? row.counterparts
+            .filter((item) => item && typeof item === 'object' && item.name)
+            .map((item) => ({
+              name: String(item.name).trim(),
+              lines: normalizeStringList(item.lines),
+              ...(item.railway === true ? { railway: true } : {}),
+            }))
+        : [];
+      return {
+        summary: String(row.summary).trim(),
+        lineNames: normalizeStringList(row.lineNames),
+        ...(counterparts.length ? { counterparts } : {}),
+        conditions: normalizeStringList(row.conditions),
+        ...(row.source ? { source: String(row.source) } : {}),
+        ...(row.publishedAt ? { publishedAt: String(row.publishedAt) } : {}),
+      };
+    });
+  if (info.length || !(station.stationAreas?.length > 1)) return info;
+  return [
+    {
+      summary: '换乘方式待核实',
+      lineNames: [],
+      conditions: ['以运营方公告及现场指引为准。'],
+    },
+  ];
+}
+
 function buildStationCard(data, media, qr = null) {
   const station = data?.station;
   if (!station || typeof station !== 'object') {
@@ -1584,7 +1646,10 @@ function buildStationCard(data, media, qr = null) {
     ...lines.map((line) => line.operator).filter(Boolean),
   ]);
   const exits = normalizeExits(station.exits);
-  const directions = mapTimetableDirections(station.timetable?.directions, 6);
+  const directions = mapTimetableDirections(
+    station.timetable?.directions,
+    station.stationAreas?.length > 1 ? Number.POSITIVE_INFINITY : MAX_TIMETABLE_DIRECTIONS,
+  );
   const timetableAvailable = directions.length > 0;
   const firstLineColor = lines.map((line) => normalizeCardColor(line.color)).find(Boolean) ?? '';
   const updatedAt = formatCardUpdatedAt(data?.source?.fetchedAt ?? station.timetable?.retrievedAt);
@@ -1604,6 +1669,13 @@ function buildStationCard(data, media, qr = null) {
       };
     }),
     transfer: transferOthers,
+    transferCount:
+      station.opened === false
+        ? 0
+        : Number.isFinite(Number(station.transferCount))
+          ? Math.max(0, Number(station.transferCount))
+          : Math.max(0, transfer.length - 1),
+    transferInfo: normalizeStationTransferInfo(station),
     operators,
     exits: {
       count: exits.length,
@@ -1840,9 +1912,16 @@ function normalizeCardColor(value) {
  */
 function appendTimetableBlock(
   out,
-  { timetable, available, note, officialQueryUrl, includeLineName = false } = {},
+  {
+    timetable,
+    available,
+    note,
+    officialQueryUrl,
+    includeLineName = false,
+    maxDirections = MAX_TIMETABLE_DIRECTIONS,
+  } = {},
 ) {
-  const directions = mapTimetableDirections(timetable?.directions, MAX_TIMETABLE_DIRECTIONS);
+  const directions = mapTimetableDirections(timetable?.directions, maxDirections);
   if (directions.length)
     out.push(
       `首末班：${directions.map((direction) => formatTimetableDirection(direction, { includeLineName })).join('；')}`,
@@ -2064,7 +2143,7 @@ function formatExit(exit) {
   const details = unique([
     exit.description,
     ...(exit.facilities ?? []).map((facility) => `设施：${facility}`),
-    ...exit.landmarks.slice(0, 2).map((landmark) => `地标：${landmark}`),
+    ...(exit.landmarks ?? []).slice(0, 2).map((landmark) => `地标：${landmark}`),
   ])
     .filter(Boolean)
     .join('；');

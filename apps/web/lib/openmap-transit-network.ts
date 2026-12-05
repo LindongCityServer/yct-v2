@@ -46,6 +46,8 @@ export interface OpenMapStationRecord {
   en?: string;
   /** 传统蒙古文站名（呼和浩特等城市才有；胡都木文，竖排）。 */
   mn?: string;
+  /** 数据源提供的旧名/别名；用于查询匹配，展示仍以现行站名为准。 */
+  aliases?: string[];
 }
 
 export interface OpenMapLineRecord {
@@ -754,6 +756,9 @@ function parseProjectStations(nodes: Record<string, unknown>): OpenMapStationRec
     const x = readFiniteNumber(record.x);
     const y = readFiniteNumber(record.y);
     if (x === undefined || y === undefined) continue;
+    const aliases = Array.isArray(record.aliases)
+      ? uniqueStrings(record.aliases.filter((value): value is string => typeof value === 'string'))
+      : [];
     stations.push({
       id: typeof record.id === 'string' && record.id ? record.id : key,
       type: typeof record.type === 'string' ? record.type : undefined,
@@ -762,6 +767,7 @@ function parseProjectStations(nodes: Record<string, unknown>): OpenMapStationRec
       cn: typeof record.cn === 'string' ? record.cn : undefined,
       en: typeof record.en === 'string' ? record.en : undefined,
       mn: typeof record.mn === 'string' && record.mn.trim() ? record.mn : undefined,
+      ...(aliases.length ? { aliases } : {}),
     });
   }
   return stations;

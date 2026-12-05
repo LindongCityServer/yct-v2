@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { appPath } from '../../../../../lib/app-paths';
 import { createMaterialShareLink } from '../../../../../lib/material-share-link-workflow';
@@ -12,6 +13,7 @@ import {
   renderQqBotMaterial,
   tryAcquireQqBotMaterialRenderSlot,
   verifyQqBotMaterialSignature,
+  type QqBotMaterialRenderProgress,
   type QqBotMaterialRenderRequest,
 } from '../../../../../lib/qq-bot-material';
 
@@ -90,6 +92,20 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  const requestId = randomUUID();
+  const stageMs: Record<string, number> = {};
+  let stage = 'validate';
+  let stageStartedAt = Date.now();
+  let progress: QqBotMaterialRenderProgress | undefined;
+  const recordStageTime = () => {
+    const now = Date.now();
+    stageMs[stage] = (stageMs[stage] ?? 0) + now - stageStartedAt;
+    stageStartedAt = now;
+  };
+  const enterStage = (nextStage: string) => {
+    recordStageTime();
+    stage = nextStage;
+  };
   const renderController = new AbortController();
   // 必须小于机器人侧 QQ_BOT_MATERIAL_TIMEOUT_MS（默认 20 s）：服务端先超时，
   // 机器人才能拿到可读的 504 render_timeout，而不是统一显示「物料生成超时了」。
@@ -120,15 +136,21 @@ export async function POST(request: NextRequest) {
     try {
       const renderPromise = renderQqBotMaterial(payload as QqBotMaterialRenderRequest, {
         signal: renderController.signal,
+        onProgress(next) {
+          enterStage(next.stage);
+          progress = next;
+        },
       });
       // 双保险：即使某个底层调用没有及时响应 abort，也保证在软超时内返回 504，
       // 不让机器人先超时、网页却还在占着渲染并发槽。
       const result = await Promise.race([renderPromise, renderDeadline]);
-      // 分享短链落盘失败（Windows 上偶发 EPERM/文件占用）不应让一次已出图的请求失败：
-      // 没有短链时机器人仍可发图，只是少一个二维码；重试逻辑在 share store 内部。
+      // 分享是可选步骤：只等 1 秒，且不能超出整次请求的 18 秒预算。
+      // 慢磁盘/写队列不能把已出好的图片拖到机器人 20 秒超时后，也不能继续占渲染槽。
+      enterStage('share');
       let share: Awaited<ReturnType<typeof createMaterialShareLink>> | undefined;
+      let shareTimeout: ReturnType<typeof setTimeout> | undefined;
       try {
-        share = await createMaterialShareLink({
+        const sharePromise = createMaterialShareLink({
           kind: result.kind,
           code: result.code,
           seed: result.seed,
@@ -144,8 +166,23 @@ export async function POST(request: NextRequest) {
           licenseName: result.source.licenseName,
           licenseUrl: result.source.licenseUrl,
         });
+        const shareDeadline = new Promise<never>((_resolve, reject) => {
+          shareTimeout = setTimeout(() => reject(new Error('share_timeout')), 1_000);
+        });
+        // race 为迟到的成功/失败保留处理器；底层原子写入可完成，但不再阻塞响应。
+        share = await Promise.race([sharePromise, shareDeadline, renderDeadline]);
       } catch (error) {
-        console.warn('[qq-bot-material] 分享短链落盘失败，本次仍返回图片与卡片。', error);
+        console.warn(
+          '[qq-bot-material]',
+          JSON.stringify({
+            event: 'material.share_failed',
+            requestId,
+            ms: Date.now() - stageStartedAt,
+          }),
+          error,
+        );
+      } finally {
+        clearTimeout(shareTimeout);
       }
       const shareUrl = share
         ? new URL(
@@ -153,8 +190,14 @@ export async function POST(request: NextRequest) {
             resolvePublicSiteOrigin(request, readRuntimeConfig().siteUrl),
           ).toString()
         : undefined;
+      recordStageTime();
       const elapsedMs = Date.now() - startedAt;
       logRenderResult({
+        requestId,
+        stage,
+        stageMs,
+        attempt: progress?.attempt,
+        shareCreated: Boolean(share),
         ok: true,
         elapsedMs,
         payload,
@@ -191,6 +234,7 @@ export async function POST(request: NextRequest) {
             'Cache-Control': 'no-store, max-age=0',
             'X-Content-Type-Options': 'nosniff',
             'X-Robots-Tag': 'noindex',
+            'X-Yct-Material-Request-Id': requestId,
           },
         },
       );
@@ -205,17 +249,24 @@ export async function POST(request: NextRequest) {
       if (!(error instanceof QqBotMaterialError)) {
         console.error('[qq-bot-material] 渲染异常：', error);
       }
+      recordStageTime();
       logRenderResult({
+        requestId,
+        stage,
+        stageMs,
+        attempt: progress?.attempt,
         ok: false,
         elapsedMs,
         payload,
-        seed: undefined,
-        templateId: undefined,
+        seed: progress?.seed,
+        templateId: progress?.templateId,
         kind: undefined,
         dataSource: undefined,
         errorCode: materialError.code,
       });
-      return jsonError(materialError.status, materialError.code, materialError.message);
+      return jsonError(materialError.status, materialError.code, materialError.message, {
+        requestId,
+      });
     }
   } finally {
     clearTimeout(renderTimeout);
@@ -225,6 +276,11 @@ export async function POST(request: NextRequest) {
 }
 
 function logRenderResult(input: {
+  requestId: string;
+  stage: string;
+  stageMs: Record<string, number>;
+  attempt?: number;
+  shareCreated?: boolean;
   ok: boolean;
   elapsedMs: number;
   payload: unknown;
@@ -238,6 +294,11 @@ function logRenderResult(input: {
   const record = isPlainObject(input.payload) ? input.payload : {};
   const log = {
     event: 'material.bot_render',
+    requestId: input.requestId,
+    stage: input.stage,
+    stageMs: input.stageMs,
+    attempt: input.attempt,
+    shareCreated: input.shareCreated,
     ok: input.ok,
     kind: typeof record.kind === 'string' ? record.kind : input.kind,
     templateId: typeof record.templateId === 'string' ? record.templateId : input.templateId,
@@ -261,7 +322,7 @@ function jsonError(
   status: number,
   error: string,
   message: string,
-  extra: { retryAfterSeconds?: number } = {},
+  extra: { retryAfterSeconds?: number; requestId?: string } = {},
 ): NextResponse<QqBotMaterialErrorBody> {
   const headers: Record<string, string> = {
     'Cache-Control': 'no-store, max-age=0',
@@ -270,6 +331,9 @@ function jsonError(
   };
   if (extra.retryAfterSeconds) {
     headers['Retry-After'] = String(extra.retryAfterSeconds);
+  }
+  if (extra.requestId) {
+    headers['X-Yct-Material-Request-Id'] = extra.requestId;
   }
   return NextResponse.json<QqBotMaterialErrorBody>(
     {

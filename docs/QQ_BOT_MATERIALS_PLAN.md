@@ -413,6 +413,7 @@ P1 不收 `hint`（指定内容）；`templateId` 主要给测试和复现用，
 - 叠加：不在牌面盖水印；标识放在卡片页脚与文案里，不做牌面角标。
 - 卡片：牌面 PNG 交给机器人，由新增的 `signage` 卡片类型在本地拼版；**直接复用 `buildFrame` / `renderHeader` / `renderFooter`**，头部、页脚、底色渐变、边框与其它卡片完全一致，二维码沿用 POI 卡片的右下角布局，不另做一套卡片外壳。展位按 640×480 的媒体框等比缩放，卡片整体高度 ≤ 1000 px。卡片版式源码在 `apps/web/lib/qq-bot-card.ts`，改完执行 `pnpm qqbot:card:build` 重新生成机器人侧渲染器。
 - 性能：本机实测普通牌面 0.8–1.2 秒（含字体加载），线路图站数多时更慢（字形逐站生成）；接口并发上限 2。网页端采用 **18 秒全链路软超时**（`QQ_BOT_MATERIAL_RENDER_TIMEOUT_MS`，覆盖数据加载 + 候选池 + 出图 + 分享短链），机器人侧 `QQ_BOT_MATERIAL_TIMEOUT_MS` 默认 20 秒、必须大于网页软超时，保证先拿到可读 504 而不是机器人侧「超时」。数据池与候选池分别缓存（15 分钟 SWR / 10 分钟），部署后健康检查会触发一次后台预热（`/api/health` → `scheduleQqBotMaterialWarmup`），慢渲染请求不再长期占用并发槽。
+- 分享短链最多等待 1 秒，且受上述 18 秒总预算限制；落盘超时 / 失败返回已生成的图片，只省略分享二维码。底层原子写入可能稍后完成，不能继续阻塞响应或占用渲染槽。公交 prepare 使用建池时配套的站表与线网快照，避免候选缓存命中后再次全量读站；横版线路详情的道路示意图仍按需生成。sample 预热必须使用与真实盲盒相同的地铁模板集合，避免缓存键不一致。
 - 尺寸上限：单张 PNG ≤ 300 KB，base64 后 ≤ 400 KB，与现有卡片上传链路一致。
 
 ### 4.8 数据来源与降级
@@ -441,7 +442,7 @@ P1 不收 `hint`（指定内容）；`templateId` 主要给测试和复现用，
 ### 4.10 埋点与审计
 
 - 不写 `material_export` 审计：机器人出图不是正式导出，写进去会污染后台“下载预览记录”。
-- 写一条结构化日志：`kind`、`templateId`、`dataSource`、`seed`、`ms`、`ok`、`errorCode`；不记录 QQ openid 原文，需要按群统计时用哈希。
+- 写一条结构化日志：`requestId`、`kind`、`templateId`、`dataSource`、`seed`、`ms`、`stage`、`stageMs`、`attempt`、`shareCreated`、`ok`、`errorCode`；失败也保留当前阶段与已抽中的模板 / seed。响应头 `X-Yct-Material-Request-Id` 与机器人日志关联；不记录 QQ openid 原文，需要按群统计时用哈希。
 - 分析事件：`material.bot_render`（与 `docs/ANALYTICS_PLAN.md` 的 `material.*` 命名一致），属性带 `dataSource`，成功与失败都上报，便于看“想做但没做成”的比例。
 - 扫码事件：`MaterialShareLinkOpened`（`shareId`、`kind`、`templateId`、`templateVersion`），在 `/m/[slug]/[shareId]` 成功解析时记录一次，用于算扫码率与扫码后转化；只记分享 ID 与时间，不记扫码者身份；确需去重时用短期 IP 哈希。
 - 后台动作：停用 / 恢复写 `MaterialShareLinkRevoked` / `MaterialShareLinkRestored` 事件（`shareId`、管理员 ID），并落现有管理员操作日志；扫码计数只更新聚合字段，不逐次发事件，避免高频噪声。

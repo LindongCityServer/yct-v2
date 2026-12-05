@@ -35,6 +35,7 @@ import {
   METRO_GENERIC_THROUGH_NOTE,
   METRO_QUERY_DISCLAIMER,
   METRO_QUERY_MAX_PARAM_LENGTH,
+  METRO_CROSS_CITY_CONCURRENCY,
   OPENMAP_METRO_THROUGH_SERVICE_NOTES,
   buildMetroCityDataset,
   findMetroThroughServiceNotes,
@@ -1194,25 +1195,28 @@ console.log('\n── 4. 线路查询 ──────────────
 console.log('\n── 5. 歧义与模糊搜索 ───────────────────────────────');
 // ---------------------------------------------------------------------------
 {
-  const ambiguousStation = queryMetroStation(inspection, '乙站');
-  check('同名车站 → ambiguous', !ambiguousStation.ok && ambiguousStation.error === 'ambiguous');
+  const mergedStation = queryMetroStation(inspection, '乙站');
+  check('不同地铁线路的同名站合并详情', mergedStation.ok && mergedStation.kind === 'station');
   checkEqual(
-    '同名车站候选数',
-    !ambiguousStation.ok ? ambiguousStation.candidates?.length : undefined,
-    2,
+    '合并站保留两个原始站区',
+    mergedStation.ok ? mergedStation.station.stationAreas?.map((area) => area.id) : undefined,
+    ['W2', 'W7'],
   );
+  checkEqual(
+    '合并站保留全部所属线路',
+    mergedStation.ok ? mergedStation.station.lines.map((line) => line.id) : undefined,
+    ['T1', 'T2', 'T5'],
+  );
+  const ambiguousStation = queryMetroStation(inspection, '站');
   check(
-    '候选带所属线路便于区分',
-    !ambiguousStation.ok &&
-      ambiguousStation.candidates?.every((candidate) => (candidate.lines?.length ?? 0) > 0) ===
-        true,
-    !ambiguousStation.ok ? ambiguousStation.candidates : undefined,
+    '仍有多个不同站匹配时返回歧义',
+    !ambiguousStation.ok && ambiguousStation.error === 'ambiguous',
   );
 
   const search = searchMetro(inspection, '乙站');
   check('模糊搜索返回候选列表', search.ok && search.kind === 'search');
   if (search.ok && search.kind === 'search') {
-    checkEqual('模糊搜索候选数', search.candidates.length, 2);
+    checkEqual('同名站的模糊搜索只返回一个合并候选', search.candidates.length, 1);
     check(
       '候选类型是车站',
       search.candidates.every((candidate) => candidate.type === 'station'),
@@ -3054,7 +3058,7 @@ console.log('\n── 14. 文档同步（接口/许可/直通/首末班/跨城�
     doc.includes('cross-city') &&
       doc.includes('scannedCityCount') &&
       doc.includes('partial') &&
-      doc.includes('并发上限 6') &&
+      doc.includes(`并发上限 ${METRO_CROSS_CITY_CONCURRENCY}`) &&
       doc.includes('8 秒') &&
       doc.includes('10 分钟'),
   );

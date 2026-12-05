@@ -5,6 +5,7 @@ import { evaluateExpression } from './calc.mjs';
 import { aboutText, helpText } from './answer.mjs';
 import { makeCouplet } from './couplet.mjs';
 import { shanghaiDateKey } from './community.mjs';
+import { classifyCommand } from './conversation.mjs';
 import { fetchTodayHistory, parseHistoryDateText } from './history.mjs';
 import { lookupIp } from './ip.mjs';
 import { randomInteger, rollDice } from './random.mjs';
@@ -1496,8 +1497,8 @@ export function parseIncomingCommand(text) {
 
 /**
  * 一条消息多条指令：按换行或中英文分号拆分。
- * 至少一段以斜杠开头才视为批量输入；保留未知段，由事件层单独交给问答兜底。
- * 普通多行聊天不拆分，已执行的指令不得随兜底文本再次执行。
+ * 至少一段以斜杠开头时保留未知段，由事件层单独交给问答兜底。
+ * 无斜杠时仅拆分每段均明确命中自然指令的输入；普通多行聊天不拆分。
  */
 export function splitMultiCommandText(text) {
   const segments = String(text ?? '')
@@ -1508,7 +1509,16 @@ export function splitMultiCommandText(text) {
   if (segments.length < 2) {
     return null;
   }
-  return segments.some(isSlashCommandText) ? segments : null;
+  if (segments.some(isSlashCommandText)) {
+    return segments;
+  }
+  const allCommands = segments.every((segment) => {
+    const normalized = normalizeCommandText(segment);
+    if (classifyCommand(normalized) === 'reset') return true;
+    const parsed = parseIncomingCommand(normalized);
+    return Boolean(parsed && !parsed.unknown);
+  });
+  return allCommands ? segments : null;
 }
 
 /** 允许 `@机器人 /随机` 这样的前缀，只认以斜杠（含全角）开头的段。 */
@@ -1631,7 +1641,7 @@ function parseNaturalCommand(raw) {
     if (!rest) {
       return { command: 'calc', args: '', label: '计算' };
     }
-    if (!/[0-9０-９+\-*/%^().（）]/u.test(rest)) {
+    if (isCommandQuestion(rest) || !/[0-9０-９+\-*/%^().（）]/u.test(rest)) {
       return null;
     }
     return { command: 'calc', args: rest, label: '计算' };
@@ -1646,13 +1656,10 @@ function parseNaturalCommand(raw) {
     return { command: 'random', args: rest, label: '随机数' };
   }
 
-  rest = matchPrefix(input, '骰子');
-  if (rest !== null) {
-    return { command: 'dice', args: cleanArgs(rest), label: '骰子' };
-  }
-  for (const prefix of ['掷骰子', '摇骰子', '扔骰子', '掷骰', '摇骰']) {
+  for (const prefix of ['骰子', '掷骰子', '摇骰子', '扔骰子', '掷骰', '摇骰']) {
     rest = matchPrefix(input, prefix);
     if (rest !== null) {
+      if (isCommandQuestion(rest)) return null;
       return { command: 'dice', args: cleanArgs(rest), label: '骰子' };
     }
   }
@@ -1781,7 +1788,7 @@ function parseMetroNatural(input) {
   if (match) {
     return { command: 'metrostation', args: cleanArgs(match[1] ?? ''), label: '地铁站' };
   }
-  match = /^地铁线路(?:\s+([\s\S]+))?$/u.exec(input);
+  match = /^(?:地铁线路|地铁线)(?:\s+([\s\S]+))?$/u.exec(input);
   if (match) {
     return { command: 'metroline', args: cleanArgs(match[1] ?? ''), label: '地铁线路' };
   }
@@ -1912,27 +1919,39 @@ function parseWeatherNatural(input) {
   }
   if (input.startsWith('天气')) {
     const rest = cleanArgs(input.slice(2));
-    if (!rest || isGenericWeather(rest) || isQuestion(rest)) {
+    if (!rest || isGenericWeather(rest)) {
       return weather('');
     }
-    return weather(rest);
+    const place = cleanWeatherPlace(rest.replace(/(?:天气)?(?:怎么样|如何|情况|多少度?)$/u, ''));
+    if (isCommandQuestion(place) || place.length > 12) {
+      return null;
+    }
+    return weather(place);
   }
 
   const suffix = /^(.+?)天气(?:怎么样|如何|情况)?$/u.exec(input);
   if (!suffix) {
     return null;
   }
-  let place = suffix[1]
-    .replace(/^(?:今天|明天|现在|最近|今日|明日)/u, '')
-    .replace(/(?:今天|明天|现在|最近|今日|明日)$/u, '')
-    .trim();
+  const place = cleanWeatherPlace(suffix[1]);
   if (!place || isGenericWeather(place)) {
     return weather('');
   }
-  if (isQuestion(place) || place.length > 12) {
+  if (isCommandQuestion(place) || place.length > 12) {
     return null;
   }
   return weather(place);
+}
+
+function cleanWeatherPlace(value) {
+  return cleanArgs(value)
+    .replace(/^(?:今天|明天|现在|最近|今日|明日)\s*/u, '')
+    .replace(/\s*(?:今天|明天|现在|最近|今日|明日)$/u, '')
+    .trim();
+}
+
+function isCommandQuestion(value) {
+  return isQuestion(value) || /(?:用法|用途|含义|原理|解释)/u.test(value);
 }
 
 function matchPrefix(text, prefix) {

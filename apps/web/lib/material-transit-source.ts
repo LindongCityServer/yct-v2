@@ -37,7 +37,7 @@ import {
 import { resolveLineMapTransfers } from './line-map-transfers';
 import { resolveMetroLineEnglishName } from './metro-wayfinding-import';
 import { buildVisualRoadGraph, resolveVisualRoute } from './transit-line-visual-routing';
-import type { TransitLineStopSummary, TransitLineSummary } from './legacy-transit';
+import type { TransitLineStopSummary, TransitLineSummary, TransitOverview } from './legacy-transit';
 import { getTransitStopLocationMarkerIdsForDirection } from './transit-stop-location';
 import {
   collectTransitRouteMapContextRoads,
@@ -91,6 +91,12 @@ export interface MaterialTransitStationOption {
   lines: MaterialTransitStationLineOption[];
 }
 
+/** 同一批线网派生的站表与目录；机器人候选池复用它，避免 prepare 再冷读整张站表。 */
+export interface MaterialTransitStationSourceContext {
+  readonly stations: readonly MaterialTransitStationOption[];
+  readonly overview: TransitOverview;
+}
+
 interface TransitStationLineCandidate extends Omit<MaterialTransitStationLineOption, 'direction'> {
   stationStopIndex: number;
 }
@@ -119,9 +125,11 @@ export async function listMaterialTransitLines(): Promise<MaterialTransitLineOpt
  * 以公交站标记点为入口组织可用线路。方向按道路主走向归为东西或南北；
  * 无法获得相邻站点或道路坐标时保留为 unknown，不与已识别方向混选。
  */
-export async function listMaterialTransitStations(): Promise<MaterialTransitStationOption[]> {
+export async function listMaterialTransitStations(
+  options: { overview?: TransitOverview } = {},
+): Promise<MaterialTransitStationOption[]> {
   const [overview, locations] = await Promise.all([
-    readMaterialTransitOverview(),
+    options.overview ?? readMaterialTransitOverview(),
     listMaterialLocations(),
   ]);
   const busStopLocations = locations.filter(
@@ -446,14 +454,16 @@ export async function resolveTransitStationMaterialInput(
         }>;
       }
   ),
+  sourceContext?: MaterialTransitStationSourceContext,
 ): Promise<{ values: Record<string, string>; sourceRef: string }> {
   if ('networkNodeId' in input) {
     return resolveTransitNetworkStationMaterialInput(input);
   }
-  const [stations, overview] = await Promise.all([
-    listMaterialTransitStations(),
-    readMaterialTransitOverview(),
-  ]);
+  // 机器人传入与候选池相同的快照；工作台不传时保留实时解析行为。
+  // 线路编号人工覆盖、需要 routeMapData 时的道路图仍按原逻辑读取。
+  const [stations, overview] = sourceContext
+    ? ([sourceContext.stations, sourceContext.overview] as const)
+    : await Promise.all([listMaterialTransitStations(), readMaterialTransitOverview()]);
   const station = stations.find((item) => item.markerId === input.stationMarkerId);
   if (!station) {
     throw new Error('所选公交站标记点不存在或未关联已发布的公交线路。');

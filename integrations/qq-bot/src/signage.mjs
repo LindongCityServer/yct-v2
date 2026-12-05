@@ -898,6 +898,9 @@ async function renderMaterial({ command, spec, config, context, fetchImpl, logge
   const signature = createMaterialSignature(secret, body);
 
   let response;
+  let payload = null;
+  let requestStage = 'headers';
+  const requestSignal = AbortSignal.timeout(timeoutMs);
   const requestStartedAt = Date.now();
   try {
     response = await fetchImpl(`${baseUrl}/api/qq-bot/materials/render`, {
@@ -908,31 +911,36 @@ async function renderMaterial({ command, spec, config, context, fetchImpl, logge
         [MATERIAL_SIGNATURE_HEADER]: signature,
       },
       body,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: requestSignal,
     });
+    requestStage = 'body';
+    try {
+      payload = await response.json();
+    } catch (error) {
+      // fetch 在收到响应头时就会完成；读 PNG JSON 期间仍可能被同一个截止信号中止。
+      if (requestSignal.aborted || isTimeoutError(error)) throw error;
+      payload = null;
+    }
   } catch (error) {
     const elapsedMs = Date.now() - requestStartedAt;
     logger?.warn(
-      `${spec.title} 请求物料服务失败（耗时 ${elapsedMs}ms，超时 ${timeoutMs}ms，目标 ${baseUrl}）：`,
+      `${spec.title} 请求物料服务失败（耗时 ${elapsedMs}ms，超时 ${timeoutMs}ms，目标 ${baseUrl}）：阶段 ${requestStage}，请求 ${response?.headers?.get?.('x-yct-material-request-id') ?? 'unknown'}`,
       error,
     );
     return {
       handled: true,
-      reply: isTimeoutError(error)
-        ? '物料生成超时了，请稍后再试。'
-        : '暂时连不上物料服务，请稍后再试。',
+      reply:
+        requestSignal.aborted || isTimeoutError(error)
+          ? '物料生成超时了，请稍后再试。'
+          : '暂时连不上物料服务，请稍后再试。',
     };
   }
 
-  let payload = null;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
+  const requestId = response.headers?.get?.('x-yct-material-request-id') ?? 'unknown';
+  const elapsedMs = Date.now() - requestStartedAt;
   if (!response.ok) {
     logger?.warn(
-      `物料服务返回 ${response.status}（${payload?.error ?? 'unknown'}）：${payload?.message ?? ''}`,
+      `物料服务返回 ${response.status}（${payload?.error ?? 'unknown'}）：${payload?.message ?? ''}（耗时 ${elapsedMs}ms，超时 ${timeoutMs}ms，请求 ${requestId}）`,
     );
     return {
       handled: true,
@@ -953,6 +961,9 @@ async function renderMaterial({ command, spec, config, context, fetchImpl, logge
     return { handled: true, reply: parsed.reply };
   }
 
+  logger?.info(
+    `物料服务出图完成（耗时 ${elapsedMs}ms，请求 ${requestId}，模板 ${payload.template?.id ?? 'unknown'}，数据源 ${dataSource}）`,
+  );
   const qrDataUrl = parsed.shareUrl ? await createQrDataUrl(parsed.shareUrl, logger) : '';
   const card = buildSignageCard({
     spec,

@@ -321,6 +321,18 @@ export interface MetroStationCard {
   lines: Array<{ name: string; color?: string; operator?: string }>;
   /** 可换乘的其他线路名（不含本站所属线路）。 */
   transfer?: string[];
+  /** API 核实的可换乘线路数；不从所属线路数量推断未开通站可换乘。 */
+  transferCount?: number;
+  /** 站区换乘方式、计费条件与核对来源；按独立区块完整换行展示。 */
+  transferInfo?: Array<{
+    summary: string;
+    lineNames: string[];
+    /** 不同名出站换乘对端站（如大连站 ⇄ 国铁大连站 / 大连火车站 / 友好广场）。 */
+    counterparts?: Array<{ name: string; lines: string[]; railway?: boolean }>;
+    conditions: string[];
+    source?: string;
+    publishedAt?: string;
+  }>;
   operators?: string[];
   exits?: {
     count: number;
@@ -913,7 +925,7 @@ export function normalizeCard(input: unknown): QqBotCard | null {
                 ) ?? [],
             }
           : undefined;
-      const directions = normalizeMetroDirections(card.directions, 6);
+      const directions = normalizeMetroDirections(card.directions, Number.POSITIVE_INFINITY);
       return {
         type: 'metro-station',
         city: cleanText(card.city, 24) || '城市',
@@ -922,6 +934,34 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         status: cleanText(card.status, 20),
         lines,
         transfer: normalizeTextArray(card.transfer, 6, 20),
+        ...(typeof card.transferCount === 'number'
+          ? { transferCount: clampInt(card.transferCount, 0, 99, 0) }
+          : {}),
+        transferInfo:
+          normalizeRows(
+            card.transferInfo,
+            (row) => {
+              const counterparts =
+                normalizeRows(
+                  row.counterparts,
+                  (item) => ({
+                    name: cleanText(item.name, 30),
+                    lines: normalizeTextArray(item.lines, 4, 20),
+                    ...(item.railway === true ? { railway: true } : {}),
+                  }),
+                  8,
+                )?.filter((item) => item.name) ?? [];
+              return {
+                summary: cleanText(row.summary, 80),
+                lineNames: normalizeTextArray(row.lineNames, 8, 20),
+                ...(counterparts.length ? { counterparts } : {}),
+                conditions: normalizeTextArray(row.conditions, 8, 240),
+                source: cleanText(row.source, 100),
+                publishedAt: cleanText(row.publishedAt, 20),
+              };
+            },
+            8,
+          ) ?? [],
         operators: normalizeTextArray(card.operators, 4, 30),
         ...(exits ? { exits } : {}),
         dataSource: cleanText(card.dataSource, 30),
@@ -1995,7 +2035,7 @@ function buildMetroStationCard(card: MetroStationCard): string {
     : '';
   const metaItems = [
     `${lines.length} 条线路`,
-    `可换乘 ${Math.max(transfer.length, Math.max(0, lines.length - 1))} 条`,
+    `可换乘 ${card.transferCount ?? (card.status === '未开通' ? 0 : Math.max(transfer.length, Math.max(0, lines.length - 1)))} 条`,
     'OpenMap 数据',
     card.status || '',
   ].filter(Boolean);
@@ -2059,6 +2099,55 @@ function buildMetroStationCard(card: MetroStationCard): string {
     `<text x="40" y="${gridLabelY}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">车站档案</text>` +
     gridSvg;
 
+  // 换乘条件独立展示，避免“免费”被裁切后遗漏票种/时限；没有核实规则则保留未知说明。
+  const transferRows = (card.transferInfo ?? []).filter((info) => info.summary);
+  let transferBottom = gridBottom;
+  const transferSvgParts: string[] = [];
+  if (transferRows.length) {
+    transferSvgParts.push(
+      `<text x="40" y="${gridBottom + 26}" font-size="12" font-weight="700" letter-spacing="2" fill="${color}">换乘方式</text>`,
+    );
+    let cursorY = gridBottom + 52;
+    for (const info of transferRows) {
+      transferSvgParts.push(
+        `<text x="40" y="${cursorY}" font-size="15" font-weight="700" fill="${colors.text}">${escapeXml(info.summary)}</text>`,
+      );
+      cursorY += 25;
+      const counterpartText = (info.counterparts ?? [])
+        .map(
+          (counterpart) =>
+            `${counterpart.railway ? '国铁' : ''}${counterpart.name}${counterpart.lines.length ? `（${counterpart.lines.join('/')}）` : ''}`,
+        )
+        .join('、');
+      for (const paragraph of [
+        info.lineNames.join(' 与 '),
+        counterpartText ? `出站换乘站：${counterpartText}` : '',
+        ...info.conditions,
+      ].filter(Boolean)) {
+        for (const line of wrapPlainText(paragraph, 43, 20)) {
+          transferSvgParts.push(
+            `<text x="40" y="${cursorY}" font-size="13" fill="${colors.textSecondary}">${escapeXml(line)}</text>`,
+          );
+          cursorY += 22;
+        }
+      }
+      const source = [info.source, info.publishedAt ? `发布 ${info.publishedAt}` : '']
+        .filter(Boolean)
+        .join(' · ');
+      if (source) {
+        for (const line of wrapPlainText(source, 52, 6)) {
+          transferSvgParts.push(
+            `<text x="40" y="${cursorY}" font-size="10.5" fill="${colors.textMuted}">${escapeXml(line)}</text>`,
+          );
+          cursorY += 18;
+        }
+      }
+      cursorY += 10;
+    }
+    transferBottom = cursorY - 10;
+  }
+  const transferSvg = transferSvgParts.join('');
+
   // 出入口：独立列表；没有出入口数据时连标题一起隐藏。
   const exitItems =
     (card.exits?.items ?? []).filter(Boolean).length > 0
@@ -2073,7 +2162,7 @@ function buildMetroStationCard(card: MetroStationCard): string {
           status: '',
         }));
   const showExits = card.exits?.available !== false && exitItems.length > 0;
-  const exitsLabelY = gridBottom + 26;
+  const exitsLabelY = transferBottom + 26;
   const exitsTop = exitsLabelY + 24;
   let exitRowsHeight = 0;
   const chips: string[] = [];
@@ -2115,11 +2204,11 @@ function buildMetroStationCard(card: MetroStationCard): string {
       escapeXml(exitHint) +
       '</text>'
     : '';
-  const exitsBottom = showExits ? exitsTop + exitRowsHeight + 22 : gridBottom;
+  const exitsBottom = showExits ? exitsTop + exitRowsHeight + 22 : transferBottom;
 
   // 首末班：按方向逐行，终点站 + 首末班；有工作日/休息日、夏/冬季时标签化。
-  const directions = normalizeMetroDirections(card.directions, 6).filter((direction) =>
-    Boolean(metroDirectionTimes(direction)),
+  const directions = normalizeMetroDirections(card.directions, Number.POSITIVE_INFINITY).filter(
+    (direction) => Boolean(metroDirectionTimes(direction)),
   );
   const timetableLabelY = exitsBottom + 26;
   const timetableTop = timetableLabelY + 24;
@@ -2189,6 +2278,7 @@ function buildMetroStationCard(card: MetroStationCard): string {
       meta.svg,
       lineChipsSvg,
       archiveSvg,
+      transferSvg,
       exitsSvg,
       timetableSvg,
       sourceQrSvg,

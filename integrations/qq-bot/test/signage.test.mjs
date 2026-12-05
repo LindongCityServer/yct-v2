@@ -561,6 +561,54 @@ test('超时与连不上服务给可读提示', async () => {
   assert.match(refused.reply, /暂时连不上物料服务/);
 });
 
+test('响应头已到但 JSON 图片读取超时时仍提示超时并记录阶段和请求编号', async () => {
+  const warnings = [];
+  const timeout = new Error('response body aborted');
+  timeout.name = 'TimeoutError';
+  const result = await handleCommand({
+    text: '/盲盒',
+    config: createConfig(),
+    context: groupContext(),
+    moduleStore: new GroupModuleStore({}),
+    materialSourceStore: new MaterialSourceStore({}),
+    logger: { ...silentLogger, warn: (...args) => warnings.push(args.join(' ')) },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'x-yct-material-request-id': 'body-timeout-request' }),
+      async json() {
+        throw timeout;
+      },
+    }),
+  });
+  assert.match(result.reply, /物料生成超时/);
+  assert.equal(result.card, undefined);
+  assert.match(warnings.join('\n'), /阶段 body，请求 body-timeout-request/);
+});
+
+test('服务端 504 日志包含请求编号和实际耗时', async () => {
+  const warnings = [];
+  const result = await handleCommand({
+    text: '/盲盒',
+    config: createConfig(),
+    context: groupContext(),
+    moduleStore: new GroupModuleStore({}),
+    materialSourceStore: new MaterialSourceStore({}),
+    logger: { ...silentLogger, warn: (...args) => warnings.push(args.join(' ')) },
+    fetchImpl: async () => ({
+      ok: false,
+      status: 504,
+      headers: new Headers({ 'x-yct-material-request-id': 'render-timeout-request' }),
+      async json() {
+        return { ok: false, error: 'render_timeout' };
+      },
+    }),
+  });
+  assert.match(result.reply, /物料生成超时/);
+  assert.match(warnings.join('\n'), /返回 504（render_timeout）/);
+  assert.match(warnings.join('\n'), /耗时 \d+ms，超时 8000ms，请求 render-timeout-request/);
+});
+
 test('物料服务失败日志带实际耗时和超时配置', async () => {
   const timeout = new Error('The operation was aborted due to timeout');
   timeout.name = 'TimeoutError';

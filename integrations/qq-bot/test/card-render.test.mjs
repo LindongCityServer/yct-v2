@@ -810,8 +810,8 @@ test('metro-station 卡片：normalizeCard 清洗字段并回退非法颜色', (
   assert.deepEqual(card.transfer, ['3号线', '4号线']);
   assert.equal(card.exits?.count, 4);
   assert.deepEqual(card.exits?.codes, ['A', 'B', 'C', 'D']);
-  // 最多 6 条方向，时间字段清洗、季节/工作日字段保留。
-  assert.equal(card.directions?.length, 6);
+  // 渲染器完整保留处理器提供的方向，合并站不能在这里被二次截为 6 行。
+  assert.equal(card.directions?.length, 8);
   assert.equal(card.directions?.[0]?.lastSummer, '23:00');
   assert.equal(card.directions?.[0]?.lastWinter, '22:20');
   assert.equal(card.directions?.[0]?.firstWorkday, '06:00');
