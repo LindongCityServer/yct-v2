@@ -3058,8 +3058,9 @@ console.log('\n── 14. 文档同步（接口/许可/直通/首末班/跨城�
       doc.includes('8 秒') &&
       doc.includes('10 分钟'),
   );
-  const interfacePath = path.join(repoRoot, 'tmp', 'feature-interface.md');
-  check('tmp/feature-interface.md 存在', fs.existsSync(interfacePath));
+  // CI 只依赖仓库内的正式契约；本地 tmp 验收材料不作为提交或执行前提。
+  const interfacePath = path.join(repoRoot, 'docs', 'OPENMAP_DATA_SOURCE.md');
+  check('正式接口契约文档存在', fs.existsSync(interfacePath));
   const interfaceDoc = fs.existsSync(interfacePath) ? fs.readFileSync(interfacePath, 'utf8') : '';
   check(
     '契约文档包含首末班字段与 data_timetable 文件',
