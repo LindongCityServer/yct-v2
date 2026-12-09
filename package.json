@@ -26,6 +26,7 @@
     "announcement:networks:check": "tsx scripts/checks/verify-metro-announcement-networks.ts",
     "poi:images:check": "tsx --test scripts/checks/verify-poi-image-source.mjs",
     "map:measure:check": "tsx --test scripts/checks/verify-map-measure.mjs",
+    "map:route-plan:check": "tsx --test scripts/checks/verify-map-route-plan-scoring.ts",
     "map:history:check": "tsx --test scripts/checks/verify-map-history.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",

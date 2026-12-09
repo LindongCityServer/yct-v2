@@ -7,6 +7,7 @@ import { getBeijingClockMinutes } from '../transit-realtime';
 import { buildMapPlaceRelationIndex } from '../map-place-relations';
 import { createTranslator } from '../i18n-catalog';
 import { buildMarkerRoadAccessIndex, buildRoadRouteGraph, buildRoutePlanOptions } from './engine';
+import { compareRoutePlanOptions } from './scoring';
 import { buildSecondaryPoiIndex, buildSecondaryPoiParentIndex } from './place-index';
 import { clockToServiceDayMinutes, normalizeServiceDayMinutes } from './schedule';
 import { formatMarkerDisplayName, getMarkerCenter, resolveLocalizedLabel } from './helpers';
@@ -204,7 +205,11 @@ export async function planMapRoute(input: MapRoutePlanRequest): Promise<MapRoute
 
   const limit = Math.min(Math.max(input.limit ?? 5, 1), 10);
   const selectedModes = listEnabledModes(enabledModes);
-  const options = plannedOptions.slice(0, limit).map((option) => ({
+  // 先按统一评分排序再截断，避免按插入顺序裁剪导致最佳方案（如直达）被丢弃。
+  const sortedOptions = [...plannedOptions].sort((left, right) =>
+    compareRoutePlanOptions(left, right, 'time'),
+  );
+  const options = sortedOptions.slice(0, limit).map((option) => ({
     ...summarizeOption(option),
     mapUrl: buildMapRouteUrl(origin, destination, selectedModes, option.id),
   }));
