@@ -68,6 +68,9 @@ export const mapSpatialProfileUpdateSchema = z.object({
   }),
 });
 
+const mapShapeRoleSchema = z.enum(['add', 'subtract']);
+const mapShapeRolesSchema = z.array(mapShapeRoleSchema).max(256).optional();
+
 export const mapGeometrySchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('Point'),
@@ -88,6 +91,7 @@ export const mapGeometrySchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('MultiRectangle'),
     rectangles: z.array(rectangleBoundsSchema).min(1).max(256),
+    shapeRoles: mapShapeRolesSchema,
   }),
   z.object({
     type: z.literal('Polygon'),
@@ -99,6 +103,7 @@ export const mapGeometrySchema = z.discriminatedUnion('type', [
       .array(z.array(z.array(coordinateSchema).min(4).max(2000)).min(1).max(64))
       .min(1)
       .max(32),
+    shapeRoles: mapShapeRolesSchema,
   }),
 ]);
 
@@ -226,6 +231,7 @@ const administrativeAreaBoundarySchema = z.union([
   z.object({
     type: z.literal('MultiRectangle'),
     rectangles: z.array(rectangleBoundsSchema).min(1).max(256),
+    shapeRoles: mapShapeRolesSchema,
   }),
   z.object({
     type: z.literal('Polygon'),
@@ -237,6 +243,7 @@ const administrativeAreaBoundarySchema = z.union([
       .array(z.array(z.array(coordinateSchema).min(4).max(2000)).min(1).max(64))
       .min(1)
       .max(32),
+    shapeRoles: mapShapeRolesSchema,
   }),
 ]);
 

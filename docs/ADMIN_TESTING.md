@@ -115,6 +115,7 @@ curl.exe -I "https://yct.shangxiaoguan.top/api/auth/ldpass/start?check=$(Get-Dat
 - `/admin/services`：更多服务入口草稿、审核和发布。
 - `/admin/transit`：旧线路数据导入、审核、发布，以及交通方式/可排班服务 Profile。
 - `/admin/map-poi`：公开 POI 投稿审核和发布。
+- `/admin/api-tokens`：管理员生成、查看、撤销自己的远程接口 Token；超级管理员可管理其他管理员。
 
 这些页面都需要真实 `ldpass` 登录态，并满足“YCT 本地管理员成员”或“`ldpass` 管理员角色”之一。未登录、未配置 `ldpass` 或非管理员用户访问时，应看到鉴权失败或权限不足，而不是后台数据。
 
@@ -150,3 +151,39 @@ curl.exe -I "https://yct.shangxiaoguan.top/api/auth/ldpass/start?check=$(Get-Dat
 - 管理员 PIN 二次确认来源仍待确认。
 - 本地 `.yct-data` 仓储只适合开发和单机验证，后续需要替换为数据库和 Transactional Outbox。
 - 票务订单草稿接口已存在，但前台不直接启用购票按钮；真实票券、核销、退票和对账仍待接入 `ldpass`。
+
+## 8. 翻译与远程批量管理
+
+### 8.1 翻译后台
+
+访问 `/admin/translations`：
+
+- 默认每页 50 条，可切换 20 / 50 / 100 / 200，并提供上一页 / 下一页与当前筛选总数；
+- 「只看缺译」只显示英文或繁体缺失的实体；
+- 保存成功 / 失败通过项目统一 toast 提示，同时保留行内状态文本；
+- 静态地图 POI 的翻译键是 `label:<源名称>`（道路为 `road-name:<源名称>`），不再使用带数组下标的快照 id。
+
+生产端地图 POI 重拉与初级翻译种子：
+
+```powershell
+pnpm map:pois:sync -- --write-seed
+pnpm map:pois:check
+```
+
+详见 [地图 POI 翻译与多形状区域](MAP_POI_TRANSLATIONS_AND_SHAPES.md)。
+
+### 8.2 远程批量管理接口
+
+1. 以管理员身份打开 `/admin/api-tokens`，填写名称、有效期后生成一个个人 Token；
+2. 确认明文 Token 只显示一次，关闭提示后列表只剩前缀；
+3. 用该 Token 调用 `GET /api/admin/remote/batch` 确认资源目录返回 6 类资源；
+4. 调用 `POST /api/admin/remote/batch`，先 `dryRun: true` 校验路径；
+5. 再执行一次真实操作（例如写一条测试翻译），确认响应 `summary.succeeded` 与后台结果一致；
+6. 回到 `/admin/api-tokens` 撤销该 Token，再用同一 Token 请求应返回 `401`；
+7. 用超级管理员打开同一页面，切换「全部管理员」，确认能看到并撤销其他管理员的 Token；
+8. 在后台「审计事件」或事件 Outbox 中确认出现 `AdminRemoteBatchExecuted`、
+   `AdminApiTokenCreated` 和 `AdminApiTokenRevoked`。
+
+普通管理员的 Token 不能查看其他管理员 Token，也不能调用超级管理员专属接口；Token 错误 / 过期 /
+已撤销返回 `401`，白名单外的路径返回 `400 invalid_remote_admin_batch`。完整字段与示例见
+[管理员远程批量管理接口](ADMIN_REMOTE_API.md)。

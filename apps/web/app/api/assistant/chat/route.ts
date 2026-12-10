@@ -28,6 +28,7 @@ import {
   shouldInjectPageContext,
   shouldInjectViewerProfile,
   shouldRunAssistantRetrieval,
+  type AssistantIntentAction,
   type AssistantIntentReference,
 } from '../../../../lib/assistant/intent';
 import { readQqAccountContext } from '../../../../lib/assistant/qq-account-context';
@@ -194,18 +195,26 @@ export async function POST(request: NextRequest) {
   const capabilities = normalizeAssistantCapabilities(body.capabilities);
   const allowedScopes = capabilities ? allowedScopesFor(capabilities) : undefined;
   const isGroupChannel = channel === 'qq-group';
-  // 群聊请求当前不携带账号上下文；这里不读取网页登录态，也不解析账号位置。
-  const accountContext = isGroupChannel ? undefined : readQqAccountContext(request);
+  // 群聊和单聊都可以带账号上下文；但 scope 必须和渠道一致，防止把单聊身份带进群聊。
+  const rawAccountContext = channel ? readQqAccountContext(request) : undefined;
+  const accountContext =
+    channel === 'qq-group'
+      ? rawAccountContext?.scope === 'group'
+        ? rawAccountContext
+        : undefined
+      : channel === 'qq-c2c'
+        ? rawAccountContext?.scope === 'c2c'
+          ? rawAccountContext
+          : undefined
+        : undefined;
   // 本路由的两个入口都带身份：QQ 通道必须通过机器人 HMAC 签名，网页通道必须登录临东通。
   // 因此外部接口工具（天气等第三方数据）在本路由始终可用；完全匿名的外部客户端只能走
   // /api/mcp，那里没有登录态，会按未登录处理（隐藏 requiresAuth 工具）。
   const authenticated = true;
-  const [currentLocation, viewer] = isGroupChannel
-    ? [undefined, { role: 'guest' as const }]
-    : await Promise.all([
-        resolveCurrentPlayerLocation(request, accountContext),
-        resolveViewerProfile(request, accountContext),
-      ]);
+  const [currentLocation, viewer] = await Promise.all([
+    resolveCurrentPlayerLocation(request, accountContext),
+    resolveViewerProfile(request, accountContext),
+  ]);
   const hasVerifiedAccount = viewer.role !== 'guest';
   const hasAccountContext = Boolean(accountContext) || hasVerifiedAccount;
   // 第 0 轮意图分类：只读当前问题，不读历史、不读账号对象，也不用于授权。
@@ -224,7 +233,12 @@ export async function POST(request: NextRequest) {
     hasLocation: Boolean(currentLocation),
   });
   if (precheck) {
-    return buildDirectAssistantReply(precheck.text, precheck.references, precheck.reasonCode);
+    return buildDirectAssistantReply(
+      precheck.text,
+      precheck.references,
+      precheck.reasonCode,
+      precheck.action,
+    );
   }
 
   // 按群范围：在检索和模型之前拦截，不产生检索和 token 成本。
@@ -243,8 +257,9 @@ export async function POST(request: NextRequest) {
   // 只有关键槽位（起终点/班次号/线路）确定时才把结构化槽位写进提示词与强制调用；
   // 只命中“机场/船票”等泛词时交给模型正常判断，避免抢答成班次查询。
   const actionableScheduleIntent = scheduleIntent?.actionable ? scheduleIntent : undefined;
-  const includeCurrentLocation = shouldInjectCurrentLocation(intent, channel);
+  const includeCurrentLocation = shouldInjectCurrentLocation(intent);
   const includePageContext = shouldInjectPageContext(intent);
+  const locationPrivacy = isGroupChannel ? 'fuzzy' : 'exact';
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
   const runRetrieval =
     shouldRunAssistantRetrieval(intent) || isEasterEggQuery(latestUserMessage.content);
@@ -254,6 +269,7 @@ export async function POST(request: NextRequest) {
         highlights: includePageContext ? page?.highlights : undefined,
         currentLocation: includeCurrentLocation ? currentLocation : undefined,
         currentLocationIntent: includeCurrentLocation,
+        locationPrivacy,
         nearbyIntent: isNearbyIntent(intent),
         scheduleIntent,
       })
@@ -286,9 +302,11 @@ export async function POST(request: NextRequest) {
     .trimEnd();
   // 时间、身份、页面与检索资料都属于会变化的内容，只拼进最后一条用户消息，
   // 系统提示与历史记录保持不变，模型的前缀缓存才能持续命中。
-  const viewerPrompt = shouldInjectViewerProfile(intent) ? buildViewerPrompt(viewer) : '';
+  const viewerPrompt = shouldInjectViewerProfile(intent)
+    ? buildViewerPrompt(viewer, { channel })
+    : '';
   const currentLocationPrompt = includeCurrentLocation
-    ? buildCurrentLocationPrompt(currentLocation)
+    ? buildCurrentLocationPrompt(currentLocation, { fuzzy: isGroupChannel })
     : '';
   const contextBlock = buildAssistantContextBlock({
     retrieval,
@@ -414,6 +432,7 @@ export async function POST(request: NextRequest) {
             const outcome = await runAssistantTool(toolName, scheduleIntent!.toolInput, {
               locale,
               pathname: page?.pathname,
+              currentLocation: includeCurrentLocation ? currentLocation : undefined,
               allowedScopes,
               authenticated,
             });
@@ -565,7 +584,13 @@ export async function POST(request: NextRequest) {
             const outcome = await runAssistantTool(
               call.function.name,
               parseToolArguments(call.function.arguments),
-              { locale, pathname: page?.pathname, allowedScopes, authenticated },
+              {
+                locale,
+                pathname: page?.pathname,
+                currentLocation: includeCurrentLocation ? currentLocation : undefined,
+                allowedScopes,
+                authenticated,
+              },
             );
             const addedReferences = addToolReferences(outcome.result.references);
             addToolCards(outcome.result.cards);
@@ -632,6 +657,7 @@ function buildDirectAssistantReply(
   text: string,
   references: AssistantIntentReference[],
   reasonCode: string,
+  action?: AssistantIntentAction,
 ): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -643,6 +669,7 @@ function buildDirectAssistantReply(
         references: references.map((reference, index) => ({ ...reference, id: index + 1 })),
         sourceStatus: 'ready',
         generatedAt: new Date().toISOString(),
+        ...(action ? { action } : {}),
         routing: {
           intent: 'precheck',
           confidence: 'high',

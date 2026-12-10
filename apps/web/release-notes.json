@@ -3,10 +3,177 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.32.0",
+      "releasedAt": "2026-12-10T07:32:08.940Z",
+      "sourceFingerprint": "4ddc84c23599f116c00d35a864831bfe0f7d49f591846c8f4b7e972815f175b1",
+      "themes": [
+        "map",
+        "web"
+      ],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "院落填充改用分类语义色，与 2.5D 标签颜色一致"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "点击 2.5D 体块进入详情，拖动体块或标签可平移地图"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "带编号出入口只显示编号图标，不再显示文字标签"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "默认高度改为双峰曲线：细小物体约 20 米、房间 5 米、写字楼峰值 200 米、大占地 5-6 米"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复旋转/缩放时体块遮挡标签显示不完整、遮挡顺序错误的问题"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "图层面板恢复 2D/2.5D 默认体验；真 3D 地图代码保留在 ?map3d=1 实验入口，当前版本封存入口"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
+      "version": "2.31.4",
+      "releasedAt": "2026-12-10T01:35:36.880Z",
+      "sourceFingerprint": "0b7b757420c9d3e68df02781dd6176c1b358955fdd194fb52643af0851e8a1c3",
+      "themes": [
+        "map",
+        "web"
+      ],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "院落填充改用分类语义色，与标签一致"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "点击2.5D体块进入详情，拖动体块或标签平移地图"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "带编号出入口只显示编号图标"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "默认高度改为双峰曲线，细小物体20米、房间5米、写字楼峰值200米、大占地5-6米"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
+      "version": "2.31.3",
+      "releasedAt": "2026-12-10T00:40:18.901Z",
+      "sourceFingerprint": "f9c8659cfe756495914aa0c8db0d0c7ff2e37c0959b9a0f52e8f974d36934f94",
+      "themes": [
+        "map",
+        "admin",
+        "web"
+      ],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图 POI 标签统一按分类语义色显示，并补齐英文与繁体译名"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图 2.5D 体块支持逐子图形高度、院落与楼栋区分、聚焦淡化与高亮"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "多矩形/多重多边形区域重叠时不再挖掉交集，只有减去图形才挖空"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "浅色模式地图底图与楼栋填充调整，标签描边更清晰"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "管理端新增受保护的远程接口与 API Token"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图 POI 编辑器支持正向与负向子图形，并可逐子图形设置体块高度"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
+      "version": "2.31.2",
+      "releasedAt": "2026-12-08T14:29:46.078Z",
+      "sourceFingerprint": "52fa975a1dd6837ac508c97eff04784bf0542acd073f35c3e9863381a974c6a6",
+      "themes": [
+        "qqbot",
+        "assistant",
+        "account",
+        "map",
+        "web"
+      ],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人群聊支持按发送者账号个性化：身份、模糊位置与从最后记录位置规划路线"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人绑定改为按需发链接：单聊登录即绑定，群聊保留确认码防止抢绑"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "群聊回答不再输出当前位置坐标，只给附近地名和路线结论"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复绑定页用 QQ 登录后跳回账户页，保留一次性绑定链接"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "临东通绑定页支持切换账号重新登录，群绑定 token 会先释放当前账号的认领"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "从我最后的位置按本人位置处理，缺少位置记录时给出明确提示而不是泛化回答"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.31.1",
       "releasedAt": "2026-12-05T14:34:47.118Z",
       "sourceFingerprint": "82b1f851980973d250f7725660971a945d93dc480fe4a8a55a358143661af965",
-      "themes": ["metro", "qqbot", "web", "api"],
+      "themes": [
+        "metro",
+        "qqbot",
+        "web",
+        "api"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -40,7 +207,14 @@
       "version": "2.31.0",
       "releasedAt": "2026-12-04T01:24:23.494Z",
       "sourceFingerprint": "53568c296946df7b0a28ed3631d61ef8b84258db478da394851a0ac15fa1e6fa",
-      "themes": ["assistant", "qqbot", "metro", "faq", "web", "api"],
+      "themes": [
+        "assistant",
+        "qqbot",
+        "metro",
+        "faq",
+        "web",
+        "api"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -79,7 +253,11 @@
       "version": "2.30.5",
       "releasedAt": "2026-12-03T08:17:31.723Z",
       "sourceFingerprint": "b47e5fc54df956ec5e7181ccbd01b273f31278ab775e4f28aae087b00f8299d3",
-      "themes": ["assistant", "qqbot", "api"],
+      "themes": [
+        "assistant",
+        "qqbot",
+        "api"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -113,7 +291,11 @@
       "version": "2.30.4",
       "releasedAt": "2026-12-03T03:42:05.098Z",
       "sourceFingerprint": "2bcd65d5f772c60fb330d66d1c2f6e409d11ff838e1a10b93ad2eb6f61bc8618",
-      "themes": ["materials", "qqbot", "weather"],
+      "themes": [
+        "materials",
+        "qqbot",
+        "weather"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -157,7 +339,12 @@
       "version": "2.30.3",
       "releasedAt": "2026-12-02T03:38:54.338Z",
       "sourceFingerprint": "a28b6687ce8f05c3940a3172ffae10961c6863aea4e7e36c1ef50e01483e2e57",
-      "themes": ["assistant", "materials", "qqbot", "faq"],
+      "themes": [
+        "assistant",
+        "materials",
+        "qqbot",
+        "faq"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -196,7 +383,9 @@
       "version": "2.30.2",
       "releasedAt": "2026-12-01T09:54:38.149Z",
       "sourceFingerprint": "15966d64f41b913403fee39a78c02eaae949f34636c2bb86656d8fd5b4ad16e8",
-      "themes": ["qqbot"],
+      "themes": [
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -230,7 +419,9 @@
       "version": "2.30.1",
       "releasedAt": "2026-12-01T08:58:16.682Z",
       "sourceFingerprint": "8ece17fea70e1e900f5b621f0da49f79877d82efe7a0d709627804dd9f1875cf",
-      "themes": ["qqbot"],
+      "themes": [
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -249,7 +440,14 @@
       "version": "2.30.0",
       "releasedAt": "2026-12-01T07:11:53.782Z",
       "sourceFingerprint": "a29b1cf5c4d8cbff849bbe56eada283873b9d33b7432df9ab47032df0822805e",
-      "themes": ["assistant", "materials", "qqbot", "web", "map", "icons"],
+      "themes": [
+        "assistant",
+        "materials",
+        "qqbot",
+        "web",
+        "map",
+        "icons"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -353,7 +551,12 @@
       "version": "2.29.0",
       "releasedAt": "2026-11-30T08:40:57.893Z",
       "sourceFingerprint": "4620f90e84ef628aae4563b26c3c19f250541458e4ad26143377df850386cc43",
-      "themes": ["materials", "transit", "qqbot", "icons"],
+      "themes": [
+        "materials",
+        "transit",
+        "qqbot",
+        "icons"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -427,7 +630,11 @@
       "version": "2.28.3",
       "releasedAt": "2026-11-27T06:25:13.734Z",
       "sourceFingerprint": "1173bed4b9e19f916ba3b04e494fa4eb5c7657d38bf2bf18137fe0272be1e8ce",
-      "themes": ["qqbot", "materials", "transit"],
+      "themes": [
+        "qqbot",
+        "materials",
+        "transit"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -471,7 +678,10 @@
       "version": "2.28.2",
       "releasedAt": "2026-11-26T03:15:37.546Z",
       "sourceFingerprint": "5ff4a71c16f7e220176b5f8a73253e7d677e5cc0a5a8a1c8abd949b1175e1f95",
-      "themes": ["materials", "qqbot"],
+      "themes": [
+        "materials",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -490,7 +700,11 @@
       "version": "2.28.1",
       "releasedAt": "2026-11-25T12:36:54.24Z",
       "sourceFingerprint": "a4e6e01a39eeaee782a4401c74cc9ff7dfaeb0fe3db241430d42860edd71f85c",
-      "themes": ["materials", "transit", "qqbot"],
+      "themes": [
+        "materials",
+        "transit",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -539,7 +753,11 @@
       "version": "2.28.0",
       "releasedAt": "2026-11-23T14:16:09.105Z",
       "sourceFingerprint": "554a9b68649c09131e4cc797cb84e5a406baaf594688f38cbbaf351dc10564d4",
-      "themes": ["qqbot", "materials", "transit"],
+      "themes": [
+        "qqbot",
+        "materials",
+        "transit"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -566,7 +784,11 @@
           "breaking": false,
           "summary": "车站资料弹窗读取示例/本机草稿的出口和结构资料，不再误报缺数据"
         },
-        { "category": "fix", "breaking": false, "summary": "修复旧版地铁方向牌长站名被画布裁切" },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复旧版地铁方向牌长站名被画布裁切"
+        },
         {
           "category": "feat",
           "breaking": false,
@@ -587,7 +809,11 @@
           "breaking": false,
           "summary": "物料卡主题色优先跟随线路色和牌面颜色"
         },
-        { "category": "feat", "breaking": false, "summary": "历史上的今天支持查询任意日期" },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "历史上的今天支持查询任意日期"
+        },
         {
           "category": "feat",
           "breaking": false,
@@ -638,7 +864,11 @@
           "breaking": false,
           "summary": "导视牌文本与大文本增加字号倍数参数，默认 1"
         },
-        { "category": "feat", "breaking": false, "summary": "导视牌增加首边距与尾边距开关" },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "导视牌增加首边距与尾边距开关"
+        },
         {
           "category": "feat",
           "breaking": false,
@@ -689,14 +919,26 @@
           "breaking": false,
           "summary": "修复 Next 开发服务启动时 instrument 预热把原生 resvg 模块打进浏览器导致的构建报错"
         },
-        { "category": "fix", "breaking": false, "summary": "旧版出口图标改为单色并保留原始边距" },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "旧版出口图标改为单色并保留原始边距"
+        },
         {
           "category": "feat",
           "breaking": false,
           "summary": "旧版模板地铁图标线路色改为外框填充，背景跟随导视牌"
         },
-        { "category": "fix", "breaking": false, "summary": "旧版模板箭头与出口图标缩放为 0.9" },
-        { "category": "feat", "breaking": false, "summary": "旧版模板库隐藏换乘类模板" },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "旧版模板箭头与出口图标缩放为 0.9"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "旧版模板库隐藏换乘类模板"
+        },
         {
           "category": "feat",
           "breaking": false,
@@ -719,7 +961,12 @@
       "version": "2.27.0",
       "releasedAt": "2026-11-23T13:24:28.763Z",
       "sourceFingerprint": "e03ed5f079b4c11aed1135fa9eedfca23c2f3fed0cd4caeafea9b83b28848354",
-      "themes": ["qqbot", "materials", "transit", "deploy"],
+      "themes": [
+        "qqbot",
+        "materials",
+        "transit",
+        "deploy"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -748,7 +995,10 @@
       "version": "2.26.0",
       "releasedAt": "2026-11-23T12:03:55.731Z",
       "sourceFingerprint": "336ffac5ef365bd5330507f84fb4fa94630efe46fffb9a6c496db7e9cda1d5bf",
-      "themes": ["qqbot", "deploy"],
+      "themes": [
+        "qqbot",
+        "deploy"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -772,7 +1022,12 @@
       "version": "2.25.0",
       "releasedAt": "2026-11-23T10:39:11.905Z",
       "sourceFingerprint": "b573fa4ddb0af7b1ed6363e529f081bfc3da59ecb1de5458acf8ad0d37980883",
-      "themes": ["transit", "materials", "web", "qqbot"],
+      "themes": [
+        "transit",
+        "materials",
+        "web",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -801,7 +1056,10 @@
       "version": "2.24.4",
       "releasedAt": "2026-11-23T03:37:27.578Z",
       "sourceFingerprint": "21762980b41cce40f6619aff7479c0790a6028404fd32b1cba82453eaa8fabf6",
-      "themes": ["materials", "qqbot"],
+      "themes": [
+        "materials",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "perf",
@@ -815,7 +1073,11 @@
       "version": "2.24.3",
       "releasedAt": "2026-11-21T03:16:46.943Z",
       "sourceFingerprint": "bfb710020de36c1889bdaff8de326d96a00e735d1b189b96c425ffbb7983dcf2",
-      "themes": ["materials", "web", "qqbot"],
+      "themes": [
+        "materials",
+        "web",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "style",
@@ -829,7 +1091,11 @@
       "version": "2.24.2",
       "releasedAt": "2026-11-21T02:10:40.004Z",
       "sourceFingerprint": "95a6e18a7683ed724b5badaf8c4fd70007f8dfe9f03a4f6c20b6fd1c82cfcb22",
-      "themes": ["materials", "qqbot", "web"],
+      "themes": [
+        "materials",
+        "qqbot",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -853,7 +1119,10 @@
       "version": "2.24.1",
       "releasedAt": "2026-11-20T02:32:53.268Z",
       "sourceFingerprint": "7fb3c2eb27d7d78b905660a396b5fd4f147b3b6b7336c7ab92ce45854ffe8c06",
-      "themes": ["qqbot", "materials"],
+      "themes": [
+        "qqbot",
+        "materials"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -887,7 +1156,11 @@
       "version": "2.24.0",
       "releasedAt": "2026-11-19T14:38:07.306Z",
       "sourceFingerprint": "cebc998cc0b9d6929890824ff9f0de73c101bd62eecd027bfe383427ae47a84a",
-      "themes": ["materials", "qqbot", "web"],
+      "themes": [
+        "materials",
+        "qqbot",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -931,7 +1204,11 @@
       "version": "2.23.0",
       "releasedAt": "2026-11-19T08:29:03.819Z",
       "sourceFingerprint": "14a72123a1d614f1d0f12ba65a697ad31e66851c1982154fd34c7d0862047df1",
-      "themes": ["assistant", "qqbot", "materials"],
+      "themes": [
+        "assistant",
+        "qqbot",
+        "materials"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -980,7 +1257,9 @@
       "version": "2.22.2",
       "releasedAt": "2026-11-19T06:41:05.236Z",
       "sourceFingerprint": "0a0271d2b0ca43aa3bfa19ed4f1fa22b72f3da24411e7a04ef8bce8ebe1ba3a4",
-      "themes": ["web"],
+      "themes": [
+        "web"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -994,7 +1273,10 @@
       "version": "2.22.1",
       "releasedAt": "2026-11-19T04:28:01.638Z",
       "sourceFingerprint": "b5c1671af8a9c189ddf2be03ab4438e839be0f35b44b814d1d415fb4b1ad5810",
-      "themes": ["web", "qqbot"],
+      "themes": [
+        "web",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1008,7 +1290,9 @@
       "version": "2.22.0",
       "releasedAt": "2026-11-18T09:29:26.29Z",
       "sourceFingerprint": "e35004ca04989f9593a5e4a14f7ca927793a09269547781e066f5ff11db9c241",
-      "themes": ["qqbot"],
+      "themes": [
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1037,7 +1321,9 @@
       "version": "2.21.7",
       "releasedAt": "2026-11-18T09:05:16.867Z",
       "sourceFingerprint": "bc12dbd11c1aa3680af9311b6b91815194778a71484bda6cbb4e9b4785219f91",
-      "themes": ["qqbot"],
+      "themes": [
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -1061,7 +1347,9 @@
       "version": "2.21.6",
       "releasedAt": "2026-11-18T07:38:20.613Z",
       "sourceFingerprint": "7d5da6a6a912d5b7aeb451c5d1620573cb979a5e4f333d3c28b668fde1c7640f",
-      "themes": ["qqbot"],
+      "themes": [
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -1080,7 +1368,9 @@
       "version": "2.21.5",
       "releasedAt": "2026-11-18T06:05:34.162Z",
       "sourceFingerprint": "7d5da6a6a912d5b7aeb451c5d1620573cb979a5e4f333d3c28b668fde1c7640f",
-      "themes": ["qqbot"],
+      "themes": [
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1109,7 +1399,10 @@
       "version": "2.21.4",
       "releasedAt": "2026-11-18T05:41:21.498Z",
       "sourceFingerprint": "4cc5be70e306eedbafe9596643a0712ab502aed2c47e5e4bc247b75bcff45f59",
-      "themes": ["web", "qqbot"],
+      "themes": [
+        "web",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1128,7 +1421,9 @@
       "version": "2.21.3",
       "releasedAt": "2026-11-18T04:53:22.667Z",
       "sourceFingerprint": "a50a3809d5981397cf564646e678d157831f9bf60d1fb326d0563288fe82241a",
-      "themes": ["qqbot"],
+      "themes": [
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1142,7 +1437,12 @@
       "version": "2.21.2",
       "releasedAt": "2026-11-18T03:45:48.764Z",
       "sourceFingerprint": "da7f4cf94075dd9d72d27685c72c0d9acf29cc672daa6dca8dafc787e1cb372a",
-      "themes": ["web", "admin", "materials", "qqbot"],
+      "themes": [
+        "web",
+        "admin",
+        "materials",
+        "qqbot"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1171,7 +1471,11 @@
       "version": "2.21.1",
       "releasedAt": "2026-11-15T07:38:34.849Z",
       "sourceFingerprint": "d63aee583529dc3185c52707d7f65da6655d3ce76c7813d61e7a34d7696bca45",
-      "themes": ["map", "web", "materials"],
+      "themes": [
+        "map",
+        "web",
+        "materials"
+      ],
       "changes": [
         {
           "category": "perf",
@@ -1195,7 +1499,10 @@
       "version": "2.21.0",
       "releasedAt": "2026-11-13T13:20:59.29Z",
       "sourceFingerprint": "ded6eb46caba847435cf8d9d90257c38b30c940473251c948d27ad3ef44cf357",
-      "themes": ["materials", "web"],
+      "themes": [
+        "materials",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1299,7 +1606,10 @@
       "version": "2.20.0",
       "releasedAt": "2026-11-04T09:48:32.417Z",
       "sourceFingerprint": "3380ba51501d1f64f1c585f6ee31dd97e44fa18f31d8b75bcd619952217959e8",
-      "themes": ["map", "web"],
+      "themes": [
+        "map",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1333,7 +1643,12 @@
       "version": "2.19.0",
       "releasedAt": "2026-11-03T12:28:38.743Z",
       "sourceFingerprint": "0b7a622872e8074c635de6ca06539288e204b95b20769bb35db6651571c697e1",
-      "themes": ["map", "transit", "admin", "web"],
+      "themes": [
+        "map",
+        "transit",
+        "admin",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1350,8 +1665,16 @@
           "breaking": false,
           "summary": "地图新增测距与测面积工具，含自交与退化边界校验"
         },
-        { "category": "feat", "breaking": false, "summary": "在线玩家胶囊可点击跳转玩家板块" },
-        { "category": "feat", "breaking": false, "summary": "后台概览指标块可点击跳转对应板块" },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "在线玩家胶囊可点击跳转玩家板块"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "后台概览指标块可点击跳转对应板块"
+        },
         {
           "category": "fix",
           "breaking": false,
@@ -1362,13 +1685,21 @@
           "breaking": false,
           "summary": "POI 相册主图限制展示尺寸并预取相邻图片"
         },
-        { "category": "fix", "breaking": false, "summary": "POI 分享卡片补充简介与固定比例配图" },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "POI 分享卡片补充简介与固定比例配图"
+        },
         {
           "category": "fix",
           "breaking": false,
           "summary": "服务器状态优先确认 MCBE 外网可达，地图故障时标记未知并保留玩家状态"
         },
-        { "category": "fix", "breaking": false, "summary": "后台 POI 进入工作台前提示未保存修改" },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "后台 POI 进入工作台前提示未保存修改"
+        },
         {
           "category": "style",
           "breaking": false,
@@ -1381,7 +1712,13 @@
       "version": "2.18.0",
       "releasedAt": "2026-11-02T12:23:26.518Z",
       "sourceFingerprint": "56500072e0f7f001c6a156260612df5d41ae686179865615b014aa92384485d3",
-      "themes": ["transit", "admin", "map", "assistant", "web"],
+      "themes": [
+        "transit",
+        "admin",
+        "map",
+        "assistant",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1440,7 +1777,14 @@
       "version": "2.17.1",
       "releasedAt": "2026-10-31T14:17:40.765Z",
       "sourceFingerprint": "274ee93899a9d74c762ea2c3aa1ec637a7ee64ed30f9880f46a56b9ab2e7e4ca",
-      "themes": ["assistant", "admin", "map", "deploy", "search", "transit"],
+      "themes": [
+        "assistant",
+        "admin",
+        "map",
+        "deploy",
+        "search",
+        "transit"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1484,7 +1828,14 @@
       "version": "2.17.0",
       "releasedAt": "2026-10-30T09:24:58.633Z",
       "sourceFingerprint": "80db0ef6c101794fc73f937f4fee98fa73df9f188d496cbe21fcc0d6957a31ac",
-      "themes": ["map", "transit", "materials", "portal", "i18n", "api"],
+      "themes": [
+        "map",
+        "transit",
+        "materials",
+        "portal",
+        "i18n",
+        "api"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1543,7 +1894,12 @@
       "version": "2.16.1",
       "releasedAt": "2026-10-29T16:38:27.367Z",
       "sourceFingerprint": "a3c95391e5f2b2a2dc7aecf182faf9849f0529c3136f0f72442e56bde7eb653b",
-      "themes": ["admin", "search", "web", "deploy"],
+      "themes": [
+        "admin",
+        "search",
+        "web",
+        "deploy"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -1565,7 +1921,11 @@
           "breaking": false,
           "summary": "POI 长简介在后台列表默认收起并支持展开"
         },
-        { "category": "feat", "breaking": false, "summary": "线路运营公司名称支持配置官网外链" },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "线路运营公司名称支持配置官网外链"
+        },
         {
           "category": "fix",
           "breaking": false,
@@ -1677,7 +2037,13 @@
       "version": "2.15.0",
       "releasedAt": "2026-10-27T22:39:47.221Z",
       "sourceFingerprint": "1e1a3dcdbefd20196697773349698812e3c910f2a9c1c8f9834a7a375dec74d2",
-      "themes": ["search", "web", "map", "transit", "api"],
+      "themes": [
+        "search",
+        "web",
+        "map",
+        "transit",
+        "api"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1736,7 +2102,11 @@
       "version": "2.14.0",
       "releasedAt": "2026-10-27T08:21:26.76Z",
       "sourceFingerprint": "b34bb4c7c9e7faafc6d1fd0518ef1ba198123db8c4ff5306034235e2d84e1c71",
-      "themes": ["map", "transit", "search"],
+      "themes": [
+        "map",
+        "transit",
+        "search"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1770,7 +2140,11 @@
       "version": "2.13.0",
       "releasedAt": "2026-10-26T19:57:27.105Z",
       "sourceFingerprint": "7c4f193a49b33fb0c2002504548385e91d72eca8ecb5da730c16d59c9322db02",
-      "themes": ["search", "web", "portal"],
+      "themes": [
+        "search",
+        "web",
+        "portal"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1814,7 +2188,9 @@
       "version": "2.12.10",
       "releasedAt": "2026-10-25T17:28:58.764Z",
       "sourceFingerprint": "8e95418003239d4121f03a5dd51dc5912df19d610c765b9991ff58a9cf924147",
-      "themes": ["map"],
+      "themes": [
+        "map"
+      ],
       "changes": [
         {
           "category": "style",
@@ -1831,7 +2207,11 @@
           "breaking": false,
           "summary": "路线规划完成、路书折叠与窗口变化时按标签宽度自动取景，折叠态展示选中路线概要"
         },
-        { "category": "fix", "breaking": false, "summary": "修复路书折叠仍被判定为展开的问题" }
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复路书折叠仍被判定为展开的问题"
+        }
       ],
       "bump": "patch"
     },
@@ -1839,7 +2219,10 @@
       "version": "2.12.9",
       "releasedAt": "2026-10-24T16:58:09.89Z",
       "sourceFingerprint": "9bfc8dd409cc2d813d27a2f0a6fb305db9f598c49545a27c0fc9bee7a5fd5e14",
-      "themes": ["materials", "map"],
+      "themes": [
+        "materials",
+        "map"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1878,7 +2261,9 @@
       "version": "2.12.8",
       "releasedAt": "2026-10-24T14:35:21.248Z",
       "sourceFingerprint": "7a5f198c14aa3ebd07121247ce2c7a05f95f9e9fdcce099dfba55c54fac79c46",
-      "themes": ["materials"],
+      "themes": [
+        "materials"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1902,7 +2287,11 @@
       "version": "2.12.7",
       "releasedAt": "2026-10-22T14:51:12.279Z",
       "sourceFingerprint": "884a26e5cb636433e8a01498c5ff08dac101971d3ec50625a489c640cec1196f",
-      "themes": ["materials", "i18n", "web"],
+      "themes": [
+        "materials",
+        "i18n",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1941,7 +2330,9 @@
       "version": "2.12.6",
       "releasedAt": "2026-09-22T20:33:27.162Z",
       "sourceFingerprint": "e68b7a7416414840c94ef774aa1d75455e72e12f2b69dc90673b79d37be895b5",
-      "themes": ["web"],
+      "themes": [
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1955,7 +2346,9 @@
       "version": "2.12.5",
       "releasedAt": "2026-09-22T18:18:04.183Z",
       "sourceFingerprint": "e040bea62a69246912b7c289ad1d3f62645a8a3c8e6e9699ad32a8ddaf220b33",
-      "themes": ["web"],
+      "themes": [
+        "web"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -1969,7 +2362,9 @@
       "version": "2.12.4",
       "releasedAt": "2026-09-22T06:36:22.065Z",
       "sourceFingerprint": "2ebe92a82d7b93b1013748cdde9de121e2b00719b7da04f54ea6bb5eac22b594",
-      "themes": ["web"],
+      "themes": [
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -1988,7 +2383,10 @@
       "version": "2.12.3",
       "releasedAt": "2026-09-21T11:40:48.808Z",
       "sourceFingerprint": "bd125c5b5fc463f5acf0535c71c2428bef04705877b1ab97fbc5d99265838340",
-      "themes": ["deploy", "build"],
+      "themes": [
+        "deploy",
+        "build"
+      ],
       "changes": [
         {
           "category": "fix",
@@ -2002,7 +2400,15 @@
       "version": "2.12.2",
       "releasedAt": "2026-09-20T04:45:48.466Z",
       "sourceFingerprint": "3b8910aca0bdbcb59b2768244629f73aaf82cb4c301585e686f16af5c8501ba4",
-      "themes": ["materials", "web", "map", "transit", "telegraph", "admin", "deploy"],
+      "themes": [
+        "materials",
+        "web",
+        "map",
+        "transit",
+        "telegraph",
+        "admin",
+        "deploy"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2054,7 +2460,11 @@
           "breaking": false,
           "summary": "修复部署包缺少 Next 运行时依赖导致服务无法启动的问题"
         },
-        { "category": "fix", "breaking": false, "summary": "优化部署包暂存步骤的文件拷贝性能" }
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "优化部署包暂存步骤的文件拷贝性能"
+        }
       ],
       "bump": "patch"
     },
@@ -2062,7 +2472,11 @@
       "version": "2.12.1",
       "releasedAt": "2026-08-29T09:15:26.43Z",
       "sourceFingerprint": "abdda6cdd18493fadcbb953a9ded581640df784aad32f4389a8ab220838b6228",
-      "themes": ["telegraph", "portal", "icons"],
+      "themes": [
+        "telegraph",
+        "portal",
+        "icons"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2091,7 +2505,12 @@
       "version": "2.12.0",
       "releasedAt": "2026-08-29T03:08:14.007Z",
       "sourceFingerprint": "a635048ea325e8a10bc0efd1867afa0d30b19cef59f722b03dbb27c3afce93e0",
-      "themes": ["telegraph", "web", "materials", "portal"],
+      "themes": [
+        "telegraph",
+        "web",
+        "materials",
+        "portal"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2125,7 +2544,11 @@
       "version": "2.11.1",
       "releasedAt": "2026-08-20T02:09:00.634Z",
       "sourceFingerprint": "bcd75341e6e4cc33116bf7fba174919346e45964fc62b173922ee36b2150cd72",
-      "themes": ["transit", "admin", "map"],
+      "themes": [
+        "transit",
+        "admin",
+        "map"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2149,7 +2572,15 @@
       "version": "2.11.0",
       "releasedAt": "2026-08-19T15:53:31.124Z",
       "sourceFingerprint": "605468d3069153fe747499197459f40c76ee2e282ba8df609ec23e24177d5b95",
-      "themes": ["travel", "ticketing", "transit", "admin", "offline", "web", "icons"],
+      "themes": [
+        "travel",
+        "ticketing",
+        "transit",
+        "admin",
+        "offline",
+        "web",
+        "icons"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2193,7 +2624,11 @@
       "version": "2.10.0",
       "releasedAt": "2026-08-17T11:14:48.1Z",
       "sourceFingerprint": "3b636beed7c390e2271ddecddd51b0dd50295fcc256900acc8070c969635fbad",
-      "themes": ["icons", "admin", "web"],
+      "themes": [
+        "icons",
+        "admin",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2217,7 +2652,11 @@
       "version": "2.9.2",
       "releasedAt": "2026-08-16T08:45:10.612Z",
       "sourceFingerprint": "262770c611adf072ecc204a76166cee9cac107b78e34c06d7994457ac1598c43",
-      "themes": ["materials", "account", "web"],
+      "themes": [
+        "materials",
+        "account",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2245,7 +2684,13 @@
       "version": "2.9.1",
       "releasedAt": "2026-08-09T03:55:10.226Z",
       "sourceFingerprint": "6b1bac67deebd1c7ef925ed1efc1bd9d1172e930890150c35ec8b55137adeec8",
-      "themes": ["map", "admin", "content", "account", "web"],
+      "themes": [
+        "map",
+        "admin",
+        "content",
+        "account",
+        "web"
+      ],
       "changes": [
         {
           "category": "feat",
@@ -2283,7 +2728,16 @@
       "version": "2.9.0",
       "releasedAt": "2026-08-08T10:03:19.058Z",
       "sourceFingerprint": "f782eebfb5f7593d8b2b4a7939a7a9f8201e5724d299259c7964235d86cfb592",
-      "themes": ["map", "admin", "materials", "portal", "api", "web", "changelog", "help"],
+      "themes": [
+        "map",
+        "admin",
+        "materials",
+        "portal",
+        "api",
+        "web",
+        "changelog",
+        "help"
+      ],
       "changes": [
         {
           "category": "feat",

@@ -58,10 +58,17 @@ export interface AssistantIntentInput {
 
 export type AssistantIntentReference = Omit<AssistantReference, 'id'>;
 
+export interface AssistantIntentAction {
+  type: 'bind_qq';
+  scope: 'c2c' | 'group';
+}
+
 export interface AssistantIntentPrecheck {
   text: string;
   references: AssistantIntentReference[];
   reasonCode: string;
+  /** 机器人收到后可以改成发一键绑定链接，而不是只回一段“请 /绑定”的文字。 */
+  action?: AssistantIntentAction;
 }
 
 const accountDataLabels: Record<AssistantAccountDataKind, string> = {
@@ -82,10 +89,11 @@ const ownsTicketPattern = /我(?:买|订|购)的(?:票|车票|船票|机票|门�
 const routeActionPattern =
   /怎么走|怎么去|怎么到|怎么坐|怎么前往|如何去|如何到|如何前往|怎样去|路线|规划路线|换乘|坐几路|坐什么车|打车|步行|骑车|出发|前往|去往/u;
 
-const selfPositionPattern = /我(?:现在|目前)?的?(?:当前)?(?:位置|坐标)|当前位置/u;
+const selfPositionPattern =
+  /我(?:现在|目前|最后|上次|最近)?(?:记录|保存)?的?(?:当前)?(?:位置|坐标)|当前位置/u;
 
 const selfRouteReferencePattern =
-  /从我这|从我这里|从我现在|从我的位置|从当前位置|以我为(?:起点|出发点)|以我的位置|由我这|我这(?:去|到|往|出发)|我这里(?:去|到|往|出发)/u;
+  /从我这|从我这里|从我现在|从我的位置|从我的?(?:最后|上次|最近)(?:记录|保存)?的?位置|从我(?:最后|上次|最近)(?:记录|保存)?的?位置|从当前位置|以我为(?:起点|出发点)|以我的位置|由我这|我这(?:去|到|往|出发)|我这里(?:去|到|往|出发)/u;
 
 const routeEndpointPattern =
   /(?:从|由)\s*[^，。！？?]{1,20}\s*(?:到|去|往|前往|去往)\s*[^，。！？?]{1,20}/u;
@@ -94,7 +102,7 @@ const abbreviatedRoutePattern =
   /[^，。！？?]{1,20}\s*(?:到|去)\s*[^，。！？?]{1,20}\s*(?:怎么走|怎么去|怎么坐|如何走|如何到|如何前往|路线)/u;
 
 const selfLocationPattern =
-  /我(?:现在|目前|人|这边)?(?:到底|究竟)?(?:在|位于)(?:哪|哪里|哪儿|什么位置|什么地方)|我(?:现在|目前)?的?(?:当前)?(?:位置|坐标)|当前位置(?:在哪|是什么)?/u;
+  /我(?:现在|目前|人|这边)?(?:到底|究竟)?(?:在|位于)(?:哪|哪里|哪儿|什么位置|什么地方)|我(?:现在|目前|最后|上次|最近)?(?:记录|保存)?的?(?:当前)?(?:位置|坐标)|当前位置(?:在哪|是什么)?/u;
 
 const nearbyWordPattern = /附近|周边|周围/u;
 const nearestWordPattern = /离[^，。！？?]{1,20}最近|最近的/u;
@@ -348,20 +356,13 @@ export function buildAssistantIntentPrecheck(input: {
   const { result, channel } = input;
   const hasVerifiedAccount = input.hasVerifiedAccount ?? input.hasAccountContext;
 
-  if (result.privateOnly && channel === 'qq-group') {
-    return {
-      text: buildGroupPrivateText(result),
-      references: [],
-      reasonCode: 'precheck.private_only_group',
-    };
-  }
-
   if (result.accountDataKind) {
     const label = accountDataLabels[result.accountDataKind];
     return {
       text: [
         `问一问暂未接入账号内的${label}查询，不能读取或代查你的${label}。`,
         '现在可以查询的是公开的线路、站点、地点、班次和运营公告；账号数据请以站内对应页面为准。',
+        channel === 'qq-group' ? '群聊里不会读取账号数据，需要账号数据请私聊机器人。' : '',
         input.hasAccountContext ? '' : '登录或绑定账号不会改变这一点。',
       ]
         .filter(Boolean)
@@ -372,23 +373,28 @@ export function buildAssistantIntentPrecheck(input: {
   }
 
   if (result.needsAccount && !input.hasAccountContext) {
+    if (channel === 'qq-c2c' || channel === 'qq-group') {
+      return {
+        text:
+          channel === 'qq-group'
+            ? '还没有识别到你的临东通账号。可以点机器人紧接着发出的绑定链接，用 QQ 登录临东通；登录后把网页显示的 6 位确认码发回本群即可完成绑定，不用再发 /绑定。服务器账号验证状态以临东通账号为准。'
+            : '这个问题需要用到你的临东通账号，但当前 QQ 还没有绑定。可以点机器人发出的一键绑定链接，用 QQ 登录临东通后自动完成绑定；服务器账号验证状态以临东通账号为准。也可以发送 /绑定。',
+        references: [],
+        reasonCode: 'precheck.account_required',
+        action: { type: 'bind_qq', scope: channel === 'qq-group' ? 'group' : 'c2c' },
+      };
+    }
     return {
-      text:
-        channel === 'qq-c2c'
-          ? '这个问题需要用到你的临东通账号，但当前 QQ 还没有绑定。请先私聊发送 /绑定 完成绑定，并确认服务器账号已验证，然后再问一次。'
-          : '这个问题需要用到你的账号信息。请先在「账号设置」登录临东通，并验证服务器账号，然后再问一次。',
-      references:
-        channel === 'qq-c2c'
-          ? []
-          : [
-              {
-                title: '账号设置',
-                source: '雨城通',
-                href: '/account',
-                snippet: '登录临东通并验证服务器账号',
-                tone: 'page',
-              },
-            ],
+      text: '这个问题需要用到你的账号信息。请先在「账号设置」登录临东通，并验证服务器账号，然后再问一次。',
+      references: [
+        {
+          title: '账号设置',
+          source: '雨城通',
+          href: '/account',
+          snippet: '登录临东通并验证服务器账号',
+          tone: 'page',
+        },
+      ],
       reasonCode: 'precheck.account_required',
     };
   }
@@ -398,7 +404,9 @@ export function buildAssistantIntentPrecheck(input: {
       text:
         channel === 'qq-c2c'
           ? 'QQ 已经绑定临东通，但服务器账号还没有验证，暂时不能用这个功能。请到临东通「账号设置」完成服务器账号验证后再问。'
-          : '你的临东通账号还没有验证服务器账号，暂时不能用这个功能。请到「账号设置」完成服务器账号验证后再问。',
+          : channel === 'qq-group'
+            ? '已经识别到你的临东通账号，但服务器账号还没有验证，暂时不能用这个功能。请到临东通「账号设置」完成服务器账号验证后再问。'
+            : '你的临东通账号还没有验证服务器账号，暂时不能用这个功能。请到「账号设置」完成服务器账号验证后再问。',
       references: [
         {
           title: '账号设置',
@@ -431,20 +439,6 @@ export function buildAssistantIntentPrecheck(input: {
   return undefined;
 }
 
-/** 群聊里只提示去私聊或账号设置，不读取、也不暗示群里存在账号绑定。 */
-function buildGroupPrivateText(result: AssistantIntentResult): string {
-  if (result.intent === 'identity') {
-    return '群聊里无法确认你的账号身份，也不会读取账号资料。请私聊机器人发送 /绑定，绑定临东通并验证服务器账号后再问。';
-  }
-  if (result.intent === 'account_data') {
-    return '票务、订单、乘车码、收藏和提醒属于账号数据，群聊不会读取；问一问目前也还没有接入这些查询。请私聊机器人发送 /绑定 绑定临东通，或直接到站内对应页面查看。';
-  }
-  if (result.intent === 'nearby') {
-    return '群聊里不能读取你的账号位置，也无法判断“离我最近/我附近”是哪里。请私聊机器人发送 /绑定 绑定临东通并验证服务器账号后再问。';
-  }
-  return '群聊里不能读取你的账号位置。需要查看“我在哪”或从当前位置出发时，请私聊机器人发送 /绑定 绑定临东通并验证服务器账号后再问。';
-}
-
 /** 有账号但没有位置记录：给出原因和地图手动定位入口，不让模型猜坐标。 */
 function buildMissingLocationText(intent: AssistantIntent): string {
   if (intent === 'nearby') {
@@ -467,14 +461,11 @@ export function isNearbyIntent(result: AssistantIntentResult): boolean {
 }
 
 /**
- * 群聊里即使是需要账号的意图，也不应该把位置注入上下文。
- * 预检会先拦住这类请求；这个函数是第二道保险。
+ * 需要本人位置的意图才注入当前位置。
+ * 群聊也会注入，但调用方必须同时传 locationPrivacy='fuzzy'，只保留附近地名、不输出坐标。
  */
-export function shouldInjectCurrentLocation(
-  result: AssistantIntentResult,
-  channel?: 'qq-group' | 'qq-c2c',
-): boolean {
-  return result.needsLocation && channel !== 'qq-group';
+export function shouldInjectCurrentLocation(result: AssistantIntentResult): boolean {
+  return result.needsLocation;
 }
 
 /** 寒暄、服务器状态和身份问题不需要全站检索；身份资料由 viewer prompt 提供。 */

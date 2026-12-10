@@ -31,6 +31,12 @@ import type {
 export interface MapRouteEndpointInput {
   markerId?: string;
   name?: string;
+  /**
+   * 直接给坐标的起点（目前用于“从我的位置出发”）。
+   * 坐标会构造成一个临时 Point 标记参与路网接入，但不会写进地图深链的 oi 参数。
+   */
+  coordinate?: [number, number];
+  label?: string;
 }
 
 export interface MapRoutePlanRequest {
@@ -140,9 +146,15 @@ export async function planMapRoute(input: MapRoutePlanRequest): Promise<MapRoute
 
   const locale = input.locale ?? 'zh-CN';
   const markers = snapshotRecord.snapshot.markers.map((marker) => localizeMarker(marker, locale));
-  const originMarker = resolveEndpoint(input.origin, markers);
+  const coordinateMarker = input.origin.coordinate
+    ? createCoordinateMarker(input.origin.coordinate, input.origin.label)
+    : undefined;
+  if (coordinateMarker) {
+    markers.push(coordinateMarker);
+  }
+  const originMarker = coordinateMarker ?? resolveEndpoint(input.origin, markers);
   const destinationMarker = resolveEndpoint(input.destination, markers);
-  const origin = describeEndpoint(originMarker);
+  const origin = describeEndpoint(originMarker, { omitId: Boolean(coordinateMarker) });
   const destination = describeEndpoint(destinationMarker);
 
   const [spatialProfile, transitOverview] = await Promise.all([
@@ -328,6 +340,8 @@ function localizeMarker(
     ...marker,
     label: resolveLocalizedLabel(marker.label, marker.localizedLabels, locale),
     sourceLabel: marker.label,
+    hasCurrentLanguageLabel:
+      locale === 'zh-CN' || Boolean(marker.localizedLabels?.[locale]?.trim()),
   };
 }
 
@@ -448,17 +462,43 @@ function scoreMarker(marker: LocalizedMapMarker, normalizedQuery: string): numbe
   return 0;
 }
 
-function describeEndpoint(marker: LocalizedMapMarker): MapRoutePlanEndpoint {
+function describeEndpoint(
+  marker: LocalizedMapMarker,
+  options: { omitId?: boolean } = {},
+): MapRoutePlanEndpoint {
   const coordinate = getMarkerCenter(marker);
   if (!coordinate) {
     throw new MapRoutePlanError(`地点“${marker.label}”缺少可用坐标，无法参与路线规划。`);
   }
   return {
-    id: marker.id,
+    ...(options.omitId ? {} : { id: marker.id }),
     label: formatMarkerDisplayName(marker.label),
     coordinate,
     categoryId: marker.categoryId,
   };
+}
+
+const coordinateEndpointMarkerId = '__yct_current_location__';
+
+/**
+ * 把“我的位置”坐标包装成临时 Point 标记，让路网接入、公交站点和步行段都走现有引擎。
+ * 它只存在于本次规划，不写入地图快照；地图深链也只用 o 坐标，不带 oi 标记 ID。
+ */
+function createCoordinateMarker(
+  coordinate: [number, number],
+  label: string | undefined,
+): LocalizedMapMarker {
+  const markerLabel = label?.trim() || '我的位置';
+  return {
+    id: coordinateEndpointMarkerId,
+    label: markerLabel,
+    sourceLabel: markerLabel,
+    categoryId: 'player',
+    geometry: {
+      type: 'Point',
+      coordinates: [coordinate[0], coordinate[1]],
+    },
+  } as LocalizedMapMarker;
 }
 
 function isPointMarker(marker: MapMarkerSnapshot['markers'][number]): marker is PointMarker {

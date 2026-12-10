@@ -108,6 +108,11 @@ export interface AssistantRetrievalOptions {
   currentLocation?: CurrentPlayerLocation;
   /** 调用方已确认这是本人位置问题；没有 currentLocation 时给出地图手动定位入口。 */
   currentLocationIntent?: boolean;
+  /**
+   * 群聊使用 fuzzy：只给附近地名，不把坐标写进资料和入口。
+   * 单聊/网页默认 exact，保留“当前位置”坐标与地图预填链接。
+   */
+  locationPrivacy?: 'exact' | 'fuzzy';
   /** 调用方已确认这是“我附近/离我最近”类问题，即使问句里没有“附近”也按周边检索。 */
   nearbyIntent?: boolean;
   /** 确定性班次槽位；存在时预检索使用结构化 OD/日期，而不是整句 includes。 */
@@ -433,30 +438,40 @@ export async function buildAssistantRetrieval(
   // 没有位置记录时，只有意图层确认是本人位置问题才给手动定位入口。
   const currentLocation = options.currentLocation;
   const wantsCurrentLocation = Boolean(currentLocation && options.currentLocationIntent);
-  if (currentLocation && wantsCurrentLocation) {
-    addReference({
-      title: `${currentLocation.playerName}（当前位置）`,
-      source: '当前位置',
-      href: `/map?x=${Math.round(currentLocation.x)}&z=${Math.round(currentLocation.z)}&label=${encodeURIComponent(currentLocation.playerName)}`,
-      asOf: currentLocation.lastSeenAt,
-      snippet: [
-        `坐标 ${Math.round(currentLocation.x)}, ${Math.round(currentLocation.z)}`,
-        '服务器记录的最后位置，以地图上的玩家标记为准',
-      ].join(' · '),
-      tone: 'place',
-    });
-  }
   const markerPoints =
     markersResult.status === 'fulfilled' && markersResult.value
       ? markersResult.value.snapshot.markers
       : [];
   if (currentLocation && wantsCurrentLocation) {
-    for (const reference of buildCurrentLocationRouteReferences(
-      query,
-      markerPoints,
-      currentLocation,
-    )) {
-      addReference(reference);
+    if (options.locationPrivacy === 'fuzzy') {
+      const nearestPlace = findNearestPlaceLabel(currentLocation, markerPoints);
+      addReference({
+        title: '你的位置范围',
+        source: '当前位置',
+        snippet: nearestPlace
+          ? `在「${nearestPlace}」附近；群聊只显示模糊位置，不展示坐标。`
+          : '服务器记录了你的最后位置；群聊只显示模糊位置，不展示坐标。',
+        tone: 'place',
+      });
+    } else {
+      addReference({
+        title: `${currentLocation.playerName}（当前位置）`,
+        source: '当前位置',
+        href: `/map?x=${Math.round(currentLocation.x)}&z=${Math.round(currentLocation.z)}&label=${encodeURIComponent(currentLocation.playerName)}`,
+        asOf: currentLocation.lastSeenAt,
+        snippet: [
+          `坐标 ${Math.round(currentLocation.x)}, ${Math.round(currentLocation.z)}`,
+          '服务器记录的最后位置，以地图上的玩家标记为准',
+        ].join(' · '),
+        tone: 'place',
+      });
+      for (const reference of buildCurrentLocationRouteReferences(
+        query,
+        markerPoints,
+        currentLocation,
+      )) {
+        addReference(reference);
+      }
     }
   } else {
     // 没有账号位置时，至少把目的地带到地图上，让用户自己补起点。
@@ -1667,6 +1682,42 @@ function buildFeedbackIssueUrl(query: string, locale: LocaleCode): string {
         ].join('\n');
 
   return `${feedbackIssueBaseUrl}?${new URLSearchParams({ title, body }).toString()}`;
+}
+
+/** 群聊位置模糊化：只取最近的地名，不回传坐标；超过一定距离就不说具体地点。 */
+function findNearestPlaceLabel(
+  location: { x: number; z: number },
+  markers: Array<{
+    label: string;
+    categoryId?: string;
+    geometry: { type: string; coordinates?: unknown };
+  }>,
+): string | undefined {
+  let nearestLabel: string | undefined;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  for (const marker of markers) {
+    if (marker.geometry.type !== 'Point' || !Array.isArray(marker.geometry.coordinates)) {
+      continue;
+    }
+    const [x, z] = marker.geometry.coordinates as [number, number];
+    const category = marker.categoryId?.trim().toLowerCase();
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(z) ||
+      !category ||
+      category === 'player' ||
+      category === 'road' ||
+      category === 'transit-line'
+    ) {
+      continue;
+    }
+    const distance = Math.hypot(x - location.x, z - location.z);
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      nearestLabel = marker.label;
+    }
+  }
+  return nearestDistance <= 600 ? nearestLabel : undefined;
 }
 
 function buildContextText(

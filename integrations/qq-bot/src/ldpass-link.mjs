@@ -21,10 +21,10 @@ export class QqLinkClient {
     return Boolean(this.baseUrl && this.secret);
   }
 
-  async createToken(openId) {
+  async createToken(openId, { auto = false } = {}) {
     const payload = await this.request('/api/internal/qq-link/token', {
       method: 'POST',
-      body: { openId, scope: 'c2c', groupOpenId: null },
+      body: { openId, scope: 'c2c', groupOpenId: null, ...(auto ? { autoConfirm: true } : {}) },
     });
     if (typeof payload?.url !== 'string' || !payload.url) {
       throw new QqLinkError('临东通没有返回可用的绑定链接。', 'invalid_response');
@@ -43,10 +43,10 @@ export class QqLinkClient {
     return payload.link;
   }
 
-  async createGroupToken({ openId, groupOpenId }) {
+  async createGroupToken({ openId, groupOpenId, auto = false }) {
     const payload = await this.request('/api/internal/qq-link/token', {
       method: 'POST',
-      body: { openId, scope: 'group', groupOpenId },
+      body: { openId, scope: 'group', groupOpenId, ...(auto ? { autoConfirm: true } : {}) },
     });
     if (typeof payload?.url !== 'string' || !payload.url) {
       throw new QqLinkError('临东通没有返回可用的绑定链接。', 'invalid_response');

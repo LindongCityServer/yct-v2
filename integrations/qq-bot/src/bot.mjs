@@ -22,7 +22,7 @@ import { OpsRecipientStore, OpsReminder, OpsReminderStore } from './ops-reminder
 import { startEventBridge } from './event-bridge.mjs';
 import { PlayerEventMonitor } from './player-events.mjs';
 import { QqLinkClient } from './ldpass-link.mjs';
-import { GroupLinkTokenStore } from './group-link.mjs';
+import { GroupLinkTokenStore, extractTokenFromUrl } from './group-link.mjs';
 import { maskOpenId } from './log.mjs';
 import { getBotVersion } from './version.mjs';
 import { handleSignageCommand } from './signage.mjs';
@@ -1250,7 +1250,11 @@ export class QQBot {
       `回答问题（${target.kind}，${question.length} 字，历史 ${history.length} 条，排队 ${queuedMs}ms）。`,
     );
 
-    const accountContext = await this.resolveAccountContext(target, userId);
+    const accountContext = await this.resolveAccountContext(
+      target,
+      userId,
+      target.kind === 'group' ? target.openid : undefined,
+    );
 
     let result;
     const assistantStartedAt = Date.now();
@@ -1290,6 +1294,23 @@ export class QQBot {
 
     timings.assistant = Date.now() - assistantStartedAt;
     await settleAck();
+
+    if (!result.error && result.action?.type === 'bind_qq') {
+      const bindingMessage = await this.buildAccountBindingMessage(target, userId);
+      if (bindingMessage) {
+        try {
+          const sent = await send(bindingMessage);
+          if (sent) {
+            this.logger.info('已发送一键绑定链接，等待用户登录临东通完成绑定。');
+            return;
+          }
+        } catch (error) {
+          this.logger.warn('一键绑定链接发送失败：', error);
+        }
+      }
+      await send('暂时无法生成一键绑定链接，请发送 /绑定 完成绑定后再问。');
+      return;
+    }
 
     const streamStarted = streamTask ? await streamTask : false;
     let prefixSent = Boolean(streamStarted && streamPrefix);
@@ -1429,34 +1450,99 @@ export class QQBot {
     }
   }
 
-  async resolveAccountContext(target, userId) {
+  /**
+   * 生成按需绑定链接：链接绑定到当前事件的 open_id。
+   * 单聊登录后直接完成；群聊保留发送者回群 /确认，避免公开链接被其他人抢先绑定。
+   */
+  async buildAccountBindingMessage(target, userId) {
     if (
-      target.kind !== 'c2c' ||
+      !this.linkClient.enabled ||
+      (target.kind === 'group' && this.config.link?.groupEnabled === false)
+    ) {
+      return '';
+    }
+    try {
+      // 单聊链接只发给本人，可以登录即绑定；群聊链接在群里公开，
+      // 必须保留发送者回群 /确认 的环节，避免被其他人抢先绑定。
+      let url = '';
+      if (target.kind === 'group') {
+        const created = await this.linkClient.createGroupToken({
+          openId: userId,
+          groupOpenId: target.openid,
+        });
+        url = typeof created?.url === 'string' ? created.url : '';
+        const token = extractTokenFromUrl(url);
+        if (!token) {
+          return '';
+        }
+        // 按需链接也要放进群 token 缓存，用户回群 /确认 时机器人才能找到它。
+        const cached = this.groupLinkTokens.set({
+          groupOpenId: target.openid,
+          memberOpenId: userId,
+          token,
+          expiresAt: created?.expiresAt,
+        });
+        if (!cached) {
+          return '';
+        }
+      } else {
+        const created = await this.linkClient.createToken(userId, { auto: true });
+        url = typeof created?.url === 'string' ? created.url : '';
+      }
+      if (!url) {
+        return '';
+      }
+      return target.kind === 'group'
+        ? `为了按你的账号回答，请点开下面这条链接，用 QQ 登录临东通。登录后网页会显示 6 位确认码，回到本群发送 /确认 加确认码即可完成绑定，不用再发 /绑定。链接 5 分钟内有效：\n${url}`
+        : `为了按你的账号回答，请点开下面这条链接，用 QQ 登录临东通后会自动完成绑定。链接 5 分钟内有效：\n${url}`;
+    } catch (error) {
+      this.logger.warn('生成一键绑定链接失败：', error);
+      return '';
+    }
+  }
+
+  async resolveAccountContext(target, userId, groupOpenId) {
+    if (
       !userId ||
       !this.config.link?.contextSecret ||
-      !this.linkClient.enabled
+      !this.linkClient.enabled ||
+      (target.kind === 'group' && !groupOpenId)
     ) {
       return undefined;
     }
+    const cacheKey = `${target.kind}:${target.openid}:${userId}`;
     const now = Date.now();
-    const cached = this.accountContextCache.get(userId);
+    const cached = this.accountContextCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
       return cached.context;
     }
 
     let context;
     try {
-      const link = await this.linkClient.resolve(userId);
+      const link =
+        target.kind === 'group'
+          ? await this.linkClient.resolveGroup({ openId: userId, groupOpenId })
+          : await this.linkClient.resolve(userId);
       if (link?.ldpassUserId) {
-        context = { ldpassUserId: link.ldpassUserId, openId: userId };
+        context = {
+          ldpassUserId: link.ldpassUserId,
+          openId: userId,
+          scope: target.kind === 'group' ? 'group' : 'c2c',
+          ...(target.kind === 'group' ? { groupOpenId } : {}),
+          ...(link.serverAccountName ? { serverAccountName: link.serverAccountName } : {}),
+          ...(typeof link.serverAccountVerified === 'boolean'
+            ? { serverAccountVerified: link.serverAccountVerified }
+            : {}),
+        };
       }
     } catch (error) {
       this.logger.warn('读取临东通 QQ 绑定失败，本次按未绑定回答：', error);
     }
 
-    this.accountContextCache.set(userId, {
+    this.accountContextCache.set(cacheKey, {
       context,
-      expiresAt: now + 60_000,
+      // 未绑定的负缓存短一些：用户刚点完绑定链接/回群确认后，下一条问题应尽快生效。
+      expiresAt: now + (context ? 60_000 : 10_000),
     });
     if (this.accountContextCache.size > 500) {
       this.accountContextCache.delete(this.accountContextCache.keys().next().value);

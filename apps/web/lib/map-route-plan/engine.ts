@@ -909,8 +909,7 @@ function compareRoutePlanOptions(
 ): number {
   const criteria: Record<RoutePlanSortMode, Array<(option: RoutePlanOption) => number>> = {
     time: [
-      (option) =>
-        option.estimatedMinutes + option.transferCount * routeTransferPenaltyMinutes,
+      (option) => option.estimatedMinutes + option.transferCount * routeTransferPenaltyMinutes,
       (option) => option.walkingDistance,
       (option) => option.transferCount,
     ],
@@ -5259,13 +5258,39 @@ function buildMarkerRoadAccessCandidates(
   requiredRoadId?: string,
   pointY = graph.defaultY,
 ): RoadAccessCandidate[] {
+  const strictCandidates = collectMarkerRoadAccessCandidates(
+    point,
+    graph,
+    requiredRoadId,
+    pointY,
+    graph.verticalTolerance,
+  );
+  if (strictCandidates.length > 0) {
+    return strictCandidates;
+  }
+
+  // POI 的 spatial.defaultY 表示它所在的高度（2.5D/地形高度），道路则可能仍按地图默认 Y
+  // 参与路由。若强制要求两者完全同层，海拔相差 1 格的临街 POI 也会拿不到任何接入候选，
+  // 表现为“本来能沿路规划的地点退化成直线估算、打车方案直接消失”。
+  // 因此严格同层匹配为空时，回退为只按二维距离选择最近道路；同层道路存在时仍优先使用它，
+  // 不会把不同高度的桥梁/高架道路误当成同层道路。
+  return collectMarkerRoadAccessCandidates(point, graph, requiredRoadId, pointY, undefined);
+}
+
+function collectMarkerRoadAccessCandidates(
+  point: [number, number],
+  graph: RoadRouteGraph,
+  requiredRoadId: string | undefined,
+  pointY: number,
+  yTolerance: number | undefined,
+): RoadAccessCandidate[] {
   const nearestByRoad = new Map<string, RoadAccessCandidate>();
   for (const segment of graph.roadSegments) {
     if (requiredRoadId && segment.roadId !== requiredRoadId) {
       continue;
     }
     const projection = projectPointToRoadSegment(point, segment);
-    if (Math.abs(projection.y - pointY) > graph.verticalTolerance) {
+    if (yTolerance !== undefined && Math.abs(projection.y - pointY) > yTolerance) {
       continue;
     }
     const existing = nearestByRoad.get(segment.roadId);

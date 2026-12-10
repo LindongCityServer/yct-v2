@@ -325,7 +325,17 @@ export interface SecondaryPoiParentLink {
   parent: CenterableMarker;
 }
 
-export type LocalizedMapMarker = MapMarkerSnapshot['markers'][number] & { sourceLabel: string };
+export type LocalizedMapMarker = MapMarkerSnapshot['markers'][number] & {
+  sourceLabel: string;
+  /**
+   * 当前界面语言下是否有可显示的字段。
+   *
+   * - zh-CN：源名称本身就是当前语言字段，恒为 true；
+   * - zh-Hant / en：只有该语种译名存在时为 true。地图默认只给 true 的 POI 显示文字，
+   *   其余 POI 只显示图标，避免整屏简体中文名称混在译文界面里。
+   */
+  hasCurrentLanguageLabel: boolean;
+};
 
 export type PointMarker = LocalizedMapMarker & {
   geometry: Extract<MapMarkerSnapshot['markers'][number]['geometry'], { type: 'Point' }>;

@@ -70,6 +70,8 @@ pnpm typecheck
 - [事件契约](docs/EVENT_SCHEMA.md)
 - [统计与功能度量方案](docs/ANALYTICS_PLAN.md)
 - [地图接入](docs/MAP_INTEGRATION.md)
+- [地图 POI 翻译与多形状区域](docs/MAP_POI_TRANSLATIONS_AND_SHAPES.md)
+- [管理员远程批量管理接口](docs/ADMIN_REMOTE_API.md)
 - [物料模板与线网来源](docs/MATERIAL_TEMPLATE_SOURCE.md)
 - [运营单位品牌（wordmark / logo）](docs/METRO_OPERATOR_BRANDS.md)
 - [CGo OpenMap 城市数据源](docs/OPENMAP_DATA_SOURCE.md)

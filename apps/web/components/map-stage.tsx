@@ -12,6 +12,7 @@ import type {
   MapHistoryVersionDescriptor,
   MapMarkerSnapshot,
   MapNetworkDirection,
+  MapShapeRole,
   MapSpatialProfile,
   MapTileCoverage,
   MapTileProvidersResponse,
@@ -31,6 +32,7 @@ import type {
 } from '@yct/contracts';
 import { ADMINISTRATIVE_AREA_DEFAULT_MAX_ZOOM } from '@yct/contracts';
 import { quoteTaxiFare, quoteTransitRouteFare } from '@yct/domain';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { CSSProperties, FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { startTransition, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -91,6 +93,22 @@ import {
   type MapCoordinate,
 } from '../lib/map-spatial';
 import { validateMeasureArea, type MapMeasureMode } from '../lib/map-measure';
+import {
+  BUILDING_AREA_FILL_COLOR,
+  BUILDING_AREA_FILL_OPACITY,
+  buildCourtyardAreaIndex,
+} from '../lib/map-area-poi-kind';
+import {
+  buildExtrusionWalls,
+  EXTRUSION_WALL_OPACITY,
+  getDefaultBuildingHeightBlocks,
+  getExtrusionPalette,
+  getExtrusionRoofOpacity,
+  getRingFootprintMetrics,
+  projectExtrusionTop,
+  resolveExtrusionHeightPx,
+} from '../lib/map-extrusion';
+import { resolvePoiSemanticColor } from '../lib/map-poi-semantic-colors';
 import { MapMeasureLayer } from './map-measure-layer';
 import { MapMeasurePanel } from './map-measure-panel';
 import type { MetroFacilityIconAssetName } from '../lib/metro-wayfinding';
@@ -371,19 +389,42 @@ interface ProjectedLinearPoi {
   }>;
 }
 
+/** 俯视 2.5D 体块：顶面配色、可见侧墙与地面投影。 */
+interface ProjectedShapeExtrusion {
+  /** 地面轮廓在观察方向上的深度（left+top 最大处），用于从远到近排序。 */
+  depth: number;
+  roofColor: string;
+  roofOpacity: number;
+  roofStrokeColor: string;
+  /** 高亮（聚焦）时全部面使用的分类语义色。 */
+  highlightColor?: string;
+  /** 每个正向子图形单独一个顶面，多矩形/多重多边形才能和各自墙面正确排序。 */
+  topFaces?: Array<{ d: string; depth: number }>;
+  walls: Array<{ d: string; color: string; depth: number }>;
+}
+
 interface ProjectedShapePoi {
   accentColor?: string;
   centerLeft: number;
   centerTop: number;
+  /** 聚焦某个 POI 时，其它体块保留为淡淡的上下文。 */
+  dimmed: boolean;
   id: string;
   isArea: boolean;
   isRegionMarker: boolean;
   labelMode: 'label' | 'representative';
   label: string;
   path: string;
+  /** 地面（未抬起）轮廓；高亮时沿它画虚线。 */
   basePath?: string;
+  /** 地面上的减去图形，和 basePath 一起组成高亮虚线。 */
+  baseHolePaths: string[];
   /** 减去图形路径；渲染时通过遮罩从区域填充中挖掉。 */
   holePaths: string[];
+  /** 俯视 2.5D 体块；未开启或平面区域时为空。 */
+  extrusion?: ProjectedShapeExtrusion;
+  /** 顶面各正向子图形的屏幕点环，用于判断标签是否被更近的体块挡住。 */
+  topRings?: Array<Array<{ left: number; top: number }>>;
   fillColor?: string;
   fillOpacity?: number;
   priority: number;
@@ -802,7 +843,16 @@ const highPriorityTransitCategoryIds = new Set([
 const lowPriorityTrafficCategoryIds = new Set(['bus-stop', 'residence', 'industry', 'facility']);
 
 const tileSize = 256;
+const LazyMap25DOverlay = dynamic(() => import('./map-25d-overlay'), { ssr: false });
+const LazyMap3DView = dynamic(
+  () => import('./map-3d-scene').then((module) => module.Map3DView),
+  { ssr: false },
+);
 const representativePoiPriorityBoost = 24;
+/** 当前语言下已有名称字段的 POI 优先获得标签，未翻译 POI 默认只显示图标。 */
+const localizedPoiLabelPriorityBoost = 18;
+/** 地图图层偏好（底图模式、各图层开关、2.5D）跨访问记忆的本地存储键。 */
+const MAP_LAYER_PREFERENCES_KEY = 'yct-map-layer-preferences-v1';
 const mapDefaults = {
   minZoom: -7,
   maxZoom: 3,
@@ -991,6 +1041,8 @@ export function MapStage() {
   // 提交按钮位于 form 之外（弹窗直接子级操作栏，保证吸底几何正确），用 form 属性关联。
   const poiSubmitFormId = useId();
   const [focusedMarkerId, setFocusedMarkerId] = useState<string | null>(null);
+  // 悬停态同时驱动标签与 2.5D 体块，悬停任一者都高亮同一 POI。
+  const [hoveredMarkerId, setHoveredMarkerId] = useState<string | null>(null);
   const [selectedAdministrativeAreaId, setSelectedAdministrativeAreaId] = useState<string | null>(
     null,
   );
@@ -1013,6 +1065,115 @@ export function MapStage() {
   const [playersVisible, setPlayersVisible] = useState(true);
   const [linearFeaturesVisible, setLinearFeaturesVisible] = useState(true);
   const [perspective2_5dVisible, setPerspective2_5dVisible] = useState(false);
+  // 3D 地图入口暂时封存，代码保留在 ?map3d=1 后面供后续继续开发。
+  const [map3dEnabled, setMap3dEnabled] = useState(false);
+  // 2.5D 的生长/收缩动画：动态效果关闭时直接跳变，不逐帧改挤出高度。
+  const perspectiveRequested = perspective2_5dVisible && browseMode !== 'satellite';
+  const [extrusionProgress, setExtrusionProgress] = useState(perspectiveRequested ? 1 : 0);
+  const [extrusionLayerVisible, setExtrusionLayerVisible] = useState(perspectiveRequested);
+  const extrusionProgressRef = useRef(extrusionProgress);
+  extrusionProgressRef.current = extrusionProgress;
+  useEffect(() => {
+    const root = document.documentElement;
+    const motionMode = root.dataset.motion;
+    const reduceMotion =
+      motionMode === 'reduced' ||
+      (motionMode !== 'full' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const target = perspectiveRequested ? 1 : 0;
+    if (reduceMotion) {
+      setExtrusionProgress(target);
+      setExtrusionLayerVisible(perspectiveRequested);
+      return;
+    }
+    // 收起动画期间仍需保留体块图层，等进度归零再隐藏。
+    setExtrusionLayerVisible(true);
+    const from = extrusionProgressRef.current;
+    if (Math.abs(from - target) < 0.01) {
+      setExtrusionProgress(target);
+      setExtrusionLayerVisible(perspectiveRequested);
+      return;
+    }
+    let frame = 0;
+    const start = performance.now();
+    const duration = 280;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - (1 - t) ** 3;
+      setExtrusionProgress(from + (target - from) * eased);
+      if (t < 1) {
+        frame = requestAnimationFrame(tick);
+      } else {
+        setExtrusionProgress(target);
+        setExtrusionLayerVisible(perspectiveRequested);
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [perspectiveRequested]);
+  // 图层模式与选项跨访问记忆：首次挂载读取，之后变化时写回本地。
+  const layerPreferencesSaveReadyRef = useRef(false);
+  useEffect(() => {
+    let stored: unknown = null;
+    try {
+      const raw = window.localStorage.getItem(MAP_LAYER_PREFERENCES_KEY);
+      stored = raw ? JSON.parse(raw) : null;
+    } catch {
+      stored = null;
+    }
+    if (stored && typeof stored === 'object') {
+      const value = stored as Record<string, unknown>;
+      const mode = value.browseMode;
+      if (mode === 'satellite' || mode === 'road-network' || mode === 'traffic') {
+        setBrowseMode(mode);
+      }
+      if (typeof value.markersVisible === 'boolean') setMarkersVisible(value.markersVisible);
+      if (typeof value.playersVisible === 'boolean') setPlayersVisible(value.playersVisible);
+      if (typeof value.linearFeaturesVisible === 'boolean') {
+        setLinearFeaturesVisible(value.linearFeaturesVisible);
+      }
+      if (typeof value.perspective2_5dVisible === 'boolean') {
+        setPerspective2_5dVisible(value.perspective2_5dVisible);
+      }
+      if (typeof value.map3dEnabled === 'boolean') {
+        setMap3dEnabled(value.map3dEnabled);
+      }
+    }
+  }, []);
+  useEffect(() => {
+    // 第一次保存与挂载读取同批执行时先跳过，等读取结果造成下一次渲染再写。
+    if (!layerPreferencesSaveReadyRef.current) {
+      layerPreferencesSaveReadyRef.current = true;
+      return;
+    }
+    // 历史地图模式会临时关闭图层，不要把这种临时状态写进偏好。
+    if (historyVersionId) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(
+        MAP_LAYER_PREFERENCES_KEY,
+        JSON.stringify({
+          browseMode,
+          markersVisible,
+          playersVisible,
+          linearFeaturesVisible,
+          perspective2_5dVisible,
+          map3dEnabled,
+        }),
+      );
+    } catch {
+      // 隐私模式或存储配额不足时静默降级为本次会话内生效。
+    }
+  }, [
+    browseMode,
+    historyVersionId,
+    linearFeaturesVisible,
+    markersVisible,
+    map3dEnabled,
+    perspective2_5dVisible,
+    playersVisible,
+  ]);
   const [markerListExpanded, setMarkerListExpanded] = useState(true);
   const [cursorWorld, setCursorWorld] = useState<{ x: number; z: number } | null>(null);
   const [routePlanDraft, setRoutePlanDraft] = useState<RoutePlanDraft | null>(null);
@@ -1885,6 +2046,8 @@ export function MapStage() {
           ...marker,
           label: resolveLocalizedLabel(marker.label, marker.localizedLabels, locale),
           sourceLabel: marker.label,
+          hasCurrentLanguageLabel:
+            locale === 'zh-CN' || Boolean(marker.localizedLabels?.[locale]?.trim()),
         })),
     [locale, markerResponse],
   );
@@ -1901,6 +2064,7 @@ export function MapStage() {
         ...marker,
         label: resolveLocalizedLabel(marker.label, marker.localizedLabels, locale),
         sourceLabel: marker.label,
+        hasCurrentLanguageLabel: true,
       })),
     [locale, playerLocationResponse],
   );
@@ -2796,20 +2960,37 @@ export function MapStage() {
       }),
     [focusedMarkerId, linearOverlaySource, mapView, markerIconBaseUrl, viewportSize],
   );
+  const shapePerspectiveActive = extrusionLayerVisible;
+  // 真 3D 深度缓冲叠加层先挂在开发开关后面，验证通过后再切默认。
+  const webgl25DActive =
+    searchParams.get('map25d') === 'webgl' &&
+    perspective2_5dVisible &&
+    browseMode !== 'satellite';
+  // 真 3D 透视视图：默认由图层开关控制，?map3d=1/0 可强制覆盖。
+  const [map3dSuppressed, setMap3dSuppressed] = useState(false);
+  const map3dParam = searchParams.get('map3d');
+  const map3dRequested = map3dParam === '1' || (map3dParam !== '0' && map3dEnabled);
+  const map3dActive =
+    map3dRequested &&
+    perspective2_5dVisible &&
+    browseMode !== 'satellite' &&
+    !webgl25DActive &&
+    !map3dSuppressed;
   const shapeOverlaySource = useMemo(() => {
-    if (routeResultActive) {
-      return [];
-    }
+    // 规划路线时也保留 2.5D 体块作为城市上下文，不再整片隐藏。
     const focusedShape = focusedMarkerId
       ? shapeMarkers.find((marker) => marker.id === focusedMarkerId)
       : undefined;
     if (focusedShape) {
-      return [focusedShape];
+      // 2.5D 聚焦时保留其他体块作为淡淡的上下文，不再整片消失；平面模式仍只保留当前区域。
+      // 体块独立于「标记点」开关：标记点隐藏时仍按 2.5D 开关显示体块。
+      return shapePerspectiveActive ? shapeMarkers : [focusedShape];
     }
     if (focusedMarkerId) {
-      return [];
+      // 聚焦点状/线路 POI 时同样保留体块作背景，只做淡化，避免地图突然变空。
+      return shapePerspectiveActive ? shapeMarkers : [];
     }
-    if (!markersVisible) {
+    if (!markersVisible && !shapePerspectiveActive) {
       return [];
     }
     return markerQuery.trim() ? filteredShapeMarkers : shapeMarkers;
@@ -2818,8 +2999,8 @@ export function MapStage() {
     focusedMarkerId,
     markerQuery,
     markersVisible,
-    routeResultActive,
     shapeMarkers,
+    shapePerspectiveActive,
   ]);
   // 后台可为 POI 分类配置语义色；未配置时沿用内置分类色。
   const areaColorByCategory = useMemo(() => {
@@ -2831,13 +3012,15 @@ export function MapStage() {
     }
     return colors;
   }, [categoryResponse]);
+  // 院落/楼栋判定与语言无关：类目 id + 几何包含关系 + 是否已带 volume。
+  const courtyardAreaIds = useMemo(() => buildCourtyardAreaIndex(shapeMarkers), [shapeMarkers]);
   const rawProjectedShapePois = useMemo(
     () =>
       projectShapePoiMarkers(
         shapeOverlaySource,
         mapView,
         viewportSize,
-        perspective2_5dVisible && browseMode !== 'satellite',
+        shapePerspectiveActive,
         new Map(
           (localizedTransitOverview?.lines ?? []).flatMap((line) =>
             line.color ? [[line.id, line.color] as const] : [],
@@ -2846,18 +3029,55 @@ export function MapStage() {
         // 区域填充由独立图层统一绘制；主图层只在卫星视图聚焦区域时保留填充。
         browseMode === 'satellite' && focusedMarkerId ? 0.18 : 0,
         areaColorByCategory,
+        courtyardAreaIds,
+        focusedMarkerId,
+        extrusionProgress,
       ),
     [
       areaColorByCategory,
       browseMode,
+      courtyardAreaIds,
+      extrusionProgress,
       focusedMarkerId,
       localizedTransitOverview?.lines,
       mapView,
-      perspective2_5dVisible,
       shapeOverlaySource,
+      shapePerspectiveActive,
       viewportSize,
     ],
   );
+  // 2.5D 体块按「从远到近」绘制：后画的近处楼体才能正确遮住远处楼体。
+  const renderedShapePois = useMemo(() => {
+    if (!rawProjectedShapePois.some((shape) => shape.extrusion)) {
+      return rawProjectedShapePois;
+    }
+    return [...rawProjectedShapePois].sort(
+      (left, right) => (left.extrusion?.depth ?? 0) - (right.extrusion?.depth ?? 0),
+    );
+  }, [rawProjectedShapePois]);
+  // 标签遮挡：标签锚点落在更近的体块顶面内时隐藏，避免“楼后的站名”浮在楼顶。
+  const isLabelOccluded = useMemo(() => {
+    const occluders = rawProjectedShapePois.flatMap((shape) =>
+      shape.extrusion && shape.topRings?.length
+        ? [
+            {
+              id: shape.id,
+              depth: shape.extrusion.depth,
+              rings: shape.topRings,
+            },
+          ]
+        : [],
+    );
+    return (left: number, top: number, ownId?: string): boolean => {
+      const labelDepth = left + top;
+      return occluders.some(
+        (occluder) =>
+          occluder.id !== ownId &&
+          occluder.depth > labelDepth &&
+          occluder.rings.some((ring) => pointInRing({ left, top }, ring)),
+      );
+    };
+  }, [rawProjectedShapePois]);
   const projectedAdministrativeAreas = useMemo(
     () =>
       projectAdministrativeAreas(
@@ -2895,6 +3115,7 @@ export function MapStage() {
       ),
       0.18,
       areaColorByCategory,
+      courtyardAreaIds,
     ).filter((shape) => shape.isArea);
   }, [
     areaColorByCategory,
@@ -3912,7 +4133,10 @@ export function MapStage() {
         poiReturnFocusRef.current = origin;
       }
       setMapView((current) =>
-        fitMarkerToMapView(marker, current, viewportSize, effectiveMapVisibleRect),
+        fitAreaMarkerToMapView(marker, current, viewportSize, effectiveMapVisibleRect, {
+          courtyardAreaIds,
+          perspectiveEnabled: perspective2_5dVisible && browseMode !== 'satellite',
+        }),
       );
       setFocusedMarkerId(marker.id);
       setSelectedAdministrativeAreaId(null);
@@ -3920,7 +4144,13 @@ export function MapStage() {
       setPoiDetailCollapsed(false);
       setNearbySearchCenter(null);
     },
-    [effectiveMapVisibleRect, viewportSize],
+    [
+      browseMode,
+      courtyardAreaIds,
+      effectiveMapVisibleRect,
+      perspective2_5dVisible,
+      viewportSize,
+    ],
   );
 
   // A query token survives the map chunk loading and also works from other pages.
@@ -4292,7 +4522,9 @@ export function MapStage() {
     event.currentTarget.setPointerCapture(event.pointerId);
     activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const markerId =
-      event.pointerType === 'mouse' ? undefined : getPointerTargetMapMarkerId(event.target);
+      editingRouteEndpoint || poiCoordinatePickMode
+        ? undefined
+        : getPointerTargetMapMarkerId(event.target);
     tapRef.current =
       !measureMode && (editingRouteEndpoint || poiCoordinatePickMode || markerId)
         ? {
@@ -4325,6 +4557,16 @@ export function MapStage() {
         { x: event.clientX, y: event.clientY },
       ) > 8
     ) {
+      // 从标记/标签上开始拖动时按地图平移处理，并抑制松手后的点击选中。
+      if (tapRef.current.markerId) {
+        const draggedMarkerId = tapRef.current.markerId;
+        suppressedMarkerClickRef.current = draggedMarkerId;
+        window.setTimeout(() => {
+          if (suppressedMarkerClickRef.current === draggedMarkerId) {
+            suppressedMarkerClickRef.current = null;
+          }
+        }, 300);
+      }
       tapRef.current = null;
     }
 
@@ -4360,7 +4602,7 @@ export function MapStage() {
             if (suppressedMarkerClickRef.current === marker.id) {
               suppressedMarkerClickRef.current = null;
             }
-          }, 0);
+          }, 300);
           handleMapMarkerActivate(marker);
         }
       } else if (!wasPinching && (editingRouteEndpoint || poiCoordinatePickMode)) {
@@ -4892,10 +5134,9 @@ export function MapStage() {
     focusMapMarker(marker);
   };
 
-  const handleMapMarkerPointerDown = (event: ReactPointerEvent<Element>) => {
-    if (event.pointerType === 'mouse') {
-      event.stopPropagation();
-    }
+  const handleMapMarkerPointerDown = () => {
+    // 标记和标签上的按下继续冒泡给地图视口：拖动由视口统一平移，
+    // 轻点仍由视口的 tap 检测或按钮点击进入详情。
   };
 
   const handlePointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -4911,6 +5152,16 @@ export function MapStage() {
       return;
     }
     handleMapMarkerActivate(marker);
+  };
+
+  const handleMarkerHoverStart = (markerId: string | null | undefined) => {
+    if (markerId) {
+      setHoveredMarkerId(markerId);
+    }
+  };
+
+  const handleMarkerHoverEnd = (markerId: string | null | undefined) => {
+    setHoveredMarkerId((current) => (current === markerId ? null : current));
   };
 
   const updateMarkerQuery = (value: string) => {
@@ -5010,6 +5261,7 @@ export function MapStage() {
         'map-stage',
         `is-mode-${browseMode}`,
         focusedMarker || routeResultActive ? 'has-context-overlay' : '',
+        map3dActive ? 'is-map3d-active' : '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -5865,11 +6117,11 @@ export function MapStage() {
         ref={viewportRef}
         tabIndex={-1}
         aria-live="polite"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerCancel={handlePointerCancel}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerLeave}
+        onPointerDown={map3dActive ? undefined : handlePointerDown}
+        onPointerMove={map3dActive ? undefined : handlePointerMove}
+        onPointerCancel={map3dActive ? undefined : handlePointerCancel}
+        onPointerUp={map3dActive ? undefined : handlePointerUp}
+        onPointerLeave={map3dActive ? undefined : handlePointerLeave}
       >
         {visibleTiles ? (
           <div className="unmined-tile-stack" aria-hidden="true">
@@ -6067,7 +6319,13 @@ export function MapStage() {
                           width={viewportSize.width}
                         />
                         <path
-                          className="map-shape-poi-path is-area"
+                          className={[
+                            'map-shape-poi-path',
+                            'is-area',
+                            shape.id === hoveredMarkerId ? 'is-hovered' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
                           d={shape.path}
                           mask={shape.holePaths.length > 0 ? `url(#${maskId})` : undefined}
                           style={
@@ -6194,106 +6452,304 @@ export function MapStage() {
               </div>
             ) : null}
             {rawProjectedShapePois.length > 0 ? (
-              <div
-                className={
-                  poiCoordinatePickMode
-                    ? 'map-shape-poi-layer is-coordinate-pick-through'
-                    : 'map-shape-poi-layer'
-                }
-              >
-                <svg
-                  viewBox={`0 0 ${Math.max(1, viewportSize.width)} ${Math.max(1, viewportSize.height)}`}
-                  aria-hidden="true"
+              <>
+                {webgl25DActive ? (
+                  <LazyMap25DOverlay
+                    areaColorByCategory={areaColorByCategory}
+                    courtyardAreaIds={courtyardAreaIds}
+                    focusedMarkerId={focusedMarkerId}
+                    hoveredMarkerId={hoveredMarkerId}
+                    markers={shapeMarkers}
+                    mapView={mapView}
+                    viewportSize={viewportSize}
+                    visible={webgl25DActive}
+                  />
+                ) : null}
+                {map3dActive ? (
+                  <LazyMap3DView
+                    areaColorByCategory={areaColorByCategory}
+                    browseMode={browseMode}
+                    courtyardAreaIds={courtyardAreaIds}
+                    focusedMarkerId={focusedMarkerId}
+                    initialCenterX={mapView.centerX}
+                    initialCenterZ={mapView.centerZ}
+                    initialHeading={
+                      searchParams.get('map3dheading')
+                        ? Number(searchParams.get('map3dheading'))
+                        : 0
+                    }
+                    initialPitch={
+                      searchParams.get('map3dpitch') ? Number(searchParams.get('map3dpitch')) : 88
+                    }
+                    initialZoom={mapView.zoom}
+                    markerIconBaseUrl={markerIconBaseUrl}
+                    markers={markerSnapshot}
+                    onClose={() => {
+                      setMap3dEnabled(false);
+                      setMap3dSuppressed(true);
+                    }}
+                    onSelectMarker={(marker) => {
+                      const localized = markerSnapshot.find((item) => item.id === marker.id);
+                      if (localized) focusMapMarker(localized);
+                    }}
+                    showLinearFeatures={linearFeaturesVisible}
+                    showMarkers={markersVisible}
+                    showPlayers={playersVisible}
+                    tileTemplate={currentTileTemplate ?? ''}
+                  />
+                ) : null}
+                <div
+                  className={[
+                    poiCoordinatePickMode
+                      ? 'map-shape-poi-layer is-coordinate-pick-through'
+                      : 'map-shape-poi-layer',
+                    webgl25DActive || map3dActive ? 'is-webgl-backdrop' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
-                  {rawProjectedShapePois.map((shape, index) => {
-                    const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
-                    const maskId = getShapeHoleMaskId('shape', shape, index);
-                    return (
-                      <g key={`${shape.id}-shape`}>
-                        <ShapeHoleMask
-                          height={viewportSize.height}
-                          holePaths={shape.holePaths}
-                          id={maskId}
-                          path={shape.path}
-                          width={viewportSize.width}
-                        />
-                        {shape.basePath ? (
+                  <svg
+                    viewBox={`0 0 ${Math.max(1, viewportSize.width)} ${Math.max(1, viewportSize.height)}`}
+                    aria-hidden="true"
+                  >
+                  {renderedShapePois
+                    .filter((shape) => !shape.extrusion)
+                    .map((shape, index) => {
+                      const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
+                      const maskId = getShapeHoleMaskId('shape', shape, index);
+                      const selectionColor =
+                        shape.extrusion?.highlightColor ?? shape.strokeColor ?? shape.accentColor;
+                      // 卫星图以瓦片为主，区域填充不应抢走点击；只有路网/交通模式允许点体块。
+                      const areaInteractive = !shape.isArea || browseMode !== 'satellite';
+                      return (
+                        <g
+                          className={shape.dimmed ? 'map-extrusion-dimmed' : undefined}
+                          key={`${shape.id}-shape`}
+                        >
+                          <ShapeHoleMask
+                            height={viewportSize.height}
+                            holePaths={shape.holePaths}
+                            id={maskId}
+                            path={shape.path}
+                            width={viewportSize.width}
+                          />
+                          {shape.id === focusedMarkerId && shape.basePath ? (
+                            <>
+                              <path
+                                className="map-extrusion-selected-outline"
+                                d={shape.basePath}
+                                style={
+                                  {
+                                    '--shape-poi-selected-color': selectionColor,
+                                  } as CSSProperties
+                                }
+                              />
+                              {shape.baseHolePaths.map((hole, holeIndex) => (
+                                <path
+                                  className="map-extrusion-selected-outline"
+                                  d={hole}
+                                  key={`${shape.id}-base-hole-${holeIndex}`}
+                                  style={
+                                    {
+                                      '--shape-poi-selected-color': selectionColor,
+                                    } as CSSProperties
+                                  }
+                                />
+                              ))}
+                            </>
+                          ) : null}
                           <path
-                            className={`map-shape-poi-path is-area is-extrusion-base${
-                              shape.isRegionMarker ? ' is-region-marker' : ''
-                            }`}
-                            d={shape.basePath}
+                            className={[
+                              'map-shape-poi-path',
+                              shape.isArea ? 'is-area' : 'is-line',
+                              shape.isRegionMarker ? 'is-region-marker' : '',
+                              shape.id === focusedMarkerId ? 'is-selected' : '',
+                              shape.id === hoveredMarkerId ? 'is-hovered' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                            d={shape.path}
+                            mask={
+                              shape.isArea && shape.holePaths.length > 0
+                                ? `url(#${maskId})`
+                                : undefined
+                            }
+                            data-map-marker-id={areaInteractive ? source?.id : undefined}
+                            onPointerDown={handleMapMarkerPointerDown}
+                            onPointerEnter={() => handleMarkerHoverStart(source?.id)}
+                            onPointerLeave={() => handleMarkerHoverEnd(source?.id)}
+                            onClick={() => {
+                              if (areaInteractive && source) {
+                                handleMapMarkerClick(source);
+                              }
+                            }}
                             style={
                               {
-                                '--shape-poi-color': shape.strokeColor ?? shape.accentColor,
+                                '--shape-poi-color': shape.accentColor,
+                                '--shape-poi-stroke-color': shape.strokeColor ?? shape.accentColor,
+                                '--shape-poi-stroke-opacity': shape.strokeOpacity ?? 1,
                                 '--shape-poi-fill-color': shape.fillColor ?? shape.accentColor,
-                                '--shape-poi-fill-opacity': shape.fillOpacity ?? 0.18,
+                                '--shape-poi-fill-opacity': shape.fillOpacity ?? 0,
+                                pointerEvents:
+                                  !areaInteractive || poiCoordinatePickMode ? 'none' : undefined,
                               } as CSSProperties
                             }
-                          />
-                        ) : null}
-                        <path
-                          className={[
-                            'map-shape-poi-path',
-                            shape.isArea ? 'is-area' : 'is-line',
-                            shape.isRegionMarker ? 'is-region-marker' : '',
-                            shape.id === focusedMarkerId ? 'is-selected' : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' ')}
-                          d={shape.path}
-                          mask={
-                            shape.isArea && shape.holePaths.length > 0
-                              ? `url(#${maskId})`
-                              : undefined
-                          }
-                          data-map-marker-id={source?.id}
-                          onPointerDown={shape.isArea ? undefined : handleMapMarkerPointerDown}
-                          onClick={
-                            shape.isArea
-                              ? undefined
-                              : () => {
-                                  if (source) {
-                                    handleMapMarkerClick(source);
-                                  }
-                                }
-                          }
-                          style={
-                            {
-                              '--shape-poi-color': shape.accentColor,
-                              '--shape-poi-stroke-color': shape.strokeColor ?? shape.accentColor,
-                              '--shape-poi-stroke-opacity': shape.strokeOpacity ?? 1,
-                              '--shape-poi-fill-color': shape.fillColor ?? shape.accentColor,
-                              '--shape-poi-fill-opacity': shape.fillOpacity ?? 0,
-                              pointerEvents:
-                                poiCoordinatePickMode || shape.isArea ? 'none' : undefined,
-                            } as CSSProperties
-                          }
+                          >
+                            <title>{shape.label}</title>
+                          </path>
+                        </g>
+                      );
+                    })}
+                  {renderedShapePois
+                    .filter((shape) => shape.extrusion)
+                    .map((shape, index) => {
+                      const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
+                      const maskId = getShapeHoleMaskId('shape', shape, index);
+                      const extrusion = shape.extrusion;
+                      if (!extrusion) return null;
+                      const selectionColor =
+                        extrusion.highlightColor ?? shape.strokeColor ?? shape.accentColor;
+                      const areaInteractive = !shape.isArea || browseMode !== 'satellite';
+                      return (
+                        <g
+                          className={shape.dimmed ? 'map-extrusion-dimmed' : undefined}
+                          key={`${shape.id}-extrusion`}
                         >
-                          <title>{shape.label}</title>
-                        </path>
-                      </g>
-                    );
-                  })}
+                          <ShapeHoleMask
+                            height={viewportSize.height}
+                            holePaths={shape.holePaths}
+                            id={maskId}
+                            path={shape.path}
+                            width={viewportSize.width}
+                          />
+                          {extrusion.walls.map((wall, wallIndex) => (
+                            <path
+                              className={[
+                                'map-shape-poi-wall',
+                                shape.id === hoveredMarkerId ? 'is-hovered' : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                              d={wall.d}
+                              data-map-marker-id={areaInteractive ? source?.id : undefined}
+                              key={`${shape.id}-extrusion-wall-${wallIndex}`}
+                              onPointerDown={handleMapMarkerPointerDown}
+                              onPointerEnter={() => handleMarkerHoverStart(shape.id)}
+                              onPointerLeave={() => handleMarkerHoverEnd(shape.id)}
+                              onClick={() => {
+                                if (areaInteractive && source) {
+                                  handleMapMarkerClick(source);
+                                }
+                              }}
+                              style={
+                                {
+                                  '--shape-poi-wall-color': wall.color,
+                                  '--shape-poi-wall-opacity': EXTRUSION_WALL_OPACITY,
+                                  pointerEvents: poiCoordinatePickMode ? 'none' : undefined,
+                                } as CSSProperties
+                              }
+                            />
+                          ))}
+                          {shape.id === focusedMarkerId && shape.basePath ? (
+                            <>
+                              <path
+                                className="map-extrusion-selected-outline"
+                                d={shape.basePath}
+                                style={
+                                  {
+                                    '--shape-poi-selected-color': selectionColor,
+                                  } as CSSProperties
+                                }
+                              />
+                              {shape.baseHolePaths.map((hole, holeIndex) => (
+                                <path
+                                  className="map-extrusion-selected-outline"
+                                  d={hole}
+                                  key={`${shape.id}-base-hole-${holeIndex}`}
+                                  style={
+                                    {
+                                      '--shape-poi-selected-color': selectionColor,
+                                    } as CSSProperties
+                                  }
+                                />
+                              ))}
+                            </>
+                          ) : null}
+                          <path
+                            className={[
+                              'map-shape-poi-path',
+                              'is-area',
+                              'is-extrusion-top',
+                              shape.id === focusedMarkerId ? 'is-selected' : '',
+                              shape.id === hoveredMarkerId ? 'is-hovered' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                            d={shape.path}
+                            mask={shape.holePaths.length > 0 ? `url(#${maskId})` : undefined}
+                            data-map-marker-id={areaInteractive ? source?.id : undefined}
+                            onPointerDown={handleMapMarkerPointerDown}
+                            onPointerEnter={() => handleMarkerHoverStart(shape.id)}
+                            onPointerLeave={() => handleMarkerHoverEnd(shape.id)}
+                            onClick={() => {
+                              if (areaInteractive && source) {
+                                handleMapMarkerClick(source);
+                              }
+                            }}
+                            style={
+                              {
+                                '--shape-poi-fill-color': extrusion.roofColor,
+                                '--shape-poi-fill-opacity': extrusion.roofOpacity,
+                                '--shape-poi-stroke-color': extrusion.roofStrokeColor,
+                                '--shape-poi-stroke-opacity': 0.75,
+                                pointerEvents:
+                                  !areaInteractive || poiCoordinatePickMode ? 'none' : undefined,
+                              } as CSSProperties
+                            }
+                          >
+                            <title>{shape.label}</title>
+                          </path>
+                        </g>
+                      );
+                    })}
                 </svg>
                 {fadeShapePois.map(({ item: shape, leaving }) => {
                   const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
-                  return source ? (
+                  // 体块独立于标记点：标记点隐藏时只保留体块，不显示区域文字标签。
+                  const showCenterLabel = markersVisible || shape.id === focusedMarkerId;
+                  // 标签锚点被更近的体块顶面挡住时不再绘制，避免楼后 POI 浮在楼顶。
+                  const labelOccluded = isLabelOccluded(
+                    shape.centerLeft,
+                    shape.centerTop,
+                    shape.id,
+                  );
+                  return source && showCenterLabel && !labelOccluded ? (
                     <button
                       className={[
                         'map-shape-poi-center',
                         `is-${shape.labelMode}`,
                         shape.isArea ? 'is-area-poi' : '',
+                        shape.dimmed ? 'map-extrusion-dimmed-label' : '',
                         shape.id === focusedMarkerId ? 'is-selected' : '',
+                        shape.id === hoveredMarkerId ? 'is-hovered' : '',
                         leaving ? 'is-overlay-leaving' : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
                       type="button"
-                      data-map-marker-id={source.id}
+                      data-map-marker-id={
+                        shape.isArea && browseMode === 'satellite' ? undefined : source.id
+                      }
                       key={`${shape.id}-center`}
                       onPointerDown={handleMapMarkerPointerDown}
-                      onClick={() => handleMapMarkerClick(source)}
+                      onPointerEnter={() => handleMarkerHoverStart(source.id)}
+                      onPointerLeave={() => handleMarkerHoverEnd(source.id)}
+                      onClick={() => {
+                        // 卫星图只允许悬停区域标签，不响应点击进入详情。
+                        if (!(shape.isArea && browseMode === 'satellite')) {
+                          handleMapMarkerClick(source);
+                        }
+                      }}
                       style={
                         {
                           '--shape-poi-left': `${shape.centerLeft}px`,
@@ -6301,6 +6757,11 @@ export function MapStage() {
                           '--shape-poi-color': shape.isArea
                             ? (shape.fillColor ?? shape.strokeColor ?? shape.accentColor)
                             : shape.accentColor,
+                          '--map-poi-label-color': resolvePoiSemanticColor(
+                            source.categoryId,
+                            areaColorByCategory,
+                          ),
+                          '--map-poi-label-stroke-color': 'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
                         } as CSSProperties
                       }
                     >
@@ -6314,6 +6775,7 @@ export function MapStage() {
                   ) : null;
                 })}
               </div>
+              </>
             ) : null}
             {projectedGuideMarkers.map((marker) => (
               <div
@@ -6390,18 +6852,26 @@ export function MapStage() {
                           ? 'has-icon'
                           : '',
                         marker.id === focusedMarkerId ? 'is-selected' : '',
+                        marker.id === hoveredMarkerId ? 'is-hovered' : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
                       type="button"
                       data-map-marker-id={sourceMarker?.id}
                       onPointerDown={handleMapMarkerPointerDown}
+                      onPointerEnter={() => handleMarkerHoverStart(sourceMarker?.id)}
+                      onPointerLeave={() => handleMarkerHoverEnd(sourceMarker?.id)}
                       onClick={focusLinearMarker}
                       style={
                         {
                           '--linear-poi-left': `${marker.left}px`,
                           '--linear-poi-top': `${marker.top}px`,
                           '--linear-poi-color': marker.accentColor,
+                          '--map-poi-label-color': resolvePoiSemanticColor(
+                            sourceMarker?.categoryId,
+                            areaColorByCategory,
+                          ),
+                          '--map-poi-label-stroke-color': 'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
                         } as CSSProperties
                       }
                       title={t('map.overlay.linearPoiTitle', {
@@ -6428,7 +6898,9 @@ export function MapStage() {
                 </div>
               );
             })}
-            {renderedFadeMarkers.map(({ item: marker, leaving }) => (
+            {renderedFadeMarkers.map(({ item: marker, leaving }) => {
+              const labelOccluded = isLabelOccluded(marker.left, marker.top);
+              return (
               <button
                 className={[
                   'map-marker-dot',
@@ -6443,6 +6915,7 @@ export function MapStage() {
                   marker.isPlayer ? 'is-player' : '',
                   marker.isCurrentAccount ? 'is-current-account' : '',
                   marker.transitOperationStatus === 'planned' ? 'is-transit-planned' : '',
+                  marker.id === hoveredMarkerId ? 'is-hovered' : '',
                   leaving ? 'is-overlay-leaving' : '',
                 ]
                   .filter(Boolean)
@@ -6452,6 +6925,8 @@ export function MapStage() {
                 data-map-marker-id={marker.id}
                 key={marker.id}
                 onPointerDown={handleMapMarkerPointerDown}
+                onPointerEnter={() => handleMarkerHoverStart(marker.id)}
+                onPointerLeave={() => handleMarkerHoverEnd(marker.id)}
                 onClick={() => {
                   const source = pointMarkers.find((item) => item.id === marker.id);
                   if (source) {
@@ -6467,6 +6942,12 @@ export function MapStage() {
                       marker.categoryId,
                       areaColorByCategory,
                     ),
+                    // 标签文字统一取分类语义色；道路也走 road 的语义色，不再保留白字特例。
+                    '--map-poi-label-color': resolvePoiSemanticColor(
+                      marker.categoryId,
+                      areaColorByCategory,
+                    ),
+                    '--map-poi-label-stroke-color': 'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
                   } as CSSProperties
                 }
                 title={t('map.overlay.markerTitle', {
@@ -6483,11 +6964,12 @@ export function MapStage() {
                   <img src={marker.iconUrl} alt="" draggable={false} />
                 ) : null}
                 <MaterialSymbol name={marker.symbolIcon ?? 'location_on'} aria-hidden="true" />
-                {!marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId) ? (
+                {!labelOccluded && !marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId) ? (
                   <span className="map-marker-label">{marker.label}</span>
                 ) : null}
               </button>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <EmptyState icon="map" className="map-empty">
@@ -12002,9 +12484,11 @@ function projectPointMarkers(
       const forceLabel = Boolean(options?.forceLabelMarkerIds?.has(marker.id));
       const suppressLabel = Boolean(options?.suppressLabelMarkerIds?.has(marker.id));
       const hideIcon = Boolean(marker.spatial?.hideMarkerIcon);
+      const hasCurrentLanguageLabel = marker.hasCurrentLanguageLabel !== false;
       const priority =
         getMarkerPriorityForBrowseMode(marker, browseMode) +
         (representativePoiIds.has(marker.id) ? representativePoiPriorityBoost : 0) +
+        (hasCurrentLanguageLabel ? localizedPoiLabelPriorityBoost : 0) +
         (forceLabel ? 1000 : 0);
       return [
         {
@@ -12027,12 +12511,15 @@ function projectPointMarkers(
             ? true
             : marker.playerLocation
               ? false
-              : forceLabel
-                ? true
-                : suppressLabel
-                  ? false
-                  : marker.id === focusedMarkerId ||
-                    shouldShowMarkerLabelForBrowseMode(marker, browseMode, priority),
+              : isNumberedEntranceMarker(marker)
+                ? false
+                : forceLabel
+                  ? true
+                  : suppressLabel
+                    ? false
+                    : marker.id === focusedMarkerId ||
+                      (hasCurrentLanguageLabel &&
+                        shouldShowMarkerLabelForBrowseMode(marker, browseMode, priority)),
           hideIcon,
           priority,
           roadKind: getRoadMarkerKind(marker),
@@ -13120,6 +13607,15 @@ function getLinearPoiPriority(marker: ProjectedLinearPoi): number {
   return 10;
 }
 
+/** 带编号的出入口（地铁 A/B/C 口等）只显示编号图标，不再额外显示名称文字。 */
+function isNumberedEntranceMarker(marker: PointMarker): boolean {
+  if (marker.categoryId !== 'metro-entrance' && marker.categoryId !== 'ordinary-entrance') {
+    return false;
+  }
+  const symbol = resolveMarkerDynamicSymbol(marker);
+  return symbol?.kind === 'metro_exit' && Boolean(symbol.ref);
+}
+
 function shouldShowMarkerLabelForBrowseMode(
   marker: PointMarker,
   browseMode: MapBrowseMode,
@@ -13127,7 +13623,7 @@ function shouldShowMarkerLabelForBrowseMode(
 ): boolean {
   const categoryId = marker.categoryId ?? '';
 
-  if (categoryId === 'bus-stop') {
+  if (categoryId === 'bus-stop' || isNumberedEntranceMarker(marker)) {
     return false;
   }
 
@@ -13160,21 +13656,86 @@ function projectShapePoiMarkers(
   transitLineColorById: ReadonlyMap<string, string> = new Map(),
   defaultAreaFillOpacity = 0,
   areaColorByCategory: ReadonlyMap<string, string> = new Map(),
+  courtyardAreaIds: ReadonlySet<string> = new Set(),
+  focusedMarkerId: string | null = null,
+  extrusionProgress = 1,
 ): ProjectedShapePoi[] {
   if (size.width <= 0 || size.height <= 0) {
     return [];
   }
   const scale = getScale(view.zoom);
+  // 透视灭点在画面下方（相机略向前下方看），所有楼体都从灭点向外上方生长，
+  // 靠近画面底部时也不会因为径向位移反向而看起来“翻面”。
+  const perspectiveOrigin = { left: size.width / 2, top: size.height * 1.18 };
+  // 缩得越小透视越轻（避免一张图里大量边缘体块被放大），放大后透视更强。
+  const perspectiveStrengthScale = Math.min(1.25, Math.max(0.45, getScale(view.zoom)));
   return markers.flatMap((marker) => {
     const coordinateSets = getShapeGeometryCoordinateSets(marker.geometry);
+    const isArea = coordinateSets.some((set) => set.closed);
+    // 区域 POI 暂按语言无关的结构启发式区分院落/楼栋；院落保留语义色，楼栋用半透明白色。
+    const isCourtyard = isArea && courtyardAreaIds.has(marker.id);
+    // 没有显式体块时，楼栋按「类目基准 × 占地规模」估一个默认高度；院落与场地保持平面。
+    const hasExplicitVolume = Boolean(marker.spatial?.volume);
+    const explicitHeightBlocks = (set: ShapeGeometryCoordinateSet) =>
+      getShapePerspectiveHeight(marker, set.shapeIndex);
+    const defaultHeightBlocks = (set: ShapeGeometryCoordinateSet) => {
+      if (isCourtyard || hasExplicitVolume) {
+        return 0;
+      }
+      // 同一类目下按「占地越小越高」估算；长宽比参与修正，避免细长条被拔高。
+      const footprint = getRingFootprintMetrics(set.coordinates);
+      return getDefaultBuildingHeightBlocks(
+        marker.categoryId,
+        footprint.area,
+        footprint.aspect,
+      );
+    };
+    const positiveHeightBlocks = Math.max(
+      0,
+      ...coordinateSets
+        .filter((set) => set.closed && set.role === 'add' && set.ringIndex === 0)
+        .map((set) => explicitHeightBlocks(set) || defaultHeightBlocks(set)),
+    );
+    // 负向图形与内环本身没有独立高度，跟随它所切穿的楼体高度。
+    const heightBlocksForSet = (set: ShapeGeometryCoordinateSet) => {
+      const explicit = explicitHeightBlocks(set);
+      if (explicit > 0) return explicit;
+      if (set.role === 'subtract') return positiveHeightBlocks;
+      return defaultHeightBlocks(set);
+    };
+    const canUsePerspective =
+      perspectiveEnabled &&
+      marker.categoryId !== 'metro-station' &&
+      isArea &&
+      coordinateSets.some((set) => set.closed && heightBlocksForSet(set) > 0);
+    const heightPxByShape = new Map<number, number>();
     const projectedSets = coordinateSets
-      .map((set) => ({
-        ...set,
-        points: set.coordinates.map(([x, z]) => ({
+      .map((set) => {
+        const isNegative = set.role === 'subtract' || set.ringIndex > 0;
+        const heightPx = canUsePerspective
+          ? resolveExtrusionHeightPx(heightBlocksForSet(set), scale) * extrusionProgress
+          : 0;
+        heightPxByShape.set(
+          set.shapeIndex,
+          Math.max(heightPxByShape.get(set.shapeIndex) ?? 0, heightPx),
+        );
+        const points = set.coordinates.map(([x, z]) => ({
           left: size.width / 2 + (x - view.centerX) * scale,
           top: size.height / 2 + (z - view.centerZ) * scale,
-        })),
-      }))
+        }));
+        const topPoints = canUsePerspective
+          ? points.map((point) =>
+              projectExtrusionTop(point, heightPx, perspectiveOrigin, perspectiveStrengthScale),
+            )
+          : points;
+        return {
+          ...set,
+          isNegative,
+          heightPx,
+          points,
+          topPoints,
+        };
+      })
       .filter((set) => set.points.length >= (set.closed ? 3 : 2));
     const allPoints = projectedSets.flatMap((set) => set.points);
     const center = getMarkerCenter(marker);
@@ -13185,23 +13746,29 @@ function projectShapePoiMarkers(
     if (!traceBoundsIntersectsViewport(bounds, size)) {
       return [];
     }
-    const buildPath = (offsetLeft = 0, offsetTop = 0) =>
-      projectedSets
+    // 正向图形合并为同一填充路径；负向图形与内环走遮罩减去。每个形状用自己的拉伸
+    // 高度，多矩形/多重多边形才能做出高低错落的体块。
+    const positiveOuterSets = projectedSets.filter(
+      (set) => set.role === 'add' && set.ringIndex === 0,
+    );
+    const fillSets = positiveOuterSets.length > 0 ? positiveOuterSets : projectedSets.slice(0, 1);
+    const buildPath = () =>
+      fillSets
         .map((set) => {
-          const [first, ...rest] = set.points;
+          const ring = set.closed ? orientProjectedRing(set.topPoints) : set.topPoints;
+          const [first, ...rest] = ring;
           if (!first) {
             return '';
           }
           return [
-            `M ${first.left + offsetLeft} ${first.top + offsetTop}`,
-            ...rest.map((point) => `L ${point.left + offsetLeft} ${point.top + offsetTop}`),
+            `M ${first.left} ${first.top}`,
+            ...rest.map((point) => `L ${point.left} ${point.top}`),
             set.closed ? 'Z' : '',
           ]
             .filter(Boolean)
             .join(' ');
         })
         .join(' ');
-    const isArea = projectedSets.some((set) => set.closed);
     const geometryCenter = {
       left: size.width / 2 + (center[0] - view.centerX) * scale,
       top: size.height / 2 + (center[1] - view.centerZ) * scale,
@@ -13210,71 +13777,163 @@ function projectShapePoiMarkers(
     const boundTransitLineColor = marker.spatial?.style?.lineColorTransitLineIds
       ?.map((lineId) => transitLineColorById.get(lineId))
       .find((color): color is string => Boolean(color));
-    const volumeHeight = getMapMarkerVolumeHeight(marker);
-    const usePerspective =
-      perspectiveEnabled && marker.categoryId !== 'metro-station' && isArea && volumeHeight > 0;
-    const perspectiveOffset = usePerspective
-      ? Math.min(44, Math.max(5, volumeHeight * Math.max(0.18, scale * 0.32)))
-      : 0;
-    const path = buildPath(perspectiveOffset * -0.45, perspectiveOffset * -0.75);
-    const basePath = usePerspective ? buildPath() : undefined;
-    const holePaths = getShapeGeometryHoleRings(marker.geometry)
-      .map((ring) =>
-        ring.map(([x, z]) => ({
-          left: size.width / 2 + (x - view.centerX) * scale + perspectiveOffset * -0.45,
-          top: size.height / 2 + (z - view.centerZ) * scale + perspectiveOffset * -0.75,
-        })),
-      )
+    const resolvedFillColor =
+      marker.spatial?.style?.fillColor ??
+      boundTransitLineColor ??
+      (isArea
+        ? isCourtyard
+          ? resolvePoiSemanticColor(marker.categoryId, areaColorByCategory)
+          : BUILDING_AREA_FILL_COLOR
+        : undefined);
+    const maxHeightPx = Math.max(0, ...projectedSets.map((set) => set.heightPx));
+    const path = buildPath();
+    const basePath = canUsePerspective
+      ? fillSets
+          .map((set) => {
+            const ring = set.closed ? orientProjectedRing(set.points) : set.points;
+            return buildClosedPathFromPoints(ring);
+          })
+          .filter(Boolean)
+          .join(' ')
+      : undefined;
+    const baseHolePaths = canUsePerspective
+      ? getShapeGeometryNegativeRings(marker.geometry)
+          .map((ring) =>
+            ring.coordinates
+              .map(([x, z]) => ({
+                left: size.width / 2 + (x - view.centerX) * scale,
+                top: size.height / 2 + (z - view.centerZ) * scale,
+              }))
+              .filter((point) => Number.isFinite(point.left) && Number.isFinite(point.top)),
+          )
+          .filter((points) => points.length >= 3)
+          .map(buildClosedPathFromPoints)
+      : [];
+    const holePaths = getShapeGeometryNegativeRings(marker.geometry)
+      .map((ring) => {
+        const heightPx = heightPxByShape.get(ring.shapeIndex) ?? 0;
+        return ring.coordinates
+          .map(([x, z]) => {
+            const point = {
+              left: size.width / 2 + (x - view.centerX) * scale,
+              top: size.height / 2 + (z - view.centerZ) * scale,
+            };
+            return canUsePerspective
+              ? projectExtrusionTop(point, heightPx, perspectiveOrigin, perspectiveStrengthScale)
+              : point;
+          })
+          .filter((point) => Number.isFinite(point.left) && Number.isFinite(point.top));
+      })
       .filter((points) => points.length >= 3)
       .map(buildClosedPathFromPoints);
     const labelAnchor = isArea
       ? findAreaLabelAnchor(projectedSets, geometryCenter, label)
       : undefined;
     const labelMode = labelAnchor || marker.spatial?.hideMarkerIcon ? 'label' : 'representative';
+    const wallSources = projectedSets
+      .filter((set) => set.closed)
+      .map((set) => ({
+        points: set.points,
+        topPoints: set.topPoints,
+        heightPx: set.heightPx,
+        inverted: set.isNegative,
+      }));
+    const wallPaths = canUsePerspective ? buildExtrusionWalls(wallSources) : [];
+    const isSelected = Boolean(focusedMarkerId) && marker.id === focusedMarkerId;
+    const highlightColor = isSelected
+      ? resolvePoiSemanticColor(marker.categoryId, areaColorByCategory)
+      : undefined;
+    const extrusion =
+      wallPaths.length > 0
+        ? (() => {
+            const palette = getExtrusionPalette(highlightColor ?? resolvedFillColor);
+            return {
+              // 排序只看地面轮廓：默认视角固定为上方略偏南，南边的体块一定更近，
+              // 用顶面或墙面高度参与排序会让高楼的顶面“变远”，反而被北边楼盖住。
+              depth: Math.max(
+                0,
+                ...fillSets.map((set) =>
+                  Math.max(...set.points.map((point) => point.left + point.top)),
+                ),
+              ),
+              roofColor: palette.roof,
+              roofOpacity: isSelected
+                ? 0.86
+                : getExtrusionRoofOpacity(marker.spatial?.style?.fillOpacity),
+              roofStrokeColor: palette.roofStroke,
+              highlightColor,
+              topFaces: fillSets.map((set) => {
+                const ring = set.closed ? orientProjectedRing(set.topPoints) : set.topPoints;
+                return {
+                  d: buildClosedPathFromPoints(ring),
+                  depth:
+                    (set.topPoints ?? set.points).reduce(
+                      (sum, point) => sum + point.left + point.top,
+                      0,
+                    ) / Math.max(1, (set.topPoints ?? set.points).length),
+                };
+              }),
+              walls: wallPaths.map((wall) => ({
+                d: wall.d,
+                color: palette.walls[wall.tone] ?? palette.walls[0],
+                depth: wall.depth,
+              })),
+            } satisfies ProjectedShapeExtrusion;
+          })()
+        : undefined;
+    const projectedCenter = canUsePerspective
+      ? projectExtrusionTop(
+          geometryCenter,
+          maxHeightPx,
+          perspectiveOrigin,
+          perspectiveStrengthScale,
+        )
+      : geometryCenter;
+    const centerShift = {
+      left: projectedCenter.left - geometryCenter.left,
+      top: projectedCenter.top - geometryCenter.top,
+    };
     return [
       {
         id: marker.id,
         label,
         path,
         basePath,
+        baseHolePaths,
         holePaths,
+        dimmed: Boolean(focusedMarkerId) && marker.id !== focusedMarkerId,
         isArea,
         isRegionMarker: isRegionMarker(marker),
         accentColor: marker.accentColor,
-        fillColor:
-          marker.spatial?.style?.fillColor ??
-          boundTransitLineColor ??
-          (isArea ? getMapAreaFillColor(marker.categoryId, areaColorByCategory) : undefined),
+        extrusion,
+        topRings: canUsePerspective ? fillSets.map((set) => set.topPoints) : undefined,
+        fillColor: resolvedFillColor,
         fillOpacity:
-          marker.spatial?.style?.fillOpacity ?? (isArea ? defaultAreaFillOpacity : undefined),
+          marker.spatial?.style?.fillOpacity ??
+          (isArea
+            ? isCourtyard
+              ? defaultAreaFillOpacity
+              : defaultAreaFillOpacity > 0
+                ? BUILDING_AREA_FILL_OPACITY
+                : 0
+            : undefined),
         // 区域描边与填充同源：默认都取分类色，避免出现“蓝色填充 + 青色描边”的混搭。
         strokeColor:
           marker.spatial?.style?.strokeColor ??
           (isArea
             ? (marker.spatial?.style?.fillColor ??
               boundTransitLineColor ??
-              getMapAreaFillColor(marker.categoryId, areaColorByCategory))
+              resolvePoiSemanticColor(marker.categoryId, areaColorByCategory))
             : boundTransitLineColor),
         strokeOpacity: marker.spatial?.style?.strokeOpacity,
-        centerLeft: (labelAnchor ?? geometryCenter).left - perspectiveOffset * 0.45,
-        centerTop: (labelAnchor ?? geometryCenter).top - perspectiveOffset * 0.75,
+        centerLeft: (labelAnchor ?? geometryCenter).left + centerShift.left,
+        centerTop: (labelAnchor ?? geometryCenter).top + centerShift.top,
         labelMode,
         priority: isArea && labelMode === 'label' ? 500 : 18,
         showLabel: true,
       },
     ];
   });
-}
-
-function getMapMarkerVolumeHeight(marker: ShapeMarker): number {
-  const volume = marker.spatial?.volume;
-  if (!volume) {
-    return 0;
-  }
-  if (volume.type === 'ExtrudedRectangle' || volume.type === 'ExtrudedPolygon') {
-    return Math.max(0, volume.maxY - volume.minY);
-  }
-  return volume.volumes.reduce((maximum, item) => Math.max(maximum, item.maxY - item.minY), 0);
 }
 
 function projectAdministrativeAreas(
@@ -13496,17 +14155,23 @@ function squaredScreenDistance(
   return deltaLeft * deltaLeft + deltaTop * deltaTop;
 }
 
-/** 减去图形只来自多边形的内环；矩形与线状几何没有。 */
-function getShapeGeometryHoleRings(
-  geometry: ShapeMarker['geometry'],
-): Array<Array<[number, number]>> {
-  if (geometry.type === 'Polygon') {
-    return geometry.coordinates.slice(1);
+/**
+ * SVG 的 nonzero 填充要求多个正向子路径绕向一致，否则重叠区域会互相抵消。
+ * 屏幕坐标 Y 轴向下，这里只要求统一绕向，不关心顺时针/逆时针的语义。
+ */
+function orientProjectedRing(
+  points: Array<{ left: number; top: number }>,
+): Array<{ left: number; top: number }> {
+  let area = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const current = points[index];
+    const next = points[(index + 1) % points.length];
+    if (!current || !next) {
+      continue;
+    }
+    area += current.left * next.top - next.left * current.top;
   }
-  if (geometry.type === 'MultiPolygon') {
-    return geometry.coordinates.flatMap((polygon) => polygon.slice(1));
-  }
-  return [];
+  return area < 0 ? [...points].reverse() : points;
 }
 
 function buildClosedPathFromPoints(points: Array<{ left: number; top: number }>): string {
@@ -13523,6 +14188,26 @@ function buildClosedPathFromPoints(points: Array<{ left: number; top: number }>)
 
 function getShapeHoleMaskId(layer: string, shape: ProjectedShapePoi, index: number): string {
   return `map-shape-hole-${layer}-${index}-${shape.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
+/** 射线法判断点是否在投影后的顶面多边形内；用于标签被更近体块遮挡时隐藏。 */
+function pointInRing(
+  point: { left: number; top: number },
+  ring: ReadonlyArray<{ left: number; top: number }>,
+): boolean {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index++) {
+    const current = ring[index];
+    const before = ring[previous];
+    if (!current || !before) continue;
+    const intersects =
+      current.top > point.top !== before.top > point.top &&
+      point.left <
+        ((before.left - current.left) * (point.top - current.top)) / (before.top - current.top) +
+          current.left;
+    if (intersects) inside = !inside;
+  }
+  return inside;
 }
 
 function getAdministrativeAreaHoleMaskId(areaId: string): string {
@@ -13558,27 +14243,99 @@ function ShapeHoleMask({
   );
 }
 
+interface ShapeGeometryCoordinateSet {
+  closed: boolean;
+  coordinates: Array<[number, number]>;
+  /** 该环属于第几个形状（矩形 / 多边形）。 */
+  shapeIndex: number;
+  /** 形状内第几个环；0 是外边界，>0 是该形状的减去环。 */
+  ringIndex: number;
+  /** 正向图形参与合并，负向图形从结果中减去。 */
+  role: MapShapeRole;
+}
+
 function getShapeGeometryCoordinateSets(
   geometry: ShapeMarker['geometry'],
-): Array<{ closed: boolean; coordinates: Array<[number, number]> }> {
+): ShapeGeometryCoordinateSet[] {
   if (geometry.type === 'LineString') {
-    return [{ closed: false, coordinates: geometry.coordinates }];
+    return [
+      {
+        closed: false,
+        coordinates: geometry.coordinates,
+        shapeIndex: 0,
+        ringIndex: 0,
+        role: 'add',
+      },
+    ];
   }
   if (geometry.type === 'Rectangle') {
-    return [{ closed: true, coordinates: rectangleBoundsToMapCoordinates(geometry.bounds) }];
+    return [
+      {
+        closed: true,
+        coordinates: rectangleBoundsToMapCoordinates(geometry.bounds),
+        shapeIndex: 0,
+        ringIndex: 0,
+        role: 'add',
+      },
+    ];
   }
   if (geometry.type === 'MultiRectangle') {
-    return geometry.rectangles.map((bounds) => ({
+    return geometry.rectangles.map((bounds, shapeIndex) => ({
       closed: true,
       coordinates: rectangleBoundsToMapCoordinates(bounds),
+      shapeIndex,
+      ringIndex: 0,
+      role: geometry.shapeRoles?.[shapeIndex] ?? 'add',
     }));
   }
   if (geometry.type === 'Polygon') {
-    return geometry.coordinates.map((coordinates) => ({ closed: true, coordinates }));
+    return geometry.coordinates.map((coordinates, ringIndex) => ({
+      closed: true,
+      coordinates,
+      shapeIndex: 0,
+      ringIndex,
+      role: ringIndex === 0 ? 'add' : 'subtract',
+    }));
   }
-  return geometry.coordinates.flatMap((polygon) =>
-    polygon.map((coordinates) => ({ closed: true, coordinates })),
+  return geometry.coordinates.flatMap((polygon, shapeIndex) =>
+    polygon.map((coordinates, ringIndex) => ({
+      closed: true,
+      coordinates,
+      shapeIndex,
+      ringIndex,
+      role:
+        geometry.shapeRoles?.[shapeIndex] === 'subtract'
+          ? 'subtract'
+          : ringIndex === 0
+            ? 'add'
+            : 'subtract',
+    })),
   );
+}
+
+/**
+ * 负向图形与内环。负向多边形的所有环都参与减去；正向多边形的第 0 环是外边界，
+ * 其余环是该多边形自己的洞。
+ */
+function getShapeGeometryNegativeRings(
+  geometry: ShapeMarker['geometry'],
+): Array<{ coordinates: Array<[number, number]>; shapeIndex: number }> {
+  return getShapeGeometryCoordinateSets(geometry)
+    .filter((set) => set.closed && (set.role === 'subtract' || set.ringIndex > 0))
+    .map((set) => ({ coordinates: set.coordinates, shapeIndex: set.shapeIndex }));
+}
+
+/** 多形状立体 POI 的每个形状可以有独立的 minY/maxY；返回该形状的拉伸高度。 */
+function getShapePerspectiveHeight(marker: ShapeMarker, shapeIndex: number): number {
+  const volume = marker.spatial?.volume;
+  if (!volume) {
+    return 0;
+  }
+  if (volume.type === 'ExtrudedRectangle' || volume.type === 'ExtrudedPolygon') {
+    return Math.max(0, volume.maxY - volume.minY);
+  }
+  const shapeVolume = volume.volumes[shapeIndex] ?? volume.volumes[0];
+  return shapeVolume ? Math.max(0, shapeVolume.maxY - shapeVolume.minY) : 0;
 }
 
 /** 线状标记只要有一段落在当前视口（含少量余量）就参与道路标签渲染。 */
@@ -13780,6 +14537,57 @@ function fitMarkerToMapView(
     coordinates.length > 1 ? 120 : 0,
     visibleRect,
   );
+}
+
+/**
+ * 2.5D 聚焦区域时，把视角中心从地面轮廓抬到体块高度的一半，
+ * 让整个体块（含顶面）落在可视范围中心，而不是只有底面居中。
+ */
+function fitAreaMarkerToMapView(
+  marker: CenterableMarker,
+  current: MapView,
+  size: ViewportSize,
+  visibleRect: MapVisibleRect,
+  options: { courtyardAreaIds: ReadonlySet<string>; perspectiveEnabled: boolean },
+): MapView {
+  const fitted = fitMarkerToMapView(marker, current, size, visibleRect);
+  if (!options.perspectiveEnabled || options.courtyardAreaIds.has(marker.id)) {
+    return fitted;
+  }
+  const geometry = marker.geometry;
+  if (
+    geometry.type !== 'Rectangle' &&
+    geometry.type !== 'MultiRectangle' &&
+    geometry.type !== 'Polygon' &&
+    geometry.type !== 'MultiPolygon'
+  ) {
+    return fitted;
+  }
+  const shapeMarker = marker as ShapeMarker;
+  const hasVolume = Boolean(marker.spatial?.volume);
+  let maxHeightBlocks = 0;
+  for (const set of getShapeGeometryCoordinateSets(geometry)) {
+    if (!set.closed || set.role !== 'add' || set.ringIndex !== 0) continue;
+    const explicit = getShapePerspectiveHeight(shapeMarker, set.shapeIndex);
+    if (explicit > 0) {
+      maxHeightBlocks = Math.max(maxHeightBlocks, explicit);
+      continue;
+    }
+    if (hasVolume) continue;
+    const footprint = getRingFootprintMetrics(set.coordinates);
+    maxHeightBlocks = Math.max(
+      maxHeightBlocks,
+      getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect),
+    );
+  }
+  const heightPx = resolveExtrusionHeightPx(maxHeightBlocks, getScale(fitted.zoom));
+  if (heightPx <= 0) {
+    return fitted;
+  }
+  return {
+    ...fitted,
+    centerZ: fitted.centerZ - (heightPx * 0.82 * 0.5) / getScale(fitted.zoom),
+  };
 }
 
 function fitRouteDraftToMapView(
@@ -14671,3 +15479,5 @@ function dedupeMarkersById<T extends { id: string }>(markers: T[]): T[] {
 
   return deduped;
 }
+
+

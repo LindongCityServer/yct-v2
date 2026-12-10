@@ -8,7 +8,7 @@ import type { RouteTransportMode } from '../../map-route-plan';
 import { emptyToolResult, type AssistantTool, type AssistantToolResult } from './types';
 
 interface PlanRouteInput {
-  origin: string;
+  origin?: string;
   destination: string;
   originId?: string;
   destinationId?: string;
@@ -16,6 +16,8 @@ interface PlanRouteInput {
   limit?: number;
   time?: string;
   timeMode?: 'departure' | 'arrival';
+  /** 省略 origin 或 origin 写“我的位置”时，用当前账号最后记录位置作为起点。 */
+  useCurrentLocation?: boolean;
 }
 
 const routeTransportModes = new Set<RouteTransportMode>([
@@ -29,6 +31,8 @@ const routeTransportModes = new Set<RouteTransportMode>([
   'railway',
 ]);
 
+const currentLocationAliases = /^(我的位置|当前位置|我这里|我这|我)$/u;
+
 /**
  * 地点到地点的地图路线规划。
  * 与 plan_journey 的分工：plan_journey 按班次时刻表算站点换乘，plan_route 复用地图道路与线路图算实际走法。
@@ -38,7 +42,7 @@ export const planRouteTool: AssistantTool<PlanRouteInput> = {
   scope: 'transit',
   title: '地图路线规划',
   description:
-    '规划两个地图地点之间的步行、打车和公共交通路线，返回耗时、距离、票价、换乘次数、到发时刻与文字步骤。可按指定出发时刻（timeMode=departure）或期望到达时刻（timeMode=arrival）结合已发布班次与线路发车时刻规划；适合“从A到B怎么走”“打车多久”“几点前到怎么坐车”这类问题；站点间的班次换乘请用 plan_journey。',
+    '规划两个地图地点之间的步行、打车和公共交通路线，返回耗时、距离、票价、换乘次数、到发时刻与文字步骤。可按指定出发时刻（timeMode=departure）或期望到达时刻（timeMode=arrival）结合已发布班次与线路发车时刻规划；适合“从A到B怎么走”“打车多久”“几点前到怎么坐车”这类问题；站点间的班次换乘请用 plan_journey。省略 origin 或 origin 写“我的位置”时，使用提问者账号最后记录的位置作为起点（仅在该账号已绑定并验证时可用）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -65,19 +69,38 @@ export const planRouteTool: AssistantTool<PlanRouteInput> = {
         enum: ['departure', 'arrival'],
         description: '时间口径：departure 表示出发时间，arrival 表示期望到达时间。',
       },
+      useCurrentLocation: {
+        type: 'boolean',
+        description: '为 true 时用提问者账号最后记录的位置作为起点；也可以直接省略 origin。',
+      },
     },
-    required: ['origin', 'destination'],
+    required: ['destination'],
     additionalProperties: false,
   },
   async run(input, context): Promise<AssistantToolResult> {
     const modes = (input.modes ?? []).filter((mode): mode is RouteTransportMode =>
       routeTransportModes.has(mode as RouteTransportMode),
     );
+    const originText = input.origin?.trim() ?? '';
+    const useCurrentLocation =
+      input.useCurrentLocation === true || !originText || currentLocationAliases.test(originText);
+    const currentLocation = context.currentLocation;
+    if (useCurrentLocation && !currentLocation) {
+      return emptyToolResult(
+        '没有查到你的最后记录位置，无法以“我的位置”为起点规划路线。请进入服务器后稍等片刻，或改用具体地点作为起点。',
+      );
+    }
+
     const request: MapRoutePlanRequest = {
-      origin: {
-        name: input.origin,
-        markerId: input.originId,
-      },
+      origin: useCurrentLocation
+        ? {
+            coordinate: [currentLocation!.x, currentLocation!.z],
+            label: '我的位置',
+          }
+        : {
+            name: originText,
+            markerId: input.originId,
+          },
       destination: {
         name: input.destination,
         markerId: input.destinationId,

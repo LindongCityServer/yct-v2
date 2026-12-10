@@ -1403,6 +1403,38 @@ export interface AdminMembershipUpdatedPayload {
   status: 'active' | 'suspended';
 }
 
+/** 远程管理接口执行了一批操作；只记录资源、路径与结果，不记录请求正文。 */
+export interface AdminRemoteBatchExecutedPayload {
+  actorId: string;
+  operationCount: number;
+  succeeded: number;
+  failed: number;
+  resources: string[];
+  operations: Array<{
+    method: string;
+    path: string;
+    status: number;
+    ok: boolean;
+    durationMs: number;
+  }>;
+  occurredAt: ISODateTimeString;
+}
+
+export interface AdminApiTokenCreatedPayload {
+  tokenId: string;
+  name: string;
+  ownerLdpassUserId: string;
+  ownerUsername: string;
+  createdBy: string;
+  expiresAt?: ISODateTimeString;
+}
+
+export interface AdminApiTokenRevokedPayload {
+  tokenId: string;
+  ownerLdpassUserId: string;
+  revokedBy: string;
+}
+
 export type YctEventPayloadMap = {
   ApplicationReleasePublished: ApplicationReleasePublishedPayload;
   ReleaseNotesViewed: ReleaseNotesViewedPayload;
@@ -1545,6 +1577,9 @@ export type YctEventPayloadMap = {
   RideCodeAuthorizationSynchronized: RideCodeAuthorizationSynchronizedPayload;
   AdminInitialized: AdminInitializedPayload;
   AdminMembershipUpdated: AdminMembershipUpdatedPayload;
+  AdminRemoteBatchExecuted: AdminRemoteBatchExecutedPayload;
+  AdminApiTokenCreated: AdminApiTokenCreatedPayload;
+  AdminApiTokenRevoked: AdminApiTokenRevokedPayload;
 };
 
 export type YctEventType = keyof YctEventPayloadMap;

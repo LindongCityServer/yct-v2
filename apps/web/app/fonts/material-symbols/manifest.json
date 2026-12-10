@@ -2,7 +2,7 @@
   "family": "Material Symbols Outlined",
   "axes": "opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200",
   "source": "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200",
-  "iconCount": 336,
+  "iconCount": 340,
   "icons": [
     "accessible",
     "accessible_forward",
@@ -152,6 +152,7 @@
     "inventory",
     "inventory_2",
     "invert_colors",
+    "key",
     "keyboard",
     "keyboard_arrow_down",
     "keyboard_arrow_up",
@@ -238,12 +239,15 @@
     "redo",
     "refresh",
     "remove",
+    "remove_circle",
     "replay",
     "report",
     "restart_alt",
     "restaurant",
     "road",
     "rocket_launch",
+    "rotate_left",
+    "rotate_right",
     "route",
     "rule",
     "run_circle",
@@ -341,5 +345,5 @@
     "wifi_off",
     "woman"
   ],
-  "fontBytes": 307068
+  "fontBytes": 311096
 }
