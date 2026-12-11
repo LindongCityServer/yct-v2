@@ -3,6 +3,25 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.32.1",
+      "releasedAt": "2026-12-11T11:12:19.626Z",
+      "sourceFingerprint": "a3911f794c5b9d1813f20c6db03be1c121459f7f6027913631c21b7ad57c6d38",
+      "themes": ["map", "web"],
+      "changes": [
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "体块高度输入保留上下界，空值和倒置范围阻止保存"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "体块轮廓随区域同步，API 拒绝不一致的几何数据"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.32.0",
       "releasedAt": "2026-12-10T07:32:08.940Z",
       "sourceFingerprint": "c6b79ea2381a9c55331be4110c1d51a98c3026abbcde80fd88a35a0f8560e653",
