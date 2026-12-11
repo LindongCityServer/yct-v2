@@ -213,7 +213,10 @@ export const mapMarkerSpatialMetadataSchema = z
         context.addIssue({
           code: z.ZodIssueCode.custom,
           message: '立体 POI 的 maxY 必须大于 minY。',
-          path: ['volume', 'volumes', index, 'maxY'],
+          path:
+            value.volume?.type === 'ExtrudedRectangle' || value.volume?.type === 'ExtrudedPolygon'
+              ? ['volume', 'maxY']
+              : ['volume', 'volumes', index, 'maxY'],
         });
       }
     });
@@ -441,6 +444,55 @@ function validatePoiAddressRoadBinding(
   }
 }
 
+/** Volume footprints mirror the 2D region; they are not independent render geometry. */
+function validatePoiVolumeGeometry(
+  value: {
+    geometry?: z.infer<typeof mapGeometrySchema>;
+    spatial?: z.infer<typeof mapMarkerSpatialMetadataSchema>;
+  },
+  context: z.RefinementCtx,
+): void {
+  const volume = value.spatial?.volume;
+  if (!volume) return;
+  const geometry = value.geometry;
+  if (!geometry) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '设置立体 POI 时必须同时提供当前区域几何。',
+      path: ['geometry'],
+    });
+    return;
+  }
+  const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+  const matches =
+    (geometry.type === 'Rectangle' &&
+      volume.type === 'ExtrudedRectangle' &&
+      same(geometry.bounds, volume.bounds)) ||
+    (geometry.type === 'Polygon' &&
+      volume.type === 'ExtrudedPolygon' &&
+      same(geometry.coordinates, volume.coordinates)) ||
+    (geometry.type === 'MultiRectangle' &&
+      volume.type === 'MultiExtrudedRectangle' &&
+      same(
+        geometry.rectangles,
+        volume.volumes.map((item) => item.bounds),
+      )) ||
+    (geometry.type === 'MultiPolygon' &&
+      volume.type === 'MultiExtrudedPolygon' &&
+      same(
+        geometry.coordinates,
+        volume.volumes.map((item) => item.coordinates),
+      ));
+  if (!matches) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        '立体 POI 的类型、轮廓、形状数量和顺序必须与当前区域一致，请按当前区域重新生成体块。',
+      path: ['spatial', 'volume'],
+    });
+  }
+}
+
 function validatePoiTraversalBarrierGeometry(
   value: {
     categoryId?: string;
@@ -491,7 +543,8 @@ export const poiSubmissionSchema = z
     visibility: z.enum(['private', 'public_pending_review']),
   })
   .superRefine(validatePoiAddressRoadBinding)
-  .superRefine(validatePoiTraversalBarrierGeometry);
+  .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiVolumeGeometry);
 
 export const poiSubmissionReviewDecisionSchema = z.object({
   decision: z.enum(['approved', 'rejected']),
@@ -519,7 +572,8 @@ const poiSubmissionAdminUpdateBaseSchema = z.object({
 
 export const poiSubmissionAdminUpdateSchema = poiSubmissionAdminUpdateBaseSchema
   .superRefine(validatePoiAddressRoadBinding)
-  .superRefine(validatePoiTraversalBarrierGeometry);
+  .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiVolumeGeometry);
 
 export const poiSubmissionAdminCreateSchema = poiSubmissionAdminUpdateBaseSchema
   .extend({
@@ -528,7 +582,8 @@ export const poiSubmissionAdminCreateSchema = poiSubmissionAdminUpdateBaseSchema
     geometry: mapGeometrySchema,
   })
   .superRefine(validatePoiAddressRoadBinding)
-  .superRefine(validatePoiTraversalBarrierGeometry);
+  .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiVolumeGeometry);
 
 export const poiConflictDecisionUpdateSchema = z.object({
   submissionId: idSchema,
@@ -565,7 +620,8 @@ export const legacyMapMarkerAdminUpdateSchema = z
     facilities: poiFacilitiesSchema,
   })
   .superRefine(validatePoiAddressRoadBinding)
-  .superRefine(validatePoiTraversalBarrierGeometry);
+  .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiVolumeGeometry);
 
 export const mapMarkerSourceConfigSchema = z.object({
   id: idSchema,
