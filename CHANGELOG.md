@@ -6,21 +6,51 @@
 ## Unreleased
 
 <!-- changelog:unreleased:start -->
-区间：2026-12-05T14:34:47.118Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-10T07:32:08.940Z → 当前时间；已合并 PR 0 个。
 
 本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
 <!-- changelog:unreleased:end -->
+
+## 2.31.2 — 2026-12-08
+
+<!-- changelog:release:2.31.2:start -->
+区间：2.31.1（2026-12-05T14:34:47.118Z） → 2.31.2（2026-12-08T14:29:46.078Z）；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+<!-- changelog:release:2.31.2:end -->
+
+## 2.31.3 — 2026-12-10
+
+<!-- changelog:release:2.31.3:start -->
+区间：2.31.2（2026-12-08T14:29:46.078Z） → 2.31.3（2026-12-10T00:40:18.901Z）；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+<!-- changelog:release:2.31.3:end -->
+
+## 2.31.4 — 2026-12-10
+
+<!-- changelog:release:2.31.4:start -->
+区间：2.31.3（2026-12-10T00:40:18.901Z） → 2.31.4（2026-12-10T01:35:36.880Z）；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+<!-- changelog:release:2.31.4:end -->
+
+## 2.32.0 — 2026-12-10
+
+<!-- changelog:release:2.32.0:start -->
+区间：2.31.4（2026-12-10T01:35:36.880Z） → 2.32.0（2026-12-10T07:32:08.940Z）；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+<!-- changelog:release:2.32.0:end -->
 
 ## 2.31.1 — 2026-12-05
 
 <!-- changelog:release:2.31.1:start -->
 区间：2.31.0（2026-12-04T01:24:23.494Z） → 2.31.1（2026-12-05T14:34:47.118Z）；已合并 PR 2 个。
 
-### 新功能
-- 发布 2.31.0 问一问修复与 QQ 地铁查询（[#55](https://github.com/LindongCityServer/yct-v2/pull/55)，@WangKai-878787，关闭 [#54](https://github.com/LindongCityServer/yct-v2/issues/54)）
-
-### 修复
-- 修正2.31验收中的站序、候选与适用时刻（[#56](https://github.com/LindongCityServer/yct-v2/pull/56)，@beepingflijo）
+### 其他
+- Merge pull request #55 from LindongCityServer/fix/assistant-issue54-production（[#55](https://github.com/LindongCityServer/yct-v2/pull/55)，@beepingflijo）
+- Merge pull request #56 from LindongCityServer/fix/metro-morning-acceptance（[#56](https://github.com/LindongCityServer/yct-v2/pull/56)，@beepingflijo）
 <!-- changelog:release:2.31.1:end -->
 
 ## 2.31.0 — 2026-12-04
@@ -651,7 +681,7 @@
 ### 新功能
 - 概览指标块改为可点击跳转（[#30](https://github.com/LindongCityServer/yct-v2/pull/30)，@wangkai8787）
 - 新增测距/测面积工具并拦截自交边界（[#32](https://github.com/LindongCityServer/yct-v2/pull/32)，@wangkai8787）
-- 在线玩家胶囊可点击跳转玩家板块（重建）（[#47](https://github.com/LindongCityServer/yct-v2/pull/47)，@beepingflijo）
+- 在线玩家胶囊可点击跳转玩家板块（[#47](https://github.com/LindongCityServer/yct-v2/pull/47)，@beepingflijo）
 - 班次级运营日历支持节假日、调休与自定义缓冲日（重建）（[#48](https://github.com/LindongCityServer/yct-v2/pull/48)，@beepingflijo）
 - 历史瓦片版本选择、前后切换与视图分享（重建）（[#50](https://github.com/LindongCityServer/yct-v2/pull/50)，@beepingflijo，关闭 [#2](https://github.com/LindongCityServer/yct-v2/issues/2)）
 
@@ -661,7 +691,7 @@
 - 分享卡片补充简介与固定比例配图（[#29](https://github.com/LindongCityServer/yct-v2/pull/29)，@wangkai8787）
 - 修正 sharp 默认导出类型引用，恢复 typecheck 基线（[#41](https://github.com/LindongCityServer/yct-v2/pull/41)，@wangkai8787）
 - 地图优先确认 MCBE 外网状态并同步玩家离线（重建）（[#46](https://github.com/LindongCityServer/yct-v2/pull/46)，@beepingflijo）
-- 进入工作台前确认未保存修改（#10 增量）（[#51](https://github.com/LindongCityServer/yct-v2/pull/51)，@beepingflijo）
+- 进入工作台前确认未保存修改（[#51](https://github.com/LindongCityServer/yct-v2/pull/51)，@beepingflijo）
 
 ### 重构
 - 「班次」页签更名为「运营配置」（[#31](https://github.com/LindongCityServer/yct-v2/pull/31)，@wangkai8787）
