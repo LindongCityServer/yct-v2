@@ -3,20 +3,6 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
-      "version": "2.32.1",
-      "releasedAt": "2026-12-11T10:35:54.774Z",
-      "sourceFingerprint": "9201abf626a4e38b7c38963e7cd1409bc3b2b9292ceb54f625aeb7c688f4a234",
-      "themes": ["map", "web"],
-      "changes": [
-        {
-          "category": "fix",
-          "breaking": false,
-          "summary": "修复卫星图中区域 POI 名称标签无法打开地点详情，支持关闭后重新打开并保持拖动及取点操作"
-        }
-      ],
-      "bump": "patch"
-    },
-    {
       "version": "2.32.0",
       "releasedAt": "2026-12-10T07:32:08.940Z",
       "sourceFingerprint": "c6b79ea2381a9c55331be4110c1d51a98c3026abbcde80fd88a35a0f8560e653",
