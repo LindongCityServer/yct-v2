@@ -140,6 +140,8 @@ export type AssistantToolCard =
 export interface AssistantToolRunContext {
   locale: LocaleCode;
   pathname?: string;
+  /** 仅在意图层确认需要本人位置时传入；供“从我这里出发”的路线工具使用。 */
+  currentLocation?: { playerName: string; x: number; z: number };
   /** 按群范围过滤后的允许范围；MCP 不传，表示不限制。 */
   allowedScopes?: AssistantScope[];
   /**

@@ -3,6 +3,144 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.32.0",
+      "releasedAt": "2026-12-10T07:32:08.940Z",
+      "sourceFingerprint": "c6b79ea2381a9c55331be4110c1d51a98c3026abbcde80fd88a35a0f8560e653",
+      "themes": ["map", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "院落填充改用分类语义色，与 2.5D 标签颜色一致"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "点击 2.5D 体块进入详情，拖动体块或标签可平移地图"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "带编号出入口只显示编号图标，不再显示文字标签"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "默认高度改为双峰曲线：细小物体约 20 米、房间 5 米、写字楼峰值 200 米、大占地 5-6 米"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复旋转/缩放时体块遮挡标签显示不完整、遮挡顺序错误的问题"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "图层面板恢复 2D/2.5D 默认体验；真 3D 地图代码保留在 ?map3d=1 实验入口，当前版本封存入口"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
+      "version": "2.31.4",
+      "releasedAt": "2026-12-10T01:35:36.880Z",
+      "sourceFingerprint": "0b7b757420c9d3e68df02781dd6176c1b358955fdd194fb52643af0851e8a1c3",
+      "themes": ["map", "web"],
+      "changes": [
+        { "category": "feat", "breaking": false, "summary": "院落填充改用分类语义色，与标签一致" },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "点击2.5D体块进入详情，拖动体块或标签平移地图"
+        },
+        { "category": "fix", "breaking": false, "summary": "带编号出入口只显示编号图标" },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "默认高度改为双峰曲线，细小物体20米、房间5米、写字楼峰值200米、大占地5-6米"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
+      "version": "2.31.3",
+      "releasedAt": "2026-12-10T00:40:18.901Z",
+      "sourceFingerprint": "f9c8659cfe756495914aa0c8db0d0c7ff2e37c0959b9a0f52e8f974d36934f94",
+      "themes": ["map", "admin", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图 POI 标签统一按分类语义色显示，并补齐英文与繁体译名"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图 2.5D 体块支持逐子图形高度、院落与楼栋区分、聚焦淡化与高亮"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "多矩形/多重多边形区域重叠时不再挖掉交集，只有减去图形才挖空"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "浅色模式地图底图与楼栋填充调整，标签描边更清晰"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "管理端新增受保护的远程接口与 API Token"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图 POI 编辑器支持正向与负向子图形，并可逐子图形设置体块高度"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
+      "version": "2.31.2",
+      "releasedAt": "2026-12-08T14:29:46.078Z",
+      "sourceFingerprint": "52fa975a1dd6837ac508c97eff04784bf0542acd073f35c3e9863381a974c6a6",
+      "themes": ["qqbot", "assistant", "account", "map", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人群聊支持按发送者账号个性化：身份、模糊位置与从最后记录位置规划路线"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人绑定改为按需发链接：单聊登录即绑定，群聊保留确认码防止抢绑"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "群聊回答不再输出当前位置坐标，只给附近地名和路线结论"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复绑定页用 QQ 登录后跳回账户页，保留一次性绑定链接"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "临东通绑定页支持切换账号重新登录，群绑定 token 会先释放当前账号的认领"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "从我最后的位置按本人位置处理，缺少位置记录时给出明确提示而不是泛化回答"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.31.1",
       "releasedAt": "2026-12-05T14:34:47.118Z",
       "sourceFingerprint": "82b1f851980973d250f7725660971a945d93dc480fe4a8a55a358143661af965",

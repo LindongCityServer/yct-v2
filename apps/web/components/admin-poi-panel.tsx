@@ -7,6 +7,7 @@ import type {
   MapGeometry,
   MapMarkerSpatialMetadata,
   MapMarkerSnapshot,
+  MapShapeRole,
   PoiCategory,
   PoiFacilitySnapshot,
   PoiSubmission,
@@ -221,9 +222,9 @@ export type PoiGeometryDraft =
   | { type: 'MultiPoint'; coordinates: CoordinateDraft[] }
   | { type: 'LineString'; coordinates: CoordinateDraft[] }
   | { type: 'Rectangle'; bounds: RectangleBoundsDraft }
-  | { type: 'MultiRectangle'; rectangles: RectangleBoundsDraft[] }
+  | { type: 'MultiRectangle'; rectangles: RectangleBoundsDraft[]; shapeRoles: MapShapeRole[] }
   | { type: 'Polygon'; rings: CoordinateDraft[][] }
-  | { type: 'MultiPolygon'; polygons: CoordinateDraft[][][] };
+  | { type: 'MultiPolygon'; polygons: CoordinateDraft[][][]; shapeRoles: MapShapeRole[] };
 
 interface PoiTileRegionResponse {
   properties?: {
@@ -2562,20 +2563,59 @@ function parseCommaSeparatedValues(value: string): string[] | undefined {
   return values.length > 0 ? values : undefined;
 }
 
+function getVolumeShapeCount(geometry: MapGeometry | undefined): number {
+  if (!geometry) {
+    return 0;
+  }
+  if (geometry.type === 'MultiRectangle') {
+    return geometry.rectangles.length;
+  }
+  if (geometry.type === 'MultiPolygon') {
+    return geometry.coordinates.length;
+  }
+  if (geometry.type === 'Rectangle' || geometry.type === 'Polygon') {
+    return 1;
+  }
+  return 0;
+}
+
+function getPerShapeVolumeBounds(
+  volume: MapMarkerSpatialMetadata['volume'],
+  shapeCount: number,
+  fallbackMinY: number,
+): Array<{ minY: number; maxY: number }> {
+  const fallback = { minY: fallbackMinY, maxY: fallbackMinY + 4 };
+  if (!volume) {
+    return Array.from({ length: shapeCount }, () => fallback);
+  }
+  if (volume.type === 'ExtrudedRectangle' || volume.type === 'ExtrudedPolygon') {
+    return Array.from({ length: shapeCount }, () => ({
+      minY: volume.minY,
+      maxY: volume.maxY,
+    }));
+  }
+  return Array.from({ length: shapeCount }, (_, index) => {
+    const item = volume.volumes[index] ?? volume.volumes[0];
+    return item ? { minY: item.minY, maxY: item.maxY } : fallback;
+  });
+}
+
 function buildMapVolumeFromGeometry(
   geometry: MapGeometry,
   firstY: number,
   secondY: number,
+  perShapeBounds?: Array<{ minY: number; maxY: number }>,
 ): MapMarkerSpatialMetadata['volume'] {
   const minY = Math.min(firstY, secondY);
   const maxY = Math.max(firstY, secondY);
+  const shapeBounds = (index: number) => perShapeBounds?.[index] ?? { minY, maxY };
   if (geometry.type === 'Rectangle') {
     return { type: 'ExtrudedRectangle', bounds: geometry.bounds, minY, maxY };
   }
   if (geometry.type === 'MultiRectangle') {
     return {
       type: 'MultiExtrudedRectangle',
-      volumes: geometry.rectangles.map((bounds) => ({ bounds, minY, maxY })),
+      volumes: geometry.rectangles.map((bounds, index) => ({ bounds, ...shapeBounds(index) })),
     };
   }
   if (geometry.type === 'Polygon') {
@@ -2584,7 +2624,10 @@ function buildMapVolumeFromGeometry(
   if (geometry.type === 'MultiPolygon') {
     return {
       type: 'MultiExtrudedPolygon',
-      volumes: geometry.coordinates.map((coordinates) => ({ coordinates, minY, maxY })),
+      volumes: geometry.coordinates.map((coordinates, index) => ({
+        coordinates,
+        ...shapeBounds(index),
+      })),
     };
   }
   return undefined;
@@ -2652,6 +2695,27 @@ function PoiSpatialMetadataEditor({
     });
   };
   const volumeBounds = getVolumeHeightBounds(normalizedValue?.volume);
+  const volumeShapeCount = getVolumeShapeCount(geometry);
+  const perShapeVolumeBounds = getPerShapeVolumeBounds(
+    normalizedValue?.volume,
+    volumeShapeCount,
+    normalizedValue?.defaultY ?? 64,
+  );
+  const updateVolumeShapeBounds = (
+    index: number,
+    patch: Partial<{ minY: number; maxY: number }>,
+  ) => {
+    if (!geometry) {
+      return;
+    }
+    const next = perShapeVolumeBounds.map((item, currentIndex) =>
+      currentIndex === index ? { ...item, ...patch } : item,
+    );
+    const first = next[0] ?? { minY: normalizedValue?.defaultY ?? 64, maxY: 68 };
+    update({
+      volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, next),
+    });
+  };
   const regionGeometrySupported = Boolean(
     geometry && ['Rectangle', 'MultiRectangle', 'Polygon', 'MultiPolygon'].includes(geometry.type),
   );
@@ -2891,46 +2955,81 @@ function PoiSpatialMetadataEditor({
           <span>按当前区域生成 2.5D 体块</span>
         </label>
         {normalizedValue?.volume && geometry ? (
-          <div className="admin-poi-edit-coordinate-fields">
-            <label>
-              <span>体块底部 Y</span>
-              <input
-                type="number"
-                value={volumeBounds?.minY ?? ''}
-                onChange={(event) => {
-                  const minY = parseOptionalFiniteNumber(event.currentTarget.value);
-                  if (minY !== undefined) {
-                    update({
-                      volume: buildMapVolumeFromGeometry(
-                        geometry,
-                        minY,
-                        volumeBounds?.maxY ?? minY + 4,
-                      ),
-                    });
-                  }
-                }}
-              />
-            </label>
-            <label>
-              <span>体块顶部 Y</span>
-              <input
-                type="number"
-                value={volumeBounds?.maxY ?? ''}
-                onChange={(event) => {
-                  const maxY = parseOptionalFiniteNumber(event.currentTarget.value);
-                  if (maxY !== undefined) {
-                    update({
-                      volume: buildMapVolumeFromGeometry(
-                        geometry,
-                        volumeBounds?.minY ?? maxY - 4,
-                        maxY,
-                      ),
-                    });
-                  }
-                }}
-              />
-            </label>
-          </div>
+          volumeShapeCount > 1 ? (
+            <div className="admin-poi-volume-shape-list">
+              {perShapeVolumeBounds.map((bounds, index) => (
+                <div className="admin-poi-edit-coordinate-fields" key={index}>
+                  <label>
+                    <span>{`形状 ${index + 1} 底部 Y`}</span>
+                    <input
+                      type="number"
+                      value={bounds.minY}
+                      onChange={(event) => {
+                        const minY = parseOptionalFiniteNumber(event.currentTarget.value);
+                        if (minY !== undefined) {
+                          updateVolumeShapeBounds(index, { minY });
+                        }
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>{`形状 ${index + 1} 顶部 Y`}</span>
+                    <input
+                      type="number"
+                      value={bounds.maxY}
+                      onChange={(event) => {
+                        const maxY = parseOptionalFiniteNumber(event.currentTarget.value);
+                        if (maxY !== undefined) {
+                          updateVolumeShapeBounds(index, { maxY });
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="admin-poi-edit-coordinate-fields">
+              <label>
+                <span>体块底部 Y</span>
+                <input
+                  type="number"
+                  value={volumeBounds?.minY ?? ''}
+                  onChange={(event) => {
+                    const minY = parseOptionalFiniteNumber(event.currentTarget.value);
+                    if (minY !== undefined) {
+                      update({
+                        volume: buildMapVolumeFromGeometry(
+                          geometry,
+                          minY,
+                          volumeBounds?.maxY ?? minY + 4,
+                        ),
+                      });
+                    }
+                  }}
+                />
+              </label>
+              <label>
+                <span>体块顶部 Y</span>
+                <input
+                  type="number"
+                  value={volumeBounds?.maxY ?? ''}
+                  onChange={(event) => {
+                    const maxY = parseOptionalFiniteNumber(event.currentTarget.value);
+                    if (maxY !== undefined) {
+                      update({
+                        volume: buildMapVolumeFromGeometry(
+                          geometry,
+                          volumeBounds?.minY ?? maxY - 4,
+                          maxY,
+                        ),
+                      });
+                    }
+                  }}
+                />
+              </label>
+            </div>
+          )
         ) : null}
       </PoiEditorSection>
       <PoiEditorSection summary="地铁出入口、道路与高速编号" title="标记符号">
@@ -6759,7 +6858,8 @@ function PoiNonPointGeometryEditor({
     fields = (
       <PoiMultiRectangleEditor
         rectangles={draft.rectangles}
-        onChange={(rectangles) => onChange({ type: 'MultiRectangle', rectangles })}
+        shapeRoles={draft.shapeRoles}
+        onChange={(rectangles, shapeRoles) => onChange({ ...draft, rectangles, shapeRoles })}
       />
     );
   } else if (draft.type === 'Polygon') {
@@ -6774,7 +6874,8 @@ function PoiNonPointGeometryEditor({
     fields = (
       <PoiMultiPolygonEditor
         polygons={draft.polygons}
-        onChange={(polygons) => onChange({ type: 'MultiPolygon', polygons })}
+        shapeRoles={draft.shapeRoles}
+        onChange={(polygons, shapeRoles) => onChange({ ...draft, polygons, shapeRoles })}
       />
     );
   }
@@ -6870,8 +6971,10 @@ function buildPoiGeometryLayerGroups(draft: PoiGeometryDraft): PoiGeometryLayerG
     return draft.polygons.flatMap((rings, polygonIndex) =>
       rings.map((ring, ringIndex) => ({
         path: `${polygonIndex}:${ringIndex}`,
-        label: `多边形 ${polygonIndex + 1} · ${ringIndex === 0 ? '外边界' : `减去图形 ${ringIndex}`}`,
-        icon: 'pentagon',
+        label: `多边形 ${polygonIndex + 1}（${
+          draft.shapeRoles[polygonIndex] === 'subtract' ? '负向' : '正向'
+        }）· ${ringIndex === 0 ? '外边界' : `减去图形 ${ringIndex}`}`,
+        icon: draft.shapeRoles[polygonIndex] === 'subtract' ? 'remove_circle' : 'pentagon',
         points: ring.slice(0, getPoiRingUniqueCount(ring)),
         canvasPointCount: ring.length,
         canDuplicate: true,
@@ -6898,8 +7001,8 @@ function buildPoiGeometryLayerGroups(draft: PoiGeometryDraft): PoiGeometryLayerG
   }
   return draft.rectangles.map((bounds, index) => ({
     path: `${index}:0`,
-    label: `矩形 ${index + 1}`,
-    icon: 'rectangle',
+    label: `矩形 ${index + 1}（${draft.shapeRoles[index] === 'subtract' ? '负向' : '正向'}）`,
+    icon: draft.shapeRoles[index] === 'subtract' ? 'remove_circle' : 'rectangle',
     points: rectangleBoundsToCornerDrafts(bounds),
     canvasPointCount: 4,
     canDuplicate: true,
@@ -7794,7 +7897,7 @@ function PoiStandaloneGeometryWorkspace({
       );
       return {
         apply: (ring: CoordinateDraft[]): PoiGeometryDraft => ({
-          type: 'MultiPolygon',
+          ...draft,
           polygons: draft.polygons.map((item, index) =>
             index !== polygonIndex
               ? item
@@ -7960,7 +8063,7 @@ function PoiStandaloneGeometryWorkspace({
         draft.rectangles.length > 0 ? [...draft.rectangles] : [createEmptyRectangleBoundsDraft()];
       const index = clamp(rectangleIndex, 0, rectangles.length - 1);
       rectangles[index] = expandRectangleDraft(rectangles[index], coordinate);
-      onChange({ type: 'MultiRectangle', rectangles });
+      onChange({ ...draft, rectangles });
       return;
     }
 
@@ -8280,7 +8383,7 @@ function PoiStandaloneGeometryWorkspace({
       Math.max(0, draft.rectangles.length - 1),
     );
     onChange({
-      type: 'MultiRectangle',
+      ...draft,
       rectangles: draft.rectangles.map((bounds, index) =>
         index === target ? applyBounds(bounds) : bounds,
       ),
@@ -8342,7 +8445,7 @@ function PoiStandaloneGeometryWorkspace({
     if (draft.type === 'MultiPolygon') {
       const [polygonIndex, ringIndex] = path.split(':').map(Number);
       onChange({
-        type: 'MultiPolygon',
+        ...draft,
         polygons: draft.polygons.map((rings, index) =>
           index === polygonIndex
             ? rings.map((item, current) => (current === ringIndex ? ring : item))
@@ -8470,7 +8573,7 @@ function PoiStandaloneGeometryWorkspace({
         );
         return copy;
       });
-      onChange({ type: 'MultiPolygon', polygons });
+      onChange({ ...draft, polygons });
       const path = `${polygonIndex}:${ringIndex + 1}`;
       setRingTargetValue(path);
       setLayerSelection({ path, index: null });
@@ -8489,7 +8592,9 @@ function PoiStandaloneGeometryWorkspace({
         maxX: offsetDraftCoordinateValue(bounds.maxX, 1),
         maxZ: offsetDraftCoordinateValue(bounds.maxZ, 1),
       });
-      onChange({ type: 'MultiRectangle', rectangles });
+      const shapeRoles = [...draft.shapeRoles];
+      shapeRoles.splice(rectangleIndexValue + 1, 0, 'add');
+      onChange({ ...draft, rectangles, shapeRoles });
       const path = `${rectangleIndexValue + 1}:0`;
       setRectangleIndex(rectangleIndexValue + 1);
       setRingTargetValue(path);
@@ -8516,16 +8621,18 @@ function PoiStandaloneGeometryWorkspace({
       const [polygonIndex, ringIndex] = targetPath.split(':').map(Number);
       const rings = draft.polygons[polygonIndex] ?? [];
       let polygons;
+      let shapeRoles = draft.shapeRoles;
       if (rings.length > 1) {
         polygons = draft.polygons.map((item, index) =>
           index === polygonIndex ? item.filter((_, current) => current !== ringIndex) : item,
         );
       } else if (draft.polygons.length > 1) {
         polygons = draft.polygons.filter((_, index) => index !== polygonIndex);
+        shapeRoles = draft.shapeRoles.filter((_, index) => index !== polygonIndex);
       } else {
         return;
       }
-      onChange({ type: 'MultiPolygon', polygons });
+      onChange({ ...draft, polygons, shapeRoles });
       setLayerSelection(null);
       return;
     }
@@ -8535,7 +8642,11 @@ function PoiStandaloneGeometryWorkspace({
         return;
       }
       const rectangles = draft.rectangles.filter((_, index) => index !== rectangleIndexValue);
-      onChange({ type: 'MultiRectangle', rectangles });
+      onChange({
+        ...draft,
+        rectangles,
+        shapeRoles: draft.shapeRoles.filter((_, index) => index !== rectangleIndexValue),
+      });
       setRectangleIndex(0);
       setLayerSelection(null);
     }
@@ -8574,7 +8685,7 @@ function PoiStandaloneGeometryWorkspace({
         [copy[ringIndex], copy[nextIndex]] = [copy[nextIndex], copy[ringIndex]];
         return copy;
       });
-      onChange({ type: 'MultiPolygon', polygons });
+      onChange({ ...draft, polygons });
       const path = `${polygonIndex}:${nextIndex}`;
       setRingTargetValue(path);
       setLayerSelection({ path, index: null });
@@ -8591,7 +8702,12 @@ function PoiStandaloneGeometryWorkspace({
         rectangles[nextIndex],
         rectangles[rectangleIndexValue],
       ];
-      onChange({ type: 'MultiRectangle', rectangles });
+      const shapeRoles = [...draft.shapeRoles];
+      [shapeRoles[rectangleIndexValue], shapeRoles[nextIndex]] = [
+        shapeRoles[nextIndex] ?? 'add',
+        shapeRoles[rectangleIndexValue] ?? 'add',
+      ];
+      onChange({ ...draft, rectangles, shapeRoles });
       const path = `${nextIndex}:0`;
       setRectangleIndex(nextIndex);
       setRingTargetValue(path);
@@ -8619,7 +8735,7 @@ function PoiStandaloneGeometryWorkspace({
           ? [...rings, createDefaultPolygonRingDraft(rings.at(-1)?.[0])]
           : rings,
       );
-      onChange({ type: 'MultiPolygon', polygons });
+      onChange({ ...draft, polygons });
       const path = `${polygonIndex}:${polygons[polygonIndex].length - 1}`;
       setRingTargetValue(path);
       setLayerSelection({ path, index: null });
@@ -8634,7 +8750,7 @@ function PoiStandaloneGeometryWorkspace({
       ...draft.polygons,
       [createDefaultPolygonRingDraft(draft.polygons.at(-1)?.[0]?.[0])],
     ];
-    onChange({ type: 'MultiPolygon', polygons });
+    onChange({ ...draft, polygons, shapeRoles: [...draft.shapeRoles, 'add'] });
     const path = `${polygons.length - 1}:0`;
     setRingTargetValue(path);
     setLayerSelection({ path, index: null });
@@ -8645,7 +8761,7 @@ function PoiStandaloneGeometryWorkspace({
       return;
     }
     const rectangles = [...draft.rectangles, createNextRectangleDraft(draft.rectangles)];
-    onChange({ type: 'MultiRectangle', rectangles });
+    onChange({ ...draft, rectangles, shapeRoles: [...draft.shapeRoles, 'add'] });
     const path = `${rectangles.length - 1}:0`;
     setRectangleIndex(rectangles.length - 1);
     setRingTargetValue(path);
@@ -9546,33 +9662,64 @@ function PoiRectangleBoundsEditor({
 function PoiMultiRectangleEditor({
   onChange,
   rectangles,
+  shapeRoles,
 }: Readonly<{
-  onChange: (rectangles: RectangleBoundsDraft[]) => void;
+  onChange: (rectangles: RectangleBoundsDraft[], shapeRoles: MapShapeRole[]) => void;
   rectangles: RectangleBoundsDraft[];
+  shapeRoles: MapShapeRole[];
 }>) {
+  const updateRole = (index: number, role: MapShapeRole) => {
+    onChange(
+      rectangles,
+      rectangles.map((_, currentIndex) =>
+        currentIndex === index ? role : (shapeRoles[currentIndex] ?? 'add'),
+      ),
+    );
+  };
   return (
     <div className="admin-poi-edit-coordinate">
+      <p className="muted">正向图形会合并；负向图形会从合并结果中减去。</p>
       {rectangles.map((bounds, index) => (
-        <PoiRectangleBoundsEditor
-          bounds={bounds}
-          key={index}
-          title={`矩形 ${index + 1}`}
-          onChange={(nextBounds) =>
-            onChange(
-              rectangles.map((item, currentIndex) => (currentIndex === index ? nextBounds : item)),
-            )
-          }
-          onRemove={
-            rectangles.length > 1
-              ? () => onChange(rectangles.filter((_, currentIndex) => currentIndex !== index))
-              : undefined
-          }
-        />
+        <div className="admin-poi-shape-role-row" key={index}>
+          <PoiRectangleBoundsEditor
+            bounds={bounds}
+            title={`矩形 ${index + 1}`}
+            onChange={(nextBounds) =>
+              onChange(
+                rectangles.map((item, currentIndex) =>
+                  currentIndex === index ? nextBounds : item,
+                ),
+                rectangles.map((_, currentIndex) => shapeRoles[currentIndex] ?? 'add'),
+              )
+            }
+            onRemove={
+              rectangles.length > 1
+                ? () =>
+                    onChange(
+                      rectangles.filter((_, currentIndex) => currentIndex !== index),
+                      shapeRoles.filter((_, currentIndex) => currentIndex !== index),
+                    )
+                : undefined
+            }
+          />
+          <label className="admin-poi-shape-role-field">
+            <span>图形角色</span>
+            <select
+              value={shapeRoles[index] ?? 'add'}
+              onChange={(event) => updateRole(index, event.currentTarget.value as MapShapeRole)}
+            >
+              <option value="add">正向（合并）</option>
+              <option value="subtract">负向（减去）</option>
+            </select>
+          </label>
+        </div>
       ))}
       <div className="admin-poi-geometry-toolbar">
         <button
           type="button"
-          onClick={() => onChange([...rectangles, createNextRectangleDraft(rectangles)])}
+          onClick={() =>
+            onChange([...rectangles, createNextRectangleDraft(rectangles)], [...shapeRoles, 'add'])
+          }
         >
           添加矩形
         </button>
@@ -9642,34 +9789,66 @@ function PoiPolygonEditor({
 function PoiMultiPolygonEditor({
   onChange,
   polygons,
+  shapeRoles,
 }: Readonly<{
-  onChange: (polygons: CoordinateDraft[][][]) => void;
+  onChange: (polygons: CoordinateDraft[][][], shapeRoles: MapShapeRole[]) => void;
   polygons: CoordinateDraft[][][];
+  shapeRoles: MapShapeRole[];
 }>) {
   return (
     <div className="admin-poi-edit-coordinate admin-poi-multi-polygon-editor">
+      <p className="muted">正向图形会合并；负向图形会从合并结果中减去。</p>
       {polygons.map((rings, index) => (
-        <PoiPolygonEditor
-          key={index}
-          rings={rings}
-          title={`多边形 ${index + 1}`}
-          onChange={(nextRings) =>
-            onChange(
-              polygons.map((item, currentIndex) => (currentIndex === index ? nextRings : item)),
-            )
-          }
-          onRemove={
-            polygons.length > 1
-              ? () => onChange(polygons.filter((_, currentIndex) => currentIndex !== index))
-              : undefined
-          }
-        />
+        <div className="admin-poi-shape-role-row" key={index}>
+          <PoiPolygonEditor
+            key={index}
+            rings={rings}
+            title={`多边形 ${index + 1}`}
+            onChange={(nextRings) =>
+              onChange(
+                polygons.map((item, currentIndex) => (currentIndex === index ? nextRings : item)),
+                polygons.map((_, currentIndex) => shapeRoles[currentIndex] ?? 'add'),
+              )
+            }
+            onRemove={
+              polygons.length > 1
+                ? () =>
+                    onChange(
+                      polygons.filter((_, currentIndex) => currentIndex !== index),
+                      shapeRoles.filter((_, currentIndex) => currentIndex !== index),
+                    )
+                : undefined
+            }
+          />
+          <label className="admin-poi-shape-role-field">
+            <span>图形角色</span>
+            <select
+              value={shapeRoles[index] ?? 'add'}
+              onChange={(event) =>
+                onChange(
+                  polygons,
+                  polygons.map((_, currentIndex) =>
+                    currentIndex === index
+                      ? (event.currentTarget.value as MapShapeRole)
+                      : (shapeRoles[currentIndex] ?? 'add'),
+                  ),
+                )
+              }
+            >
+              <option value="add">正向（合并）</option>
+              <option value="subtract">负向（减去）</option>
+            </select>
+          </label>
+        </div>
       ))}
       <div className="admin-poi-geometry-toolbar">
         <button
           type="button"
           onClick={() =>
-            onChange([...polygons, [createDefaultPolygonRingDraft(polygons.at(-1)?.[0]?.[0])]])
+            onChange(
+              [...polygons, [createDefaultPolygonRingDraft(polygons.at(-1)?.[0]?.[0])]],
+              [...shapeRoles, 'add'],
+            )
           }
         >
           添加多边形
@@ -11959,6 +12138,7 @@ export function createPoiGeometryDraft(
     return {
       type: 'MultiRectangle',
       rectangles: geometry.rectangles.map(rectangleBoundsToDraft),
+      shapeRoles: normalizePoiShapeRoles(geometry.shapeRoles, geometry.rectangles.length),
     };
   }
 
@@ -11972,7 +12152,12 @@ export function createPoiGeometryDraft(
   return {
     type: 'MultiPolygon',
     polygons: geometry.coordinates.map((polygon) => polygon.map((ring) => ring.map(toDraftWithY))),
+    shapeRoles: normalizePoiShapeRoles(geometry.shapeRoles, geometry.coordinates.length),
   };
+}
+
+function normalizePoiShapeRoles(roles: MapShapeRole[] | undefined, count: number): MapShapeRole[] {
+  return Array.from({ length: count }, (_, index) => roles?.[index] ?? 'add');
 }
 
 export function isRegionGeometry(geometry: MapGeometry): geometry is RegionMapGeometry {
@@ -12024,6 +12209,7 @@ export function createEmptyPoiGeometryDraft(
             })
           : createEmptyRectangleBoundsDraft(),
       ],
+      shapeRoles: ['add'],
     };
   }
   if (type === 'Polygon') {
@@ -12035,6 +12221,7 @@ export function createEmptyPoiGeometryDraft(
   return {
     type,
     polygons: [[anchor ? createDefaultPolygonRingDraft(coordinate) : [coordinate, nextCoordinate]]],
+    shapeRoles: ['add'],
   };
 }
 
@@ -12056,7 +12243,7 @@ function appendPoiGeometryDraftCoordinate(
     const rectangles =
       draft.rectangles.length > 0 ? [...draft.rectangles] : [createEmptyRectangleBoundsDraft()];
     rectangles[rectangles.length - 1] = expandRectangleDraft(rectangles.at(-1)!, coordinate);
-    return { type: 'MultiRectangle', rectangles };
+    return { ...draft, rectangles };
   }
   if (draft.type === 'Polygon') {
     const rings = draft.rings.length > 0 ? draft.rings.map((ring) => [...ring]) : [[]];
@@ -12071,7 +12258,7 @@ function appendPoiGeometryDraftCoordinate(
   const polygon = polygons[0] ?? [[]];
   polygon[0] = appendPolygonRingCoordinate(polygon[0] ?? [], coordinateDraft);
   polygons[0] = polygon;
-  return { type: 'MultiPolygon', polygons };
+  return { ...draft, polygons };
 }
 
 function replacePoiGeometryDraftCoordinate(
@@ -12095,7 +12282,7 @@ function replacePoiGeometryDraftCoordinate(
     const rectangleIndex = Math.floor(targetIndex / 4);
     const cornerIndex = targetIndex % 4;
     return {
-      type: 'MultiRectangle',
+      ...draft,
       rectangles: draft.rectangles.map((bounds, index) =>
         index === rectangleIndex
           ? replaceRectangleDraftCorner(bounds, cornerIndex, coordinate)
@@ -12114,7 +12301,7 @@ function replacePoiGeometryDraftCoordinate(
     };
   }
   return {
-    type: 'MultiPolygon',
+    ...draft,
     polygons: draft.polygons.map((polygon) =>
       polygon.map((ring) => replacePolygonRingCoordinate(ring, targetIndex, coordinate, cursor)),
     ),
@@ -12228,7 +12415,7 @@ function removeLastPoiGeometryDraftCoordinate(
   }
   if (draft.type === 'MultiPolygon') {
     return {
-      type: 'MultiPolygon',
+      ...draft,
       polygons: draft.polygons.map((polygon, polygonIndex) =>
         polygon.map((ring, ringIndex) =>
           polygonIndex === 0 && ringIndex === 0 ? removeLastPolygonRingCoordinate(ring) : ring,
@@ -12470,7 +12657,13 @@ export function buildMapGeometryFromDraft(draft: PoiGeometryDraft): {
   if (draft.type === 'MultiRectangle') {
     const rectangles = draft.rectangles.map(parseRectangleBoundsDraft);
     return rectangles.length > 0 && rectangles.every(Boolean)
-      ? { geometry: { type: 'MultiRectangle', rectangles: rectangles as RectangleBounds[] } }
+      ? {
+          geometry: {
+            type: 'MultiRectangle',
+            rectangles: rectangles as RectangleBounds[],
+            ...compactPoiShapeRoles(draft.shapeRoles, rectangles.length),
+          },
+        }
       : { error: '矩形组至少需要 1 个有效矩形边界。' };
   }
 
@@ -12487,9 +12680,18 @@ export function buildMapGeometryFromDraft(draft: PoiGeometryDraft): {
         geometry: {
           type: 'MultiPolygon',
           coordinates: polygons as Array<Array<Array<[number, number]>>>,
+          ...compactPoiShapeRoles(draft.shapeRoles, polygons.length),
         },
       }
     : { error: '多重多边形至少需要 1 个多边形，每个边界环至少 4 个有效坐标。' };
+}
+
+function compactPoiShapeRoles(
+  roles: MapShapeRole[],
+  count: number,
+): { shapeRoles?: MapShapeRole[] } {
+  const normalized = normalizePoiShapeRoles(roles, count);
+  return normalized.some((role) => role === 'subtract') ? { shapeRoles: normalized } : {};
 }
 
 function coordinateToDraft([x, z]: [number, number]): CoordinateDraft {

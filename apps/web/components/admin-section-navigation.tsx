@@ -68,6 +68,12 @@ const adminEntries = [
     title: '名称翻译',
     description: '维护地名、路名、站名和线路名的其他语种译名。',
   },
+  {
+    path: '/admin/api-tokens',
+    icon: 'key',
+    title: '接口 Token',
+    description: '生成和管理自己的远程管理 Token，超级管理员可管理其他管理员。',
+  },
 ] as const;
 
 export function AdminSectionNavigation({

@@ -391,11 +391,12 @@ test('单聊绑定后自动把账号上下文带进问一问', async () => {
   assert.deepEqual(getLastOptions().accountContext, {
     ldpassUserId: 'ldpass-user-1',
     openId: 'qq-openid-1',
+    scope: 'c2c',
   });
   assert.equal(getLastOptions().accountContextSecret, 'context-secret');
 });
 
-test('群聊不会带入账号上下文', async () => {
+test('群聊绑定后把当前群成员账号上下文带进问一问', async () => {
   const config = createConfig({
     reply: { ack: false },
     link: {
@@ -405,17 +406,82 @@ test('群聊不会带入账号上下文', async () => {
     },
   });
   const { bot, queue, getLastOptions } = createSetup({ config });
-  let called = false;
-  bot.linkClient.resolve = async () => {
-    called = true;
-    return { ldpassUserId: 'ldpass-user-1' };
+  let resolveCall;
+  bot.linkClient.resolveGroup = async (args) => {
+    resolveCall = args;
+    return {
+      ldpassUserId: 'ldpass-group-user',
+      serverAccountName: '东东',
+      serverAccountVerified: true,
+    };
   };
 
   await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', groupEvent);
   await queue.settle();
 
-  assert.equal(called, false);
+  assert.deepEqual(resolveCall, { openId: 'user-1', groupOpenId: 'group-1' });
+  assert.deepEqual(getLastOptions().accountContext, {
+    ldpassUserId: 'ldpass-group-user',
+    openId: 'user-1',
+    scope: 'group',
+    groupOpenId: 'group-1',
+    serverAccountName: '东东',
+    serverAccountVerified: true,
+  });
+});
+
+test('群聊没有群绑定时不带账号上下文', async () => {
+  const config = createConfig({
+    reply: { ack: false },
+    link: {
+      baseUrl: 'https://ldpass.example.com',
+      secret: 'link-secret',
+      contextSecret: 'context-secret',
+    },
+  });
+  const { bot, queue, getLastOptions } = createSetup({ config });
+  bot.linkClient.resolveGroup = async () => null;
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', groupEvent);
+  await queue.settle();
+
   assert.equal(getLastOptions().accountContext, undefined);
+});
+
+test('群聊需要账号时按需发绑定链接并缓存 token', async () => {
+  const config = createConfig({
+    reply: { ack: false },
+    link: {
+      baseUrl: 'https://ldpass.example.com',
+      secret: 'link-secret',
+      contextSecret: 'context-secret',
+    },
+  });
+  const { bot, queue, sends } = createSetup({
+    config,
+    assistantImpl: async () => ({
+      text: '需要绑定账号。',
+      references: [],
+      followups: [],
+      error: '',
+      action: { type: 'bind_qq', scope: 'group' },
+    }),
+  });
+  let createArgs;
+  bot.linkClient.createGroupToken = async (input) => {
+    createArgs = input;
+    return {
+      url: 'https://ldpass.example.com/account/link/qq?token=abcdefghijklmnopqrstuv',
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    };
+  };
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', groupEvent);
+  await queue.settle();
+
+  assert.deepEqual(createArgs, { openId: 'user-1', groupOpenId: 'group-1' });
+  assert.equal(bot.groupLinkTokens.get('group-1', 'user-1')?.token, 'abcdefghijklmnopqrstuv');
+  assert.match(sends.at(-1).payload.content, /确认码/);
 });
 
 test('回答里的 ui 卡片会还原成文字而不是 JSON', async () => {

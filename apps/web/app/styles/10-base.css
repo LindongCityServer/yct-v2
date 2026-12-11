@@ -2224,13 +2224,15 @@ body .material-symbols-outlined {
 }
 
 .map-stage {
-  --yct-map-empty-background: #dbe0e1;
+  --yct-map-empty-background: #c7d0d3;
   --yct-map-grid-primary: rgba(22, 143, 120, 0.08);
   --yct-map-grid-secondary: rgba(37, 132, 232, 0.08);
   --yct-map-tile-filter: none;
   --yct-map-road-trace-color: #65706d;
   --yct-map-road-trace-shadow: rgba(17, 24, 23, 0.2);
   --yct-map-road-trace-muted-shadow: rgba(17, 24, 23, 0.12);
+  /* 文本标签描边必须完全不透明；单独给实体色，避免被半透明面板色影响。 */
+  --map-poi-label-stroke-solid: #ffffff;
   position: relative;
   height: var(--yct-map-stage-height);
   min-height: var(--yct-map-stage-height);
@@ -2252,6 +2254,7 @@ body .material-symbols-outlined {
   --yct-map-road-trace-color: #9aa8a4;
   --yct-map-road-trace-shadow: rgba(0, 0, 0, 0.38);
   --yct-map-road-trace-muted-shadow: rgba(0, 0, 0, 0.24);
+  --map-poi-label-stroke-solid: #1a1d20;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -2264,6 +2267,7 @@ body .material-symbols-outlined {
     --yct-map-road-trace-color: #9aa8a4;
     --yct-map-road-trace-shadow: rgba(0, 0, 0, 0.38);
     --yct-map-road-trace-muted-shadow: rgba(0, 0, 0, 0.24);
+    --map-poi-label-stroke-solid: #1a1d20;
   }
 }
 
@@ -2457,6 +2461,79 @@ body .material-symbols-outlined {
   outline: none;
 }
 
+/* 2.5D WebGL 原型页：网格用于核对投影是否与 2D 地图坐标一致。 */
+.map-25d-proto {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #dfe5e8;
+}
+
+.map-25d-proto-grid {
+  position: absolute;
+  inset: 0;
+}
+
+.map-25d-proto-grid-line {
+  position: absolute;
+  background: rgb(15 23 42 / 12%);
+}
+
+.map-25d-proto-grid-line.is-vertical {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.map-25d-proto-grid-line.is-horizontal {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.map-25d-proto-coordinate {
+  position: absolute;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.map-25d-proto-note {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: 560px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 92%);
+  padding: 8px 12px;
+  color: #0f172a;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 4px 18px rgb(15 23 42 / 12%);
+}
+
+/* 真 3D 深度缓冲叠加层：透明画布只负责体块，交互仍由下面的 SVG 命中层处理。 */
+.map-25d-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.map-25d-overlay canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* WebGL 接管体块画面后，SVG 只保留命中路径和选中虚线，避免两份体块叠在一起。 */
+.map-shape-poi-layer.is-webgl-backdrop .map-shape-poi-path.is-extrusion-top,
+.map-shape-poi-layer.is-webgl-backdrop .map-shape-poi-wall {
+  opacity: 0;
+}
+
 .map-shape-poi-path {
   --shape-poi-color: var(--yct-color-primary);
   --shape-poi-stroke-color: var(--shape-poi-color);
@@ -2480,10 +2557,11 @@ body .material-symbols-outlined {
 .map-shape-poi-path.is-area {
   fill: var(--shape-poi-fill-color);
   fill-opacity: var(--shape-poi-fill-opacity);
-  fill-rule: evenodd;
+  /* 多个正向子图形要取并集；evenodd 会把重叠区域挖成洞，只有显式减去图形才该挖洞。 */
+  fill-rule: nonzero;
   stroke-width: 2;
-  cursor: default;
-  pointer-events: none;
+  cursor: pointer;
+  pointer-events: visiblePainted;
 }
 
 /* 区域 POI 默认只保留填充，描边只在选中时作为虚线边界出现。 */
@@ -2491,19 +2569,61 @@ body .material-symbols-outlined {
   stroke: none;
 }
 
-.map-shape-poi-path.is-extrusion-base {
-  stroke-width: 1;
-  opacity: 0.46;
-  filter: brightness(0.76);
+/* 聚焦单个 POI 时，其他体块保留为淡淡的上下文，不再整片消失。 */
+.map-extrusion-dimmed {
+  opacity: 0.26;
+}
+
+.map-extrusion-dimmed-label {
+  opacity: 0.32;
+}
+
+/* 体块侧面：同一色系压暗，并用更深的描边把墙面相交产生的棱画出来。 */
+.map-shape-poi-wall {
+  fill: var(--shape-poi-wall-color, #cbd5e1);
+  fill-opacity: var(--shape-poi-wall-opacity, 0.84);
+  stroke: color-mix(in srgb, var(--shape-poi-wall-color, #cbd5e1) 68%, #0f172a);
+  stroke-opacity: 0.9;
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+  cursor: pointer;
+  pointer-events: visiblePainted;
+}
+
+/* 顶面是体块的“屋顶”，需要一圈细描边把轮廓从瓦片和道路里拉出来。 */
+.map-shape-poi-path.is-area.is-extrusion-top:not(.is-selected) {
+  stroke: var(--shape-poi-stroke-color);
+  stroke-opacity: var(--shape-poi-stroke-opacity, 0.75);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
 }
 
 .map-shape-poi-path.is-area.is-selected {
   fill: var(--shape-poi-fill-color);
   /* 选中态只加虚线边界；填充由独立的区域填充图层提供，避免叠加加深。 */
   fill-opacity: var(--shape-poi-fill-opacity, 0);
-  fill-rule: evenodd;
+  fill-rule: nonzero;
   stroke-dasharray: 18;
   stroke-width: 7;
+}
+
+/* 2.5D 高亮：虚线移到地面轮廓，顶面只保留一圈实线，避免和底面虚线重复。 */
+.map-shape-poi-path.is-area.is-extrusion-top.is-selected {
+  stroke: var(--shape-poi-stroke-color);
+  stroke-opacity: 0.95;
+  stroke-width: 1.75;
+  stroke-dasharray: none;
+}
+
+.map-extrusion-selected-outline {
+  fill: none;
+  stroke: var(--shape-poi-selected-color, #0f172a);
+  stroke-width: 2.5;
+  stroke-dasharray: 12 8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
 }
 
 .map-shape-poi-path.is-region-marker {
@@ -3036,15 +3156,51 @@ body .material-symbols-outlined {
   margin-left: 4px;
   padding: 0 2px;
   overflow: visible;
-  color: #ffffff;
+  /* 所有 POI 标签统一用分类语义色文字 + 完全不透明的卡片色描边。 */
+  color: var(--map-poi-label-color, #7a8684);
   font-size: var(--yct-font-size-12);
   font-weight: 900;
   line-height: 1.2;
-  -webkit-text-stroke: 2px rgba(17, 24, 23, 0.82);
+  -webkit-text-stroke: 3px
+    var(--map-poi-label-stroke-color, var(--map-poi-label-stroke-solid, #ffffff));
   paint-order: stroke fill;
-  text-shadow: 0 1px 2px rgba(17, 24, 23, 0.64);
+  /* 阴影与描边同色：浅色模式为白色，避免深色阴影叠在描边上显脏。 */
+  text-shadow: 0 1px 2px var(--map-poi-label-stroke-solid, #ffffff);
   text-overflow: clip;
   white-space: nowrap;
+}
+
+/* POI 标签与体块共享悬停态：悬停体块时标签同步高亮，悬停标签时体块也高亮。 */
+.map-marker-dot.is-hovered,
+.map-shape-poi-center.is-hovered,
+.map-linear-poi-center.is-hovered {
+  z-index: 6;
+}
+
+.map-marker-dot.is-hovered .map-marker-label,
+.map-shape-poi-center.is-hovered .map-marker-label,
+.map-linear-poi-center.is-hovered .map-marker-label {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--map-poi-label-color, #7a8684) 16%, transparent);
+}
+
+.map-shape-poi-path.is-hovered {
+  stroke-width: 2.6;
+  filter: brightness(1.06);
+}
+
+.map-shape-poi-path.is-area.is-hovered:not(.is-selected) {
+  /* 悬停时让染色区块本身也亮起来，而不只是描边变化。 */
+  fill-opacity: calc(var(--shape-poi-fill-opacity, 0) + 0.1);
+}
+
+.map-shape-poi-path.is-extrusion-top.is-hovered {
+  stroke-width: 2;
+}
+
+.map-shape-poi-wall.is-hovered {
+  fill-opacity: 0.92;
 }
 
 .map-linear-poi {
@@ -5446,4 +5602,280 @@ img.map-player-list-avatar.is-offline {
   font-display: swap;
   font-style: normal;
   font-weight: 400;
+}
+
+/* 3D 场景原型：透视相机渲染整张地图，样式目标与 2D 地图保持一致。 */
+.map-3d-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--yct-map-empty-background);
+}
+
+.map-3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.map-3d-label-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  /* 标签改为参与深度测试的 WebGL sprite；DOM 层仅保留给后续无障碍/命中桥接。 */
+  display: none;
+}
+
+.map-3d-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 0;
+  background: transparent;
+  color: var(--map-3d-label-color, #7a8684);
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+  -webkit-text-stroke: 3px var(--map-poi-label-stroke-solid, #ffffff);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 2px var(--map-poi-label-stroke-solid, #ffffff);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.map-3d-controls {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 3;
+  width: 230px;
+  display: grid;
+  gap: 8px;
+  border-radius: 12px;
+  background: var(--yct-color-surface-panel, #fff);
+  padding: 12px;
+  color: var(--yct-color-text, #0f172a);
+  font-size: 12px;
+  box-shadow: 0 10px 30px rgb(15 23 42 / 18%);
+}
+
+.map-3d-controls-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-3d-controls label {
+  display: grid;
+  gap: 4px;
+}
+
+.map-3d-controls-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.map-3d-controls-actions button {
+  flex: 1;
+  border: 1px solid rgb(15 23 42 / 14%);
+  border-radius: 8px;
+  background: transparent;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.map-3d-prototype {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: var(--yct-map-empty-background);
+}
+
+.map-3d-prototype-status {
+  display: grid;
+  place-items: center;
+  height: 100vh;
+  color: var(--yct-color-text, #0f172a);
+  font-size: 14px;
+}
+
+.map-3d-prototype-modes {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 4;
+  display: flex;
+  gap: 6px;
+  border-radius: 10px;
+  background: var(--yct-color-surface-panel, #fff);
+  padding: 6px;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 16%);
+}
+
+.map-3d-prototype-modes button {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  padding: 5px 10px;
+  color: var(--yct-color-text, #0f172a);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.map-3d-prototype-modes button[aria-pressed='true'] {
+  background: var(--yct-color-primary, #0f766e);
+  color: #fff;
+}
+
+.map-3d-view {
+  z-index: 60;
+}
+
+.map-3d-compass {
+  position: absolute;
+  right: 18px;
+  bottom: 286px;
+  z-index: 4;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+.map-3d-compass-disc {
+  position: relative;
+  width: 94px;
+  height: 94px;
+  border: 1px solid rgb(15 23 42 / 8%);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 6px 18px rgb(15 23 42 / 22%);
+  cursor: grab;
+  touch-action: none;
+}
+
+.map-3d-compass-disc:active {
+  cursor: grabbing;
+}
+
+.map-3d-compass-disc::before,
+.map-3d-compass-disc::after {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 24px;
+  border: 3px solid #9ca3af;
+  border-radius: 50%;
+  content: '';
+  transform: translateY(-50%);
+}
+
+.map-3d-compass-disc::before {
+  left: 9px;
+  border-right-color: transparent;
+}
+
+.map-3d-compass-disc::after {
+  right: 9px;
+  border-left-color: transparent;
+}
+
+.map-3d-compass-arrow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  margin-top: -30px;
+  margin-left: -8px;
+  border-right: 8px solid transparent;
+  border-bottom: 28px solid #e53935;
+  border-left: 8px solid transparent;
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 1px 2px rgb(15 23 42 / 24%));
+}
+
+.map-3d-compass-pitch {
+  position: absolute;
+  left: 50%;
+  display: grid;
+  width: 26px;
+  height: 22px;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+
+.map-3d-compass-pitch .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.map-3d-compass-pitch.is-up {
+  top: 4px;
+}
+
+.map-3d-compass-pitch.is-down {
+  bottom: 4px;
+}
+
+.map-3d-compass-badge {
+  display: grid;
+  min-width: 34px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid rgb(15 23 42 / 10%);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 16%);
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.map-3d-pitch-panel {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--yct-map-bottom-controls-offset, 24px) + 12px);
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 96%, transparent);
+  box-shadow: var(--yct-shadow-floating);
+  transform: translateX(-50%);
+}
+
+.map-3d-pitch-panel button {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--yct-color-text);
+  cursor: pointer;
+}
+
+.map-3d-pitch-panel button:hover {
+  background: color-mix(in srgb, var(--yct-color-text) 8%, transparent);
+}
+
+.map-3d-pitch-panel .material-symbols-outlined {
+  font-size: 22px;
+}
+
+.map-stage.is-map3d-active .map-marker-layer,
+.map-stage.is-map3d-active .map-shape-poi-layer,
+.map-stage.is-map3d-active .unmined-tile-stack,
+.map-stage.is-map3d-active .map-tile-layer {
+  visibility: hidden;
+  pointer-events: none;
 }

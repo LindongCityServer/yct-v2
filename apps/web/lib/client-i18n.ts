@@ -386,6 +386,22 @@ export type CommonMessageKey =
   | 'map.layer.perspective'
   | 'map.layer.perspectiveHidden'
   | 'map.layer.perspectiveVisible'
+  | 'map.layer.map3d'
+  | 'map.layer.map3dHidden'
+  | 'map.layer.map3dVisible'
+  | 'map.3d.title'
+  | 'map.3d.rotateLeft'
+  | 'map.3d.rotateRight'
+  | 'map.3d.pitchUp'
+  | 'map.3d.pitchDown'
+  | 'map.3d.zoomIn'
+  | 'map.3d.zoomOut'
+  | 'map.3d.loading'
+  | 'map.3d.pitch'
+  | 'map.3d.heading'
+  | 'map.3d.reset'
+  | 'map.3d.close'
+  | 'map.3d.hint'
   | 'map.layer.submitPoi'
   | 'map.layer.tileProvider'
   | 'map.layer.tileProviderAria'
@@ -2323,3 +2339,5 @@ export function useI18n() {
     [locale],
   );
 }
+
+

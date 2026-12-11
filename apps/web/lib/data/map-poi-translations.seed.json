@@ -1,0 +1,7474 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-09T12:15:18.519Z",
+  "sourceUrl": "file:.yct-data/production-map-poi-snapshot.json",
+  "totalMarkers": 1033,
+  "totalLabels": 803,
+  "preservedLabels": 86,
+  "generatedLabels": 717,
+  "dictionaryLabels": 717,
+  "fallbackLabels": 0,
+  "records": [
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:“7·12”特别重大安全事故发生地",
+      "sourceText": "“7·12”特别重大安全事故发生地",
+      "localizedLabels": {
+        "zh-Hant": "“7·12”特別重大安全事故發生地",
+        "en": "7·12 Major Safety Accident Site"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:10栋",
+      "sourceText": "10栋",
+      "localizedLabels": {
+        "zh-Hant": "10棟",
+        "en": "Building 10"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:1栋",
+      "sourceText": "1栋",
+      "localizedLabels": {
+        "zh-Hant": "1棟",
+        "en": "Building 1"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:2栋",
+      "sourceText": "2栋",
+      "localizedLabels": {
+        "zh-Hant": "2棟",
+        "en": "Building 2"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:3栋",
+      "sourceText": "3栋",
+      "localizedLabels": {
+        "zh-Hant": "3棟",
+        "en": "Building 3"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:4栋",
+      "sourceText": "4栋",
+      "localizedLabels": {
+        "zh-Hant": "4棟",
+        "en": "Building 4"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:5栋",
+      "sourceText": "5栋",
+      "localizedLabels": {
+        "zh-Hant": "5棟",
+        "en": "Building 5"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:6栋",
+      "sourceText": "6栋",
+      "localizedLabels": {
+        "zh-Hant": "6棟",
+        "en": "Building 6"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:7栋",
+      "sourceText": "7栋",
+      "localizedLabels": {
+        "zh-Hant": "7棟",
+        "en": "Building 7"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:8栋",
+      "sourceText": "8栋",
+      "localizedLabels": {
+        "zh-Hant": "8棟",
+        "en": "Building 8"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:9栋",
+      "sourceText": "9栋",
+      "localizedLabels": {
+        "zh-Hant": "9棟",
+        "en": "Building 9"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:皑东城",
+      "sourceText": "皑东城",
+      "localizedLabels": {
+        "zh-Hant": "皚東城",
+        "en": "Aidongcheng"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:皑东城站",
+      "sourceText": "皑东城站",
+      "localizedLabels": {
+        "zh-Hant": "皚東城站",
+        "en": "Aidongcheng Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:爱工街",
+      "sourceText": "爱工街",
+      "localizedLabels": {
+        "zh-Hant": "愛工街",
+        "en": "Aigong St."
+      },
+      "roadSignPinyin": "AIGONG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:爱临丁香超市",
+      "sourceText": "爱临丁香超市",
+      "localizedLabels": {
+        "zh-Hant": "愛臨丁香超市",
+        "en": "Ailin Dingxiang Supermarket"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:爱尚临大",
+      "sourceText": "爱尚临大",
+      "localizedLabels": {
+        "zh-Hant": "愛尚臨大",
+        "en": "Aishanglinda"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:八二〇〇",
+      "sourceText": "八二〇〇",
+      "localizedLabels": {
+        "zh-Hant": "八二〇〇",
+        "en": "8200"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:八九三〇",
+      "sourceText": "八九三〇",
+      "localizedLabels": {
+        "zh-Hant": "八九三〇",
+        "en": "8930"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:八六〇〇",
+      "sourceText": "八六〇〇",
+      "localizedLabels": {
+        "zh-Hant": "八六〇〇",
+        "en": "8600"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园",
+      "sourceText": "百鸟公园",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園",
+        "en": "Bainiao Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-雕塑",
+      "sourceText": "百鸟公园-雕塑",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-雕塑",
+        "en": "Bainiao Park Sculpture"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-服务用房",
+      "sourceText": "百鸟公园-服务用房",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-服務用房",
+        "en": "Bainiao Park Service Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-公厕",
+      "sourceText": "百鸟公园-公厕",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-公廁",
+        "en": "Bainiao Park Public Restroom"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-交谈之地",
+      "sourceText": "百鸟公园-交谈之地",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-交談之地",
+        "en": "Bainiao Park Chatting Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-乒乓球台",
+      "sourceText": "百鸟公园-乒乓球台",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-乒乓球檯",
+        "en": "Bainiao Park Table Tennis Table"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-网球场",
+      "sourceText": "百鸟公园-网球场",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-網球場",
+        "en": "Bainiao Park Tennis Court"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-A出口",
+      "sourceText": "百鸟公园-A出口",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-A出口",
+        "en": "Bainiao Park Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-B出口",
+      "sourceText": "百鸟公园-B出口",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-B出口",
+        "en": "Bainiao Park Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-C出口",
+      "sourceText": "百鸟公园-C出口",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-C出口",
+        "en": "Bainiao Park Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园-D出口",
+      "sourceText": "百鸟公园-D出口",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園-D出口",
+        "en": "Bainiao Park Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:百鸟公园地铁站",
+      "sourceText": "百鸟公园地铁站",
+      "localizedLabels": {
+        "zh-Hant": "百鳥公園地鐵站",
+        "en": "Bainiao Park Metro Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:坂田玖里江山",
+      "sourceText": "坂田玖里江山",
+      "localizedLabels": {
+        "zh-Hant": "坂田玖裏江山",
+        "en": "Bantianjiulijiangshan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:坂田客运港",
+      "sourceText": "坂田客运港",
+      "localizedLabels": {
+        "zh-Hant": "坂田客運港",
+        "en": "Bantian Passenger Port"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:坂田客运港-B出口",
+      "sourceText": "坂田客运港-B出口",
+      "localizedLabels": {
+        "zh-Hant": "坂田客運港-B出口",
+        "en": "Bantian Passenger Port Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:坂田客运港北",
+      "sourceText": "坂田客运港北",
+      "localizedLabels": {
+        "zh-Hant": "坂田客運港北",
+        "en": "Bantiankeyungangbei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:坂田南",
+      "sourceText": "坂田南",
+      "localizedLabels": {
+        "zh-Hant": "坂田南",
+        "en": "Bantiannan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:坂田塔",
+      "sourceText": "坂田塔",
+      "localizedLabels": {
+        "zh-Hant": "坂田塔",
+        "en": "Bantianta"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:坂田新城",
+      "sourceText": "坂田新城",
+      "localizedLabels": {
+        "zh-Hant": "坂田新城",
+        "en": "Bantianxincheng"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:板桥控股集团",
+      "sourceText": "板桥控股集团",
+      "localizedLabels": {
+        "zh-Hant": "板橋控股集團",
+        "en": "Banqiao Holdings"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:保税区",
+      "sourceText": "保税区",
+      "localizedLabels": {
+        "zh-Hant": "保稅區",
+        "en": "Baoshui District"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:卑磷山公园",
+      "sourceText": "卑磷山公园",
+      "localizedLabels": {
+        "zh-Hant": "卑磷山公園",
+        "en": "Beilinshan Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:卑磷山街",
+      "sourceText": "卑磷山街",
+      "localizedLabels": {
+        "zh-Hant": "卑磷山街",
+        "en": "Beilinshan St."
+      },
+      "roadSignPinyin": "BEILINSHAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北关岭农业通用机场",
+      "sourceText": "北关岭农业通用机场",
+      "localizedLabels": {
+        "zh-Hant": "北關嶺農業通用機場",
+        "en": "Beiguanling Airport"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北华城",
+      "sourceText": "北华城",
+      "localizedLabels": {
+        "zh-Hant": "北華城",
+        "en": "Beihuacheng"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北华城-出入口",
+      "sourceText": "北华城-出入口",
+      "localizedLabels": {
+        "zh-Hant": "北華城-出入口",
+        "en": "Beihuacheng Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:北临线",
+      "sourceText": "北临线",
+      "localizedLabels": {
+        "zh-Hant": "北臨線",
+        "en": "Bei-Lin Rd."
+      },
+      "roadSignPinyin": "BEILINXIAN"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北牌坊",
+      "sourceText": "北牌坊",
+      "localizedLabels": {
+        "zh-Hant": "北牌坊",
+        "en": "North Archway"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:北三东路",
+      "sourceText": "北三东路",
+      "localizedLabels": {
+        "zh-Hant": "北三東路",
+        "en": "Beisan E. Rd."
+      },
+      "roadSignPinyin": "BEISAN DONGLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北台路",
+      "sourceText": "北台路",
+      "localizedLabels": {
+        "zh-Hant": "北臺路",
+        "en": "BEITAILU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北台路-B出口",
+      "sourceText": "北台路-B出口",
+      "localizedLabels": {
+        "zh-Hant": "北臺路-B出口",
+        "en": "Beitai Rd. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:北站路",
+      "sourceText": "北站路",
+      "localizedLabels": {
+        "zh-Hant": "北站路",
+        "en": "Beizhan Rd."
+      },
+      "roadSignPinyin": "BEIZHAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北站路金阳大街",
+      "sourceText": "北站路金阳大街",
+      "localizedLabels": {
+        "zh-Hant": "北站路金陽大街",
+        "en": "Beizhan Rd. & Jinyang Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:北站路迎宾街",
+      "sourceText": "北站路迎宾街",
+      "localizedLabels": {
+        "zh-Hant": "北站路迎賓街",
+        "en": "Beizhan Rd. & Yingbin St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖大桥北",
+      "sourceText": "碧湖大桥北",
+      "localizedLabels": {
+        "zh-Hant": "碧湖大橋北",
+        "en": "Bihudaqiaobei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖南山",
+      "sourceText": "碧湖南山",
+      "localizedLabels": {
+        "zh-Hant": "碧湖南山",
+        "en": "Bihunanshan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖实验小学",
+      "sourceText": "碧湖实验小学",
+      "localizedLabels": {
+        "zh-Hant": "碧湖實驗小學",
+        "en": "Bihu Experimental Primary School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖枢纽西",
+      "sourceText": "碧湖枢纽西",
+      "localizedLabels": {
+        "zh-Hant": "碧湖樞紐西",
+        "en": "Bihu Hub West"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖新城",
+      "sourceText": "碧湖新城",
+      "localizedLabels": {
+        "zh-Hant": "碧湖新城",
+        "en": "Bihuxincheng"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖印园",
+      "sourceText": "碧湖印园",
+      "localizedLabels": {
+        "zh-Hant": "碧湖印園",
+        "en": "INN YUAN"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖印园-正门",
+      "sourceText": "碧湖印园-正门",
+      "localizedLabels": {
+        "zh-Hant": "碧湖印園-正門",
+        "en": "Bihuyinyuan Main Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:碧湖中心",
+      "sourceText": "碧湖中心",
+      "localizedLabels": {
+        "zh-Hant": "碧湖中心",
+        "en": "Bihu Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:壁滩",
+      "sourceText": "壁滩",
+      "localizedLabels": {
+        "zh-Hant": "壁灘",
+        "en": "Bitan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:标识湾",
+      "sourceText": "标识湾",
+      "localizedLabels": {
+        "zh-Hant": "標識灣",
+        "en": "Biaoshiwan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:标识湾大桥",
+      "sourceText": "标识湾大桥",
+      "localizedLabels": {
+        "zh-Hant": "標識灣大橋",
+        "en": "Biaoshiwan Bridge"
+      },
+      "roadSignPinyin": "BIAOSHIWANDAQIAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:标识湾大桥北",
+      "sourceText": "标识湾大桥北",
+      "localizedLabels": {
+        "zh-Hant": "標識灣大橋北",
+        "en": "Biaoshiwandaqiaobei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:标识湾大桥南",
+      "sourceText": "标识湾大桥南",
+      "localizedLabels": {
+        "zh-Hant": "標識灣大橋南",
+        "en": "Biaoshiwandaqiaonan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:滨海街",
+      "sourceText": "滨海街",
+      "localizedLabels": {
+        "zh-Hant": "濱海街",
+        "en": "Binhai St."
+      },
+      "roadSignPinyin": "BINHAI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:滨海街兴岛路北",
+      "sourceText": "滨海街兴岛路北",
+      "localizedLabels": {
+        "zh-Hant": "濱海街興島路北",
+        "en": "Binhaijiexingdaolubei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:滨海立交北",
+      "sourceText": "滨海立交北",
+      "localizedLabels": {
+        "zh-Hant": "濱海立交北",
+        "en": "Binhailijiaobei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:冰林",
+      "sourceText": "冰林",
+      "localizedLabels": {
+        "zh-Hant": "冰林",
+        "en": "Ice Forest"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:冰林道口",
+      "sourceText": "冰林道口",
+      "localizedLabels": {
+        "zh-Hant": "冰林道口",
+        "en": "Binglin Crossing"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:冰岭西路",
+      "sourceText": "冰岭西路",
+      "localizedLabels": {
+        "zh-Hant": "冰嶺西路",
+        "en": "BINGLINGXILU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:冰岭西路-B出口",
+      "sourceText": "冰岭西路-B出口",
+      "localizedLabels": {
+        "zh-Hant": "冰嶺西路-B出口",
+        "en": "Bingling W. Rd. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:冰雪大马路",
+      "sourceText": "冰雪大马路",
+      "localizedLabels": {
+        "zh-Hant": "冰雪大馬路",
+        "en": "Bingxue Damalu"
+      },
+      "roadSignPinyin": "BINGXUEDAMA LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:财富商厦",
+      "sourceText": "财富商厦",
+      "localizedLabels": {
+        "zh-Hant": "財富商廈",
+        "en": "Caifu Commercial Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:彩虹小学",
+      "sourceText": "彩虹小学",
+      "localizedLabels": {
+        "zh-Hant": "彩虹小學",
+        "en": "Rainbow Primary School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:彩塔·创新天地",
+      "sourceText": "彩塔·创新天地",
+      "localizedLabels": {
+        "zh-Hant": "彩塔·創新天地",
+        "en": "Caita Chuangxintiandi"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:彩塔公园",
+      "sourceText": "彩塔公园",
+      "localizedLabels": {
+        "zh-Hant": "彩塔公園",
+        "en": "Caita Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:彩塔街",
+      "sourceText": "彩塔街",
+      "localizedLabels": {
+        "zh-Hant": "彩塔街",
+        "en": "Caita St."
+      },
+      "roadSignPinyin": "CAITA JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:彩塔南巷",
+      "sourceText": "彩塔南巷",
+      "localizedLabels": {
+        "zh-Hant": "彩塔南巷",
+        "en": "Caita S. Ln."
+      },
+      "roadSignPinyin": "CAITANAN XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:彩塔夜市",
+      "sourceText": "彩塔夜市",
+      "localizedLabels": {
+        "zh-Hant": "彩塔夜市",
+        "en": "Caita Bazar"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:彩塔夜市-公厕",
+      "sourceText": "彩塔夜市-公厕",
+      "localizedLabels": {
+        "zh-Hant": "彩塔夜市-公廁",
+        "en": "Caita Night Market Public Restroom"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路",
+      "sourceText": "草仓路",
+      "localizedLabels": {
+        "zh-Hant": "草倉路",
+        "en": "CAOCANGLU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:草仓路",
+      "sourceText": "草仓路",
+      "localizedLabels": {
+        "zh-Hant": "草倉路",
+        "en": "Caocang Rd."
+      },
+      "roadSignPinyin": "CAOCANG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路-A出口",
+      "sourceText": "草仓路-A出口",
+      "localizedLabels": {
+        "zh-Hant": "草倉路-A出口",
+        "en": "Caocang Rd. Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路-B出口",
+      "sourceText": "草仓路-B出口",
+      "localizedLabels": {
+        "zh-Hant": "草倉路-B出口",
+        "en": "Caocang Rd. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路-C出口",
+      "sourceText": "草仓路-C出口",
+      "localizedLabels": {
+        "zh-Hant": "草倉路-C出口",
+        "en": "Caocang Rd. Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路-D出口",
+      "sourceText": "草仓路-D出口",
+      "localizedLabels": {
+        "zh-Hant": "草倉路-D出口",
+        "en": "Caocang Rd. Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路-E1出口",
+      "sourceText": "草仓路-E1出口",
+      "localizedLabels": {
+        "zh-Hant": "草倉路-E1出口",
+        "en": "Caocang Rd. Exit E1"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路-E出口",
+      "sourceText": "草仓路-E出口",
+      "localizedLabels": {
+        "zh-Hant": "草倉路-E出口",
+        "en": "Caocang Rd. Exit E"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路-L1出口",
+      "sourceText": "草仓路-L1出口",
+      "localizedLabels": {
+        "zh-Hant": "草倉路-L1出口",
+        "en": "Caocang Rd. Exit L1"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路临中大街",
+      "sourceText": "草仓路临中大街",
+      "localizedLabels": {
+        "zh-Hant": "草倉路臨中大街",
+        "en": "Caocang Rd. & Linzhong Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:草仓路胜利大街",
+      "sourceText": "草仓路胜利大街",
+      "localizedLabels": {
+        "zh-Hant": "草倉路勝利大街",
+        "en": "Caocang Rd. & Shengli Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:城海大街",
+      "sourceText": "城海大街",
+      "localizedLabels": {
+        "zh-Hant": "城海大街",
+        "en": "Chenghai Ave."
+      },
+      "roadSignPinyin": "CHENGHAI DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:城海客运站",
+      "sourceText": "城海客运站",
+      "localizedLabels": {
+        "zh-Hant": "城海客運站",
+        "en": "Chenghai Coach Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:城海区客运站",
+      "sourceText": "城海区客运站",
+      "localizedLabels": {
+        "zh-Hant": "城海區客運站",
+        "en": "Chenghai Coach Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:城海区医院",
+      "sourceText": "城海区医院",
+      "localizedLabels": {
+        "zh-Hant": "城海區醫院",
+        "en": "Chenghai District Hospital"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:出生点",
+      "sourceText": "出生点",
+      "localizedLabels": {
+        "zh-Hant": "出生點",
+        "en": "Spawn Point"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:船舶大厦",
+      "sourceText": "船舶大厦",
+      "localizedLabels": {
+        "zh-Hant": "船舶大廈",
+        "en": "Chuanbo Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:翠湾镇",
+      "sourceText": "翠湾镇",
+      "localizedLabels": {
+        "zh-Hant": "翠灣鎮",
+        "en": "Cuiwan Town"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:翠湾镇渔人码头",
+      "sourceText": "翠湾镇渔人码头",
+      "localizedLabels": {
+        "zh-Hant": "翠灣鎮漁人碼頭",
+        "en": "Cuiwanzhenyuren Pier"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:翠竹大街",
+      "sourceText": "翠竹大街",
+      "localizedLabels": {
+        "zh-Hant": "翠竹大街",
+        "en": "Cuizhu Ave."
+      },
+      "roadSignPinyin": "CUIZHU DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:翠竹街道西",
+      "sourceText": "翠竹街道西",
+      "localizedLabels": {
+        "zh-Hant": "翠竹街道西",
+        "en": "Cuizhujiedaoxi"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:翠竹街停车场",
+      "sourceText": "翠竹街停车场",
+      "localizedLabels": {
+        "zh-Hant": "翠竹街停車場",
+        "en": "Cuizhu St. Parking Lot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:达道湾",
+      "sourceText": "达道湾",
+      "localizedLabels": {
+        "zh-Hant": "達道灣",
+        "en": "Dadaowan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:大成连锁药店",
+      "sourceText": "大成连锁药店",
+      "localizedLabels": {
+        "zh-Hant": "大成連鎖藥店",
+        "en": "Dacheng Chain Pharmacy"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:大狗雕塑",
+      "sourceText": "大狗雕塑",
+      "localizedLabels": {
+        "zh-Hant": "大狗雕塑",
+        "en": "Dog Sculpture"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:大剧院",
+      "sourceText": "大剧院",
+      "localizedLabels": {
+        "zh-Hant": "大劇院",
+        "en": "Grand Theatre"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:大漠北",
+      "sourceText": "大漠北",
+      "localizedLabels": {
+        "zh-Hant": "大漠北",
+        "en": "Damobei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:地铁·星悦里",
+      "sourceText": "地铁·星悦里",
+      "localizedLabels": {
+        "zh-Hant": "地鐵·星悅裏",
+        "en": "Xingyueli"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:地铁大厦",
+      "sourceText": "地铁大厦",
+      "localizedLabels": {
+        "zh-Hant": "地鐵大廈",
+        "en": "Metro Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:地铁凤凰新城",
+      "sourceText": "地铁凤凰新城",
+      "localizedLabels": {
+        "zh-Hant": "地鐵鳳凰新城",
+        "en": "Fenghuangxincheng"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:地铁星悦里-南门",
+      "sourceText": "地铁星悦里-南门",
+      "localizedLabels": {
+        "zh-Hant": "地鐵星悅裏-南門",
+        "en": "Xingyueli South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:地下车库入口",
+      "sourceText": "地下车库入口",
+      "localizedLabels": {
+        "zh-Hant": "地下車庫入口",
+        "en": "Underground Garage Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:电报大楼",
+      "sourceText": "电报大楼",
+      "localizedLabels": {
+        "zh-Hant": "電報大樓",
+        "en": "Dianbao Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:电视台-文艺中心",
+      "sourceText": "电视台-文艺中心",
+      "localizedLabels": {
+        "zh-Hant": "電視臺-文藝中心",
+        "en": "Dianshitai Wenyi Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:电视台-新闻中心",
+      "sourceText": "电视台-新闻中心",
+      "localizedLabels": {
+        "zh-Hant": "電視臺-新聞中心",
+        "en": "Dianshitai Xinwen Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:电台北里",
+      "sourceText": "电台北里",
+      "localizedLabels": {
+        "zh-Hant": "電臺北里",
+        "en": "Diantaibeili"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:电台北里-南门",
+      "sourceText": "电台北里-南门",
+      "localizedLabels": {
+        "zh-Hant": "電臺北里-南門",
+        "en": "Diantaibeili South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:叠彩人家",
+      "sourceText": "叠彩人家",
+      "localizedLabels": {
+        "zh-Hant": "疊彩人家",
+        "en": "Diecairenjia"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东出站口",
+      "sourceText": "东出站口",
+      "localizedLabels": {
+        "zh-Hant": "東出站口",
+        "en": "East Exit"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东方酒店",
+      "sourceText": "东方酒店",
+      "localizedLabels": {
+        "zh-Hant": "東方酒店",
+        "en": "Dongfang Hotel"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东郊站",
+      "sourceText": "东郊站",
+      "localizedLabels": {
+        "zh-Hant": "東郊站",
+        "en": "Dongjiao Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东进站口",
+      "sourceText": "东进站口",
+      "localizedLabels": {
+        "zh-Hant": "東進站口",
+        "en": "East Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东临老味道",
+      "sourceText": "东临老味道",
+      "localizedLabels": {
+        "zh-Hant": "東臨老味道",
+        "en": "Donglinlaoweidao"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东骆",
+      "sourceText": "东骆",
+      "localizedLabels": {
+        "zh-Hant": "東駱",
+        "en": "Dongluo"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东青咀子",
+      "sourceText": "东青咀子",
+      "localizedLabels": {
+        "zh-Hant": "東青咀子",
+        "en": "Dongqingzuizi"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东仪电子(临东)有限公司",
+      "sourceText": "东仪电子(临东)有限公司",
+      "localizedLabels": {
+        "zh-Hant": "東儀電子(臨東)有限公司",
+        "en": "Dongyidianzi Lindong Co., Ltd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东园",
+      "sourceText": "东园",
+      "localizedLabels": {
+        "zh-Hant": "東園",
+        "en": "Dongyuan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:东园-公厕",
+      "sourceText": "东园-公厕",
+      "localizedLabels": {
+        "zh-Hant": "東園-公廁",
+        "en": "Dongyuan Public Restroom"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:都湖国际",
+      "sourceText": "都湖国际",
+      "localizedLabels": {
+        "zh-Hant": "都湖國際",
+        "en": "Douhuguoji"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:都湖国际-南门",
+      "sourceText": "都湖国际-南门",
+      "localizedLabels": {
+        "zh-Hant": "都湖國際-南門",
+        "en": "Douhuguoji South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:都湖国际-正门",
+      "sourceText": "都湖国际-正门",
+      "localizedLabels": {
+        "zh-Hant": "都湖國際-正門",
+        "en": "Douhuguoji Main Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:都湖国际南门",
+      "sourceText": "都湖国际南门",
+      "localizedLabels": {
+        "zh-Hant": "都湖國際南門",
+        "en": "Douhuguoji South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:度假基地",
+      "sourceText": "度假基地",
+      "localizedLabels": {
+        "zh-Hant": "度假基地",
+        "en": "DUJIAJIDI"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:度假基地-B出口",
+      "sourceText": "度假基地-B出口",
+      "localizedLabels": {
+        "zh-Hant": "度假基地-B出口",
+        "en": "Dujiajidi Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:度假基地-C1出口",
+      "sourceText": "度假基地-C1出口",
+      "localizedLabels": {
+        "zh-Hant": "度假基地-C1出口",
+        "en": "Dujiajidi Exit C1"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:度假基地-C2出口",
+      "sourceText": "度假基地-C2出口",
+      "localizedLabels": {
+        "zh-Hant": "度假基地-C2出口",
+        "en": "Dujiajidi Exit C2"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:度假基地接待中心",
+      "sourceText": "度假基地接待中心",
+      "localizedLabels": {
+        "zh-Hant": "度假基地接待中心",
+        "en": "Dujiajidijiedai Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:段东街",
+      "sourceText": "段东街",
+      "localizedLabels": {
+        "zh-Hant": "段東街",
+        "en": "Duandong St."
+      },
+      "roadSignPinyin": "DUANDONG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:段西街",
+      "sourceText": "段西街",
+      "localizedLabels": {
+        "zh-Hant": "段西街",
+        "en": "Duanxi St."
+      },
+      "roadSignPinyin": "DUANXI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:二十二中-南门",
+      "sourceText": "二十二中-南门",
+      "localizedLabels": {
+        "zh-Hant": "二十二中-南門",
+        "en": "Ershierzhong South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:二十二中-正门",
+      "sourceText": "二十二中-正门",
+      "localizedLabels": {
+        "zh-Hant": "二十二中-正門",
+        "en": "Ershierzhong Main Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:方形广场",
+      "sourceText": "方形广场",
+      "localizedLabels": {
+        "zh-Hant": "方形廣場",
+        "en": "FANGXINGGUANGCHANG"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:方形广场-A出口",
+      "sourceText": "方形广场-A出口",
+      "localizedLabels": {
+        "zh-Hant": "方形廣場-A出口",
+        "en": "Fangxing Square Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:方形广场-D出口",
+      "sourceText": "方形广场-D出口",
+      "localizedLabels": {
+        "zh-Hant": "方形廣場-D出口",
+        "en": "Fangxing Square Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:纺机厂住宅",
+      "sourceText": "纺机厂住宅",
+      "localizedLabels": {
+        "zh-Hant": "紡機廠住宅",
+        "en": "Fangjichangzhuzhai"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:飞达广场",
+      "sourceText": "飞达广场",
+      "localizedLabels": {
+        "zh-Hant": "飛達廣場",
+        "en": "Feida Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:飞沙堰",
+      "sourceText": "飞沙堰",
+      "localizedLabels": {
+        "zh-Hant": "飛沙堰",
+        "en": "Feishayan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:丰兴路",
+      "sourceText": "丰兴路",
+      "localizedLabels": {
+        "zh-Hant": "豐興路",
+        "en": "Fengxing Rd."
+      },
+      "roadSignPinyin": "FENGXING LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:福佑车库",
+      "sourceText": "福佑车库",
+      "localizedLabels": {
+        "zh-Hant": "福佑車庫",
+        "en": "Fuyou Garage"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:福佑门消防救援站",
+      "sourceText": "福佑门消防救援站",
+      "localizedLabels": {
+        "zh-Hant": "福佑門消防救援站",
+        "en": "Fuyou Gate Fire Rescue Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:府后街",
+      "sourceText": "府后街",
+      "localizedLabels": {
+        "zh-Hant": "府後街",
+        "en": "Fuhou St."
+      },
+      "roadSignPinyin": "FUHOU JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:府后街市场",
+      "sourceText": "府后街市场",
+      "localizedLabels": {
+        "zh-Hant": "府後街市場",
+        "en": "Fuhoujie Market"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:妇儿中心",
+      "sourceText": "妇儿中心",
+      "localizedLabels": {
+        "zh-Hant": "婦兒中心",
+        "en": "Fuer Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:嘎嘎快印社",
+      "sourceText": "嘎嘎快印社",
+      "localizedLabels": {
+        "zh-Hant": "嘎嘎快印社",
+        "en": "Gaga Print Shop"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:高阳庄",
+      "sourceText": "高阳庄",
+      "localizedLabels": {
+        "zh-Hant": "高陽莊",
+        "en": "Gaoyangzhuang"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:工贸大厦",
+      "sourceText": "工贸大厦",
+      "localizedLabels": {
+        "zh-Hant": "工貿大廈",
+        "en": "Industry & Trade Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:工农大桥西",
+      "sourceText": "工农大桥西",
+      "localizedLabels": {
+        "zh-Hant": "工農大橋西",
+        "en": "Gongnong Bridge W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:工农桥",
+      "sourceText": "工农桥",
+      "localizedLabels": {
+        "zh-Hant": "工農橋",
+        "en": "GONGNONGQIAO"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:工农桥",
+      "sourceText": "工农桥",
+      "localizedLabels": {
+        "zh-Hant": "工農橋",
+        "en": "Gongnong Bridge"
+      },
+      "roadSignPinyin": "GONGNONGQIAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:公交仁德站",
+      "sourceText": "公交仁德站",
+      "localizedLabels": {
+        "zh-Hant": "公交仁德站",
+        "en": "Rende Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:公主酒店",
+      "sourceText": "公主酒店",
+      "localizedLabels": {
+        "zh-Hant": "公主酒店",
+        "en": "Gongzhu Hotel"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:孤家子站",
+      "sourceText": "孤家子站",
+      "localizedLabels": {
+        "zh-Hant": "孤家子站",
+        "en": "Gujiazi Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:观景台",
+      "sourceText": "观景台",
+      "localizedLabels": {
+        "zh-Hant": "觀景臺",
+        "en": "Observation Deck"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:观景台街道办事处",
+      "sourceText": "观景台街道办事处",
+      "localizedLabels": {
+        "zh-Hant": "觀景臺街道辦事處",
+        "en": "Guanjingtai Subdistrict Office"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:观景台南停车场",
+      "sourceText": "观景台南停车场",
+      "localizedLabels": {
+        "zh-Hant": "觀景臺南停車場",
+        "en": "Guanjingtai South Parking Lot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:观景台西",
+      "sourceText": "观景台西",
+      "localizedLabels": {
+        "zh-Hant": "觀景臺西",
+        "en": "Guanjingtai W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:规划大厦",
+      "sourceText": "规划大厦",
+      "localizedLabels": {
+        "zh-Hant": "規劃大廈",
+        "en": "Planning Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:硅化木",
+      "sourceText": "硅化木",
+      "localizedLabels": {
+        "zh-Hant": "硅化木",
+        "en": "Guihuamu"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:国际度假基地",
+      "sourceText": "国际度假基地",
+      "localizedLabels": {
+        "zh-Hant": "國際度假基地",
+        "en": "International Resort"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:国际滑雪场",
+      "sourceText": "国际滑雪场",
+      "localizedLabels": {
+        "zh-Hant": "國際滑雪場",
+        "en": "International Ski Resort"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:海岛零售店",
+      "sourceText": "海岛零售店",
+      "localizedLabels": {
+        "zh-Hant": "海島零售店",
+        "en": "Island Retail Store"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:海港桥",
+      "sourceText": "海港桥",
+      "localizedLabels": {
+        "zh-Hant": "海港橋",
+        "en": "Chenghai Bridge"
+      },
+      "roadSignPinyin": "HAIGANGQIAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:海港桥北",
+      "sourceText": "海港桥北",
+      "localizedLabels": {
+        "zh-Hant": "海港橋北",
+        "en": "Haigang Bridge N."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:海心沙",
+      "sourceText": "海心沙",
+      "localizedLabels": {
+        "zh-Hant": "海心沙",
+        "en": "Haixinsha"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:海洋基地",
+      "sourceText": "海洋基地",
+      "localizedLabels": {
+        "zh-Hant": "海洋基地",
+        "en": "Ocean Base"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:海洋基地-A出口",
+      "sourceText": "海洋基地-A出口",
+      "localizedLabels": {
+        "zh-Hant": "海洋基地-A出口",
+        "en": "Ocean Base Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:海洋基地-C出口",
+      "sourceText": "海洋基地-C出口",
+      "localizedLabels": {
+        "zh-Hant": "海洋基地-C出口",
+        "en": "Ocean Base Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:海洋基地地铁站",
+      "sourceText": "海洋基地地铁站",
+      "localizedLabels": {
+        "zh-Hant": "海洋基地地鐵站",
+        "en": "Ocean Base Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:瀚都国际",
+      "sourceText": "瀚都国际",
+      "localizedLabels": {
+        "zh-Hant": "瀚都國際",
+        "en": "Handu International"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:航洋城",
+      "sourceText": "航洋城",
+      "localizedLabels": {
+        "zh-Hant": "航洋城",
+        "en": "Hangyang City"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:航洋城北",
+      "sourceText": "航洋城北",
+      "localizedLabels": {
+        "zh-Hant": "航洋城北",
+        "en": "Hangyang City N."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:豪金大厦",
+      "sourceText": "豪金大厦",
+      "localizedLabels": {
+        "zh-Hant": "豪金大廈",
+        "en": "Haojin Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:合金公寓",
+      "sourceText": "合金公寓",
+      "localizedLabels": {
+        "zh-Hant": "合金公寓",
+        "en": "Hejin Apartments"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:和平门",
+      "sourceText": "和平门",
+      "localizedLabels": {
+        "zh-Hant": "和平門",
+        "en": "HEPINGMEN"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:和平门-A出口",
+      "sourceText": "和平门-A出口",
+      "localizedLabels": {
+        "zh-Hant": "和平門-A出口",
+        "en": "Hepingmen Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:河沿路",
+      "sourceText": "河沿路",
+      "localizedLabels": {
+        "zh-Hant": "河沿路",
+        "en": "Heyan Rd."
+      },
+      "roadSignPinyin": "HEYAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:弘毅小区",
+      "sourceText": "弘毅小区",
+      "localizedLabels": {
+        "zh-Hant": "弘毅小區",
+        "en": "Hongyi Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:红树街",
+      "sourceText": "红树街",
+      "localizedLabels": {
+        "zh-Hant": "紅樹街",
+        "en": "Hongshu St."
+      },
+      "roadSignPinyin": "HONGSHU JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宏志园",
+      "sourceText": "宏志园",
+      "localizedLabels": {
+        "zh-Hant": "宏志園",
+        "en": "Hongzhi Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:虎山乐购",
+      "sourceText": "虎山乐购",
+      "localizedLabels": {
+        "zh-Hant": "虎山樂購",
+        "en": "Hushan Legou"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花城广场",
+      "sourceText": "花城广场",
+      "localizedLabels": {
+        "zh-Hant": "花城廣場",
+        "en": "HUACHENGGUANGCHANG"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花城广场-A出口",
+      "sourceText": "花城广场-A出口",
+      "localizedLabels": {
+        "zh-Hant": "花城廣場-A出口",
+        "en": "Huacheng Square Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花城广场-B出口",
+      "sourceText": "花城广场-B出口",
+      "localizedLabels": {
+        "zh-Hant": "花城廣場-B出口",
+        "en": "Huacheng Square Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花城广场北",
+      "sourceText": "花城广场北",
+      "localizedLabels": {
+        "zh-Hant": "花城廣場北",
+        "en": "Huacheng Square N."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花城广场地铁站",
+      "sourceText": "花城广场地铁站",
+      "localizedLabels": {
+        "zh-Hant": "花城廣場地鐵站",
+        "en": "Huacheng Square Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花城广场西",
+      "sourceText": "花城广场西",
+      "localizedLabels": {
+        "zh-Hant": "花城廣場西",
+        "en": "Huacheng Square W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:花城路",
+      "sourceText": "花城路",
+      "localizedLabels": {
+        "zh-Hant": "花城路",
+        "en": "Huacheng Rd."
+      },
+      "roadSignPinyin": "HUACHENG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花城路精卫街",
+      "sourceText": "花城路精卫街",
+      "localizedLabels": {
+        "zh-Hant": "花城路精衛街",
+        "en": "Huacheng Rd. & Jingwei St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:花圃村",
+      "sourceText": "花圃村",
+      "localizedLabels": {
+        "zh-Hant": "花圃村",
+        "en": "Huapu Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:花圃街",
+      "sourceText": "花圃街",
+      "localizedLabels": {
+        "zh-Hant": "花圃街",
+        "en": "Huapu St."
+      },
+      "roadSignPinyin": "HUAPU JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:华强瓜店",
+      "sourceText": "华强瓜店",
+      "localizedLabels": {
+        "zh-Hant": "華強瓜店",
+        "en": "Huaqiang Melon Store"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:华为",
+      "sourceText": "华为",
+      "localizedLabels": {
+        "zh-Hant": "華爲",
+        "en": "Huawei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:环保大厦",
+      "sourceText": "环保大厦",
+      "localizedLabels": {
+        "zh-Hant": "環保大廈",
+        "en": "Environmental Protection Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:环保大厦-A座",
+      "sourceText": "环保大厦-A座",
+      "localizedLabels": {
+        "zh-Hant": "環保大廈-A座",
+        "en": "Environmental Protection Building Tower A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:环保大厦-B座",
+      "sourceText": "环保大厦-B座",
+      "localizedLabels": {
+        "zh-Hant": "環保大廈-B座",
+        "en": "Environmental Protection Building Tower B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:环保大厦-C座",
+      "sourceText": "环保大厦-C座",
+      "localizedLabels": {
+        "zh-Hant": "環保大廈-C座",
+        "en": "Environmental Protection Building Tower C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:黄家铺",
+      "sourceText": "黄家铺",
+      "localizedLabels": {
+        "zh-Hant": "黃家鋪",
+        "en": "Huangjiapu"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:黄金大厦",
+      "sourceText": "黄金大厦",
+      "localizedLabels": {
+        "zh-Hant": "黃金大廈",
+        "en": "Golden Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:回流国际度假基地",
+      "sourceText": "回流国际度假基地",
+      "localizedLabels": {
+        "zh-Hant": "迴流國際度假基地",
+        "en": "Huiliu International Resort"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:回南控股府后街市场物业点",
+      "sourceText": "回南控股府后街市场物业点",
+      "localizedLabels": {
+        "zh-Hant": "回南控股府後街市場物業點",
+        "en": "Huinan Holdings Fuhou St. Market"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:会展东",
+      "sourceText": "会展东",
+      "localizedLabels": {
+        "zh-Hant": "會展東",
+        "en": "Convention Center E."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:会展西",
+      "sourceText": "会展西",
+      "localizedLabels": {
+        "zh-Hant": "會展西",
+        "en": "Convention Center W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:会展中心",
+      "sourceText": "会展中心",
+      "localizedLabels": {
+        "zh-Hant": "會展中心",
+        "en": "Convention Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:惠鑫幼儿园",
+      "sourceText": "惠鑫幼儿园",
+      "localizedLabels": {
+        "zh-Hant": "惠鑫幼兒園",
+        "en": "Huixin Kindergarten"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:慧敏教育启航校区",
+      "sourceText": "慧敏教育启航校区",
+      "localizedLabels": {
+        "zh-Hant": "慧敏教育啓航校區",
+        "en": "Huimin Education Qihang Campus"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:慧敏教育兴岛楼校区",
+      "sourceText": "慧敏教育兴岛楼校区",
+      "localizedLabels": {
+        "zh-Hant": "慧敏教育興島樓校區",
+        "en": "Huimin Education Xingdaolou Campus"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:魂雪路",
+      "sourceText": "魂雪路",
+      "localizedLabels": {
+        "zh-Hant": "魂雪路",
+        "en": "Hunxue Rd."
+      },
+      "roadSignPinyin": "HUNXUE LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:机场高速口",
+      "sourceText": "机场高速口",
+      "localizedLabels": {
+        "zh-Hant": "機場高速口",
+        "en": "Airport Expwy. Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:忌城街道",
+      "sourceText": "忌城街道",
+      "localizedLabels": {
+        "zh-Hant": "忌城街道",
+        "en": "Jicheng Subdistrict"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:忌城街道办事处",
+      "sourceText": "忌城街道办事处",
+      "localizedLabels": {
+        "zh-Hant": "忌城街道辦事處",
+        "en": "Jicheng Subdistrict Office"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:忌城路",
+      "sourceText": "忌城路",
+      "localizedLabels": {
+        "zh-Hant": "忌城路",
+        "en": "JICHENGLU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:忌城路",
+      "sourceText": "忌城路",
+      "localizedLabels": {
+        "zh-Hant": "忌城路",
+        "en": "Jicheng Rd."
+      },
+      "roadSignPinyin": "JICHENG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:忌城路-B出口",
+      "sourceText": "忌城路-B出口",
+      "localizedLabels": {
+        "zh-Hant": "忌城路-B出口",
+        "en": "Jicheng Rd. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:忌城路-D出口",
+      "sourceText": "忌城路-D出口",
+      "localizedLabels": {
+        "zh-Hant": "忌城路-D出口",
+        "en": "Jicheng Rd. Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:嘉德大厦",
+      "sourceText": "嘉德大厦",
+      "localizedLabels": {
+        "zh-Hant": "嘉德大廈",
+        "en": "Jiade Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:剪π发艺",
+      "sourceText": "剪π发艺",
+      "localizedLabels": {
+        "zh-Hant": "剪π發藝",
+        "en": "Jian Pi Hair Salon"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:建设大路",
+      "sourceText": "建设大路",
+      "localizedLabels": {
+        "zh-Hant": "建設大路",
+        "en": "Jianshe Ave."
+      },
+      "roadSignPinyin": "JIANSHEDA LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:建业街",
+      "sourceText": "建业街",
+      "localizedLabels": {
+        "zh-Hant": "建業街",
+        "en": "Jianye St."
+      },
+      "roadSignPinyin": "JIANYE JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:建业街草仓路",
+      "sourceText": "建业街草仓路",
+      "localizedLabels": {
+        "zh-Hant": "建業街草倉路",
+        "en": "Jianye St. & Caocang Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:建业街临医二院",
+      "sourceText": "建业街临医二院",
+      "localizedLabels": {
+        "zh-Hant": "建業街臨醫二院",
+        "en": "JIANYEJIELINYIERYUAN"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:建业街临医二院-B出口",
+      "sourceText": "建业街临医二院-B出口",
+      "localizedLabels": {
+        "zh-Hant": "建業街臨醫二院-B出口",
+        "en": "Jianye St. Linyi Second Hospital Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:建业街临医二院-C出口",
+      "sourceText": "建业街临医二院-C出口",
+      "localizedLabels": {
+        "zh-Hant": "建業街臨醫二院-C出口",
+        "en": "Jianye St. Linyi Second Hospital Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:建业街临医二院-D出口",
+      "sourceText": "建业街临医二院-D出口",
+      "localizedLabels": {
+        "zh-Hant": "建業街臨醫二院-D出口",
+        "en": "Jianye St. Linyi Second Hospital Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:建业街南运河北路",
+      "sourceText": "建业街南运河北路",
+      "localizedLabels": {
+        "zh-Hant": "建業街南運河北路",
+        "en": "Jianye St. & Nanyunhe North Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:建业街穗城路",
+      "sourceText": "建业街穗城路",
+      "localizedLabels": {
+        "zh-Hant": "建業街穗城路",
+        "en": "Jianye St. & Suicheng Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:健全里小区",
+      "sourceText": "健全里小区",
+      "localizedLabels": {
+        "zh-Hant": "健全裏小區",
+        "en": "Jianquanli Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:江阳路",
+      "sourceText": "江阳路",
+      "localizedLabels": {
+        "zh-Hant": "江陽路",
+        "en": "JIANGYANGLU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:解放碑街道服务中心",
+      "sourceText": "解放碑街道服务中心",
+      "localizedLabels": {
+        "zh-Hant": "解放碑街道服務中心",
+        "en": "Jiefangbei Subdistrict Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金光公司-南门",
+      "sourceText": "金光公司-南门",
+      "localizedLabels": {
+        "zh-Hant": "金光公司-南門",
+        "en": "Jinguang Company South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金桦机场客运站",
+      "sourceText": "金桦机场客运站",
+      "localizedLabels": {
+        "zh-Hant": "金樺機場客運站",
+        "en": "Jinhua Airport Coach Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金三角珠宝店",
+      "sourceText": "金三角珠宝店",
+      "localizedLabels": {
+        "zh-Hant": "金三角珠寶店",
+        "en": "Golden Triangle Jewelry Store"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金阳大街",
+      "sourceText": "金阳大街",
+      "localizedLabels": {
+        "zh-Hant": "金陽大街",
+        "en": "JINYANGDAJIE"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:金阳大街",
+      "sourceText": "金阳大街",
+      "localizedLabels": {
+        "zh-Hant": "金陽大街",
+        "en": "Jinyang Ave."
+      },
+      "roadSignPinyin": "JINYANG DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金阳大街-B出口",
+      "sourceText": "金阳大街-B出口",
+      "localizedLabels": {
+        "zh-Hant": "金陽大街-B出口",
+        "en": "Jinyang Ave. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金阳大街北站路",
+      "sourceText": "金阳大街北站路",
+      "localizedLabels": {
+        "zh-Hant": "金陽大街北站路",
+        "en": "Jinyang Ave. & Beizhan Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金阳大街联合路",
+      "sourceText": "金阳大街联合路",
+      "localizedLabels": {
+        "zh-Hant": "金陽大街聯合路",
+        "en": "Jinyang Ave. & Lianhe Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金阳大街临北路",
+      "sourceText": "金阳大街临北路",
+      "localizedLabels": {
+        "zh-Hant": "金陽大街臨北路",
+        "en": "Jinyang Ave. & Linbei Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:金银街",
+      "sourceText": "金银街",
+      "localizedLabels": {
+        "zh-Hant": "金銀街",
+        "en": "Jinyin St."
+      },
+      "roadSignPinyin": "JINYIN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金银库",
+      "sourceText": "金银库",
+      "localizedLabels": {
+        "zh-Hant": "金銀庫",
+        "en": "Jinyinku"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:金银桥南",
+      "sourceText": "金银桥南",
+      "localizedLabels": {
+        "zh-Hant": "金銀橋南",
+        "en": "Jinyin Bridge S."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:金园路",
+      "sourceText": "金园路",
+      "localizedLabels": {
+        "zh-Hant": "金園路",
+        "en": "Jinyuan Rd."
+      },
+      "roadSignPinyin": "JINYUAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:锦华苑",
+      "sourceText": "锦华苑",
+      "localizedLabels": {
+        "zh-Hant": "錦華苑",
+        "en": "Jinhuayuan Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:锦华苑-北门",
+      "sourceText": "锦华苑-北门",
+      "localizedLabels": {
+        "zh-Hant": "錦華苑-北門",
+        "en": "Jinhuayuan North Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:锦华苑-南门",
+      "sourceText": "锦华苑-南门",
+      "localizedLabels": {
+        "zh-Hant": "錦華苑-南門",
+        "en": "Jinhuayuan South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:锦行骆家支行",
+      "sourceText": "锦行骆家支行",
+      "localizedLabels": {
+        "zh-Hant": "錦行駱家支行",
+        "en": "Luojia Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:锦州银行骆家支行",
+      "sourceText": "锦州银行骆家支行",
+      "localizedLabels": {
+        "zh-Hant": "錦州銀行駱家支行",
+        "en": "Jinzhou Bank Luojia Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:京华水果",
+      "sourceText": "京华水果",
+      "localizedLabels": {
+        "zh-Hant": "京華水果",
+        "en": "Jinghua Fruit Store"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街",
+      "sourceText": "精卫街",
+      "localizedLabels": {
+        "zh-Hant": "精衛街",
+        "en": "JINGWEIJIE"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:精卫街",
+      "sourceText": "精卫街",
+      "localizedLabels": {
+        "zh-Hant": "精衛街",
+        "en": "Jingwei St."
+      },
+      "roadSignPinyin": "JINGWEI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街-A出口",
+      "sourceText": "精卫街-A出口",
+      "localizedLabels": {
+        "zh-Hant": "精衛街-A出口",
+        "en": "Jingwei St. Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街-B出口",
+      "sourceText": "精卫街-B出口",
+      "localizedLabels": {
+        "zh-Hant": "精衛街-B出口",
+        "en": "Jingwei St. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街地铁站",
+      "sourceText": "精卫街地铁站",
+      "localizedLabels": {
+        "zh-Hant": "精衛街地鐵站",
+        "en": "Jingwei St. Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街轮渡母港",
+      "sourceText": "精卫街轮渡母港",
+      "localizedLabels": {
+        "zh-Hant": "精衛街輪渡母港",
+        "en": "Jingwei St. Ferry Terminal"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街普济路",
+      "sourceText": "精卫街普济路",
+      "localizedLabels": {
+        "zh-Hant": "精衛街普濟路",
+        "en": "Jingwei St. & Puji Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街桥",
+      "sourceText": "精卫街桥",
+      "localizedLabels": {
+        "zh-Hant": "精衛街橋",
+        "en": "Jingwei St. Bridge"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:精卫街市府大路",
+      "sourceText": "精卫街市府大路",
+      "localizedLabels": {
+        "zh-Hant": "精衛街市府大路",
+        "en": "Jingwei St. & Shifu Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:九二八商场",
+      "sourceText": "九二八商场",
+      "localizedLabels": {
+        "zh-Hant": "九二八商場",
+        "en": "928 Shopping Mall"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:九二六〇",
+      "sourceText": "九二六〇",
+      "localizedLabels": {
+        "zh-Hant": "九二六〇",
+        "en": "9260"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:开发大路",
+      "sourceText": "开发大路",
+      "localizedLabels": {
+        "zh-Hant": "開發大路",
+        "en": "Kaifa Ave."
+      },
+      "roadSignPinyin": "KAIFADA LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:科普公园",
+      "sourceText": "科普公园",
+      "localizedLabels": {
+        "zh-Hant": "科普公園",
+        "en": "Science Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:科普公园东",
+      "sourceText": "科普公园东",
+      "localizedLabels": {
+        "zh-Hant": "科普公園東",
+        "en": "Science Park E."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:克拉斯滑雪公园",
+      "sourceText": "克拉斯滑雪公园",
+      "localizedLabels": {
+        "zh-Hant": "克拉斯滑雪公園",
+        "en": "Kras Ski Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:拉布尼路",
+      "sourceText": "拉布尼路",
+      "localizedLabels": {
+        "zh-Hant": "拉布尼路",
+        "en": "Labuni Rd."
+      },
+      "roadSignPinyin": "LABUNI LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:拉布尼隧道西",
+      "sourceText": "拉布尼隧道西",
+      "localizedLabels": {
+        "zh-Hant": "拉布尼隧道西",
+        "en": "Labuni Tunnel W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:来又来",
+      "sourceText": "来又来",
+      "localizedLabels": {
+        "zh-Hant": "來又來",
+        "en": "Lailaiyou"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:来又来商场",
+      "sourceText": "来又来商场",
+      "localizedLabels": {
+        "zh-Hant": "來又來商場",
+        "en": "Lailaiyou Mall"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兰家车辆段",
+      "sourceText": "兰家车辆段",
+      "localizedLabels": {
+        "zh-Hant": "蘭家車輛段",
+        "en": "Lanjia Depot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兰家车辆段西",
+      "sourceText": "兰家车辆段西",
+      "localizedLabels": {
+        "zh-Hant": "蘭家車輛段西",
+        "en": "Lanjia Depot W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:蓝极速救援基地",
+      "sourceText": "蓝极速救援基地",
+      "localizedLabels": {
+        "zh-Hant": "藍極速救援基地",
+        "en": "Lanjisu Rescue Base"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:老虎山",
+      "sourceText": "老虎山",
+      "localizedLabels": {
+        "zh-Hant": "老虎山",
+        "en": "Laohushan Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:老虎尾",
+      "sourceText": "老虎尾",
+      "localizedLabels": {
+        "zh-Hant": "老虎尾",
+        "en": "Laohuwei"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:老四农民烧烤",
+      "sourceText": "老四农民烧烤",
+      "localizedLabels": {
+        "zh-Hant": "老四農民燒烤",
+        "en": "Laosi Farmer BBQ"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:乐哈哈超市(骆家堡店)",
+      "sourceText": "乐哈哈超市(骆家堡店)",
+      "localizedLabels": {
+        "zh-Hant": "樂哈哈超市(駱家堡店)",
+        "en": "Lehaha Supermarket (Luojiapu Store)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:李家坎",
+      "sourceText": "李家坎",
+      "localizedLabels": {
+        "zh-Hant": "李家坎",
+        "en": "Lijiakan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:李家坎客运站",
+      "sourceText": "李家坎客运站",
+      "localizedLabels": {
+        "zh-Hant": "李家坎客運站",
+        "en": "Lijiakan Coach Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:李家坎客运站(公交枢纽停车楼)",
+      "sourceText": "李家坎客运站(公交枢纽停车楼)",
+      "localizedLabels": {
+        "zh-Hant": "李家坎客運站(公交樞紐停車樓)",
+        "en": "Lijiakan Coach Station Parking Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:李家坎客站超市",
+      "sourceText": "李家坎客站超市",
+      "localizedLabels": {
+        "zh-Hant": "李家坎客站超市",
+        "en": "Lijiakan Coach Station Supermarket"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:莲池",
+      "sourceText": "莲池",
+      "localizedLabels": {
+        "zh-Hant": "蓮池",
+        "en": "Lianchi"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:莲池街",
+      "sourceText": "莲池街",
+      "localizedLabels": {
+        "zh-Hant": "蓮池街",
+        "en": "Lianchi St."
+      },
+      "roadSignPinyin": "LIANCHI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:莲花池公园",
+      "sourceText": "莲花池公园",
+      "localizedLabels": {
+        "zh-Hant": "蓮花池公園",
+        "en": "Lianhuachi Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:莲昕",
+      "sourceText": "莲昕",
+      "localizedLabels": {
+        "zh-Hant": "蓮昕",
+        "en": "Lianxin"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:莲昕地铁站",
+      "sourceText": "莲昕地铁站",
+      "localizedLabels": {
+        "zh-Hant": "蓮昕地鐵站",
+        "en": "Lianxin Metro Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:莲昕街",
+      "sourceText": "莲昕街",
+      "localizedLabels": {
+        "zh-Hant": "蓮昕街",
+        "en": "Lianxin St."
+      },
+      "roadSignPinyin": "LIANXIN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:两孔桥",
+      "sourceText": "两孔桥",
+      "localizedLabels": {
+        "zh-Hant": "兩孔橋",
+        "en": "Liangkong Bridge"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:辽东烧烤",
+      "sourceText": "辽东烧烤",
+      "localizedLabels": {
+        "zh-Hant": "遼東燒烤",
+        "en": "Liaodong Barbecue"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:林西街",
+      "sourceText": "林西街",
+      "localizedLabels": {
+        "zh-Hant": "林西街",
+        "en": "Linxi St."
+      },
+      "roadSignPinyin": "LINXI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:林西路口",
+      "sourceText": "林西路口",
+      "localizedLabels": {
+        "zh-Hant": "林西路口",
+        "en": "Linxi Intersection"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临北路",
+      "sourceText": "临北路",
+      "localizedLabels": {
+        "zh-Hant": "臨北路",
+        "en": "LINBEILU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临北路",
+      "sourceText": "临北路",
+      "localizedLabels": {
+        "zh-Hant": "臨北路",
+        "en": "Lin N. Rd."
+      },
+      "roadSignPinyin": "LIN BEILU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临北路-A出口",
+      "sourceText": "临北路-A出口",
+      "localizedLabels": {
+        "zh-Hant": "臨北路-A出口",
+        "en": "Linbei Rd. Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临北路-D出口",
+      "sourceText": "临北路-D出口",
+      "localizedLabels": {
+        "zh-Hant": "臨北路-D出口",
+        "en": "Linbei Rd. Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临大快递超市",
+      "sourceText": "临大快递超市",
+      "localizedLabels": {
+        "zh-Hant": "臨大快遞超市",
+        "en": "Lindong University Express Supermarket"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临大ATM自助机",
+      "sourceText": "临大ATM自助机",
+      "localizedLabels": {
+        "zh-Hant": "臨大ATM自助機",
+        "en": "Lindong University ATM"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东安运集团有限公司",
+      "sourceText": "临东安运集团有限公司",
+      "localizedLabels": {
+        "zh-Hant": "臨東安運集團有限公司",
+        "en": "Lindong Anyun Group Co., Ltd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东奥体中心",
+      "sourceText": "临东奥体中心",
+      "localizedLabels": {
+        "zh-Hant": "臨東奧體中心",
+        "en": "Olympic Sports Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东八百吸希(800cc)饮品店",
+      "sourceText": "临东八百吸希(800cc)饮品店",
+      "localizedLabels": {
+        "zh-Hant": "臨東八百吸希(800cc)飲品店",
+        "en": "Lindong 800cc Beverage Shop"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东北站",
+      "sourceText": "临东北站",
+      "localizedLabels": {
+        "zh-Hant": "臨東北站",
+        "en": "Lindongbei Rlwy. Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东北站公交停车场",
+      "sourceText": "临东北站公交停车场",
+      "localizedLabels": {
+        "zh-Hant": "臨東北站公交停車場",
+        "en": "Lindong North Station Bus Parking Lot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东出版集团",
+      "sourceText": "临东出版集团",
+      "localizedLabels": {
+        "zh-Hant": "臨東出版集團",
+        "en": "Lindong Publishing Group"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学",
+      "sourceText": "临东大学",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學",
+        "en": "Lindong University"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-北门",
+      "sourceText": "临东大学-北门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-北門",
+        "en": "Lindong University North Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-东门",
+      "sourceText": "临东大学-东门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-東門",
+        "en": "Lindong University East Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-教学区",
+      "sourceText": "临东大学-教学区",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-教學區",
+        "en": "Lindong University Teaching Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-南门",
+      "sourceText": "临东大学-南门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-南門",
+        "en": "Lindong University South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-生活区",
+      "sourceText": "临东大学-生活区",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-生活區",
+        "en": "Lindong University Living Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-生活区服务用房",
+      "sourceText": "临东大学-生活区服务用房",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-生活區服務用房",
+        "en": "Lindong University Living Area Service Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-实验楼",
+      "sourceText": "临东大学-实验楼",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-實驗樓",
+        "en": "Lindong University Laboratory Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-食堂",
+      "sourceText": "临东大学-食堂",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-食堂",
+        "en": "Lindong University Canteen"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-图书馆",
+      "sourceText": "临东大学-图书馆",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-圖書館",
+        "en": "Lindong University Library"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-西门",
+      "sourceText": "临东大学-西门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-西門",
+        "en": "Lindong University West Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-逸夫科技馆",
+      "sourceText": "临东大学-逸夫科技馆",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-逸夫科技館",
+        "en": "Lindong University Yifu Science Museum"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学-主楼",
+      "sourceText": "临东大学-主楼",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學-主樓",
+        "en": "Lindong University Main Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学北门",
+      "sourceText": "临东大学北门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學北門",
+        "en": "Lindong University North Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学东门",
+      "sourceText": "临东大学东门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學東門",
+        "en": "Lindong University East Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学风雨操场",
+      "sourceText": "临东大学风雨操场",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學風雨操場",
+        "en": "Lindong University All-Weather Sports Field"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学南门",
+      "sourceText": "临东大学南门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學南門",
+        "en": "Lindong University South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东大学西门",
+      "sourceText": "临东大学西门",
+      "localizedLabels": {
+        "zh-Hant": "臨東大學西門",
+        "en": "Lindong University West Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东地铁冰岭西路车辆段",
+      "sourceText": "临东地铁冰岭西路车辆段",
+      "localizedLabels": {
+        "zh-Hant": "臨東地鐵冰嶺西路車輛段",
+        "en": "Lindong Metro Bingling W. Rd. Depot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东地铁运营有限公司",
+      "sourceText": "临东地铁运营有限公司",
+      "localizedLabels": {
+        "zh-Hant": "臨東地鐵運營有限公司",
+        "en": "Lindong Metro Operation Co., Ltd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东饭店",
+      "sourceText": "临东饭店",
+      "localizedLabels": {
+        "zh-Hant": "臨東飯店",
+        "en": "Lindong Hotel"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东方城",
+      "sourceText": "临东方城",
+      "localizedLabels": {
+        "zh-Hant": "臨東方城",
+        "en": "Lindong Fangcheng"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东方城·福佑门",
+      "sourceText": "临东方城·福佑门",
+      "localizedLabels": {
+        "zh-Hant": "臨東方城·福佑門",
+        "en": "Lindong Fangcheng Fuyou Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东方城·天顺门",
+      "sourceText": "临东方城·天顺门",
+      "localizedLabels": {
+        "zh-Hant": "臨東方城·天順門",
+        "en": "Lindong Fangcheng Tianshun Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东广播电视集团(台)",
+      "sourceText": "临东广播电视集团(台)",
+      "localizedLabels": {
+        "zh-Hant": "臨東廣播電視集團(臺)",
+        "en": "Lindong Radio and Television"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东广播电视塔",
+      "sourceText": "临东广播电视塔",
+      "localizedLabels": {
+        "zh-Hant": "臨東廣播電視塔",
+        "en": "Lindong Radio and Television Tower"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东广播电视台百鸟公园转播车",
+      "sourceText": "临东广播电视台百鸟公园转播车",
+      "localizedLabels": {
+        "zh-Hant": "臨東廣播電視臺百鳥公園轉播車",
+        "en": "Lindong Radio and Television Relay Van (Bainiao Park)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东广电(骆家堡营业厅)",
+      "sourceText": "临东广电(骆家堡营业厅)",
+      "localizedLabels": {
+        "zh-Hant": "臨東廣電(駱家堡營業廳)",
+        "en": "Lindong Radio and Television (Luojiabao Service Hall)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东环卫集团",
+      "sourceText": "临东环卫集团",
+      "localizedLabels": {
+        "zh-Hant": "臨東環衛集團",
+        "en": "Lindong Environmental Sanitation Group"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临东机场高速",
+      "sourceText": "临东机场高速",
+      "localizedLabels": {
+        "zh-Hant": "臨東機場高速",
+        "en": "Lindong Airport Expwy."
+      },
+      "roadSignPinyin": "LINDONGJICHANGGAOSU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东机务段",
+      "sourceText": "临东机务段",
+      "localizedLabels": {
+        "zh-Hant": "臨東機務段",
+        "en": "Lindong Locomotive Depot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东交易所",
+      "sourceText": "临东交易所",
+      "localizedLabels": {
+        "zh-Hant": "臨東交易所",
+        "en": "Lindong Stock Exchange"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东金光车辆制造有限公司",
+      "sourceText": "临东金光车辆制造有限公司",
+      "localizedLabels": {
+        "zh-Hant": "臨東金光車輛製造有限公司",
+        "en": "Lindong Jinguang Vehicle Manufacturing Co., Ltd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东金桦国际机场",
+      "sourceText": "临东金桦国际机场",
+      "localizedLabels": {
+        "zh-Hant": "臨東金樺國際機場",
+        "en": "Lindong Jinhua Int'l Airport (LHC)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东金融中心(LFC)",
+      "sourceText": "临东金融中心(LFC)",
+      "localizedLabels": {
+        "zh-Hant": "臨東金融中心(LFC)",
+        "en": "Lindong Financial Center (LFC)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东客运集团",
+      "sourceText": "临东客运集团",
+      "localizedLabels": {
+        "zh-Hant": "臨東客運集團",
+        "en": "Lindong Passenger Transport Group"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东客运集团顺鑫巴士分公司",
+      "sourceText": "临东客运集团顺鑫巴士分公司",
+      "localizedLabels": {
+        "zh-Hant": "臨東客運集團順鑫巴士分公司",
+        "en": "Lindong Passenger Transport Group Shunxin Bus Branch Company"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临东路",
+      "sourceText": "临东路",
+      "localizedLabels": {
+        "zh-Hant": "臨東路",
+        "en": "Lindong Rd."
+      },
+      "roadSignPinyin": "LIN DONGLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临东路步行街",
+      "sourceText": "临东路步行街",
+      "localizedLabels": {
+        "zh-Hant": "臨東路步行街",
+        "en": "Lindong Rd. Pedestrian St."
+      },
+      "roadSignPinyin": "LINDONGLUBUXING JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东路城市驿站",
+      "sourceText": "临东路城市驿站",
+      "localizedLabels": {
+        "zh-Hant": "臨東路城市驛站",
+        "en": "Lindong Rd. Urban Service Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东路公厕",
+      "sourceText": "临东路公厕",
+      "localizedLabels": {
+        "zh-Hant": "臨東路公廁",
+        "en": "Lindong Rd. Public Restroom"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东路游客服务中心",
+      "sourceText": "临东路游客服务中心",
+      "localizedLabels": {
+        "zh-Hant": "臨東路遊客服務中心",
+        "en": "Lindong Rd. Tourist Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东猫乐园",
+      "sourceText": "临东猫乐园",
+      "localizedLabels": {
+        "zh-Hant": "臨東貓樂園",
+        "en": "Lindong Cat Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东能源李家坎加油站",
+      "sourceText": "临东能源李家坎加油站",
+      "localizedLabels": {
+        "zh-Hant": "臨東能源李家坎加油站",
+        "en": "Lindong Energy Lijiakan Gas Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东能源临北路加油站",
+      "sourceText": "临东能源临北路加油站",
+      "localizedLabels": {
+        "zh-Hant": "臨東能源臨北路加油站",
+        "en": "Lindong Energy Linbei Rd. Gas Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东汽配城",
+      "sourceText": "临东汽配城",
+      "localizedLabels": {
+        "zh-Hant": "臨東汽配城",
+        "en": "Lindong Auto Parts City"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东市第二十二中学",
+      "sourceText": "临东市第二十二中学",
+      "localizedLabels": {
+        "zh-Hant": "臨東市第二十二中學",
+        "en": "No. 22 Middle School of Lindong"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东市第一高级中学",
+      "sourceText": "临东市第一高级中学",
+      "localizedLabels": {
+        "zh-Hant": "臨東市第一高級中學",
+        "en": "No. 1 Senior High School of Lindong"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东市图书馆",
+      "sourceText": "临东市图书馆",
+      "localizedLabels": {
+        "zh-Hant": "臨東市圖書館",
+        "en": "Municipal Library"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东市图书馆铁西分馆",
+      "sourceText": "临东市图书馆铁西分馆",
+      "localizedLabels": {
+        "zh-Hant": "臨東市圖書館鐵西分館",
+        "en": "Lindong Library Tiexi Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东市图书馆新阳分馆",
+      "sourceText": "临东市图书馆新阳分馆",
+      "localizedLabels": {
+        "zh-Hant": "臨東市圖書館新陽分館",
+        "en": "Lindong Library Xinyang Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东市政府",
+      "sourceText": "临东市政府",
+      "localizedLabels": {
+        "zh-Hant": "臨東市政府",
+        "en": "Municipal Government"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临东收费站",
+      "sourceText": "临东收费站",
+      "localizedLabels": {
+        "zh-Hant": "臨東收費站",
+        "en": "Lindong Toll Gate"
+      },
+      "roadSignPinyin": "LINDONGSHOUFEIZHAN"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东体育场(PVP专用)",
+      "sourceText": "临东体育场(PVP专用)",
+      "localizedLabels": {
+        "zh-Hant": "臨東體育場(PVP專用)",
+        "en": "Lindong Colosseum"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东体育场南门",
+      "sourceText": "临东体育场南门",
+      "localizedLabels": {
+        "zh-Hant": "臨東體育場南門",
+        "en": "Lindong Stadium South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东体育场西门",
+      "sourceText": "临东体育场西门",
+      "localizedLabels": {
+        "zh-Hant": "臨東體育場西門",
+        "en": "Lindong Stadium West Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东通合物流有限公司",
+      "sourceText": "临东通合物流有限公司",
+      "localizedLabels": {
+        "zh-Hant": "臨東通合物流有限公司",
+        "en": "Lindong Tonghe Logistics Co., Ltd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东万岁雕塑",
+      "sourceText": "临东万岁雕塑",
+      "localizedLabels": {
+        "zh-Hant": "臨東萬歲雕塑",
+        "en": "Long Live Lindong Sculpture"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东现代医院",
+      "sourceText": "临东现代医院",
+      "localizedLabels": {
+        "zh-Hant": "臨東現代醫院",
+        "en": "Lindong Modern Hospital"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东医科大学附属第二医院",
+      "sourceText": "临东医科大学附属第二医院",
+      "localizedLabels": {
+        "zh-Hant": "臨東醫科大學附屬第二醫院",
+        "en": "2nd Affiliated Hospital of LMC"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东医科大学附属仁德医院",
+      "sourceText": "临东医科大学附属仁德医院",
+      "localizedLabels": {
+        "zh-Hant": "臨東醫科大學附屬仁德醫院",
+        "en": "Rende Hospital of LMC"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行",
+      "sourceText": "临东银行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行",
+        "en": "Bank of Lindong"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行-营业部",
+      "sourceText": "临东银行-营业部",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行-營業部",
+        "en": "Bank of Lindong Business Department"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行北站支行",
+      "sourceText": "临东银行北站支行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行北站支行",
+        "en": "Bank of Lindong North Station Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行临东路自助银行",
+      "sourceText": "临东银行临东路自助银行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行臨東路自助銀行",
+        "en": "Bank of Lindong Lindong Rd. Self-Service Bank"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行松山湖支行",
+      "sourceText": "临东银行松山湖支行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行松山湖支行",
+        "en": "Bank of Lindong Songshanhu Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行铁工支行",
+      "sourceText": "临东银行铁工支行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行鐵工支行",
+        "en": "Bank of Lindong Tiegong Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行新阳支行",
+      "sourceText": "临东银行新阳支行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行新陽支行",
+        "en": "Bank of Lindong Xinyang Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行宜东公园自助银行",
+      "sourceText": "临东银行宜东公园自助银行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行宜東公園自助銀行",
+        "en": "Bank of Lindong Yidong Park Self-Service Bank"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东银行中华路支行",
+      "sourceText": "临东银行中华路支行",
+      "localizedLabels": {
+        "zh-Hant": "臨東銀行中華路支行",
+        "en": "Bank of Lindong Zhonghua Rd. Branch"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东游泳馆",
+      "sourceText": "临东游泳馆",
+      "localizedLabels": {
+        "zh-Hant": "臨東遊泳館",
+        "en": "Lindong Natatorium"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东雨城通网络科技有限公司",
+      "sourceText": "临东雨城通网络科技有限公司",
+      "localizedLabels": {
+        "zh-Hant": "臨東雨城通網絡科技有限公司",
+        "en": "Lindong Yuchengtong Network Technology Co., Ltd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站",
+      "sourceText": "临东站",
+      "localizedLabels": {
+        "zh-Hant": "臨東站",
+        "en": "Lindong Rlwy. Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站-B出口",
+      "sourceText": "临东站-B出口",
+      "localizedLabels": {
+        "zh-Hant": "臨東站-B出口",
+        "en": "Lindong Station Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站-C出口",
+      "sourceText": "临东站-C出口",
+      "localizedLabels": {
+        "zh-Hant": "臨東站-C出口",
+        "en": "Lindong Station Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站-D出口",
+      "sourceText": "临东站-D出口",
+      "localizedLabels": {
+        "zh-Hant": "臨東站-D出口",
+        "en": "Lindong Station Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站北",
+      "sourceText": "临东站北",
+      "localizedLabels": {
+        "zh-Hant": "臨東站北",
+        "en": "Lindong Station North"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站北公交停车场",
+      "sourceText": "临东站北公交停车场",
+      "localizedLabels": {
+        "zh-Hant": "臨東站北公交停車場",
+        "en": "Lindong Station North Bus Parking Lot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站东广场",
+      "sourceText": "临东站东广场",
+      "localizedLabels": {
+        "zh-Hant": "臨東站東廣場",
+        "en": "Lindong Station East Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站南",
+      "sourceText": "临东站南",
+      "localizedLabels": {
+        "zh-Hant": "臨東站南",
+        "en": "Lindong Station South"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站汽车客运枢纽站",
+      "sourceText": "临东站汽车客运枢纽站",
+      "localizedLabels": {
+        "zh-Hant": "臨東站汽車客運樞紐站",
+        "en": "Lindong Station Coach Hub"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站西公交枢纽",
+      "sourceText": "临东站西公交枢纽",
+      "localizedLabels": {
+        "zh-Hant": "臨東站西公交樞紐",
+        "en": "Lindong Station West Bus Hub"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东站西公交停车场",
+      "sourceText": "临东站西公交停车场",
+      "localizedLabels": {
+        "zh-Hant": "臨東站西公交停車場",
+        "en": "Lindong Station West Bus Parking Lot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东职业技术学院",
+      "sourceText": "临东职业技术学院",
+      "localizedLabels": {
+        "zh-Hant": "臨東職業技術學院",
+        "en": "Lindong Vocational Technical College"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东职业技术学院-北门",
+      "sourceText": "临东职业技术学院-北门",
+      "localizedLabels": {
+        "zh-Hant": "臨東職業技術學院-北門",
+        "en": "Lindong Vocational Technical College North Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东职业技术学院-东门",
+      "sourceText": "临东职业技术学院-东门",
+      "localizedLabels": {
+        "zh-Hant": "臨東職業技術學院-東門",
+        "en": "Lindong Vocational Technical College East Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东职业技术学院-正门",
+      "sourceText": "临东职业技术学院-正门",
+      "localizedLabels": {
+        "zh-Hant": "臨東職業技術學院-正門",
+        "en": "Lindong Vocational Technical College Main Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临东中能热力有限公司",
+      "sourceText": "临东中能热力有限公司",
+      "localizedLabels": {
+        "zh-Hant": "臨東中能熱力有限公司",
+        "en": "Lindong Zhongneng Heating Co., Ltd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临房·启航小区",
+      "sourceText": "临房·启航小区",
+      "localizedLabels": {
+        "zh-Hant": "臨房·啓航小區",
+        "en": "Linfang Qihang Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临房·天玺苑",
+      "sourceText": "临房·天玺苑",
+      "localizedLabels": {
+        "zh-Hant": "臨房·天璽苑",
+        "en": "Linfang Tianxi Garden"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临房启航小区",
+      "sourceText": "临房启航小区",
+      "localizedLabels": {
+        "zh-Hant": "臨房啓航小區",
+        "en": "Linfang Qihang Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临港大街",
+      "sourceText": "临港大街",
+      "localizedLabels": {
+        "zh-Hant": "臨港大街",
+        "en": "Lingang Ave."
+      },
+      "roadSignPinyin": "LINGANG DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临港大街曙光路",
+      "sourceText": "临港大街曙光路",
+      "localizedLabels": {
+        "zh-Hant": "臨港大街曙光路",
+        "en": "Lingang Ave. & Shuguang Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临金中心商场",
+      "sourceText": "临金中心商场",
+      "localizedLabels": {
+        "zh-Hant": "臨金中心商場",
+        "en": "Linjin Center Mall"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临金中心A座",
+      "sourceText": "临金中心A座",
+      "localizedLabels": {
+        "zh-Hant": "臨金中心A座",
+        "en": "Linjin Center Tower A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临金中心B座",
+      "sourceText": "临金中心B座",
+      "localizedLabels": {
+        "zh-Hant": "臨金中心B座",
+        "en": "Linjin Center Tower B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临汝新型社区",
+      "sourceText": "临汝新型社区",
+      "localizedLabels": {
+        "zh-Hant": "臨汝新型社區",
+        "en": "Linru Xinxing Community"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临新东路",
+      "sourceText": "临新东路",
+      "localizedLabels": {
+        "zh-Hant": "臨新東路",
+        "en": "Linxin E. Rd."
+      },
+      "roadSignPinyin": "LINXIN DONGLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临新东路振工街",
+      "sourceText": "临新东路振工街",
+      "localizedLabels": {
+        "zh-Hant": "臨新東路振工街",
+        "en": "Linxin E. Rd. & Zhengong St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临医二院",
+      "sourceText": "临医二院",
+      "localizedLabels": {
+        "zh-Hant": "臨醫二院",
+        "en": "2nd Affiliated Hospital of LMC"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临医仁德医院",
+      "sourceText": "临医仁德医院",
+      "localizedLabels": {
+        "zh-Hant": "臨醫仁德醫院",
+        "en": "Rende Hospital of LMC"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:临中大街",
+      "sourceText": "临中大街",
+      "localizedLabels": {
+        "zh-Hant": "臨中大街",
+        "en": "Linzhong Ave."
+      },
+      "roadSignPinyin": "LINZHONG DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临中大街南五马路",
+      "sourceText": "临中大街南五马路",
+      "localizedLabels": {
+        "zh-Hant": "臨中大街南五馬路",
+        "en": "Linzhong Ave. & Nanwuma Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临中大街新阳路",
+      "sourceText": "临中大街新阳路",
+      "localizedLabels": {
+        "zh-Hant": "臨中大街新陽路",
+        "en": "Linzhong Ave. & Xinyang Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:临中消防救援站",
+      "sourceText": "临中消防救援站",
+      "localizedLabels": {
+        "zh-Hant": "臨中消防救援站",
+        "en": "Linzhong Fire Rescue Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:凌天小馆",
+      "sourceText": "凌天小馆",
+      "localizedLabels": {
+        "zh-Hant": "凌天小館",
+        "en": "Lingtian Restaurant"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:凌雪大街",
+      "sourceText": "凌雪大街",
+      "localizedLabels": {
+        "zh-Hant": "凌雪大街",
+        "en": "Lingxue Ave."
+      },
+      "roadSignPinyin": "LINGXUE DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:凌州大道",
+      "sourceText": "凌州大道",
+      "localizedLabels": {
+        "zh-Hant": "凌州大道",
+        "en": "Leungchou Ave."
+      },
+      "roadSignPinyin": "LINGZHOU DADAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:龙州驻临东大使馆",
+      "sourceText": "龙州驻临东大使馆",
+      "localizedLabels": {
+        "zh-Hant": "龍州駐臨東大使館",
+        "en": "Longzhou Embassy in Lindong"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:罗亚尔港",
+      "sourceText": "罗亚尔港",
+      "localizedLabels": {
+        "zh-Hant": "羅亞爾港",
+        "en": "Luoyaer Port"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:骆家堡火车站",
+      "sourceText": "骆家堡火车站",
+      "localizedLabels": {
+        "zh-Hant": "駱家堡火車站",
+        "en": "Luojiabao Railway Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:骆家堡路",
+      "sourceText": "骆家堡路",
+      "localizedLabels": {
+        "zh-Hant": "駱家堡路",
+        "en": "Luojiabao Rd."
+      },
+      "roadSignPinyin": "LUOJIABAO LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:骆家堡路15巷",
+      "sourceText": "骆家堡路15巷",
+      "localizedLabels": {
+        "zh-Hant": "駱家堡路15巷",
+        "en": "Ln. No. 15, Luojiapu Rd."
+      },
+      "roadSignPinyin": "LUOJIABAOLU15 XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:骆家堡站",
+      "sourceText": "骆家堡站",
+      "localizedLabels": {
+        "zh-Hant": "駱家堡站",
+        "en": "Luojiapu Rlwy. Sta."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:麦当劳(临东交易所概念餐厅)",
+      "sourceText": "麦当劳(临东交易所概念餐厅)",
+      "localizedLabels": {
+        "zh-Hant": "麥當勞(臨東交易所概念餐廳)",
+        "en": "McDonald's (Lindong Stock Exchange Concept Restaurant)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:麦当劳(临东临金中心餐厅)",
+      "sourceText": "麦当劳(临东临金中心餐厅)",
+      "localizedLabels": {
+        "zh-Hant": "麥當勞(臨東臨金中心餐廳)",
+        "en": "McDonald's (Linjin Center Restaurant)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:麦当劳(临东兴岛楼餐厅)",
+      "sourceText": "麦当劳(临东兴岛楼餐厅)",
+      "localizedLabels": {
+        "zh-Hant": "麥當勞(臨東興島樓餐廳)",
+        "en": "McDonald's (Xingdaolou Restaurant)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:麦当劳(临东中鼎大厦餐厅)",
+      "sourceText": "麦当劳(临东中鼎大厦餐厅)",
+      "localizedLabels": {
+        "zh-Hant": "麥當勞(臨東中鼎大廈餐廳)",
+        "en": "McDonald's (Zhongding Building Restaurant)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:玫瑰草地",
+      "sourceText": "玫瑰草地",
+      "localizedLabels": {
+        "zh-Hant": "玫瑰草地",
+        "en": "Meigui Lawn"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:米哈游大楼",
+      "sourceText": "米哈游大楼",
+      "localizedLabels": {
+        "zh-Hant": "米哈遊大樓",
+        "en": "Mihayou Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:蜜雪冰城(临东兴岛楼店)",
+      "sourceText": "蜜雪冰城(临东兴岛楼店)",
+      "localizedLabels": {
+        "zh-Hant": "蜜雪冰城(臨東興島樓店)",
+        "en": "Mixue Ice Cream & Tea (Xingdaolou Shop)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:民族街",
+      "sourceText": "民族街",
+      "localizedLabels": {
+        "zh-Hant": "民族街",
+        "en": "Minzu St."
+      },
+      "roadSignPinyin": "MINZU JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:魔仙乐园西",
+      "sourceText": "魔仙乐园西",
+      "localizedLabels": {
+        "zh-Hant": "魔仙樂園西",
+        "en": "Moxian Amusement Park West"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:南二环快速路",
+      "sourceText": "南二环快速路",
+      "localizedLabels": {
+        "zh-Hant": "南二環快速路",
+        "en": "S. 2nd Ring Expwy."
+      },
+      "roadSignPinyin": "NANERHUAN KUAISULU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南风",
+      "sourceText": "南风",
+      "localizedLabels": {
+        "zh-Hant": "南風",
+        "en": "Nanfeng"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:南环路",
+      "sourceText": "南环路",
+      "localizedLabels": {
+        "zh-Hant": "南環路",
+        "en": "Nanhuan Rd."
+      },
+      "roadSignPinyin": "NAN HUANLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南郊站",
+      "sourceText": "南郊站",
+      "localizedLabels": {
+        "zh-Hant": "南郊站",
+        "en": "Nanjiao Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南牌坊",
+      "sourceText": "南牌坊",
+      "localizedLabels": {
+        "zh-Hant": "南牌坊",
+        "en": "Nanpaifang"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南山派出所",
+      "sourceText": "南山派出所",
+      "localizedLabels": {
+        "zh-Hant": "南山派出所",
+        "en": "Nanshan Police Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南商业楼",
+      "sourceText": "南商业楼",
+      "localizedLabels": {
+        "zh-Hant": "南商業樓",
+        "en": "South Commercial Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南市场",
+      "sourceText": "南市场",
+      "localizedLabels": {
+        "zh-Hant": "南市場",
+        "en": "NANSHICHANG"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南市场-C出口",
+      "sourceText": "南市场-C出口",
+      "localizedLabels": {
+        "zh-Hant": "南市場-C出口",
+        "en": "Nanshichang Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南市场站-A出口",
+      "sourceText": "南市场站-A出口",
+      "localizedLabels": {
+        "zh-Hant": "南市場站-A出口",
+        "en": "Nanshichang Station Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:南五马路",
+      "sourceText": "南五马路",
+      "localizedLabels": {
+        "zh-Hant": "南五馬路",
+        "en": "Nanwu Rd."
+      },
+      "roadSignPinyin": "NANWUMA LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:南溪路",
+      "sourceText": "南溪路",
+      "localizedLabels": {
+        "zh-Hant": "南溪路",
+        "en": "Nanxi Rd."
+      },
+      "roadSignPinyin": "NANXI LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南兴",
+      "sourceText": "南兴",
+      "localizedLabels": {
+        "zh-Hant": "南興",
+        "en": "Nanxing"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:南一东路",
+      "sourceText": "南一东路",
+      "localizedLabels": {
+        "zh-Hant": "南一東路",
+        "en": "Nanyi E. Rd."
+      },
+      "roadSignPinyin": "NANYI DONGLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:南一马路",
+      "sourceText": "南一马路",
+      "localizedLabels": {
+        "zh-Hant": "南一馬路",
+        "en": "Nanyi Rd."
+      },
+      "roadSignPinyin": "NANYIMA LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:南运河北路",
+      "sourceText": "南运河北路",
+      "localizedLabels": {
+        "zh-Hant": "南運河北路",
+        "en": "Nanyunhe N. Rd."
+      },
+      "roadSignPinyin": "NANYUNHE BEILU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南运河北路12号",
+      "sourceText": "南运河北路12号",
+      "localizedLabels": {
+        "zh-Hant": "南運河北路12號",
+        "en": "No. 12 Nanyunhe N. Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:南运河北路精卫街",
+      "sourceText": "南运河北路精卫街",
+      "localizedLabels": {
+        "zh-Hant": "南運河北路精衛街",
+        "en": "Nanyunhe N. Rd. Jingwei St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:柠城市驻临东办公室",
+      "sourceText": "柠城市驻临东办公室",
+      "localizedLabels": {
+        "zh-Hant": "檸城市駐臨東辦公室",
+        "en": "Ningcheng City Office in Lindong"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:牛充充电瓶车充电桩",
+      "sourceText": "牛充充电瓶车充电桩",
+      "localizedLabels": {
+        "zh-Hant": "牛充充電瓶車充電樁",
+        "en": "Niuchong E-Bike Charging Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:农和庄",
+      "sourceText": "农和庄",
+      "localizedLabels": {
+        "zh-Hant": "農和莊",
+        "en": "Nonghe Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江公园",
+      "sourceText": "怒江公园",
+      "localizedLabels": {
+        "zh-Hant": "怒江公園",
+        "en": "Nujiang Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江公园-公厕",
+      "sourceText": "怒江公园-公厕",
+      "localizedLabels": {
+        "zh-Hant": "怒江公園-公廁",
+        "en": "Nujiang Park Public Toilet"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江公园-西门",
+      "sourceText": "怒江公园-西门",
+      "localizedLabels": {
+        "zh-Hant": "怒江公園-西門",
+        "en": "Nujiang Park W. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江公园东",
+      "sourceText": "怒江公园东",
+      "localizedLabels": {
+        "zh-Hant": "怒江公園東",
+        "en": "Nujiang Park E."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江公园西门",
+      "sourceText": "怒江公园西门",
+      "localizedLabels": {
+        "zh-Hant": "怒江公園西門",
+        "en": "Nujiang Park W. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:怒江街",
+      "sourceText": "怒江街",
+      "localizedLabels": {
+        "zh-Hant": "怒江街",
+        "en": "Nujiang St."
+      },
+      "roadSignPinyin": "NUJIANG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江街新阳路",
+      "sourceText": "怒江街新阳路",
+      "localizedLabels": {
+        "zh-Hant": "怒江街新陽路",
+        "en": "Nujiang St. & Xinyang Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江商务港",
+      "sourceText": "怒江商务港",
+      "localizedLabels": {
+        "zh-Hant": "怒江商務港",
+        "en": "Nujiang Business Port"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:怒江塔",
+      "sourceText": "怒江塔",
+      "localizedLabels": {
+        "zh-Hant": "怒江塔",
+        "en": "Nujiang Tower"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:庞屯路口",
+      "sourceText": "庞屯路口",
+      "localizedLabels": {
+        "zh-Hant": "龐屯路口",
+        "en": "Pangtun Village Intersection"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:喷泉广场",
+      "sourceText": "喷泉广场",
+      "localizedLabels": {
+        "zh-Hant": "噴泉廣場",
+        "en": "Fountain Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:喷水池",
+      "sourceText": "喷水池",
+      "localizedLabels": {
+        "zh-Hant": "噴水池",
+        "en": "Fountain Pool"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:平关路",
+      "sourceText": "平关路",
+      "localizedLabels": {
+        "zh-Hant": "平關路",
+        "en": "Pingguan Rd."
+      },
+      "roadSignPinyin": "PINGGUAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:平山客运站",
+      "sourceText": "平山客运站",
+      "localizedLabels": {
+        "zh-Hant": "平山客運站",
+        "en": "Pingshan Coach Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:平山隧道",
+      "sourceText": "平山隧道",
+      "localizedLabels": {
+        "zh-Hant": "平山隧道",
+        "en": "Pingshan Tunnel"
+      },
+      "roadSignPinyin": "PINGSHAN SUIDAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:平山隧道北",
+      "sourceText": "平山隧道北",
+      "localizedLabels": {
+        "zh-Hant": "平山隧道北",
+        "en": "Pingshan Tunnel N."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:平山隧道南",
+      "sourceText": "平山隧道南",
+      "localizedLabels": {
+        "zh-Hant": "平山隧道南",
+        "en": "Pingshan Tunnel S."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:浦坂大厦",
+      "sourceText": "浦坂大厦",
+      "localizedLabels": {
+        "zh-Hant": "浦坂大廈",
+        "en": "Puban Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:普济路",
+      "sourceText": "普济路",
+      "localizedLabels": {
+        "zh-Hant": "普濟路",
+        "en": "Puji Rd."
+      },
+      "roadSignPinyin": "PUJI LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:普济路湖西街",
+      "sourceText": "普济路湖西街",
+      "localizedLabels": {
+        "zh-Hant": "普濟路湖西街",
+        "en": "Puji Rd. Huxi St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:普济路精卫街",
+      "sourceText": "普济路精卫街",
+      "localizedLabels": {
+        "zh-Hant": "普濟路精衛街",
+        "en": "Puji Rd. Jingwei St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:启航社区服务中心",
+      "sourceText": "启航社区服务中心",
+      "localizedLabels": {
+        "zh-Hant": "啓航社區服務中心",
+        "en": "Qihang Community Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:启航社区邻里中心",
+      "sourceText": "启航社区邻里中心",
+      "localizedLabels": {
+        "zh-Hant": "啓航社區鄰里中心",
+        "en": "Qihang Community Neighborhood Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:启航数码城",
+      "sourceText": "启航数码城",
+      "localizedLabels": {
+        "zh-Hant": "啓航數碼城",
+        "en": "Qihang Digital Plaza"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:启航小区-西北门",
+      "sourceText": "启航小区-西北门",
+      "localizedLabels": {
+        "zh-Hant": "啓航小區-西北門",
+        "en": "Qihang Residential Area N.W. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:启航小区-西南门",
+      "sourceText": "启航小区-西南门",
+      "localizedLabels": {
+        "zh-Hant": "啓航小區-西南門",
+        "en": "Qihang Residential Area S.W. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:启航小区-正门",
+      "sourceText": "启航小区-正门",
+      "localizedLabels": {
+        "zh-Hant": "啓航小區-正門",
+        "en": "Qihang Residential Area Main Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:启航小区西门",
+      "sourceText": "启航小区西门",
+      "localizedLabels": {
+        "zh-Hant": "啓航小區西門",
+        "en": "Qihang Residential Area W. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:千池山街",
+      "sourceText": "千池山街",
+      "localizedLabels": {
+        "zh-Hant": "千池山街",
+        "en": "Qianchishan St."
+      },
+      "roadSignPinyin": "QIANCHISHAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:乔建里",
+      "sourceText": "乔建里",
+      "localizedLabels": {
+        "zh-Hant": "喬建裏",
+        "en": "Qiaojianli"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青咀子",
+      "sourceText": "青咀子",
+      "localizedLabels": {
+        "zh-Hant": "青咀子",
+        "en": "Qingzuizi"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街",
+      "sourceText": "青年大街",
+      "localizedLabels": {
+        "zh-Hant": "青年大街",
+        "en": "QINGNIANDAJIE"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:青年大街",
+      "sourceText": "青年大街",
+      "localizedLabels": {
+        "zh-Hant": "青年大街",
+        "en": "Qingnian Ave."
+      },
+      "roadSignPinyin": "QINGNIAN DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街-A出口",
+      "sourceText": "青年大街-A出口",
+      "localizedLabels": {
+        "zh-Hant": "青年大街-A出口",
+        "en": "Qingnian Ave. Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街-B出口",
+      "sourceText": "青年大街-B出口",
+      "localizedLabels": {
+        "zh-Hant": "青年大街-B出口",
+        "en": "Qingnian Ave. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街-C出口",
+      "sourceText": "青年大街-C出口",
+      "localizedLabels": {
+        "zh-Hant": "青年大街-C出口",
+        "en": "Qingnian Ave. Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街-D出口",
+      "sourceText": "青年大街-D出口",
+      "localizedLabels": {
+        "zh-Hant": "青年大街-D出口",
+        "en": "Qingnian Ave. Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街-E出口",
+      "sourceText": "青年大街-E出口",
+      "localizedLabels": {
+        "zh-Hant": "青年大街-E出口",
+        "en": "Qingnian Ave. Exit E"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街-F出口",
+      "sourceText": "青年大街-F出口",
+      "localizedLabels": {
+        "zh-Hant": "青年大街-F出口",
+        "en": "Qingnian Ave. Exit F"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:青年大街304巷",
+      "sourceText": "青年大街304巷",
+      "localizedLabels": {
+        "zh-Hant": "青年大街304巷",
+        "en": "Qingnian Ave. Ln. 304"
+      },
+      "roadSignPinyin": "QINGNIANDAJIE304 XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街普济路",
+      "sourceText": "青年大街普济路",
+      "localizedLabels": {
+        "zh-Hant": "青年大街普濟路",
+        "en": "Qingnian Ave. Puji Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年大街仁德路",
+      "sourceText": "青年大街仁德路",
+      "localizedLabels": {
+        "zh-Hant": "青年大街仁德路",
+        "en": "Qingnian Ave. Rende Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:青年桥北",
+      "sourceText": "青年桥北",
+      "localizedLabels": {
+        "zh-Hant": "青年橋北",
+        "en": "Qingnian Bridge N."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:氢气工艺服务器驻临东市服务器办事处",
+      "sourceText": "氢气工艺服务器驻临东市服务器办事处",
+      "localizedLabels": {
+        "zh-Hant": "氫氣工藝服務器駐臨東市服務器辦事處",
+        "en": "Hydrogen Process Server Office in Lindong"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:清真寺",
+      "sourceText": "清真寺",
+      "localizedLabels": {
+        "zh-Hant": "清真寺",
+        "en": "Mosque"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:清㘵",
+      "sourceText": "清㘵",
+      "localizedLabels": {
+        "zh-Hant": "清㘵",
+        "en": "Qingbu"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:泉眼背路",
+      "sourceText": "泉眼背路",
+      "localizedLabels": {
+        "zh-Hant": "泉眼背路",
+        "en": "Quanyanbei Rd."
+      },
+      "roadSignPinyin": "QUANYANBEI LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:泉眼背站",
+      "sourceText": "泉眼背站",
+      "localizedLabels": {
+        "zh-Hant": "泉眼背站",
+        "en": "Quanyanbei Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:人杰湖公园",
+      "sourceText": "人杰湖公园",
+      "localizedLabels": {
+        "zh-Hant": "人傑湖公園",
+        "en": "Renjiehu Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:人杰湖公园-B出口",
+      "sourceText": "人杰湖公园-B出口",
+      "localizedLabels": {
+        "zh-Hant": "人傑湖公園-B出口",
+        "en": "Renjiehu Park Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德路",
+      "sourceText": "仁德路",
+      "localizedLabels": {
+        "zh-Hant": "仁德路",
+        "en": "RENDELU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:仁德路",
+      "sourceText": "仁德路",
+      "localizedLabels": {
+        "zh-Hant": "仁德路",
+        "en": "Rende Rd."
+      },
+      "roadSignPinyin": "RENDE LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德路-A出口",
+      "sourceText": "仁德路-A出口",
+      "localizedLabels": {
+        "zh-Hant": "仁德路-A出口",
+        "en": "Rende Rd. Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德路公交枢纽(公交仁德站)",
+      "sourceText": "仁德路公交枢纽(公交仁德站)",
+      "localizedLabels": {
+        "zh-Hant": "仁德路公交樞紐(公交仁德站)",
+        "en": "Rende Rd. Bus Hub"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德路临中大街",
+      "sourceText": "仁德路临中大街",
+      "localizedLabels": {
+        "zh-Hant": "仁德路臨中大街",
+        "en": "Rende Rd. Linzhong Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德路青年大街",
+      "sourceText": "仁德路青年大街",
+      "localizedLabels": {
+        "zh-Hant": "仁德路青年大街",
+        "en": "Rende Rd. & Qingnian Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德新村",
+      "sourceText": "仁德新村",
+      "localizedLabels": {
+        "zh-Hant": "仁德新村",
+        "en": "Rende New Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德医院东门",
+      "sourceText": "仁德医院东门",
+      "localizedLabels": {
+        "zh-Hant": "仁德醫院東門",
+        "en": "Rende Hospital E. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:仁德医院西门",
+      "sourceText": "仁德医院西门",
+      "localizedLabels": {
+        "zh-Hant": "仁德醫院西門",
+        "en": "Rende Hospital W. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:荣富饭店",
+      "sourceText": "荣富饭店",
+      "localizedLabels": {
+        "zh-Hant": "榮富飯店",
+        "en": "Rongfu Hotel"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:瑞光巷",
+      "sourceText": "瑞光巷",
+      "localizedLabels": {
+        "zh-Hant": "瑞光巷",
+        "en": "Ruiguang Ln."
+      },
+      "roadSignPinyin": "RUIGUANG XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:瑞诗酒店",
+      "sourceText": "瑞诗酒店",
+      "localizedLabels": {
+        "zh-Hant": "瑞詩酒店",
+        "en": "Ruishi Hotel"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:沙井村",
+      "sourceText": "沙井村",
+      "localizedLabels": {
+        "zh-Hant": "沙井村",
+        "en": "Shajing Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:沙坛村",
+      "sourceText": "沙坛村",
+      "localizedLabels": {
+        "zh-Hant": "沙壇村",
+        "en": "Shatan Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:沙坛村东",
+      "sourceText": "沙坛村东",
+      "localizedLabels": {
+        "zh-Hant": "沙壇村東",
+        "en": "Shatan Village E."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:沙坛村公交场站",
+      "sourceText": "沙坛村公交场站",
+      "localizedLabels": {
+        "zh-Hant": "沙壇村公交場站",
+        "en": "Shatan Village Bus Depot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:沙坛村轮渡码头",
+      "sourceText": "沙坛村轮渡码头",
+      "localizedLabels": {
+        "zh-Hant": "沙壇村輪渡碼頭",
+        "en": "Shatan Village Ferry Pier"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:沙坛村桥",
+      "sourceText": "沙坛村桥",
+      "localizedLabels": {
+        "zh-Hant": "沙壇村橋",
+        "en": "Shatan Village Bridge"
+      },
+      "roadSignPinyin": "SHATANCUNQIAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:沙坛村西",
+      "sourceText": "沙坛村西",
+      "localizedLabels": {
+        "zh-Hant": "沙壇村西",
+        "en": "Shatan Village W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:山前街",
+      "sourceText": "山前街",
+      "localizedLabels": {
+        "zh-Hant": "山前街",
+        "en": "Shanqian St."
+      },
+      "roadSignPinyin": "SHANQIAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:山前路口",
+      "sourceText": "山前路口",
+      "localizedLabels": {
+        "zh-Hant": "山前路口",
+        "en": "Shanqian Intersection"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:山前镇",
+      "sourceText": "山前镇",
+      "localizedLabels": {
+        "zh-Hant": "山前鎮",
+        "en": "Shanqian Town"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:上官排骨",
+      "sourceText": "上官排骨",
+      "localizedLabels": {
+        "zh-Hant": "上官排骨",
+        "en": "Shangguan Spare Ribs"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:上柳壕",
+      "sourceText": "上柳壕",
+      "localizedLabels": {
+        "zh-Hant": "上柳壕",
+        "en": "Shangliuhao"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:尚瑞超市(福佑门店)",
+      "sourceText": "尚瑞超市(福佑门店)",
+      "localizedLabels": {
+        "zh-Hant": "尚瑞超市(福佑門店)",
+        "en": "Shangrui Supermarket (Fuyoumen Branch)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:尚瑞超市(启航店)",
+      "sourceText": "尚瑞超市(启航店)",
+      "localizedLabels": {
+        "zh-Hant": "尚瑞超市(啓航店)",
+        "en": "Shangrui Supermarket (Qihang Branch)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:尚瑞翠鸟台",
+      "sourceText": "尚瑞翠鸟台",
+      "localizedLabels": {
+        "zh-Hant": "尚瑞翠鳥臺",
+        "en": "Shangrui Cuiniaotai"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:尚瑞墨华渚西",
+      "sourceText": "尚瑞墨华渚西",
+      "localizedLabels": {
+        "zh-Hant": "尚瑞墨華渚西",
+        "en": "Shangrui Mohuazhu W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:神州路",
+      "sourceText": "神州路",
+      "localizedLabels": {
+        "zh-Hant": "神州路",
+        "en": "Shenzhou Rd."
+      },
+      "roadSignPinyin": "SHENZHOU LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:胜利北街",
+      "sourceText": "胜利北街",
+      "localizedLabels": {
+        "zh-Hant": "勝利北街",
+        "en": "Shengli N. St."
+      },
+      "roadSignPinyin": "SHENGLIBEI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:胜利大街建设大路",
+      "sourceText": "胜利大街建设大路",
+      "localizedLabels": {
+        "zh-Hant": "勝利大街建設大路",
+        "en": "Shengli Ave. & Jianshe Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:胜利大街凌州大道",
+      "sourceText": "胜利大街凌州大道",
+      "localizedLabels": {
+        "zh-Hant": "勝利大街凌州大道",
+        "en": "Shengli Ave. Lingzhou Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:胜利大街南五马路",
+      "sourceText": "胜利大街南五马路",
+      "localizedLabels": {
+        "zh-Hant": "勝利大街南五馬路",
+        "en": "Shengli Ave. Nanwu Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:胜利南街",
+      "sourceText": "胜利南街",
+      "localizedLabels": {
+        "zh-Hant": "勝利南街",
+        "en": "Shengli S. St."
+      },
+      "roadSignPinyin": "SHENGLINAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:狮子雕塑",
+      "sourceText": "狮子雕塑",
+      "localizedLabels": {
+        "zh-Hant": "獅子雕塑",
+        "en": "Lion Sculpture"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:十里铺站旧址",
+      "sourceText": "十里铺站旧址",
+      "localizedLabels": {
+        "zh-Hant": "十里鋪站舊址",
+        "en": "Former Shilipu Station Site"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:十字角村",
+      "sourceText": "十字角村",
+      "localizedLabels": {
+        "zh-Hant": "十字角村",
+        "en": "Shizijiao Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:石桥子",
+      "sourceText": "石桥子",
+      "localizedLabels": {
+        "zh-Hant": "石橋子",
+        "en": "Shiqiaozi"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:石桥子公交停车场",
+      "sourceText": "石桥子公交停车场",
+      "localizedLabels": {
+        "zh-Hant": "石橋子公交停車場",
+        "en": "Shiqiaozi Bus Parking Lot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:世纪新城东",
+      "sourceText": "世纪新城东",
+      "localizedLabels": {
+        "zh-Hant": "世紀新城東",
+        "en": "Shiji New Town E."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市第一高中",
+      "sourceText": "市第一高中",
+      "localizedLabels": {
+        "zh-Hant": "市第一高中",
+        "en": "Municipal No. 1 High School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市第一高中-正门",
+      "sourceText": "市第一高中-正门",
+      "localizedLabels": {
+        "zh-Hant": "市第一高中-正門",
+        "en": "City No. 1 High School Main Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市电视台",
+      "sourceText": "市电视台",
+      "localizedLabels": {
+        "zh-Hant": "市電視臺",
+        "en": "City TV Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市电视台旧址",
+      "sourceText": "市电视台旧址",
+      "localizedLabels": {
+        "zh-Hant": "市電視臺舊址",
+        "en": "Former City TV Station Site"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市二十二中",
+      "sourceText": "市二十二中",
+      "localizedLabels": {
+        "zh-Hant": "市二十二中",
+        "en": "City No. 22 Middle School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府大路",
+      "sourceText": "市府大路",
+      "localizedLabels": {
+        "zh-Hant": "市府大路",
+        "en": "SHIFUDALU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:市府大路",
+      "sourceText": "市府大路",
+      "localizedLabels": {
+        "zh-Hant": "市府大路",
+        "en": "Shifu Ave."
+      },
+      "roadSignPinyin": "SHIFUDA LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府大路-B出口",
+      "sourceText": "市府大路-B出口",
+      "localizedLabels": {
+        "zh-Hant": "市府大路-B出口",
+        "en": "Shifu Ave. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府大路-D出口",
+      "sourceText": "市府大路-D出口",
+      "localizedLabels": {
+        "zh-Hant": "市府大路-D出口",
+        "en": "Shifu Ave. Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府大路临中大街",
+      "sourceText": "市府大路临中大街",
+      "localizedLabels": {
+        "zh-Hant": "市府大路臨中大街",
+        "en": "Shifu Ave. Linzhong Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府大路胜利大街",
+      "sourceText": "市府大路胜利大街",
+      "localizedLabels": {
+        "zh-Hant": "市府大路勝利大街",
+        "en": "Shifu Ave. Shengli Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府广场",
+      "sourceText": "市府广场",
+      "localizedLabels": {
+        "zh-Hant": "市府廣場",
+        "en": "Shifu Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府广场-升旗台",
+      "sourceText": "市府广场-升旗台",
+      "localizedLabels": {
+        "zh-Hant": "市府廣場-升旗臺",
+        "en": "Shifu Square Flag-Raising Platform"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府广场南区",
+      "sourceText": "市府广场南区",
+      "localizedLabels": {
+        "zh-Hant": "市府廣場南區",
+        "en": "Shifu Square South Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市府广场西",
+      "sourceText": "市府广场西",
+      "localizedLabels": {
+        "zh-Hant": "市府廣場西",
+        "en": "Shifu Square W."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市交通局",
+      "sourceText": "市交通局",
+      "localizedLabels": {
+        "zh-Hant": "市交通局",
+        "en": "Municipal Transport Bureau"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市生态环境局",
+      "sourceText": "市生态环境局",
+      "localizedLabels": {
+        "zh-Hant": "市生態環境局",
+        "en": "Municipal Ecology and Environment Bureau"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市文化旅游和广播电视局",
+      "sourceText": "市文化旅游和广播电视局",
+      "localizedLabels": {
+        "zh-Hant": "市文化旅遊和廣播電視局",
+        "en": "Municipal Culture, Tourism, Radio and Television Bureau"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市政府",
+      "sourceText": "市政府",
+      "localizedLabels": {
+        "zh-Hant": "市政府",
+        "en": "Municipal Government"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市政府-机关食堂",
+      "sourceText": "市政府-机关食堂",
+      "localizedLabels": {
+        "zh-Hant": "市政府-機關食堂",
+        "en": "Municipal Government Staff Canteen"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市政府-篮球场",
+      "sourceText": "市政府-篮球场",
+      "localizedLabels": {
+        "zh-Hant": "市政府-籃球場",
+        "en": "Municipal Government Basketball Court"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市政府-礼堂",
+      "sourceText": "市政府-礼堂",
+      "localizedLabels": {
+        "zh-Hant": "市政府-禮堂",
+        "en": "Municipal Government Auditorium"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市政府-职工浴室",
+      "sourceText": "市政府-职工浴室",
+      "localizedLabels": {
+        "zh-Hant": "市政府-職工浴室",
+        "en": "Municipal Government Staff Bathhouse"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:市政府西门",
+      "sourceText": "市政府西门",
+      "localizedLabels": {
+        "zh-Hant": "市政府西門",
+        "en": "Municipal Government West Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:疏港路",
+      "sourceText": "疏港路",
+      "localizedLabels": {
+        "zh-Hant": "疏港路",
+        "en": "Shugang Rd."
+      },
+      "roadSignPinyin": "SHUGANG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:曙光路",
+      "sourceText": "曙光路",
+      "localizedLabels": {
+        "zh-Hant": "曙光路",
+        "en": "Shuguang Rd."
+      },
+      "roadSignPinyin": "SHUGUANG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:曙光路莲池街",
+      "sourceText": "曙光路莲池街",
+      "localizedLabels": {
+        "zh-Hant": "曙光路蓮池街",
+        "en": "Shuguang Rd. & Lianchi St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:双峰山路",
+      "sourceText": "双峰山路",
+      "localizedLabels": {
+        "zh-Hant": "雙峯山路",
+        "en": "Shuangfengshan Rd."
+      },
+      "roadSignPinyin": "SHUANGFENGSHAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:双塔堡",
+      "sourceText": "双塔堡",
+      "localizedLabels": {
+        "zh-Hant": "雙塔堡",
+        "en": "Shuangtabao"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:双塔街",
+      "sourceText": "双塔街",
+      "localizedLabels": {
+        "zh-Hant": "雙塔街",
+        "en": "Shuangta St."
+      },
+      "roadSignPinyin": "SHUANGTA JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:水岸华庭",
+      "sourceText": "水岸华庭",
+      "localizedLabels": {
+        "zh-Hant": "水岸華庭",
+        "en": "Shuian Huating"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:水关庄村",
+      "sourceText": "水关庄村",
+      "localizedLabels": {
+        "zh-Hant": "水關莊村",
+        "en": "Shuiguanzhuang Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:水镜未来馆",
+      "sourceText": "水镜未来馆",
+      "localizedLabels": {
+        "zh-Hant": "水鏡未來館",
+        "en": "Shuijing Future Hall"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:水庙",
+      "sourceText": "水庙",
+      "localizedLabels": {
+        "zh-Hant": "水廟",
+        "en": "Shuimiao"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:四方台村",
+      "sourceText": "四方台村",
+      "localizedLabels": {
+        "zh-Hant": "四方臺村",
+        "en": "Sifangtai Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:松山湖广场",
+      "sourceText": "松山湖广场",
+      "localizedLabels": {
+        "zh-Hant": "松山湖廣場",
+        "en": "Songshanhu Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:松山湖滑雪场",
+      "sourceText": "松山湖滑雪场",
+      "localizedLabels": {
+        "zh-Hant": "松山湖滑雪場",
+        "en": "Songshanhu Ski Resort"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:松山湖会展中心",
+      "sourceText": "松山湖会展中心",
+      "localizedLabels": {
+        "zh-Hant": "松山湖會展中心",
+        "en": "Songshanhu Convention and Exhibition Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:松山湖路",
+      "sourceText": "松山湖路",
+      "localizedLabels": {
+        "zh-Hant": "松山湖路",
+        "en": "Songshanhu Rd."
+      },
+      "roadSignPinyin": "SONGSHANHU LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:松山湖南",
+      "sourceText": "松山湖南",
+      "localizedLabels": {
+        "zh-Hant": "松山湖南",
+        "en": "Songshanhu South"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:松山湖社区卫生服务中心",
+      "sourceText": "松山湖社区卫生服务中心",
+      "localizedLabels": {
+        "zh-Hant": "松山湖社區衛生服務中心",
+        "en": "Songshanhu Community Health Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宋家庄",
+      "sourceText": "宋家庄",
+      "localizedLabels": {
+        "zh-Hant": "宋家莊",
+        "en": "Songjiazhuang"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宋家庄村",
+      "sourceText": "宋家庄村",
+      "localizedLabels": {
+        "zh-Hant": "宋家莊村",
+        "en": "Songjiazhuang Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:穗城路",
+      "sourceText": "穗城路",
+      "localizedLabels": {
+        "zh-Hant": "穗城路",
+        "en": "Suicheng Rd."
+      },
+      "roadSignPinyin": "SUICHENG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:穗城路建业街",
+      "sourceText": "穗城路建业街",
+      "localizedLabels": {
+        "zh-Hant": "穗城路建業街",
+        "en": "Suicheng Rd. & Jianye St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:腾桥路",
+      "sourceText": "腾桥路",
+      "localizedLabels": {
+        "zh-Hant": "騰橋路",
+        "en": "Tengqiao Rd."
+      },
+      "roadSignPinyin": "TENGQIAO LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:体育西路",
+      "sourceText": "体育西路",
+      "localizedLabels": {
+        "zh-Hant": "體育西路",
+        "en": "Tiyu W. Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:体育西路",
+      "sourceText": "体育西路",
+      "localizedLabels": {
+        "zh-Hant": "體育西路",
+        "en": "Tiyu W. Rd."
+      },
+      "roadSignPinyin": "TIYU XILU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:体育中心",
+      "sourceText": "体育中心",
+      "localizedLabels": {
+        "zh-Hant": "體育中心",
+        "en": "Sports Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:体育中心南",
+      "sourceText": "体育中心南",
+      "localizedLabels": {
+        "zh-Hant": "體育中心南",
+        "en": "Sports Center South"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:天仙雪乐园",
+      "sourceText": "天仙雪乐园",
+      "localizedLabels": {
+        "zh-Hant": "天仙雪樂園",
+        "en": "Tianxian Snow Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:铁工二街",
+      "sourceText": "铁工二街",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街",
+        "en": "Tiegong 2nd St."
+      },
+      "roadSignPinyin": "TIEGONGER JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁工二街1号",
+      "sourceText": "铁工二街1号",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街1號",
+        "en": "No. 1 Tiegong 2nd St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁工二街2号",
+      "sourceText": "铁工二街2号",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街2號",
+        "en": "No. 2 Tiegong 2nd St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁工二街3号",
+      "sourceText": "铁工二街3号",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街3號",
+        "en": "No. 3 Tiegong 2nd St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁工二街4号",
+      "sourceText": "铁工二街4号",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街4號",
+        "en": "No. 4 Tiegong 2nd St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁工二街5号",
+      "sourceText": "铁工二街5号",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街5號",
+        "en": "No. 5 Tiegong 2nd St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁工二街5甲",
+      "sourceText": "铁工二街5甲",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街5甲",
+        "en": "No. 5A Tiegong 2nd St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:铁工二街6号",
+      "sourceText": "铁工二街6号",
+      "localizedLabels": {
+        "zh-Hant": "鐵工二街6號",
+        "en": "No. 6 Tiegong 2nd St."
+      },
+      "roadSignPinyin": "TIEGONGERJIE6HAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:铁工三街",
+      "sourceText": "铁工三街",
+      "localizedLabels": {
+        "zh-Hant": "鐵工三街",
+        "en": "Tiegong 3rd St."
+      },
+      "roadSignPinyin": "TIEGONGSAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:铁工四街",
+      "sourceText": "铁工四街",
+      "localizedLabels": {
+        "zh-Hant": "鐵工四街",
+        "en": "Tiegong 4th St."
+      },
+      "roadSignPinyin": "TIEGONGSI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:铁工一街",
+      "sourceText": "铁工一街",
+      "localizedLabels": {
+        "zh-Hant": "鐵工一街",
+        "en": "Tiegong 1st St."
+      },
+      "roadSignPinyin": "TIEGONGYI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁建新苑",
+      "sourceText": "铁建新苑",
+      "localizedLabels": {
+        "zh-Hant": "鐵建新苑",
+        "en": "Tiejian Xinyuan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁西广场",
+      "sourceText": "铁西广场",
+      "localizedLabels": {
+        "zh-Hant": "鐵西廣場",
+        "en": "Tiexi Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁西美术馆",
+      "sourceText": "铁西美术馆",
+      "localizedLabels": {
+        "zh-Hant": "鐵西美術館",
+        "en": "Tiexi Art Museum"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁西区数据局",
+      "sourceText": "铁西区数据局",
+      "localizedLabels": {
+        "zh-Hant": "鐵西區數據局",
+        "en": "Tiexi District Data Bureau"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁西区体育局",
+      "sourceText": "铁西区体育局",
+      "localizedLabels": {
+        "zh-Hant": "鐵西區體育局",
+        "en": "Tiexi District Sports Bureau"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁西区文旅广电局",
+      "sourceText": "铁西区文旅广电局",
+      "localizedLabels": {
+        "zh-Hant": "鐵西區文旅廣電局",
+        "en": "Tiexi District Culture, Tourism, Radio and Television Bureau"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁西文化大厦",
+      "sourceText": "铁西文化大厦",
+      "localizedLabels": {
+        "zh-Hant": "鐵西文化大廈",
+        "en": "Tiexi Culture Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:铁西文化大厦-地下车库",
+      "sourceText": "铁西文化大厦-地下车库",
+      "localizedLabels": {
+        "zh-Hant": "鐵西文化大廈-地下車庫",
+        "en": "Tiexi Culture Building Underground Garage"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:通城街",
+      "sourceText": "通城街",
+      "localizedLabels": {
+        "zh-Hant": "通城街",
+        "en": "Tongcheng St."
+      },
+      "roadSignPinyin": "TONGCHENG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:通城路地铁站",
+      "sourceText": "通城路地铁站",
+      "localizedLabels": {
+        "zh-Hant": "通城路地鐵站",
+        "en": "Tongcheng Rd. Metro Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:通恙神居俱乐部",
+      "sourceText": "通恙神居俱乐部",
+      "localizedLabels": {
+        "zh-Hant": "通恙神居俱樂部",
+        "en": "Tongyang Shenju Club"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:通运交通物流(临东大学校园服务站)",
+      "sourceText": "通运交通物流(临东大学校园服务站)",
+      "localizedLabels": {
+        "zh-Hant": "通運交通物流(臨東大學校園服務站)",
+        "en": "Tongyun Transport Logistics (Lindong University Campus Service Station)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:同泽街",
+      "sourceText": "同泽街",
+      "localizedLabels": {
+        "zh-Hant": "同澤街",
+        "en": "Tongze St."
+      },
+      "roadSignPinyin": "TONGZE JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:图画湾",
+      "sourceText": "图画湾",
+      "localizedLabels": {
+        "zh-Hant": "圖畫灣",
+        "en": "Tuhua Bay"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:团山村",
+      "sourceText": "团山村",
+      "localizedLabels": {
+        "zh-Hant": "團山村",
+        "en": "Tuanshan Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:团山公园",
+      "sourceText": "团山公园",
+      "localizedLabels": {
+        "zh-Hant": "團山公園",
+        "en": "Tuanshan Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:团山街",
+      "sourceText": "团山街",
+      "localizedLabels": {
+        "zh-Hant": "團山街",
+        "en": "Tuanshan St."
+      },
+      "roadSignPinyin": "TUANSHAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:外事大厦",
+      "sourceText": "外事大厦",
+      "localizedLabels": {
+        "zh-Hant": "外事大廈",
+        "en": "Foreign Affairs Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:万安街道办事处",
+      "sourceText": "万安街道办事处",
+      "localizedLabels": {
+        "zh-Hant": "萬安街道辦事處",
+        "en": "Wan'an Subdistrict Office"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:未名大厦",
+      "sourceText": "未名大厦",
+      "localizedLabels": {
+        "zh-Hant": "未名大廈",
+        "en": "Weiming Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:文化宫北",
+      "sourceText": "文化宫北",
+      "localizedLabels": {
+        "zh-Hant": "文化宮北",
+        "en": "Cultural Palace North"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:文化街",
+      "sourceText": "文化街",
+      "localizedLabels": {
+        "zh-Hant": "文化街",
+        "en": "Wenhua St."
+      },
+      "roadSignPinyin": "WENHUA JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:文化街新阳路",
+      "sourceText": "文化街新阳路",
+      "localizedLabels": {
+        "zh-Hant": "文化街新陽路",
+        "en": "Wenhua St. & Xinyang Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:文景东街",
+      "sourceText": "文景东街",
+      "localizedLabels": {
+        "zh-Hant": "文景東街",
+        "en": "Wenjing E. St."
+      },
+      "roadSignPinyin": "WENJINGDONG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:文景西街",
+      "sourceText": "文景西街",
+      "localizedLabels": {
+        "zh-Hant": "文景西街",
+        "en": "Wenjing W. St."
+      },
+      "roadSignPinyin": "WENJINGXI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:吴慧敏美发",
+      "sourceText": "吴慧敏美发",
+      "localizedLabels": {
+        "zh-Hant": "吳慧敏美髮",
+        "en": "Wu Huimin Hair Salon"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:吴慧敏美甲",
+      "sourceText": "吴慧敏美甲",
+      "localizedLabels": {
+        "zh-Hant": "吳慧敏美甲",
+        "en": "Wu Huimin Nail Salon"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:五间房",
+      "sourceText": "五间房",
+      "localizedLabels": {
+        "zh-Hant": "五間房",
+        "en": "Wujianfang"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:五间房-黄金海岸",
+      "sourceText": "五间房-黄金海岸",
+      "localizedLabels": {
+        "zh-Hant": "五間房-黃金海岸",
+        "en": "Wujianfang Golden Coast"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:五间房村",
+      "sourceText": "五间房村",
+      "localizedLabels": {
+        "zh-Hant": "五間房村",
+        "en": "Wujianfang Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:西部沙滩",
+      "sourceText": "西部沙滩",
+      "localizedLabels": {
+        "zh-Hant": "西部沙灘",
+        "en": "West Beach"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:西进站口",
+      "sourceText": "西进站口",
+      "localizedLabels": {
+        "zh-Hant": "西進站口",
+        "en": "West Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:西丘办事处",
+      "sourceText": "西丘办事处",
+      "localizedLabels": {
+        "zh-Hant": "西丘辦事處",
+        "en": "Xiqiu Office"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:西商业楼",
+      "sourceText": "西商业楼",
+      "localizedLabels": {
+        "zh-Hant": "西商業樓",
+        "en": "West Commercial Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:相官屯村",
+      "sourceText": "相官屯村",
+      "localizedLabels": {
+        "zh-Hant": "相官屯村",
+        "en": "Xiangguantun Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:向山镇",
+      "sourceText": "向山镇",
+      "localizedLabels": {
+        "zh-Hant": "向山鎮",
+        "en": "Xiangshan Town"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:小北二东路",
+      "sourceText": "小北二东路",
+      "localizedLabels": {
+        "zh-Hant": "小北二東路",
+        "en": "Xiaobei 2nd E. Rd."
+      },
+      "roadSignPinyin": "XIAOBEIER DONGLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:小北三东路",
+      "sourceText": "小北三东路",
+      "localizedLabels": {
+        "zh-Hant": "小北三東路",
+        "en": "Xiaobei 3rd E. Rd."
+      },
+      "roadSignPinyin": "XIAOBEISAN DONGLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:小鸡雕塑",
+      "sourceText": "小鸡雕塑",
+      "localizedLabels": {
+        "zh-Hant": "小雞雕塑",
+        "en": "Chick Sculpture"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:小猫雕塑",
+      "sourceText": "小猫雕塑",
+      "localizedLabels": {
+        "zh-Hant": "小貓雕塑",
+        "en": "Kitten Sculpture"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:小米之家(府后街市场店)",
+      "sourceText": "小米之家(府后街市场店)",
+      "localizedLabels": {
+        "zh-Hant": "小米之家(府後街市場店)",
+        "en": "Xiaomi Store (Fuhou St. Market Branch)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:小魔仙乐园",
+      "sourceText": "小魔仙乐园",
+      "localizedLabels": {
+        "zh-Hant": "小魔仙樂園",
+        "en": "Xiaomoxian Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:校训石",
+      "sourceText": "校训石",
+      "localizedLabels": {
+        "zh-Hant": "校訓石",
+        "en": "School Motto Stone"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新才中学",
+      "sourceText": "新才中学",
+      "localizedLabels": {
+        "zh-Hant": "新才中學",
+        "en": "Xincai Middle School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新才中学-北门",
+      "sourceText": "新才中学-北门",
+      "localizedLabels": {
+        "zh-Hant": "新才中學-北門",
+        "en": "Xincai Middle School North Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新才中学-东门",
+      "sourceText": "新才中学-东门",
+      "localizedLabels": {
+        "zh-Hant": "新才中學-東門",
+        "en": "Xincai Middle School East Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新才中学-科技楼",
+      "sourceText": "新才中学-科技楼",
+      "localizedLabels": {
+        "zh-Hant": "新才中學-科技樓",
+        "en": "Xincai Middle School Science and Technology Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新才中学-南门",
+      "sourceText": "新才中学-南门",
+      "localizedLabels": {
+        "zh-Hant": "新才中學-南門",
+        "en": "Xincai Middle School South Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新才中学-主楼",
+      "sourceText": "新才中学-主楼",
+      "localizedLabels": {
+        "zh-Hant": "新才中學-主樓",
+        "en": "Xincai Middle School Main Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新才中学轮渡码头",
+      "sourceText": "新才中学轮渡码头",
+      "localizedLabels": {
+        "zh-Hant": "新才中學輪渡碼頭",
+        "en": "Xincai Middle School Ferry Pier"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:新城南路",
+      "sourceText": "新城南路",
+      "localizedLabels": {
+        "zh-Hant": "新城南路",
+        "en": "Xincheng S. Rd."
+      },
+      "roadSignPinyin": "XINCHENG NANLU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新地铁大厦",
+      "sourceText": "新地铁大厦",
+      "localizedLabels": {
+        "zh-Hant": "新地鐵大廈",
+        "en": "New Metro Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:新港路",
+      "sourceText": "新港路",
+      "localizedLabels": {
+        "zh-Hant": "新港路",
+        "en": "Xingang Rd."
+      },
+      "roadSignPinyin": "XINGANG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新生·北方书店(航洋城店)",
+      "sourceText": "新生·北方书店(航洋城店)",
+      "localizedLabels": {
+        "zh-Hant": "新生·北方書店(航洋城店)",
+        "en": "Xinsheng Northern Bookstore (Hangyangcheng Store)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新生织布厂",
+      "sourceText": "新生织布厂",
+      "localizedLabels": {
+        "zh-Hant": "新生織布廠",
+        "en": "Xinsheng Weaving Mill"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新时代广场",
+      "sourceText": "新时代广场",
+      "localizedLabels": {
+        "zh-Hant": "新時代廣場",
+        "en": "New Era Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新四季餐厅",
+      "sourceText": "新四季餐厅",
+      "localizedLabels": {
+        "zh-Hant": "新四季餐廳",
+        "en": "New Four Seasons Restaurant"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:新兴街",
+      "sourceText": "新兴街",
+      "localizedLabels": {
+        "zh-Hant": "新興街",
+        "en": "Xinxing St."
+      },
+      "roadSignPinyin": "XINXING JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:新兴南街",
+      "sourceText": "新兴南街",
+      "localizedLabels": {
+        "zh-Hant": "新興南街",
+        "en": "Xinxing S. St."
+      },
+      "roadSignPinyin": "XINXINGNAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳路",
+      "sourceText": "新阳路",
+      "localizedLabels": {
+        "zh-Hant": "新陽路",
+        "en": "XINYANGLU"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:新阳路",
+      "sourceText": "新阳路",
+      "localizedLabels": {
+        "zh-Hant": "新陽路",
+        "en": "Xinyang Rd."
+      },
+      "roadSignPinyin": "XINYANG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳路-A出口",
+      "sourceText": "新阳路-A出口",
+      "localizedLabels": {
+        "zh-Hant": "新陽路-A出口",
+        "en": "XINYANGLU Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳路-B出口",
+      "sourceText": "新阳路-B出口",
+      "localizedLabels": {
+        "zh-Hant": "新陽路-B出口",
+        "en": "XINYANGLU Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳路-C出口",
+      "sourceText": "新阳路-C出口",
+      "localizedLabels": {
+        "zh-Hant": "新陽路-C出口",
+        "en": "XINYANGLU Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳路地铁站",
+      "sourceText": "新阳路地铁站",
+      "localizedLabels": {
+        "zh-Hant": "新陽路地鐵站",
+        "en": "Xinyanglu Metro Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳小区",
+      "sourceText": "新阳小区",
+      "localizedLabels": {
+        "zh-Hant": "新陽小區",
+        "en": "Xinyang Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳小区-北门",
+      "sourceText": "新阳小区-北门",
+      "localizedLabels": {
+        "zh-Hant": "新陽小區-北門",
+        "en": "Xinyang Residential Area North Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳小区-正门",
+      "sourceText": "新阳小区-正门",
+      "localizedLabels": {
+        "zh-Hant": "新陽小區-正門",
+        "en": "Xinyang Residential Area Main Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳小区北门",
+      "sourceText": "新阳小区北门",
+      "localizedLabels": {
+        "zh-Hant": "新陽小區北門",
+        "en": "Xinyang Residential Area North Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:新阳小区轮渡码头",
+      "sourceText": "新阳小区轮渡码头",
+      "localizedLabels": {
+        "zh-Hant": "新陽小區輪渡碼頭",
+        "en": "Xinyang Residential Area Ferry Pier"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:星湾路",
+      "sourceText": "星湾路",
+      "localizedLabels": {
+        "zh-Hant": "星灣路",
+        "en": "Xingwan Rd."
+      },
+      "roadSignPinyin": "XINGWAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴安驾校",
+      "sourceText": "兴安驾校",
+      "localizedLabels": {
+        "zh-Hant": "興安駕校",
+        "en": "Xing'an Driving School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴安零渠餐饮",
+      "sourceText": "兴安零渠餐饮",
+      "localizedLabels": {
+        "zh-Hant": "興安零渠餐飲",
+        "en": "Xing'an Lingqu Restaurant"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴安米粉店(临东方城店)",
+      "sourceText": "兴安米粉店(临东方城店)",
+      "localizedLabels": {
+        "zh-Hant": "興安米粉店(臨東方城店)",
+        "en": "Xing'an Rice Noodle Shop (Lindong Fangcheng Branch)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴安米粉店(临东兴岛楼店)",
+      "sourceText": "兴安米粉店(临东兴岛楼店)",
+      "localizedLabels": {
+        "zh-Hant": "興安米粉店(臨東興島樓店)",
+        "en": "Xing'an Rice Noodle Shop (Lindong Xingdaolou Branch)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴安兴安",
+      "sourceText": "兴安兴安",
+      "localizedLabels": {
+        "zh-Hant": "興安興安",
+        "en": "Xing'an"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴岛楼",
+      "sourceText": "兴岛楼",
+      "localizedLabels": {
+        "zh-Hant": "興島樓",
+        "en": "Xingdaolou"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴岛楼停车场",
+      "sourceText": "兴岛楼停车场",
+      "localizedLabels": {
+        "zh-Hant": "興島樓停車場",
+        "en": "Xingdaolou Parking Lot"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴岛楼停车场-出口",
+      "sourceText": "兴岛楼停车场-出口",
+      "localizedLabels": {
+        "zh-Hant": "興島樓停車場-出口",
+        "en": "Xingdaolou Parking Lot Exit"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴岛楼停车场-入口",
+      "sourceText": "兴岛楼停车场-入口",
+      "localizedLabels": {
+        "zh-Hant": "興島樓停車場-入口",
+        "en": "Xingdaolou Parking Lot Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:兴岛路",
+      "sourceText": "兴岛路",
+      "localizedLabels": {
+        "zh-Hant": "興島路",
+        "en": "Xingdao Rd."
+      },
+      "roadSignPinyin": "XINGDAO LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:兴东隧道",
+      "sourceText": "兴东隧道",
+      "localizedLabels": {
+        "zh-Hant": "興東隧道",
+        "en": "Xingdong Tunnel"
+      },
+      "roadSignPinyin": "XINGDONG SUIDAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴工公园",
+      "sourceText": "兴工公园",
+      "localizedLabels": {
+        "zh-Hant": "興工公園",
+        "en": "Xinggong Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:兴工街",
+      "sourceText": "兴工街",
+      "localizedLabels": {
+        "zh-Hant": "興工街",
+        "en": "Xinggong St."
+      },
+      "roadSignPinyin": "XINGGONG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴工街建设大路",
+      "sourceText": "兴工街建设大路",
+      "localizedLabels": {
+        "zh-Hant": "興工街建設大路",
+        "en": "Xinggong St. Jianshe Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴工街小北三路",
+      "sourceText": "兴工街小北三路",
+      "localizedLabels": {
+        "zh-Hant": "興工街小北三路",
+        "en": "Xinggong St. Xiaobeisan Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴龙苑",
+      "sourceText": "兴龙苑",
+      "localizedLabels": {
+        "zh-Hant": "興龍苑",
+        "en": "Xinglongyuan Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴龙苑二期",
+      "sourceText": "兴龙苑二期",
+      "localizedLabels": {
+        "zh-Hant": "興龍苑二期",
+        "en": "Xinglongyuan Phase II"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兴龙苑西门",
+      "sourceText": "兴龙苑西门",
+      "localizedLabels": {
+        "zh-Hant": "興龍苑西門",
+        "en": "Xinglongyuan W. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:兴云路",
+      "sourceText": "兴云路",
+      "localizedLabels": {
+        "zh-Hant": "興雲路",
+        "en": "Xingyun Rd."
+      },
+      "roadSignPinyin": "XINGYUN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:幸福水都",
+      "sourceText": "幸福水都",
+      "localizedLabels": {
+        "zh-Hant": "幸福水都",
+        "en": "Xingfu Water City"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:徐坤烧烤",
+      "sourceText": "徐坤烧烤",
+      "localizedLabels": {
+        "zh-Hant": "徐坤燒烤",
+        "en": "Xukun BBQ"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆区政府",
+      "sourceText": "宣庆区政府",
+      "localizedLabels": {
+        "zh-Hant": "宣慶區政府",
+        "en": "Xuanqing District Government"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆实验中学",
+      "sourceText": "宣庆实验中学",
+      "localizedLabels": {
+        "zh-Hant": "宣慶實驗中學",
+        "en": "Lindong Shuenhing Experimental Middle School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆实验中学-正门",
+      "sourceText": "宣庆实验中学-正门",
+      "localizedLabels": {
+        "zh-Hant": "宣慶實驗中學-正門",
+        "en": "Xuanqing Experimental Middle School Main Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆体育场",
+      "sourceText": "宣庆体育场",
+      "localizedLabels": {
+        "zh-Hant": "宣慶體育場",
+        "en": "Xuanqing Stadium"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆文化宫",
+      "sourceText": "宣庆文化宫",
+      "localizedLabels": {
+        "zh-Hant": "宣慶文化宮",
+        "en": "Xuanqing Cultural Palace"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆文化宫-A出口",
+      "sourceText": "宣庆文化宫-A出口",
+      "localizedLabels": {
+        "zh-Hant": "宣慶文化宮-A出口",
+        "en": "Xuanqing Cultural Palace Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆文化宫-B出口",
+      "sourceText": "宣庆文化宫-B出口",
+      "localizedLabels": {
+        "zh-Hant": "宣慶文化宮-B出口",
+        "en": "Xuanqing Cultural Palace Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆文化宫-D出口",
+      "sourceText": "宣庆文化宫-D出口",
+      "localizedLabels": {
+        "zh-Hant": "宣慶文化宮-D出口",
+        "en": "Xuanqing Cultural Palace Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:宣庆夜市",
+      "sourceText": "宣庆夜市",
+      "localizedLabels": {
+        "zh-Hant": "宣慶夜市",
+        "en": "Xuanqing Night Market"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:宣实后巷",
+      "sourceText": "宣实后巷",
+      "localizedLabels": {
+        "zh-Hant": "宣實後巷",
+        "en": "Xuanshi Back Ln."
+      },
+      "roadSignPinyin": "XUANSHIHOU XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:学园街",
+      "sourceText": "学园街",
+      "localizedLabels": {
+        "zh-Hant": "學園街",
+        "en": "Xueyuan St."
+      },
+      "roadSignPinyin": "XUEYUAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:学苑路",
+      "sourceText": "学苑路",
+      "localizedLabels": {
+        "zh-Hant": "學苑路",
+        "en": "Xueyuan Rd."
+      },
+      "roadSignPinyin": "XUEYUAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:学苑路学园街",
+      "sourceText": "学苑路学园街",
+      "localizedLabels": {
+        "zh-Hant": "學苑路學園街",
+        "en": "Xueyuan Rd. Xueyuan St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:学院路",
+      "sourceText": "学院路",
+      "localizedLabels": {
+        "zh-Hant": "學院路",
+        "en": "Xueyuan Rd."
+      },
+      "roadSignPinyin": "XUEYUAN LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乐园小区",
+      "sourceText": "雪乐园小区",
+      "localizedLabels": {
+        "zh-Hant": "雪樂園小區",
+        "en": "Xueleyuan Residential Area"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:雪龙大街",
+      "sourceText": "雪龙大街",
+      "localizedLabels": {
+        "zh-Hant": "雪龍大街",
+        "en": "Xuelong Ave."
+      },
+      "roadSignPinyin": "XUELONG DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡第一热电厂",
+      "sourceText": "雪乡第一热电厂",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉第一熱電廠",
+        "en": "Xuexiang No. 1 Thermal Power Plant"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡国际科技馆",
+      "sourceText": "雪乡国际科技馆",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉國際科技館",
+        "en": "Xuexiang International Science and Technology Museum"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡国际展览馆",
+      "sourceText": "雪乡国际展览馆",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉國際展覽館",
+        "en": "Xuexiang International Exhibition Hall"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡黄金大厦站前分厦",
+      "sourceText": "雪乡黄金大厦站前分厦",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉黃金大廈站前分廈",
+        "en": "Xuexiang Huangjin Building Station Front Annex"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡驾校",
+      "sourceText": "雪乡驾校",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉駕校",
+        "en": "Xuexiang Driving School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡科技馆",
+      "sourceText": "雪乡科技馆",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉科技館",
+        "en": "Xuexiang Science and Technology Museum"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡科技馆站",
+      "sourceText": "雪乡科技馆站",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉科技館站",
+        "en": "Xuexiang Science and Technology Museum Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡客运站",
+      "sourceText": "雪乡客运站",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉客運站",
+        "en": "Xuexiang Coach Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡乐购",
+      "sourceText": "雪乡乐购",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉樂購",
+        "en": "Xuexiang Legou"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡农贸市场",
+      "sourceText": "雪乡农贸市场",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉農貿市場",
+        "en": "Xuexiang Farmers Market"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡热力",
+      "sourceText": "雪乡热力",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉熱力",
+        "en": "Xuexiang Heating Company"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡特色街",
+      "sourceText": "雪乡特色街",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉特色街",
+        "en": "Xuexiang Specialty Street"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡乡政府",
+      "sourceText": "雪乡乡政府",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉鄉政府",
+        "en": "Xuexiang Township Government"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡乡政府站",
+      "sourceText": "雪乡乡政府站",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉鄉政府站",
+        "en": "Xuexiang Township Government Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡中学",
+      "sourceText": "雪乡中学",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉中學",
+        "en": "Xuexiang Middle School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡钟楼",
+      "sourceText": "雪乡钟楼",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉鐘樓",
+        "en": "Xuexiang Clock Tower"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雪乡总医院",
+      "sourceText": "雪乡总医院",
+      "localizedLabels": {
+        "zh-Hant": "雪鄉總醫院",
+        "en": "Xuexiang General Hospital"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:烟狼寨",
+      "sourceText": "烟狼寨",
+      "localizedLabels": {
+        "zh-Hant": "煙狼寨",
+        "en": "Yanlangzhai"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:烟狼寨路",
+      "sourceText": "烟狼寨路",
+      "localizedLabels": {
+        "zh-Hant": "煙狼寨路",
+        "en": "Yanlangzhai Rd."
+      },
+      "roadSignPinyin": "YANLANGZHAI LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:一闭眼青咀子充电站",
+      "sourceText": "一闭眼青咀子充电站",
+      "localizedLabels": {
+        "zh-Hant": "一閉眼青咀子充電站",
+        "en": "Yibiyan Qingjuzi Charging Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:一闭眼五间房充电站",
+      "sourceText": "一闭眼五间房充电站",
+      "localizedLabels": {
+        "zh-Hant": "一閉眼五間房充電站",
+        "en": "Yibiyan Wujianfang Charging Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:一闭眼鱼岭园充电站",
+      "sourceText": "一闭眼鱼岭园充电站",
+      "localizedLabels": {
+        "zh-Hant": "一閉眼魚嶺園充電站",
+        "en": "Yibiyan Yulingyuan Charging Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:一高中北",
+      "sourceText": "一高中北",
+      "localizedLabels": {
+        "zh-Hant": "一高中北",
+        "en": "No. 1 High School North"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:一区",
+      "sourceText": "一区",
+      "localizedLabels": {
+        "zh-Hant": "一區",
+        "en": "Area 1"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:应昌街",
+      "sourceText": "应昌街",
+      "localizedLabels": {
+        "zh-Hant": "應昌街",
+        "en": "Yingchang St."
+      },
+      "roadSignPinyin": "YINGCHANG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:英守村",
+      "sourceText": "英守村",
+      "localizedLabels": {
+        "zh-Hant": "英守村",
+        "en": "Yingshou Village"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:迎宾街",
+      "sourceText": "迎宾街",
+      "localizedLabels": {
+        "zh-Hant": "迎賓街",
+        "en": "Yingbin St."
+      },
+      "roadSignPinyin": "YINGBIN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:友好广场",
+      "sourceText": "友好广场",
+      "localizedLabels": {
+        "zh-Hant": "友好廣場",
+        "en": "Youhao Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:友好街",
+      "sourceText": "友好街",
+      "localizedLabels": {
+        "zh-Hant": "友好街",
+        "en": "Youhao St."
+      },
+      "roadSignPinyin": "YOUHAO JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:鱼岭大桥",
+      "sourceText": "鱼岭大桥",
+      "localizedLabels": {
+        "zh-Hant": "魚嶺大橋",
+        "en": "Yuling Bridge"
+      },
+      "roadSignPinyin": "YULINGDAQIAO"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:鱼岭路口",
+      "sourceText": "鱼岭路口",
+      "localizedLabels": {
+        "zh-Hant": "魚嶺路口",
+        "en": "Yuling Intersection"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:鱼岭园",
+      "sourceText": "鱼岭园",
+      "localizedLabels": {
+        "zh-Hant": "魚嶺園",
+        "en": "Yulingyuan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雨城广场",
+      "sourceText": "雨城广场",
+      "localizedLabels": {
+        "zh-Hant": "雨城廣場",
+        "en": "Yucheng Square"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雨城通府后街业务受理中心",
+      "sourceText": "雨城通府后街业务受理中心",
+      "localizedLabels": {
+        "zh-Hant": "雨城通府後街業務受理中心",
+        "en": "Yuchengtong Fuhou St. Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雨城通李家坎业务受理中心",
+      "sourceText": "雨城通李家坎业务受理中心",
+      "localizedLabels": {
+        "zh-Hant": "雨城通李家坎業務受理中心",
+        "en": "Yuchengtong Lijiakan Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雨城通松山湖业务受理中心",
+      "sourceText": "雨城通松山湖业务受理中心",
+      "localizedLabels": {
+        "zh-Hant": "雨城通松山湖業務受理中心",
+        "en": "Yuchengtong Songshanhu Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雨城通站前业务受理中心",
+      "sourceText": "雨城通站前业务受理中心",
+      "localizedLabels": {
+        "zh-Hant": "雨城通站前業務受理中心",
+        "en": "Yuchengtong Zhanqian Service Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:雨林园",
+      "sourceText": "雨林园",
+      "localizedLabels": {
+        "zh-Hant": "雨林園",
+        "en": "Yulinyuan"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:禹城中学",
+      "sourceText": "禹城中学",
+      "localizedLabels": {
+        "zh-Hant": "禹城中學",
+        "en": "Yucheng Middle School Of Lindong"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:玉雪大街",
+      "sourceText": "玉雪大街",
+      "localizedLabels": {
+        "zh-Hant": "玉雪大街",
+        "en": "Yuxue Ave."
+      },
+      "roadSignPinyin": "YUXUE DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:裕隆池",
+      "sourceText": "裕隆池",
+      "localizedLabels": {
+        "zh-Hant": "裕隆池",
+        "en": "Yulongchi"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:裕隆山公园",
+      "sourceText": "裕隆山公园",
+      "localizedLabels": {
+        "zh-Hant": "裕隆山公園",
+        "en": "Yulongshan Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:裕隆水库",
+      "sourceText": "裕隆水库",
+      "localizedLabels": {
+        "zh-Hant": "裕隆水庫",
+        "en": "Yulong Reservoir"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:远航路",
+      "sourceText": "远航路",
+      "localizedLabels": {
+        "zh-Hant": "遠航路",
+        "en": "Yuanhang Rd."
+      },
+      "roadSignPinyin": "YUANHANG LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:月光草地",
+      "sourceText": "月光草地",
+      "localizedLabels": {
+        "zh-Hant": "月光草地",
+        "en": "Yueguang Grassland"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:阅江街",
+      "sourceText": "阅江街",
+      "localizedLabels": {
+        "zh-Hant": "閱江街",
+        "en": "Yuejiang St."
+      },
+      "roadSignPinyin": "YUEJIANG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:阅江街穗城路",
+      "sourceText": "阅江街穗城路",
+      "localizedLabels": {
+        "zh-Hant": "閱江街穗城路",
+        "en": "Yuejiang St. Suicheng Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:云峰北街",
+      "sourceText": "云峰北街",
+      "localizedLabels": {
+        "zh-Hant": "雲峯北街",
+        "en": "Yunfeng N. St."
+      },
+      "roadSignPinyin": "YUNFENGBEI JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街",
+      "sourceText": "云峰街",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街",
+        "en": "YUNFENGJIE"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街-D出口",
+      "sourceText": "云峰街-D出口",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街-D出口",
+        "en": "Yunfeng St. Exit D"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街北三路",
+      "sourceText": "云峰街北三路",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街北三路",
+        "en": "Yunfeng St. Beisan Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街北四路",
+      "sourceText": "云峰街北四路",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街北四路",
+        "en": "Yunfeng St. Beisi Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街地铁站",
+      "sourceText": "云峰街地铁站",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街地鐵站",
+        "en": "Yunfeng St. Metro Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街临新路",
+      "sourceText": "云峰街临新路",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街臨新路",
+        "en": "Yunfeng St. Linxin Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街南一路",
+      "sourceText": "云峰街南一路",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街南一路",
+        "en": "Yunfeng St. Nanyi Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街腾桥路",
+      "sourceText": "云峰街腾桥路",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街騰橋路",
+        "en": "Yunfeng St. Tengqiao Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰街铁道口",
+      "sourceText": "云峰街铁道口",
+      "localizedLabels": {
+        "zh-Hant": "雲峯街鐵道口",
+        "en": "Yunfeng St. Railway Crossing"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:云峰南街",
+      "sourceText": "云峰南街",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街",
+        "en": "Yunfeng S. St."
+      },
+      "roadSignPinyin": "YUNFENGNAN JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰南街63号",
+      "sourceText": "云峰南街63号",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街63號",
+        "en": "No. 63 Yunfeng S. St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰南街65号",
+      "sourceText": "云峰南街65号",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街65號",
+        "en": "No. 65 Yunfeng S. St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰南街67号",
+      "sourceText": "云峰南街67号",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街67號",
+        "en": "No. 67 Yunfeng S. St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:云峰南街67甲",
+      "sourceText": "云峰南街67甲",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街67甲",
+        "en": "No. 67A Yunfeng S. St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:云峰南街7巷",
+      "sourceText": "云峰南街7巷",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街7巷",
+        "en": "Yunfeng S. St. 7th Ln."
+      },
+      "roadSignPinyin": "YUNFENGNANJIE7 XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:云峰南街8巷",
+      "sourceText": "云峰南街8巷",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街8巷",
+        "en": "Yunfeng S. St. 8th Ln."
+      },
+      "roadSignPinyin": "YUNFENGNANJIE8 XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:云峰南街9巷",
+      "sourceText": "云峰南街9巷",
+      "localizedLabels": {
+        "zh-Hant": "雲峯南街9巷",
+        "en": "Yunfeng S. St. 9th Ln."
+      },
+      "roadSignPinyin": "YUNFENGNANJIE9 XIANG"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:兆达商业广场",
+      "sourceText": "兆达商业广场",
+      "localizedLabels": {
+        "zh-Hant": "兆達商業廣場",
+        "en": "Zhaoda Commercial Plaza"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:振工街",
+      "sourceText": "振工街",
+      "localizedLabels": {
+        "zh-Hant": "振工街",
+        "en": "Zhengong St."
+      },
+      "roadSignPinyin": "ZHENGONG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:振工街公厕",
+      "sourceText": "振工街公厕",
+      "localizedLabels": {
+        "zh-Hant": "振工街公廁",
+        "en": "Zhengong St. Public Toilet"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:正阳街",
+      "sourceText": "正阳街",
+      "localizedLabels": {
+        "zh-Hant": "正陽街",
+        "en": "Zhengyang St."
+      },
+      "roadSignPinyin": "ZHENGYANG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:正阳街临东路",
+      "sourceText": "正阳街临东路",
+      "localizedLabels": {
+        "zh-Hant": "正陽街臨東路",
+        "en": "Zhengyang St. & Lindong Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:职业技术学院北门",
+      "sourceText": "职业技术学院北门",
+      "localizedLabels": {
+        "zh-Hant": "職業技術學院北門",
+        "en": "Vocational and Technical College N. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:职业技术学院东门",
+      "sourceText": "职业技术学院东门",
+      "localizedLabels": {
+        "zh-Hant": "職業技術學院東門",
+        "en": "Vocational and Technical College E. Gate"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中鼎大厦",
+      "sourceText": "中鼎大厦",
+      "localizedLabels": {
+        "zh-Hant": "中鼎大廈",
+        "en": "Zhongding Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路",
+      "sourceText": "中华路",
+      "localizedLabels": {
+        "zh-Hant": "中華路",
+        "en": "Zhonghua Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:中华路",
+      "sourceText": "中华路",
+      "localizedLabels": {
+        "zh-Hant": "中華路",
+        "en": "Zhonghua Rd."
+      },
+      "roadSignPinyin": "ZHONGHUA LU"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路-A出口",
+      "sourceText": "中华路-A出口",
+      "localizedLabels": {
+        "zh-Hant": "中華路-A出口",
+        "en": "Zhonghua Rd. Exit A"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路-B出口",
+      "sourceText": "中华路-B出口",
+      "localizedLabels": {
+        "zh-Hant": "中華路-B出口",
+        "en": "Zhonghua Rd. Exit B"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路-C出口",
+      "sourceText": "中华路-C出口",
+      "localizedLabels": {
+        "zh-Hant": "中華路-C出口",
+        "en": "Zhonghua Rd. Exit C"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路3号",
+      "sourceText": "中华路3号",
+      "localizedLabels": {
+        "zh-Hant": "中華路3號",
+        "en": "No. 3 Zhonghua Rd."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路3号-地下车库",
+      "sourceText": "中华路3号-地下车库",
+      "localizedLabels": {
+        "zh-Hant": "中華路3號-地下車庫",
+        "en": "No. 3 Zhonghua Rd. Underground Garage"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路彩塔街",
+      "sourceText": "中华路彩塔街",
+      "localizedLabels": {
+        "zh-Hant": "中華路彩塔街",
+        "en": "Zhonghua Rd. & Caita St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路地铁站",
+      "sourceText": "中华路地铁站",
+      "localizedLabels": {
+        "zh-Hant": "中華路地鐵站",
+        "en": "Zhonghua Rd. Metro Station"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路立交桥南",
+      "sourceText": "中华路立交桥南",
+      "localizedLabels": {
+        "zh-Hant": "中華路立交橋南",
+        "en": "Zhonghua Rd. Interchange South"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路临中大街",
+      "sourceText": "中华路临中大街",
+      "localizedLabels": {
+        "zh-Hant": "中華路臨中大街",
+        "en": "Zhonghua Rd. Linzhong Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路青年大街",
+      "sourceText": "中华路青年大街",
+      "localizedLabels": {
+        "zh-Hant": "中華路青年大街",
+        "en": "Zhonghua Rd. Qingnian Ave."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路文景西街",
+      "sourceText": "中华路文景西街",
+      "localizedLabels": {
+        "zh-Hant": "中華路文景西街",
+        "en": "Zhonghua Rd. & Wenjing W. St."
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华路小学",
+      "sourceText": "中华路小学",
+      "localizedLabels": {
+        "zh-Hant": "中華路小學",
+        "en": "Zhonghua Rd. Primary School"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:中华早点",
+      "sourceText": "中华早点",
+      "localizedLabels": {
+        "zh-Hant": "中華早點",
+        "en": "Zhonghua Breakfast"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:钟楼大街",
+      "sourceText": "钟楼大街",
+      "localizedLabels": {
+        "zh-Hant": "鐘樓大街",
+        "en": "Zhonglou Ave."
+      },
+      "roadSignPinyin": "ZHONGLOU DAJIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:重工公园",
+      "sourceText": "重工公园",
+      "localizedLabels": {
+        "zh-Hant": "重工公園",
+        "en": "Zhonggong Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "road-name:重工街",
+      "sourceText": "重工街",
+      "localizedLabels": {
+        "zh-Hant": "重工街",
+        "en": "Zhonggong St."
+      },
+      "roadSignPinyin": "ZHONGGONG JIE"
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:主题公园",
+      "sourceText": "主题公园",
+      "localizedLabels": {
+        "zh-Hant": "主題公園",
+        "en": "Theme Park"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:CT中心",
+      "sourceText": "CT中心",
+      "localizedLabels": {
+        "zh-Hant": "CT中心",
+        "en": "CT Center"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:EVERGREEN常青树超市(临大店)",
+      "sourceText": "EVERGREEN常青树超市(临大店)",
+      "localizedLabels": {
+        "zh-Hant": "EVERGREEN常青樹超市(臨大店)",
+        "en": "EVERGREEN Changqingshu Supermarket (Lindong University Store)"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:JOY820潮流街区",
+      "sourceText": "JOY820潮流街区",
+      "localizedLabels": {
+        "zh-Hant": "JOY820潮流街區",
+        "en": "JOY820 Trend Street"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:M奥火炬传递起点",
+      "sourceText": "M奥火炬传递起点",
+      "localizedLabels": {
+        "zh-Hant": "M奧火炬傳遞起點",
+        "en": "M Olympic Torch Relay Start Point"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:metro-entrance",
+      "sourceText": "metro-entrance",
+      "localizedLabels": {
+        "zh-Hant": "metro-entrance",
+        "en": "Metro Entrance"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:SB大厦",
+      "sourceText": "SB大厦",
+      "localizedLabels": {
+        "zh-Hant": "SB大廈",
+        "en": "SB Building"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:sls滑冰馆",
+      "sourceText": "sls滑冰馆",
+      "localizedLabels": {
+        "zh-Hant": "sls滑冰館",
+        "en": "SLS Ice Skating Rink"
+      }
+    },
+    {
+      "entityKind": "map_marker",
+      "entityId": "label:TENHONG汉堡店",
+      "sourceText": "TENHONG汉堡店",
+      "localizedLabels": {
+        "zh-Hant": "TENHONG漢堡店",
+        "en": "TENHONG Burger Shop"
+      }
+    }
+  ]
+}

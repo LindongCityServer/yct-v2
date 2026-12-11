@@ -250,3 +250,49 @@ export interface YctAdminMembership {
   createdAt: ISODateTimeString;
   updatedAt: ISODateTimeString;
 }
+
+/**
+ * 管理员自助生成的远程接口 Token 摘要。
+ *
+ * 明文 Token 只在创建响应里返回一次；列表、审计和页面都只展示前缀，绝不包含哈希。
+ */
+export interface AdminApiTokenSummary {
+  id: string;
+  name: string;
+  /** 形如 `yct_admin_ab12cd34…`，用于识别，不能用于鉴权。 */
+  tokenPrefix: string;
+  ownerLdpassUserId: string;
+  ownerUsername: string;
+  ownerRole: YctAdminRole;
+  /** 创建时 Owner 的权限来源；ldpass 继承管理员没有本地成员记录时用于回退。 */
+  ownerSource: 'local' | 'ldpass';
+  createdAt: ISODateTimeString;
+  createdBy: string;
+  expiresAt?: ISODateTimeString;
+  lastUsedAt?: ISODateTimeString;
+  revokedAt?: ISODateTimeString;
+  revokedBy?: string;
+}
+
+export type AdminApiTokenStatus = 'active' | 'expired' | 'revoked';
+
+export interface AdminApiTokenListItem extends AdminApiTokenSummary {
+  status: AdminApiTokenStatus;
+}
+
+export interface AdminApiTokenListResponse {
+  items: AdminApiTokenListItem[];
+  viewer: {
+    ldpassUserId: string;
+    username: string;
+    role: YctAdminRole;
+  };
+  canManageOthers: boolean;
+  scope: 'self' | 'all';
+}
+
+export interface AdminApiTokenCreateResponse {
+  item: AdminApiTokenSummary;
+  /** 只在本次响应中出现；前端必须提示用户立即保存。 */
+  token: string;
+}

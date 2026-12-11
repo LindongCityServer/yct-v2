@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server';
 import { UnminedCustomMarkerProvider } from '@yct/adapters';
 import type { EntityTranslationRecord, MapMarkerSnapshot, MapSpatialProfile } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
-import { roadNameTranslationEntityId } from '../../../../lib/entity-translation-keys';
+import {
+  roadNameTranslationEntityId,
+  mapMarkerLabelTranslationEntityId,
+} from '../../../../lib/entity-translation-keys';
 import { isMapRoadGeometryMarker } from '../../../../lib/map-road-geometry';
 import {
   buildEntityTranslationMap,
@@ -180,17 +183,41 @@ function applyMapMarkerTranslations(
       const lineId = marker.id.startsWith('transit-line-')
         ? marker.id.slice('transit-line-'.length)
         : undefined;
-      const localizedLabels =
-        translationMap.get(entityTranslationKey('map_marker', marker.id)) ??
-        (lineId ? translationMap.get(entityTranslationKey('transit_line', lineId)) : undefined) ??
-        (isMapRoadGeometryMarker(marker)
+      const isRoad = marker.categoryId === 'road' || isMapRoadGeometryMarker(marker);
+      const candidates = [
+        translationMap.get(entityTranslationKey('map_marker', marker.id)),
+        lineId ? translationMap.get(entityTranslationKey('transit_line', lineId)) : undefined,
+        isRoad
           ? translationMap.get(
               entityTranslationKey('map_marker', roadNameTranslationEntityId(marker.label)),
             )
-          : undefined);
+          : undefined,
+        // 快照 id 含数组下标，重拉生产 POI 后会变化；名称键作为跨快照兜底。
+        !lineId
+          ? translationMap.get(
+              entityTranslationKey('map_marker', mapMarkerLabelTranslationEntityId(marker.label)),
+            )
+          : undefined,
+      ].filter((item): item is NonNullable<typeof item> => Boolean(item));
+      const localizedLabels = mergeLocalizedLabels(candidates);
       return localizedLabels ? { ...marker, localizedLabels } : marker;
     }),
   };
+}
+
+function mergeLocalizedLabels(
+  records: Array<Partial<Record<'zh-Hant' | 'en', string>>>,
+): Partial<Record<'zh-Hant' | 'en', string>> | undefined {
+  const merged: Partial<Record<'zh-Hant' | 'en', string>> = {};
+  for (const record of records) {
+    for (const locale of ['zh-Hant', 'en'] as const) {
+      const value = record[locale]?.trim();
+      if (value && !merged[locale]) {
+        merged[locale] = value;
+      }
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 type Marker = MapMarkerSnapshot['markers'][number];

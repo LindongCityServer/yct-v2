@@ -20,9 +20,17 @@ export interface CurrentPlayerLocation {
 /** 把当前账号位置写进系统提示词；不依赖用户是否命中某个检索句式。 */
 export function buildCurrentLocationPrompt(
   currentLocation: CurrentPlayerLocation | undefined,
+  options: { fuzzy?: boolean } = {},
 ): string {
   if (!currentLocation) {
     return '';
+  }
+  if (options.fuzzy) {
+    return [
+      '当前账号最后记录位置已在群聊里做模糊化处理',
+      `最后更新：${currentLocation.lastSeenAt}`,
+      '这是提问者本人的最后记录位置，不是实时定位；只在用户询问当前位置、附近地点或路线起点时使用。回答不要出现 X/Z 坐标、精确距离或可反推坐标的细节，只用“在某某附近”这类表述。',
+    ].join('；');
   }
   return [
     `当前账号最后记录位置：${currentLocation.playerName}`,
@@ -70,6 +78,13 @@ export async function resolveVerifiedServerAccount(
   accountContext?: QqAccountContext,
 ): Promise<string | undefined> {
   if (accountContext) {
+    // QQ 绑定反查已经带回服务器账号快照时以它为准，避免要求用户再登录一次雨城通网页；
+    // 快照明确说未验证时也不再回退到可能过期的 YctUserLink。
+    if (typeof accountContext.serverAccountVerified === 'boolean') {
+      return accountContext.serverAccountVerified && accountContext.serverAccountName
+        ? accountContext.serverAccountName
+        : undefined;
+    }
     try {
       const link = await findYctUserLinkByLdpassUserId(accountContext.ldpassUserId);
       const serverAccountName = link?.serverAccountNameSnapshot?.trim();

@@ -9,7 +9,8 @@ export type AdminDataResource =
   | 'translations'
   | 'audit'
   | 'administrative-areas'
-  | 'map-settings';
+  | 'map-settings'
+  | 'admin-api-tokens';
 
 export type AdminDataChangedReason =
   | 'submission_created'

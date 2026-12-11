@@ -157,6 +157,8 @@ YCT_RIDE_GATEWAY_TOKEN=<设备网关和 YCT 共用的长随机密钥>
 
 ```dotenv
 YCT_INTERNAL_TASK_TOKEN=<长随机内部任务令牌>
+YCT_ADMIN_API_TOKEN=<可选的全局引导Token，至少16位>
+YCT_ADMIN_API_TOKEN_STORE_PATH=.yct-data/admin-api-tokens.json
 YCT_LEGACY_DATA_SOURCE=remote
 YCT_LEGACY_DATA_REMOTE_BASE_URL=https://yct.shangxiaoguan.top/data
 YCT_LEGACY_PUBLIC_BASE_URL=https://yct.shangxiaoguan.top
@@ -169,6 +171,11 @@ YCT_MAP_SHARE_LINK_STORE_PATH=.yct-data/map-share-links.json
 
 - `YCT_INTERNAL_TASK_TOKEN` 同时保护事件重放、Push 处理、运营提醒同步、统一任务入口和玩家位置
   采集入口。定时任务和 Web 必须使用同一值；缺失时任务应保持关闭，而不是删除鉴权。
+- `YCT_ADMIN_API_TOKEN` 是可选的全局引导 Token（等价超级管理员，至少 16 位，按密码保管）；日常使用
+  建议在后台 `/admin/api-tokens` 为每个管理员生成个人 Token。个人 Token 只保存 SHA-256 哈希，
+  支持过期与撤销；`YCT_ADMIN_API_TOKEN_STORE_PATH` 是个人 Token 持久化文件，必须和 `.yct-data`
+  一起备份，不能放进部署包。批量入口 `/api/admin/remote/batch` 有资源白名单，完整说明见
+  [ADMIN_REMOTE_API.md](./ADMIN_REMOTE_API.md)。
 - 旧数据已经迁移到本地仓储后，`YCT_LEGACY_DATA_SOURCE` 应以现场迁移方案为准。不要因为远程旧站
   可访问就自动重跑导入；迁移文档中的“一次性迁移”只能人工确认后执行。
 - `YCT_MARKER_BDSLM_BASE_URL`、瓦片地址和航班地址属于外部依赖。修改前先用只读 HTTP 请求确认

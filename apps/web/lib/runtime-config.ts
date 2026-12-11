@@ -75,6 +75,10 @@ export interface RuntimeConfig {
   pushDefaultEnabledTypes: PushNotificationType[];
   pushDeliveryMinIntervalMs: number;
   internalTaskToken?: string;
+  /** 远程管理 API 的 Bearer Token；为空时远程接口关闭。 */
+  adminApiToken?: string;
+  /** 管理员自助生成的远程接口 Token 仓储。 */
+  adminApiTokenStorePath: string;
   tripReminderStorePath: string;
   tileFreshHttpTemplate?: string;
   tileSafeHttpsStaticTemplate?: string;
@@ -172,6 +176,10 @@ export function readRuntimeConfig(): RuntimeConfig {
     adminStorePath: resolveRuntimePath(
       process.env.YCT_ADMIN_STORE_PATH,
       '.yct-data/admin-memberships.json',
+    ),
+    adminApiTokenStorePath: resolveRuntimePath(
+      process.env.YCT_ADMIN_API_TOKEN_STORE_PATH,
+      '.yct-data/admin-api-tokens.json',
     ),
     contentStorePath: resolveRuntimePath(
       process.env.YCT_CONTENT_STORE_PATH,
@@ -369,6 +377,7 @@ export function readRuntimeConfig(): RuntimeConfig {
       5 * 60 * 1000,
     ),
     internalTaskToken: emptyToUndefined(process.env.YCT_INTERNAL_TASK_TOKEN),
+    adminApiToken: emptyToUndefined(process.env.YCT_ADMIN_API_TOKEN),
     tripReminderStorePath: resolveRuntimePath(
       process.env.YCT_TRIP_REMINDER_STORE_PATH,
       '.yct-data/trip-reminder-store.json',

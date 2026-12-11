@@ -374,6 +374,15 @@ export const pageMetadata = {
     ),
     noIndex: true,
   },
+  adminApiTokens: {
+    title: localized('远程接口 Token', '遠端介面 Token', 'Remote API Tokens'),
+    description: localized(
+      '生成、查看和撤销管理员自己的远程管理 Token。',
+      '產生、檢視和撤銷管理員自己的遠端管理 Token。',
+      'Create, review, and revoke your own remote admin API tokens.',
+    ),
+    noIndex: true,
+  },
 } satisfies Record<string, PageMetadataDefinition>;
 
 export type PageMetadataKey = keyof typeof pageMetadata;

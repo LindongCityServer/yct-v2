@@ -1,6 +1,13 @@
+import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import type { YctAdminMembership, YctUserLink } from '@yct/contracts';
 import { resolveYctAdminMembershipForLdpassUser } from './admin-identity';
+import { listAdminMemberships } from './admin-membership-store';
+import {
+  resolveAdminApiToken,
+  touchAdminApiToken,
+  type AdminApiTokenRecord,
+} from './admin-api-token-store';
 import { ensureYctUserLinkForLdpassSession } from './auth-workflow';
 import { isSameOriginDocumentRequest } from './request-site-url';
 import { readRuntimeConfig } from './runtime-config';
@@ -20,13 +27,21 @@ export type AdminAuthResult =
       ldpassUserId: string;
       username: string;
       membership: YctAdminMembership;
+      authMethod: 'session' | 'api_token';
     }
   | {
       ok: false;
       response: NextResponse;
     };
 
+const adminApiTokenHeader = 'x-yct-admin-api-token';
+const minimumAdminApiTokenLength = 16;
+
 export async function requireYctAdmin(request: NextRequest): Promise<AdminAuthResult> {
+  const apiTokenResult = await requireAdminApiToken(request);
+  if (apiTokenResult) {
+    return apiTokenResult;
+  }
   try {
     const { sessionId, fromEmbeddedCookie } = resolveYctSessionCookie({
       standardSessionId: request.cookies.get(yctSessionCookieName)?.value,
@@ -91,6 +106,7 @@ export async function requireYctAdmin(request: NextRequest): Promise<AdminAuthRe
       ldpassUserId: session.user.id,
       username: session.user.username,
       membership,
+      authMethod: 'session',
     };
   } catch {
     return {
@@ -104,4 +120,133 @@ export async function requireYctAdmin(request: NextRequest): Promise<AdminAuthRe
       ),
     };
   }
+}
+
+/**
+ * 读取并校验远程管理 Token。
+ *
+ * 支持两种 Token：
+ * 1. 环境变量 `YCT_ADMIN_API_TOKEN` 的全局 Token（引导/运维用，等价超级管理员）；
+ * 2. 管理员在后台自助生成、保存在 `.yct-data/admin-api-tokens.json` 的个人 Token。
+ *
+ * - 未携带 Token 时返回 null，继续走正常会话校验；
+ * - 一旦请求显式携带 Token 但校验失败，直接 401，避免“Token 错但仍然用 Cookie 成功”的歧义；
+ * - 个人 Token 继承 Owner 当前权限；Owner 被停用后不再通过鉴权。
+ */
+async function requireAdminApiToken(request: NextRequest): Promise<AdminAuthResult | null> {
+  const provided = readProvidedAdminApiToken(request);
+  if (!provided) {
+    return null;
+  }
+  const config = readRuntimeConfig();
+  const configured = config.adminApiToken?.trim();
+  if (
+    configured &&
+    configured.length >= minimumAdminApiTokenLength &&
+    constantTimeEquals(configured, provided)
+  ) {
+    return buildGlobalApiTokenAuthResult();
+  }
+
+  const record = await resolveAdminApiToken(provided);
+  if (!record) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: 'invalid_admin_api_token',
+          message: '远程管理 Token 无效、已过期或已撤销。',
+        },
+        { status: 401 },
+      ),
+    };
+  }
+  const membership = await resolveMembershipForApiToken(record);
+  if (!membership) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: 'api_token_owner_forbidden',
+          message: '该 Token 的所有者已不是有效管理员。',
+        },
+        { status: 403 },
+      ),
+    };
+  }
+  await touchAdminApiToken(record);
+  return {
+    ok: true,
+    ldpassUserId: record.ownerLdpassUserId,
+    username: record.ownerUsername,
+    membership,
+    authMethod: 'api_token',
+  };
+}
+
+function buildGlobalApiTokenAuthResult(): AdminAuthResult {
+  const now = new Date().toISOString();
+  return {
+    ok: true,
+    ldpassUserId: 'remote-admin-api',
+    username: '远程管理接口',
+    membership: {
+      id: 'remote-admin-api',
+      yctUserId: 'remote-admin-api',
+      ldpassUserId: 'remote-admin-api',
+      role: 'super_admin',
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    },
+    authMethod: 'api_token',
+  };
+}
+
+async function resolveMembershipForApiToken(
+  record: AdminApiTokenRecord,
+): Promise<YctAdminMembership | undefined> {
+  const localMembership = (await listAdminMemberships()).find(
+    (membership) => membership.ldpassUserId === record.ownerLdpassUserId,
+  );
+  if (localMembership) {
+    return localMembership.status === 'active' ? localMembership : undefined;
+  }
+  if (record.ownerSource === 'ldpass') {
+    // ldpass 继承管理员没有本地成员文件；Token 创建时已确认其角色。角色被撤销后
+    // 需要管理员手动撤销 Token，这里保留其在创建时的角色快照。
+    const now = new Date().toISOString();
+    return {
+      id: `ldpass_admin_${record.ownerLdpassUserId}`,
+      yctUserId: `yct_user_${record.ownerLdpassUserId}`,
+      ldpassUserId: record.ownerLdpassUserId,
+      role: record.ownerRole,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+  return undefined;
+}
+
+function readProvidedAdminApiToken(request: NextRequest): string | undefined {
+  const headerToken = request.headers.get(adminApiTokenHeader)?.trim();
+  if (headerToken) {
+    return headerToken;
+  }
+  const authorization = request.headers.get('authorization')?.trim();
+  if (!authorization) {
+    return undefined;
+  }
+  const match = /^Bearer\s+(.+)$/iu.exec(authorization);
+  return match?.[1]?.trim() || undefined;
+}
+
+function constantTimeEquals(expected: string, actual: string): boolean {
+  const expectedBuffer = Buffer.from(expected, 'utf8');
+  const actualBuffer = Buffer.from(actual, 'utf8');
+  if (expectedBuffer.length !== actualBuffer.length) {
+    return false;
+  }
+  return timingSafeEqual(expectedBuffer, actualBuffer);
 }

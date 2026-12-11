@@ -213,6 +213,10 @@ export async function askAssistant({
   const contextToken = createAccountContextToken({
     ldpassUserId: accountContext?.ldpassUserId,
     openId: accountContext?.openId,
+    scope: accountContext?.scope,
+    groupOpenId: accountContext?.groupOpenId,
+    serverAccountName: accountContext?.serverAccountName,
+    serverAccountVerified: accountContext?.serverAccountVerified,
     secret: accountContextSecret,
   });
   const requestBody = JSON.stringify({
@@ -251,7 +255,16 @@ export async function askAssistant({
     });
   }
 
-  const result = { text: '', references: [], followups: [], error: '', reasonCode: '' };
+  const result = {
+    text: '',
+    references: [],
+    followups: [],
+    error: '',
+    reasonCode: '',
+    action: null,
+  };
+  // 预检要求绑定账号时不要先流式发出提示文本：机器人会改成发一键绑定链接。
+  let deferStream = false;
   try {
     await readSse(response.body, (event, data) => {
       switch (event) {
@@ -262,6 +275,10 @@ export async function askAssistant({
           if (typeof data?.routing?.reasonCode === 'string') {
             result.reasonCode = data.routing.reasonCode;
           }
+          if (data?.action && typeof data.action.type === 'string') {
+            result.action = data.action;
+            deferStream = true;
+          }
           break;
         case 'delta':
           if (typeof data?.text === 'string') {
@@ -269,7 +286,9 @@ export async function askAssistant({
               firstDeltaAt = Date.now();
             }
             result.text += data.text;
-            emitDelta({ text: stripAssistantToolSyntax(result.text) });
+            if (!deferStream) {
+              emitDelta({ text: stripAssistantToolSyntax(result.text) });
+            }
           }
           break;
         case 'reset':

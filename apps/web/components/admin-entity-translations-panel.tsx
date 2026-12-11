@@ -9,10 +9,15 @@ import type {
 import { useEffect, useMemo, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
-import { roadNameTranslationEntityId } from '../lib/entity-translation-keys';
+import { publishToastRequested } from '../lib/client-toast-events';
+import {
+  mapMarkerLabelTranslationEntityId,
+  roadNameTranslationEntityId,
+} from '../lib/entity-translation-keys';
 import { isMapRoadGeometryMarker } from '../lib/map-road-geometry';
 import { AdminRefreshButton } from './admin-refresh-button';
 import { StatusText } from './ui/status';
+import { Button } from './ui/button';
 import { Chip } from './ui/chip';
 import { SearchField } from './ui/field';
 
@@ -59,6 +64,9 @@ export function AdminEntityTranslationsPanel() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('正在读取可翻译实体');
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [onlyMissing, setOnlyMissing] = useState(false);
 
   const load = async () => {
     try {
@@ -137,9 +145,33 @@ export function AdminEntityTranslationsPanel() {
             .filter(Boolean)
             .join(' '),
         ).includes(normalized);
+      })
+      .filter((entity) => {
+        if (!onlyMissing) {
+          return true;
+        }
+        const draft = drafts[translationEntityKey(entity)] ?? {};
+        return !draft['zh-Hant']?.trim() || !draft.en?.trim();
       });
-  }, [drafts, entities, filter, query]);
-  const visibleEntities = filteredEntities.slice(0, 100);
+  }, [drafts, entities, filter, onlyMissing, query]);
+  const missingTranslationCount = useMemo(
+    () =>
+      entities.filter((entity) => {
+        const draft = drafts[translationEntityKey(entity)] ?? {};
+        return !draft['zh-Hant']?.trim() || !draft.en?.trim();
+      }).length,
+    [drafts, entities],
+  );
+  const pageCount = Math.max(1, Math.ceil(filteredEntities.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visibleEntities = filteredEntities.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter, onlyMissing, pageSize, query]);
 
   const updateDraft = (entity: TranslationEntity, patch: EntityTranslationDraft) => {
     const key = translationEntityKey(entity);
@@ -175,7 +207,9 @@ export function AdminEntityTranslationsPanel() {
         message?: string;
       };
       if (!response.ok || !data.item) {
-        setStatus(data.message ?? '翻译保存失败');
+        const message = data.message ?? '翻译保存失败';
+        setStatus(message);
+        publishToastRequested({ message, tone: 'error' });
         return;
       }
       setRecords((current) => [
@@ -198,8 +232,10 @@ export function AdminEntityTranslationsPanel() {
         occurredAt: new Date().toISOString(),
       });
       setStatus(`已保存：${entity.sourceText}`);
+      publishToastRequested({ message: `已保存：${entity.sourceText}`, tone: 'success' });
     } catch {
       setStatus('翻译保存失败');
+      publishToastRequested({ message: '翻译保存失败', tone: 'error' });
     } finally {
       setSavingKey(null);
     }
@@ -216,7 +252,9 @@ export function AdminEntityTranslationsPanel() {
           <p className="muted">源名称保持简体中文；未填写的语种自动回退到源名称。</p>
         </div>
         <div className="admin-content-actions">
-          <span className="muted">已维护 {records.length} 项</span>
+          <span className="muted">
+            已维护 {records.length} 项 · 缺译 {missingTranslationCount} 项
+          </span>
           <AdminRefreshButton label="刷新翻译" onRefresh={load} resource="translations" />
         </div>
       </div>
@@ -241,6 +279,14 @@ export function AdminEntityTranslationsPanel() {
               {option.label}
             </Chip>
           ))}
+          <Chip
+            tone="primary"
+            active={onlyMissing}
+            icon="report"
+            onClick={() => setOnlyMissing((current) => !current)}
+          >
+            只看缺译
+          </Chip>
         </div>
       </div>
 
@@ -317,9 +363,48 @@ export function AdminEntityTranslationsPanel() {
           );
         })}
       </div>
-      {filteredEntities.length > visibleEntities.length ? (
-        <p className="muted">当前显示前 100 项，请继续输入关键词缩小范围。</p>
-      ) : null}
+      {filteredEntities.length > 0 ? (
+        <div className="admin-analytics-pagination admin-translation-pagination">
+          <label className="admin-translation-page-size">
+            <span>每页</span>
+            <select
+              value={pageSize}
+              onChange={(event) => setPageSize(Number(event.currentTarget.value))}
+            >
+              {[20, 50, 100, 200].map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            variant="secondary"
+            disabled={currentPage <= 1}
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              chevron_left
+            </span>
+            <span>上一页</span>
+          </Button>
+          <span>
+            第 {currentPage} / {pageCount} 页 · 当前筛选 {filteredEntities.length} 项
+          </span>
+          <Button
+            variant="secondary"
+            disabled={currentPage >= pageCount}
+            onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+          >
+            <span>下一页</span>
+            <span className="material-symbols-outlined" aria-hidden="true">
+              chevron_right
+            </span>
+          </Button>
+        </div>
+      ) : (
+        <p className="muted">当前筛选下没有可翻译实体。</p>
+      )}
     </section>
   );
 }
@@ -334,10 +419,14 @@ function buildTranslationEntities(
     if (marker.categoryId === 'player' || marker.id.startsWith('transit-line-')) {
       continue;
     }
-    const isRoad = isMapRoadGeometryMarker(marker);
+    const isRoad = marker.categoryId === 'road' || isMapRoadGeometryMarker(marker);
     const entity = {
       kind: 'map_marker' as const,
-      id: isRoad ? roadNameTranslationEntityId(marker.label) : marker.id,
+      id: isRoad
+        ? roadNameTranslationEntityId(marker.label)
+        : isStaticMapSnapshotMarker(marker)
+          ? mapMarkerLabelTranslationEntityId(marker.label)
+          : marker.id,
       sourceText: marker.label,
       typeLabel: getMapMarkerTranslationTypeLabel(marker, iconDisplayNames),
       supportsRoadSignPinyin: isRoad,
@@ -374,6 +463,14 @@ function buildTranslationEntities(
     (left, right) =>
       left.kind.localeCompare(right.kind) ||
       left.sourceText.localeCompare(right.sourceText, 'zh-CN'),
+  );
+}
+
+function isStaticMapSnapshotMarker(marker: MapMarkerSnapshot['markers'][number]): boolean {
+  return (
+    marker.id.startsWith('unmined-marker-') ||
+    marker.id.startsWith('road-endpoints-') ||
+    marker.id.startsWith('transit-station-')
   );
 }
 

@@ -143,14 +143,26 @@ export interface OperationsStrongReminderRule {
 
 export type ReviewDecision = 'approved' | 'rejected';
 
+/**
+ * 多形状区域的布尔角色：
+ * - `add`：正向图形，参与合并；
+ * - `subtract`：负向图形，从正向图形中减去。
+ * 未填写时按 `add` 处理，兼容历史数据。
+ */
+export type MapShapeRole = 'add' | 'subtract';
+
 export type MapGeometry =
   | { type: 'Point'; coordinates: [number, number] }
   | { type: 'MultiPoint'; coordinates: Array<[number, number]> }
   | { type: 'LineString'; coordinates: Array<[number, number]> }
   | { type: 'Rectangle'; bounds: RectangleBounds }
-  | { type: 'MultiRectangle'; rectangles: RectangleBounds[] }
+  | { type: 'MultiRectangle'; rectangles: RectangleBounds[]; shapeRoles?: MapShapeRole[] }
   | { type: 'Polygon'; coordinates: Array<Array<[number, number]>> }
-  | { type: 'MultiPolygon'; coordinates: Array<Array<Array<[number, number]>>> };
+  | {
+      type: 'MultiPolygon';
+      coordinates: Array<Array<Array<[number, number]>>>;
+      shapeRoles?: MapShapeRole[];
+    };
 
 export interface WorldPosition {
   worldId: string;

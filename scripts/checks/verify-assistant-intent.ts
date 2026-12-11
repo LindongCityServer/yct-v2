@@ -73,12 +73,12 @@ console.log('── 1. 任务要求的 10 个场景 ─────────�
   );
   check(
     '私聊里允许注入当前位置',
-    shouldInjectCurrentLocation(result, 'qq-c2c') &&
+    shouldInjectCurrentLocation(result) &&
       shouldRunAssistantRetrieval(result) &&
       shouldInjectViewerProfile(result) &&
       shouldEnableTools(result),
   );
-  check('群聊里不注入当前位置', !shouldInjectCurrentLocation(result, 'qq-group'));
+  check('群聊里也允许注入当前位置（由检索层做模糊化）', shouldInjectCurrentLocation(result));
 }
 
 {
@@ -117,7 +117,7 @@ console.log('── 1. 任务要求的 10 个场景 ─────────�
     result.intent === 'public_info' &&
       !result.needsLocation &&
       !result.needsAccount &&
-      !shouldInjectCurrentLocation(result, 'qq-c2c'),
+      !shouldInjectCurrentLocation(result),
     JSON.stringify(result),
   );
 }
@@ -136,6 +136,18 @@ console.log('── 1. 任务要求的 10 个场景 ─────────�
 }
 
 {
+  const result = intent('从我最后的位置怎么去飞达广场');
+  check(
+    '“从我最后的位置怎么去”也按本人位置路线处理',
+    result.intent === 'route' &&
+      result.needsLocation &&
+      result.needsAccount &&
+      result.reasonCode === 'route.self_origin',
+    JSON.stringify(result),
+  );
+}
+
+{
   const result = intent('离我最近的公交站有哪些', {
     channel: 'qq-group',
     hasAccountContext: false,
@@ -147,10 +159,12 @@ console.log('── 1. 任务要求的 10 个场景 ─────────�
     hasLocation: false,
   });
   check(
-    '群聊 nearby = privateOnly，预检不调用模型',
+    '群聊 nearby 未识别账号时给出一键绑定动作',
     result.privateOnly &&
-      !shouldInjectCurrentLocation(result, 'qq-group') &&
-      Boolean(reply?.text.includes('私聊')) &&
+      shouldInjectCurrentLocation(result) &&
+      reply?.action?.type === 'bind_qq' &&
+      reply?.action?.scope === 'group' &&
+      Boolean(reply?.text.includes('确认码')) &&
       !reply?.text.includes('坐标'),
     reply?.text,
   );
@@ -163,7 +177,7 @@ console.log('── 1. 任务要求的 10 个场景 ─────────�
     '“你好”= smalltalk，不检索、不注入位置/身份、不开工具',
     result.intent === 'smalltalk' &&
       !shouldRunAssistantRetrieval(result) &&
-      !shouldInjectCurrentLocation(result, 'qq-c2c') &&
+      !shouldInjectCurrentLocation(result) &&
       !shouldInjectViewerProfile(result) &&
       !shouldInjectPageContext(result) &&
       !shouldEnableTools(result) &&

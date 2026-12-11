@@ -4,6 +4,13 @@ import type { NextRequest } from 'next/server';
 export interface QqAccountContext {
   ldpassUserId: string;
   openId: string;
+  /** c2c 或 group；旧版机器人没有 scope，按 c2c 兼容。 */
+  scope: 'c2c' | 'group';
+  /** 群聊账号上下文必须带 group_openid，防止把单聊身份当群身份使用。 */
+  groupOpenId?: string;
+  /** 临东通绑定反查里带的服务器账号验证快照；有它就不必再登录雨城通网页。 */
+  serverAccountName?: string;
+  serverAccountVerified?: boolean;
 }
 
 interface ContextPayload extends QqAccountContext {
@@ -63,6 +70,18 @@ export function readQqAccountContext(request: NextRequest): QqAccountContext | u
   ) {
     return undefined;
   }
+  const scope = payload.scope === 'group' ? 'group' : 'c2c';
+  const groupOpenId = typeof payload.groupOpenId === 'string' ? payload.groupOpenId.trim() : '';
+  if (scope === 'group' && !groupOpenId) {
+    return undefined;
+  }
+  if (scope === 'c2c' && groupOpenId) {
+    return undefined;
+  }
+  const serverAccountName =
+    typeof payload.serverAccountName === 'string' ? payload.serverAccountName.trim() : '';
+  const serverAccountVerified =
+    typeof payload.serverAccountVerified === 'boolean' ? payload.serverAccountVerified : undefined;
   const now = Math.floor(Date.now() / 1000);
   if (
     payload.exp <= now ||
@@ -75,5 +94,9 @@ export function readQqAccountContext(request: NextRequest): QqAccountContext | u
   return {
     ldpassUserId: payload.ldpassUserId,
     openId: payload.openId,
+    scope,
+    ...(scope === 'group' ? { groupOpenId } : {}),
+    ...(serverAccountName ? { serverAccountName } : {}),
+    ...(typeof serverAccountVerified === 'boolean' ? { serverAccountVerified } : {}),
   };
 }

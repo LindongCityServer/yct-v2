@@ -15,11 +15,11 @@
     "@yct/adapters": "workspace:*",
     "@yct/contracts": "workspace:*",
     "@yct/design-tokens": "workspace:*",
-    "@yct/railway-query": "workspace:*",
-    "@yct/weather-query": "workspace:*",
     "@yct/domain": "workspace:*",
     "@yct/event-bus": "workspace:*",
+    "@yct/railway-query": "workspace:*",
     "@yct/schemas": "workspace:*",
+    "@yct/weather-query": "workspace:*",
     "html-to-image": "^1.11.13",
     "lz-string": "1.5.0",
     "next": "^16.2.9",
@@ -29,6 +29,7 @@
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "sharp": "0.34.5",
+    "three": "0.187.0",
     "web-push": "3.6.7",
     "zod": "^4.4.3"
   },
@@ -38,6 +39,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@types/three": "0.187.0",
     "@types/web-push": "3.6.4",
     "typescript": "^6.0.3"
   }
