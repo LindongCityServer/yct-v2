@@ -35,6 +35,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: POI volume regressions
+        run: pnpm poi:volume:check
+
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 

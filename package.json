@@ -92,7 +92,8 @@
     "web:artifact": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/web-build-artifact.ps1",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs"
+    "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs",
+    "poi:volume:check": "tsx --test scripts/checks/verify-poi-volume.ts"
   },
   "devDependencies": {
     "@yct/legacy-import": "workspace:*",
