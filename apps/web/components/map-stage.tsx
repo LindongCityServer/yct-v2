@@ -6737,18 +6737,13 @@ export function MapStage() {
                         .filter(Boolean)
                         .join(' ')}
                       type="button"
-                      data-map-marker-id={
-                        shape.isArea && browseMode === 'satellite' ? undefined : source.id
-                      }
+                      data-map-marker-id={source.id}
                       key={`${shape.id}-center`}
                       onPointerDown={handleMapMarkerPointerDown}
                       onPointerEnter={() => handleMarkerHoverStart(source.id)}
                       onPointerLeave={() => handleMarkerHoverEnd(source.id)}
                       onClick={() => {
-                        // 卫星图只允许悬停区域标签，不响应点击进入详情。
-                        if (!(shape.isArea && browseMode === 'satellite')) {
-                          handleMapMarkerClick(source);
-                        }
+                        handleMapMarkerClick(source);
                       }}
                       style={
                         {
