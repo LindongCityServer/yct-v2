@@ -165,6 +165,8 @@ export interface RoutePlanOption {
   rideMinutes?: number;
   /** 到达时刻的绝对分钟（服务日口径），供“按到达时间”排序使用。 */
   arrivalSortMinutes?: number;
+  /** 方案总里程相对起终点直线距离的绕行比例，供统一评分惩罚过度绕行。 */
+  detourRatio?: number;
 }
 
 export interface RoutePlanRoadLabel {

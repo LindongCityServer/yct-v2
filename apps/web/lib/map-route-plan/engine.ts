@@ -93,6 +93,7 @@ import {
   type TransitLineDirectionSchedules,
   type TransitRideSelection,
 } from './schedule';
+import { compareRoutePlanOptions, getRouteDetourRatio } from './scoring';
 
 export function getRouteTransportModeLabel(mode: RouteTransportMode, t: Translate): string {
   return t(`map.route.mode.${mode}` as Parameters<Translate>[0]);
@@ -817,6 +818,9 @@ export function selectRoutePlanOptions(
 
 function prepareRoutePlanOptions(options: RoutePlanOption[]): RoutePlanOption[] {
   const deduped = mergeEquivalentTransitRouteOptions(options);
+  for (const option of deduped) {
+    option.detourRatio = getRouteDetourRatio(option);
+  }
   return deduped.filter(
     (candidate) =>
       !deduped.some(
@@ -897,60 +901,6 @@ function dominatesRouteOption(left: RoutePlanOption, right: RoutePlanOption): bo
     left.walkingDistance < right.walkingDistance ||
     left.transferCount < right.transferCount;
   return noWorse && strictlyBetter;
-}
-
-/** 排序时给每次换乘附加的时间惩罚：避免为省几分钟而多换乘一次。 */
-const routeTransferPenaltyMinutes = 8;
-
-function compareRoutePlanOptions(
-  left: RoutePlanOption,
-  right: RoutePlanOption,
-  mode: RoutePlanSortMode = 'time',
-): number {
-  const criteria: Record<RoutePlanSortMode, Array<(option: RoutePlanOption) => number>> = {
-    time: [
-      (option) => option.estimatedMinutes + option.transferCount * routeTransferPenaltyMinutes,
-      (option) => option.walkingDistance,
-      (option) => option.transferCount,
-    ],
-    arrival: [
-      (option) => option.arrivalSortMinutes ?? Number.MAX_SAFE_INTEGER,
-      (option) => option.estimatedMinutes,
-      (option) => option.walkingDistance,
-    ],
-    walking: [
-      (option) => option.walkingDistance,
-      (option) => option.estimatedMinutes,
-      (option) => option.transferCount,
-    ],
-    transfers: [
-      (option) => option.transferCount,
-      (option) => option.estimatedMinutes,
-      (option) => option.walkingDistance,
-    ],
-    fare: [
-      getSortableRouteFare,
-      (option) => option.estimatedMinutes,
-      (option) => option.walkingDistance,
-    ],
-  };
-  for (const readValue of criteria[mode]) {
-    const difference = readValue(left) - readValue(right);
-    if (difference !== 0) {
-      return difference;
-    }
-  }
-  return (
-    left.estimatedDistance - right.estimatedDistance ||
-    left.title.localeCompare(right.title, 'zh-CN')
-  );
-}
-
-function getSortableRouteFare(option: RoutePlanOption): number {
-  if (!option.fare || option.fare.status === 'unavailable') {
-    return Number.POSITIVE_INFINITY;
-  }
-  return option.fare.totalAmount ?? option.fare.knownSubtotal;
 }
 
 function splitTaxiRoadRoute(
@@ -3060,6 +3010,8 @@ export function dedupeConsecutiveCoordinates(
 export interface TransitRouteStop {
   center: [number, number];
   index: number;
+  /** 原始方向站序（含未解析出 marker 的站），用于正确计算站数与区间状态。 */
+  sourceIndex?: number;
   marker: PointMarker;
   stop: TransitLineStopForMap;
 }
@@ -3129,8 +3081,11 @@ function buildTransitRoutePlanOptions(input: {
         continue;
       }
       for (const direction of ['forward', 'reverse'] as const) {
-        const stops = getDirectionalLineStops(line, direction)
-          .map((stop): Omit<TransitRouteStop, 'index'> | undefined => {
+        const directionalStops = getDirectionalLineStops(line, direction);
+        // marker 缺失的站点不丢弃站序：sourceIndex 保留原始方向序号，
+        // 保证站数与区间状态按完整站表计算，避免压缩后漏掉 closed 区间。
+        const stops = directionalStops
+          .map((stop, sourceIndex): Omit<TransitRouteStop, 'index'> | undefined => {
             const marker = findTransitStationMarker(
               stop,
               stationMarkerIndex,
@@ -3138,7 +3093,7 @@ function buildTransitRoutePlanOptions(input: {
               mode.mode,
             );
             const center = marker ? getMarkerCenter(marker) : undefined;
-            return marker && center ? { center, marker, stop } : undefined;
+            return marker && center ? { center, marker, sourceIndex, stop } : undefined;
           })
           .filter((stop): stop is Omit<TransitRouteStop, 'index'> => Boolean(stop))
           .map((stop, index): TransitRouteStop => ({ ...stop, index }));
@@ -3147,7 +3102,7 @@ function buildTransitRoutePlanOptions(input: {
           continue;
         }
 
-        const terminalStop = stops.at(-1)?.stop;
+        const terminalStop = directionalStops.at(-1);
         lineCandidates.push({
           color: line.color ?? profile?.color ?? mode.color,
           direction,
@@ -3182,23 +3137,21 @@ function buildTransitRoutePlanOptions(input: {
     }
   }
 
-  const directOptions = lineCandidates
-    .map((candidate) =>
-      buildDirectTransitLineOption(
-        candidate,
-        input.draft,
-        input.t,
-        input.markerRoadAccessIndex,
-        input.secondaryPoiIndex,
-        input.roadGraph,
-        input.routeCache,
-        input.roadTiming,
-        input.transitFare,
-        railFareDistanceGraph,
-        input.time,
-      ),
-    )
-    .filter((option): option is RoutePlanOption => Boolean(option));
+  const directOptions = lineCandidates.flatMap((candidate) =>
+    buildDirectTransitLineOptions(
+      candidate,
+      input.draft,
+      input.t,
+      input.markerRoadAccessIndex,
+      input.secondaryPoiIndex,
+      input.roadGraph,
+      input.routeCache,
+      input.roadTiming,
+      input.transitFare,
+      railFareDistanceGraph,
+      input.time,
+    ),
+  );
   const transferOptions = buildTransferTransitLineOptions(
     lineCandidates,
     input.draft,
@@ -3239,11 +3192,12 @@ function buildRailFareDistanceGraph(
       continue;
     }
     const mode = line.mode as 'metro' | 'tram';
-    const stops = getDirectionalLineStops(line, 'forward')
-      .map((stop): Omit<TransitRouteStop, 'index'> | undefined => {
+    const directionalStops = getDirectionalLineStops(line, 'forward');
+    const stops = directionalStops
+      .map((stop, sourceIndex): Omit<TransitRouteStop, 'index'> | undefined => {
         const marker = findTransitStationMarker(stop, stationMarkerIndex, pointMarkers, mode);
         const center = marker ? getMarkerCenter(marker) : undefined;
-        return marker && center ? { center, marker, stop } : undefined;
+        return marker && center ? { center, marker, sourceIndex, stop } : undefined;
       })
       .filter((stop): stop is Omit<TransitRouteStop, 'index'> => Boolean(stop))
       .map((stop, index): TransitRouteStop => ({ ...stop, index }));
@@ -3253,7 +3207,8 @@ function buildRailFareDistanceGraph(
       if (!previous || !current) {
         continue;
       }
-      if (getTransitSegmentOperationStatus(line, previous, current) !== 'operating') {
+      const segmentStatus = getTransitSegmentOperationStatus(line, previous, current);
+      if (segmentStatus === 'closed' || segmentStatus === 'planned') {
         continue;
       }
       const configured = getConfiguredTransitSegment(line, previous, current, 'forward');
@@ -3346,6 +3301,7 @@ function isTransitLineServiceEnded(
 function resolveDirectTransitRideTiming(input: {
   line: TransitOverviewLine;
   schedule: TransitLineDirectionSchedules;
+  mode: RouteTransportMode;
   originIndex: number;
   destinationIndex: number;
   time?: RoutePlanTimeContext;
@@ -3366,7 +3322,8 @@ function resolveDirectTransitRideTiming(input: {
     return {
       status: 'estimated',
       transitMinutes: input.estimatedTransitMinutes,
-      waitMinutes: 0,
+      // 无时刻表时也要计入候车时间，不能按 0 分钟等待参与排序与展示。
+      waitMinutes: input.time ? getEstimatedBoardingWaitMinutes(input.mode) : 0,
     };
   }
 
@@ -3431,6 +3388,8 @@ function resolveDirectTransitRideTiming(input: {
 function resolveTransferTransitRideTiming(input: {
   firstLine: TransitOverviewLine;
   secondLine: TransitOverviewLine;
+  firstMode: RouteTransportMode;
+  secondMode: RouteTransportMode;
   firstSchedule: TransitLineDirectionSchedules;
   secondSchedule: TransitLineDirectionSchedules;
   firstOriginIndex: number;
@@ -3470,6 +3429,9 @@ function resolveTransferTransitRideTiming(input: {
       ) {
         return undefined;
       }
+      // 无时刻表时把候车与换乘等待计入时长，不能按 0 分钟参与排序与展示。
+      estimated.first.waitMinutes = getEstimatedBoardingWaitMinutes(input.firstMode);
+      estimated.second.waitMinutes = getDefaultTransferWaitMinutes(input.secondMode);
     }
     return estimated;
   }
@@ -3487,7 +3449,9 @@ function resolveTransferTransitRideTiming(input: {
     if (!first) {
       return undefined;
     }
-    const secondReady = Math.ceil(first.arrivalMinutes + input.transferWalkMinutes);
+    const secondReady = Math.ceil(
+      first.arrivalMinutes + Math.max(input.transferWalkMinutes, routeMinTransferBufferMinutes),
+    );
     const second = selectDepartureRide({
       schedules: input.secondSchedule.schedules,
       originIndex: input.secondTransferIndex,
@@ -3516,20 +3480,21 @@ function resolveTransferTransitRideTiming(input: {
   const secondDeadline = Math.floor(
     input.time.minutes - input.endpointAccessMinutes - input.egressMinutes,
   );
+  const transferBufferMinutes = Math.max(input.transferWalkMinutes, routeMinTransferBufferMinutes);
   // 最晚的第二段班次未必接得上第一段，按到达时刻从晚到早逐个尝试。
   const secondRides = listArrivalRides({
     schedules: input.secondSchedule.schedules,
     originIndex: input.secondTransferIndex,
     destinationIndex: input.secondDestinationIndex,
     deadlineMinutes: secondDeadline,
-    earliestBoardMinutes: Math.ceil(input.time.nowMinutes + input.transferWalkMinutes),
+    earliestBoardMinutes: Math.ceil(input.time.nowMinutes + transferBufferMinutes),
   });
   for (const second of secondRides) {
     const first = selectArrivalRide({
       schedules: input.firstSchedule.schedules,
       originIndex: input.firstOriginIndex,
       destinationIndex: input.firstTransferIndex,
-      deadlineMinutes: Math.floor(second.boardMinutes - input.transferWalkMinutes),
+      deadlineMinutes: Math.floor(second.boardMinutes - transferBufferMinutes),
       earliestBoardMinutes: Math.ceil(
         input.time.nowMinutes + input.endpointAccessMinutes + input.accessMinutes,
       ),
@@ -3634,7 +3599,19 @@ function formatTransitRideStepLabel(
 /** 单线方案被称作“直达”的最大接驳步行分钟数。 */
 const routeDirectTitleWalkLimitMinutes = 8;
 
-function buildDirectTransitLineOption(
+/** 起终点各取最近几站参与直达组合，把候选空间从 1×1 扩到 3×3。 */
+const routeDirectCandidateStopLimit = 3;
+
+/** 首末段接驳步行上限：超过后不再给出该方案。 */
+const routeMaxFeederWalkMinutes = 20;
+
+/** 换乘步行上限：超过后不再给出该换乘方案。 */
+const routeMaxTransferWalkMinutes = 10;
+
+/** 换乘最小缓冲：即使站台就在旁边也预留的最少衔接分钟数。 */
+const routeMinTransferBufferMinutes = 5;
+
+function buildDirectTransitLineOptions(
   candidate: TransitLineDirectionCandidate,
   draft: RoutePlanDraft,
   t: Translate,
@@ -3646,16 +3623,70 @@ function buildDirectTransitLineOption(
   transitFare?: MapSpatialProfile['transitFare'],
   railFareDistanceGraph?: RailFareDistanceGraph,
   time?: RoutePlanTimeContext,
-): RoutePlanOption | undefined {
-  const originStop = findNearestRouteLineStop(draft.origin, candidate.stops);
-  const destinationStop = findNearestRouteLineStop(draft.destination, candidate.stops);
-  if (!originStop || !destinationStop || originStop.index >= destinationStop.index) {
-    return undefined;
+): RoutePlanOption[] {
+  const originStops = findNearestRouteLineStops(
+    draft.origin,
+    candidate.stops,
+    routeDirectCandidateStopLimit,
+  );
+  const destinationStops = findNearestRouteLineStops(
+    draft.destination,
+    candidate.stops,
+    routeDirectCandidateStopLimit,
+  );
+  const options: RoutePlanOption[] = [];
+  const seenPairs = new Set<string>();
+  for (const originStop of originStops) {
+    for (const destinationStop of destinationStops) {
+      if (originStop.index >= destinationStop.index) {
+        continue;
+      }
+      if (originStop.marker.id === destinationStop.marker.id) {
+        continue;
+      }
+      const pairKey = `${originStop.marker.id}\u0000${destinationStop.marker.id}`;
+      if (seenPairs.has(pairKey)) {
+        continue;
+      }
+      seenPairs.add(pairKey);
+      const option = buildDirectTransitLineOptionForStops(
+        candidate,
+        draft,
+        t,
+        markerRoadAccessIndex,
+        secondaryPoiIndex,
+        roadGraph,
+        routeCache,
+        roadTiming,
+        transitFare,
+        railFareDistanceGraph,
+        time,
+        originStop,
+        destinationStop,
+      );
+      if (option) {
+        options.push(option);
+      }
+    }
   }
-  if (originStop.marker.id === destinationStop.marker.id) {
-    return undefined;
-  }
+  return options;
+}
 
+function buildDirectTransitLineOptionForStops(
+  candidate: TransitLineDirectionCandidate,
+  draft: RoutePlanDraft,
+  t: Translate,
+  markerRoadAccessIndex: ReadonlyMap<string, RoadAccessCandidate[]>,
+  secondaryPoiIndex: ReadonlyMap<string, SecondaryPoiLink[]>,
+  roadGraph: RoadRouteGraph | undefined,
+  routeCache: RoutePlanningCache | undefined,
+  roadTiming: MapSpatialProfile['roadTiming'] | undefined,
+  transitFare: MapSpatialProfile['transitFare'] | undefined,
+  railFareDistanceGraph: RailFareDistanceGraph | undefined,
+  time: RoutePlanTimeContext | undefined,
+  originStop: TransitRouteStop,
+  destinationStop: TransitRouteStop,
+): RoutePlanOption | undefined {
   const segmentStops = candidate.stops.slice(originStop.index, destinationStop.index + 1);
   if (!areTransitStopsOperating(candidate.line, segmentStops)) {
     return undefined;
@@ -3706,6 +3737,8 @@ function buildDirectTransitLineOption(
     roadGraph,
     markerRoadAccessIndex,
     routeCache,
+    // 个别区间路网解析失败时只让该段回落为站间直线，避免整条线路被丢弃。
+    { fallbackUnresolvedSegments: true },
   );
   if (requiresTransitRoadRoute(candidate.mode.mode, candidate.line) && !transitRoute.resolved) {
     return undefined;
@@ -3733,6 +3766,10 @@ function buildDirectTransitLineOption(
   const accessMinutes = estimateResolvedWalkRouteMinutes(accessRoute);
   const egressMinutes = estimateResolvedWalkRouteMinutes(egressRoute);
   const endpointAccessMinutes = estimateRouteMinutes(endpointAccessDistance, 72);
+  if (accessMinutes > routeMaxFeederWalkMinutes || egressMinutes > routeMaxFeederWalkMinutes) {
+    // 接驳步行超过上限时不再给出方案，避免把长距离步行当作公交直达。
+    return undefined;
+  }
   const estimatedTransitMinutes = estimateTransitSegmentMinutes(
     segmentStops,
     transitRoute,
@@ -3742,6 +3779,7 @@ function buildDirectTransitLineOption(
   const rideTiming = resolveDirectTransitRideTiming({
     line: candidate.line,
     schedule: candidate.schedule,
+    mode: candidate.mode.mode,
     originIndex: originStop.index,
     destinationIndex: destinationStop.index,
     time,
@@ -3758,7 +3796,11 @@ function buildDirectTransitLineOption(
   const waitMinutes = rideTiming.waitMinutes;
   const estimatedMinutes =
     endpointAccessMinutes + accessMinutes + egressMinutes + transitMinutes + waitMinutes;
-  const stationSpan = Math.max(1, destinationStop.index - originStop.index);
+  const stationSpan = Math.max(
+    1,
+    (destinationStop.sourceIndex ?? destinationStop.index) -
+      (originStop.sourceIndex ?? originStop.index),
+  );
   const coordinates = buildRouteTraceCoordinates(draft, [
     ...accessRoute.coordinates,
     ...transitRoute.coordinates,
@@ -4046,6 +4088,7 @@ function buildTransferTransitLineOptions(
         roadGraph,
         markerRoadAccessIndex,
         routeCache,
+        { fallbackUnresolvedSegments: true },
       );
       const secondTransitRoute = buildTransitSegmentRoute(
         secondSegment,
@@ -4055,6 +4098,7 @@ function buildTransferTransitLineOptions(
         roadGraph,
         markerRoadAccessIndex,
         routeCache,
+        { fallbackUnresolvedSegments: true },
       );
       if (
         (requiresTransitRoadRoute(
@@ -4109,6 +4153,14 @@ function buildTransferTransitLineOptions(
       const endpointAccessMinutes = estimateRouteMinutes(endpointAccessDistance, 72);
       const transferWalkMinutes =
         transferDistance > 0 ? estimateResolvedWalkRouteMinutes(transferRoute) : 0;
+      if (
+        accessMinutes > routeMaxFeederWalkMinutes ||
+        egressMinutes > routeMaxFeederWalkMinutes ||
+        transferWalkMinutes > routeMaxTransferWalkMinutes
+      ) {
+        // 接驳或换乘步行超过上限时不再给出方案。
+        continue;
+      }
       const firstEstimatedTransitMinutes = estimateTransitSegmentMinutes(
         firstSegment,
         firstTransitRoute,
@@ -4124,6 +4176,8 @@ function buildTransferTransitLineOptions(
       const rideTiming = resolveTransferTransitRideTiming({
         firstLine: originCandidate.candidate.line,
         secondLine: destinationCandidate.candidate.line,
+        firstMode: originCandidate.candidate.mode.mode,
+        secondMode: destinationCandidate.candidate.mode.mode,
         firstSchedule: originCandidate.candidate.schedule,
         secondSchedule: destinationCandidate.candidate.schedule,
         firstOriginIndex: originCandidate.originStop.index,
@@ -4177,9 +4231,7 @@ function buildTransferTransitLineOptions(
       const noteMode = shouldUseRoadGraphForTransitMode(originCandidate.candidate.mode.mode)
         ? originCandidate.candidate.mode.mode
         : destinationCandidate.candidate.mode.mode;
-      const defaultTransferWaitMinutes = getDefaultTransferWaitMinutes(
-        destinationCandidate.candidate.mode.mode,
-      );
+      // 候车与换乘等待已统一计入 rideTiming，避免无时刻表时按 0 分钟或重复计罚。
       const estimatedMinutes =
         endpointAccessMinutes +
         accessMinutes +
@@ -4187,7 +4239,7 @@ function buildTransferTransitLineOptions(
         transferWalkMinutes +
         firstTransitMinutes +
         secondTransitMinutes +
-        (scheduled ? totalWaitMinutes : defaultTransferWaitMinutes);
+        totalWaitMinutes;
       const coordinates = buildRouteTraceCoordinates(draft, [
         ...accessRoute.coordinates,
         ...firstTransitRoute.coordinates,
@@ -4471,12 +4523,21 @@ function findNearestRouteLineStop(
   point: [number, number],
   stops: TransitRouteStop[],
 ): TransitRouteStop | undefined {
+  return findNearestRouteLineStops(point, stops, 1)[0];
+}
+
+/** 取距离最近的若干个可上下车站，供直达方案做多候选组合。 */
+function findNearestRouteLineStops(
+  point: [number, number],
+  stops: TransitRouteStop[],
+  limit: number,
+): TransitRouteStop[] {
   return stops
     .filter((stop) => (stop.stop.operationStatus ?? 'operating') === 'operating')
-    .sort(
-      (left, right) =>
-        getCoordinateDistance(point, left.center) - getCoordinateDistance(point, right.center),
-    )[0];
+    .map((stop) => ({ stop, distance: getCoordinateDistance(point, stop.center) }))
+    .sort((left, right) => left.distance - right.distance)
+    .slice(0, Math.max(1, limit))
+    .map((entry) => entry.stop);
 }
 
 function findTransferStopPair(input: {
@@ -4781,27 +4842,98 @@ function requiresTransitRoadRoute(mode: RouteTransportMode, line: TransitOvervie
   return shouldUseRoadGraphForTransitMode(mode) || line.routeMode === 'road';
 }
 
-export function getConfiguredTransitSegment(
+type TransitSegmentOperationStatus = 'operating' | 'planned' | 'closed' | 'unknown';
+
+/** 区间状态取最严：closed > planned > operating > unknown。 */
+const transitSegmentStatusSeverity: Record<TransitSegmentOperationStatus, number> = {
+  unknown: 0,
+  operating: 1,
+  planned: 2,
+  closed: 3,
+};
+
+function mergeTransitSegmentOperationStatus(
+  left: TransitSegmentOperationStatus,
+  right: TransitSegmentOperationStatus,
+): TransitSegmentOperationStatus {
+  return transitSegmentStatusSeverity[left] >= transitSegmentStatusSeverity[right] ? left : right;
+}
+
+function getTransitLineStationSourceIdOrder(line: TransitOverviewLine): string[] {
+  if (!line.stationStops?.length) {
+    return [];
+  }
+  return [...line.stationStops]
+    .sort((left, right) => left.sequence - right.sequence)
+    .map((stop) => stop.stationSourceId?.trim() ?? '')
+    .filter((stationSourceId) => stationSourceId.length > 0);
+}
+
+/** 按 from→to 的乘车方向列出途经的全部站序，包含未解析出 marker 的中间站。 */
+function getTransitStationSourceIdInterval(
   line: TransitOverviewLine,
-  previous: TransitRouteStop,
-  current: TransitRouteStop,
+  fromStationSourceId: string,
+  toStationSourceId: string,
+): string[] | undefined {
+  const order = getTransitLineStationSourceIdOrder(line);
+  const fromIndex = order.indexOf(fromStationSourceId);
+  const toIndex = order.indexOf(toStationSourceId);
+  if (fromIndex < 0 || toIndex < 0) {
+    return undefined;
+  }
+  const step = fromIndex <= toIndex ? 1 : -1;
+  const interval: string[] = [];
+  for (let index = fromIndex; ; index += step) {
+    interval.push(order[index]!);
+    if (index === toIndex) {
+      break;
+    }
+  }
+  return interval;
+}
+
+function getDirectSegmentOperationStatus(
+  line: TransitOverviewLine,
+  fromStationSourceId: string,
+  toStationSourceId: string,
+): TransitSegmentOperationStatus {
+  const path = (line.segmentPaths ?? []).find(
+    (candidate) =>
+      (candidate.fromStationSourceId === fromStationSourceId &&
+        candidate.toStationSourceId === toStationSourceId) ||
+      (candidate.fromStationSourceId === toStationSourceId &&
+        candidate.toStationSourceId === fromStationSourceId),
+  );
+  if (!path) {
+    return 'unknown';
+  }
+  return mergeTransitSegmentOperationStatus(
+    line.operationStatus ?? 'operating',
+    path.operationStatus ?? 'operating',
+  );
+}
+
+function resolveDirectConfiguredTransitSegment(
+  line: TransitOverviewLine,
+  fromStationSourceId: string,
+  toStationSourceId: string,
   direction: 'forward' | 'reverse',
+  operationStatus: TransitSegmentOperationStatus,
 ):
   | {
       mode: TransitLineRouteMode;
-      operationStatus: 'operating' | 'planned' | 'closed';
+      operationStatus: TransitSegmentOperationStatus;
       travelMinutes?: number;
       waypoints: Array<[number, number]>;
     }
   | undefined {
-  const fromStationSourceId = previous.stop.stationSourceId;
-  const toStationSourceId = current.stop.stationSourceId;
-  if (!fromStationSourceId || !toStationSourceId) {
-    return undefined;
-  }
-  const operationStatus = getTransitSegmentOperationStatus(line, previous, current);
-  const configuredPath = getTransitLineSegmentPath(line, previous, current);
-
+  const configuredPath = (line.segmentPaths ?? []).find(
+    (candidate) =>
+      (candidate.fromStationSourceId === fromStationSourceId &&
+        candidate.toStationSourceId === toStationSourceId) ||
+      (candidate.fromStationSourceId === toStationSourceId &&
+        candidate.toStationSourceId === fromStationSourceId),
+  );
   let segmentStartId: string | undefined;
   let pendingWaypoints: TransitLineRouteNodeSnapshot[] = [];
   for (const node of line.routeNodes ?? []) {
@@ -4829,22 +4961,91 @@ export function getConfiguredTransitSegment(
     pendingWaypoints = [];
   }
 
-  const reversePath =
-    configuredPath?.fromStationSourceId === toStationSourceId &&
-    configuredPath.toStationSourceId === fromStationSourceId;
   if (configuredPath) {
+    const reversePath =
+      configuredPath.fromStationSourceId === toStationSourceId &&
+      configuredPath.toStationSourceId === fromStationSourceId;
     const waypoints = filterTransitSegmentWaypoints(configuredPath.waypoints, direction).map(
       (waypoint) => [waypoint.x, waypoint.z] as [number, number],
     );
     return {
       mode: configuredPath.mode,
-      operationStatus: configuredPath.operationStatus ?? 'operating',
+      operationStatus,
       travelMinutes: configuredPath.travelMinutes,
       waypoints: reversePath ? waypoints.reverse() : waypoints,
     };
   }
 
   return undefined;
+}
+
+export function getConfiguredTransitSegment(
+  line: TransitOverviewLine,
+  previous: TransitRouteStop,
+  current: TransitRouteStop,
+  direction: 'forward' | 'reverse',
+):
+  | {
+      mode: TransitLineRouteMode;
+      operationStatus: TransitSegmentOperationStatus;
+      travelMinutes?: number;
+      waypoints: Array<[number, number]>;
+    }
+  | undefined {
+  const fromStationSourceId = previous.stop.stationSourceId;
+  const toStationSourceId = current.stop.stationSourceId;
+  if (!fromStationSourceId || !toStationSourceId) {
+    return undefined;
+  }
+  const interval = getTransitStationSourceIdInterval(line, fromStationSourceId, toStationSourceId);
+  if (!interval || interval.length <= 2) {
+    const operationStatus = getTransitSegmentOperationStatus(line, previous, current);
+    return resolveDirectConfiguredTransitSegment(
+      line,
+      fromStationSourceId,
+      toStationSourceId,
+      direction,
+      operationStatus,
+    );
+  }
+
+  // 中间站缺少 marker 被过滤后，首尾站不再相邻；按完整站序拼接各区间走向，
+  // 避免整段无 waypoints 而退化成直线或被路网解析失败整线丢弃。
+  let mode: TransitLineRouteMode = 'straight';
+  let operationStatus: TransitSegmentOperationStatus = 'unknown';
+  let travelMinutes = 0;
+  let hasTravelMinutes = false;
+  const waypoints: Array<[number, number]> = [];
+  for (let index = 1; index < interval.length; index += 1) {
+    const fromId = interval[index - 1]!;
+    const toId = interval[index]!;
+    const pairStatus = getDirectSegmentOperationStatus(line, fromId, toId);
+    operationStatus = mergeTransitSegmentOperationStatus(operationStatus, pairStatus);
+    const segment = resolveDirectConfiguredTransitSegment(
+      line,
+      fromId,
+      toId,
+      direction,
+      pairStatus,
+    );
+    if (!segment) {
+      continue;
+    }
+    if (segment.mode === 'road') {
+      mode = 'road';
+    }
+    if (segment.travelMinutes !== undefined) {
+      travelMinutes += segment.travelMinutes;
+      hasTravelMinutes = true;
+    }
+    waypoints.push(...segment.waypoints);
+  }
+  return {
+    mode,
+    operationStatus,
+    travelMinutes: hasTravelMinutes ? travelMinutes : undefined,
+    waypoints,
+  };
 }
 
 function areTransitStopsOperating(line: TransitOverviewLine, stops: TransitRouteStop[]): boolean {
@@ -4865,7 +5066,9 @@ function areTransitStopsOperating(line: TransitOverviewLine, stops: TransitRoute
     if (!previous || !current) {
       continue;
     }
-    if (getTransitSegmentOperationStatus(line, previous, current) !== 'operating') {
+    const segmentStatus = getTransitSegmentOperationStatus(line, previous, current);
+    // unknown 表示缺少区间配置，不代表停运；只有明确 closed/planned 才拦下。
+    if (segmentStatus === 'closed' || segmentStatus === 'planned') {
       return false;
     }
   }
@@ -4876,25 +5079,24 @@ function getTransitSegmentOperationStatus(
   line: TransitOverviewLine,
   previous: TransitRouteStop,
   current: TransitRouteStop,
-): 'operating' | 'planned' | 'closed' {
+): TransitSegmentOperationStatus {
   const fromStationSourceId = previous.stop.stationSourceId;
   const toStationSourceId = current.stop.stationSourceId;
   if (!fromStationSourceId || !toStationSourceId) {
-    return 'operating';
+    return 'unknown';
   }
-  const path = (line.segmentPaths ?? []).find(
-    (candidate) =>
-      (candidate.fromStationSourceId === fromStationSourceId &&
-        candidate.toStationSourceId === toStationSourceId) ||
-      (candidate.fromStationSourceId === toStationSourceId &&
-        candidate.toStationSourceId === fromStationSourceId),
-  );
-  const statuses = [line.operationStatus ?? 'operating', path?.operationStatus ?? 'operating'];
-  return statuses.includes('closed')
-    ? 'closed'
-    : statuses.includes('planned')
-      ? 'planned'
-      : 'operating';
+  const interval = getTransitStationSourceIdInterval(line, fromStationSourceId, toStationSourceId);
+  if (!interval || interval.length < 2) {
+    return getDirectSegmentOperationStatus(line, fromStationSourceId, toStationSourceId);
+  }
+  let status: TransitSegmentOperationStatus = 'unknown';
+  for (let index = 1; index < interval.length; index += 1) {
+    status = mergeTransitSegmentOperationStatus(
+      status,
+      getDirectSegmentOperationStatus(line, interval[index - 1]!, interval[index]!),
+    );
+  }
+  return status;
 }
 
 function filterTransitSegmentWaypoints(
@@ -5759,6 +5961,14 @@ export function getDefaultTransferWaitMinutes(mode: RouteTransportMode): number 
     return 3;
   }
   return 4;
+}
+
+/**
+ * 线路缺少班次时刻表时的候车分钟估算。
+ * 取默认换乘等待的一半：公交 4 分钟、地铁 2 分钟，其余 2 分钟。
+ */
+export function getEstimatedBoardingWaitMinutes(mode: RouteTransportMode): number {
+  return Math.max(2, Math.round(getDefaultTransferWaitMinutes(mode) / 2));
 }
 
 export function formatRoutePlanDistance(distance: number, t?: Translate): string {
