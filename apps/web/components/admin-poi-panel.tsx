@@ -39,6 +39,13 @@ import { CurrentPlayerLocationButton } from './current-player-location-button';
 import { AdminRefreshButton } from './admin-refresh-button';
 import { LayeredMapTile } from './layered-map-tile';
 import { MaterialSymbol } from './material-symbol';
+import { PoiVolumeHeightEditor } from './poi-volume-height-editor';
+import {
+  buildMapVolumeFromGeometry,
+  getPerShapeVolumeBounds,
+  getVolumeShapeCount,
+  synchronizePoiVolumeGeometry,
+} from '../lib/poi-volume';
 import { PoiFacilityEditor, PoiFacilityRow } from './poi-facility-editor';
 import { ProgressiveImage } from './progressive-image';
 import { SegmentedControl } from './segmented-control';
@@ -2450,8 +2457,12 @@ function AdminPoiBusinessDetailsFields({
 function normalizePoiSpatialInput(
   spatial: MapMarkerSpatialMetadata | undefined,
   categoryId: string,
-  geometryType?: MapGeometry['type'],
+  geometry?: MapGeometry | MapGeometry['type'],
 ): MapMarkerSpatialMetadata | undefined {
+  const geometryType = typeof geometry === 'string' ? geometry : geometry?.type;
+  if (geometry && typeof geometry !== 'string') {
+    spatial = synchronizePoiVolumeGeometry(spatial, geometry);
+  }
   const isRoadGeometry = geometryType === 'LineString';
   const isRoadCategory = isRoadPoiCategory(categoryId);
   const networkKind =
@@ -2563,102 +2574,20 @@ function parseCommaSeparatedValues(value: string): string[] | undefined {
   return values.length > 0 ? values : undefined;
 }
 
-function getVolumeShapeCount(geometry: MapGeometry | undefined): number {
-  if (!geometry) {
-    return 0;
-  }
-  if (geometry.type === 'MultiRectangle') {
-    return geometry.rectangles.length;
-  }
-  if (geometry.type === 'MultiPolygon') {
-    return geometry.coordinates.length;
-  }
-  if (geometry.type === 'Rectangle' || geometry.type === 'Polygon') {
-    return 1;
-  }
-  return 0;
-}
-
-function getPerShapeVolumeBounds(
-  volume: MapMarkerSpatialMetadata['volume'],
-  shapeCount: number,
-  fallbackMinY: number,
-): Array<{ minY: number; maxY: number }> {
-  const fallback = { minY: fallbackMinY, maxY: fallbackMinY + 4 };
-  if (!volume) {
-    return Array.from({ length: shapeCount }, () => fallback);
-  }
-  if (volume.type === 'ExtrudedRectangle' || volume.type === 'ExtrudedPolygon') {
-    return Array.from({ length: shapeCount }, () => ({
-      minY: volume.minY,
-      maxY: volume.maxY,
-    }));
-  }
-  return Array.from({ length: shapeCount }, (_, index) => {
-    const item = volume.volumes[index] ?? volume.volumes[0];
-    return item ? { minY: item.minY, maxY: item.maxY } : fallback;
-  });
-}
-
-function buildMapVolumeFromGeometry(
-  geometry: MapGeometry,
-  firstY: number,
-  secondY: number,
-  perShapeBounds?: Array<{ minY: number; maxY: number }>,
-): MapMarkerSpatialMetadata['volume'] {
-  const minY = Math.min(firstY, secondY);
-  const maxY = Math.max(firstY, secondY);
-  const shapeBounds = (index: number) => perShapeBounds?.[index] ?? { minY, maxY };
-  if (geometry.type === 'Rectangle') {
-    return { type: 'ExtrudedRectangle', bounds: geometry.bounds, minY, maxY };
-  }
-  if (geometry.type === 'MultiRectangle') {
-    return {
-      type: 'MultiExtrudedRectangle',
-      volumes: geometry.rectangles.map((bounds, index) => ({ bounds, ...shapeBounds(index) })),
-    };
-  }
-  if (geometry.type === 'Polygon') {
-    return { type: 'ExtrudedPolygon', coordinates: geometry.coordinates, minY, maxY };
-  }
-  if (geometry.type === 'MultiPolygon') {
-    return {
-      type: 'MultiExtrudedPolygon',
-      volumes: geometry.coordinates.map((coordinates, index) => ({
-        coordinates,
-        ...shapeBounds(index),
-      })),
-    };
-  }
-  return undefined;
-}
-
-function getVolumeHeightBounds(
-  volume: MapMarkerSpatialMetadata['volume'],
-): { minY: number; maxY: number } | undefined {
-  if (!volume) {
-    return undefined;
-  }
-  if (volume.type === 'ExtrudedRectangle' || volume.type === 'ExtrudedPolygon') {
-    return { minY: volume.minY, maxY: volume.maxY };
-  }
-  const minY = Math.min(...volume.volumes.map((item) => item.minY));
-  const maxY = Math.max(...volume.volumes.map((item) => item.maxY));
-  return Number.isFinite(minY) && Number.isFinite(maxY) ? { minY, maxY } : undefined;
-}
-
 function PoiSpatialMetadataEditor({
   categoryId,
   geometry,
   onChange,
+  onVolumeValidityChange,
   value,
 }: Readonly<{
   categoryId: string;
   geometry?: MapGeometry;
   onChange: (value: MapMarkerSpatialMetadata | undefined) => void;
   value?: MapMarkerSpatialMetadata;
+  onVolumeValidityChange: (valid: boolean) => void;
 }>) {
-  const normalizedValue = normalizePoiSpatialInput(value, categoryId, geometry?.type);
+  const normalizedValue = normalizePoiSpatialInput(value, categoryId, geometry);
   const update = (patch: Partial<MapMarkerSpatialMetadata>) => {
     onChange(compactPoiSpatialMetadata({ ...normalizedValue, ...patch }));
   };
@@ -2694,28 +2623,12 @@ function PoiSpatialMetadataEditor({
       },
     });
   };
-  const volumeBounds = getVolumeHeightBounds(normalizedValue?.volume);
   const volumeShapeCount = getVolumeShapeCount(geometry);
   const perShapeVolumeBounds = getPerShapeVolumeBounds(
     normalizedValue?.volume,
     volumeShapeCount,
     normalizedValue?.defaultY ?? 64,
   );
-  const updateVolumeShapeBounds = (
-    index: number,
-    patch: Partial<{ minY: number; maxY: number }>,
-  ) => {
-    if (!geometry) {
-      return;
-    }
-    const next = perShapeVolumeBounds.map((item, currentIndex) =>
-      currentIndex === index ? { ...item, ...patch } : item,
-    );
-    const first = next[0] ?? { minY: normalizedValue?.defaultY ?? 64, maxY: 68 };
-    update({
-      volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, next),
-    });
-  };
   const regionGeometrySupported = Boolean(
     geometry && ['Rectangle', 'MultiRectangle', 'Polygon', 'MultiPolygon'].includes(geometry.type),
   );
@@ -2944,6 +2857,7 @@ function PoiSpatialMetadataEditor({
             checked={Boolean(normalizedValue?.volume)}
             onChange={(event) => {
               const minY = normalizedValue?.defaultY ?? 64;
+              onVolumeValidityChange(true);
               update({
                 volume:
                   event.currentTarget.checked && geometry
@@ -2955,81 +2869,17 @@ function PoiSpatialMetadataEditor({
           <span>按当前区域生成 2.5D 体块</span>
         </label>
         {normalizedValue?.volume && geometry ? (
-          volumeShapeCount > 1 ? (
-            <div className="admin-poi-volume-shape-list">
-              {perShapeVolumeBounds.map((bounds, index) => (
-                <div className="admin-poi-edit-coordinate-fields" key={index}>
-                  <label>
-                    <span>{`形状 ${index + 1} 底部 Y`}</span>
-                    <input
-                      type="number"
-                      value={bounds.minY}
-                      onChange={(event) => {
-                        const minY = parseOptionalFiniteNumber(event.currentTarget.value);
-                        if (minY !== undefined) {
-                          updateVolumeShapeBounds(index, { minY });
-                        }
-                      }}
-                    />
-                  </label>
-                  <label>
-                    <span>{`形状 ${index + 1} 顶部 Y`}</span>
-                    <input
-                      type="number"
-                      value={bounds.maxY}
-                      onChange={(event) => {
-                        const maxY = parseOptionalFiniteNumber(event.currentTarget.value);
-                        if (maxY !== undefined) {
-                          updateVolumeShapeBounds(index, { maxY });
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="admin-poi-edit-coordinate-fields">
-              <label>
-                <span>体块底部 Y</span>
-                <input
-                  type="number"
-                  value={volumeBounds?.minY ?? ''}
-                  onChange={(event) => {
-                    const minY = parseOptionalFiniteNumber(event.currentTarget.value);
-                    if (minY !== undefined) {
-                      update({
-                        volume: buildMapVolumeFromGeometry(
-                          geometry,
-                          minY,
-                          volumeBounds?.maxY ?? minY + 4,
-                        ),
-                      });
-                    }
-                  }}
-                />
-              </label>
-              <label>
-                <span>体块顶部 Y</span>
-                <input
-                  type="number"
-                  value={volumeBounds?.maxY ?? ''}
-                  onChange={(event) => {
-                    const maxY = parseOptionalFiniteNumber(event.currentTarget.value);
-                    if (maxY !== undefined) {
-                      update({
-                        volume: buildMapVolumeFromGeometry(
-                          geometry,
-                          volumeBounds?.minY ?? maxY - 4,
-                          maxY,
-                        ),
-                      });
-                    }
-                  }}
-                />
-              </label>
-            </div>
-          )
+          <PoiVolumeHeightEditor
+            bounds={perShapeVolumeBounds}
+            onValidityChange={onVolumeValidityChange}
+            onChange={(bounds) => {
+              const first = bounds[0];
+              if (!first) return;
+              update({
+                volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, bounds),
+              });
+            }}
+          />
         ) : null}
       </PoiEditorSection>
       <PoiEditorSection summary="地铁出入口、道路与高速编号" title="标记符号">
@@ -3154,11 +3004,7 @@ function EditLegacyPoiMarkerDialog({
     href: marker.href ?? '',
     imageUrls: getPoiImageUrls(marker),
     geometry: marker.geometry,
-    spatial: normalizePoiSpatialInput(
-      marker.spatial,
-      marker.categoryId ?? '',
-      marker.geometry.type,
-    ),
+    spatial: normalizePoiSpatialInput(marker.spatial, marker.categoryId ?? '', marker.geometry),
     parentMarkerId: marker.parentMarkerId ?? '',
     floorLabel: marker.floorLabel ?? '',
     boundRegionMarkerIds: marker.boundRegionMarkerIds ?? [],
@@ -3174,6 +3020,7 @@ function EditLegacyPoiMarkerDialog({
   const [isDirty, setIsDirty] = useState(false);
   const [pointYText, setPointYText] = useState(() => formatPointCoordinateY(marker.spatial));
   const [activeTab, setActiveTab] = useState<PoiEditTab>('basic');
+  const [volumeInputsValid, setVolumeInputsValid] = useState(true);
   const selectedCategory = categories.find((category) => category.id === form.categoryId);
   const iconOptions = selectedCategory?.iconMapping.iconFileNames ?? [];
   /** 简介工作台复用投稿表单结构，仅主标题字段名不同。 */
@@ -3227,6 +3074,11 @@ function EditLegacyPoiMarkerDialog({
   };
 
   const save = async (): Promise<boolean> => {
+    if (!volumeInputsValid) {
+      setActiveTab('advanced');
+      setError('请检查体块高度：顶部 Y 必须大于底部 Y，且两个字段均须填写完整。');
+      return false;
+    }
     if (!form.label.trim()) {
       setError('请填写标记点名称。');
       return false;
@@ -3260,7 +3112,7 @@ function EditLegacyPoiMarkerDialog({
               : extractCoordinateYDraftValues(geometryDraft),
         },
         form.categoryId,
-        geometryResult.geometry.type,
+        geometryResult.geometry,
       ),
       parentMarkerId: form.parentMarkerId.trim(),
       floorLabel: form.floorLabel.trim(),
@@ -3519,6 +3371,7 @@ function EditLegacyPoiMarkerDialog({
             onChange={(spatial) => updateForm({ spatial })}
           />
           <PoiSpatialMetadataEditor
+            onVolumeValidityChange={setVolumeInputsValid}
             categoryId={form.categoryId}
             geometry={buildMapGeometryFromDraft(geometryDraft).geometry}
             value={form.spatial}
@@ -4929,7 +4782,7 @@ function EditPoiSubmissionDialog({
     spatial: normalizePoiSpatialInput(
       submission?.spatial,
       submission?.categoryId ?? categories[0]?.id ?? '',
-      submission?.geometry.type,
+      submission?.geometry,
     ),
   }));
   const [geometryDraft, setGeometryDraft] = useState<PoiGeometryDraft>(() =>
@@ -4946,6 +4799,7 @@ function EditPoiSubmissionDialog({
   }, [form.spatial?.coordinateY, form.spatial?.defaultY, geometryDraft.type]);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState<PoiEditTab>('basic');
+  const [volumeInputsValid, setVolumeInputsValid] = useState(true);
   /** 自动保存后拿到的草稿 id：新建弹窗用它继续做 PATCH，避免重复创建。 */
   const [draftId, setDraftId] = useState<string | null>(
     submission?.status === 'draft' ? submission.id : null,
@@ -5014,6 +4868,10 @@ function EditPoiSubmissionDialog({
       return null;
     };
 
+    if (!volumeInputsValid) {
+      return fail('advanced', '请检查体块高度：顶部 Y 必须大于底部 Y，且两个字段均须填写完整。');
+    }
+
     if (!form.title.trim()) {
       return fail('basic', '请填写地点名称。');
     }
@@ -5051,7 +4909,7 @@ function EditPoiSubmissionDialog({
               : extractCoordinateYDraftValues(geometryDraft),
         },
         form.categoryId,
-        geometry.type,
+        geometry,
       ),
       parentMarkerId: form.parentMarkerId.trim(),
       floorLabel: form.floorLabel.trim(),
@@ -5563,6 +5421,7 @@ function EditPoiSubmissionDialog({
             onChange={(spatial) => updateForm({ spatial })}
           />
           <PoiSpatialMetadataEditor
+            onVolumeValidityChange={setVolumeInputsValid}
             categoryId={form.categoryId}
             geometry={buildMapGeometryFromDraft(geometryDraft).geometry}
             value={form.spatial}

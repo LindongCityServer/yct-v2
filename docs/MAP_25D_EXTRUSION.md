@@ -38,6 +38,17 @@
 
 管理员在后台设置的显式体块高度优先于上述默认值。
 
+### 体块轮廓与高度输入
+
+- 二维 `geometry` 是体块轮廓的权威来源；`spatial.volume` 中的轮廓是对应快照，
+  不支持通过它另设一套独立的建筑边界。提交时两者的几何类型、坐标、子形状数量和
+  顺序必须完全一致。API 同时接收体块时必须提供区域几何，不一致返回校验错误。
+- 后台在载入已有 POI 和保存当前区域时同步体块轮廓，保留各子形状的 `minY/maxY`。
+  旧单高度体块编辑为多形状时按原高度展开；切换为点或线后移除体块。已有存储不做
+  批量改写，重新编辑保存时才同步。
+- 高度字段保留输入草稿，不交换顶部和底部；空值或 `maxY <= minY` 会显示错误，
+  包括工具栏保存和快捷保存都不能提交，允许继续完成多位数及小数输入。
+
 ## 3. 正负形状与逐形状高度
 
 - `MultiRectangle` / `MultiPolygon` 的 `shapeRoles` 为 `subtract` 时，该形状从
@@ -77,8 +88,12 @@
 
 ```powershell
 pnpm map:extrusion:check     # 默认高度、面积指数、细长修正、墙面可见性与配色
+pnpm poi:volume:check        # 高度输入语义、轮廓一致性及旧数据编辑兼容
 pnpm --filter @yct/web typecheck
 ```
+
+浏览器输入回归沿用仓库的外部 Playwright 约定：设置 `PLAYWRIGHT_MODULE_PATH` 后运行
+`node scripts/checks/verify-poi-volume-browser.cjs`。测试仅启动回环地址的临时页面。
 
 手工验收：
 

@@ -5654,9 +5654,9 @@ img.map-player-list-avatar.is-offline {
   display: grid;
   gap: 8px;
   border-radius: 12px;
-  background: var(--yct-color-surface-panel, #fff);
+  background: var(--yct-color-surface-panel);
   padding: 12px;
-  color: var(--yct-color-text, #0f172a);
+  color: var(--yct-color-text);
   font-size: 12px;
   box-shadow: 0 10px 30px rgb(15 23 42 / 18%);
 }
@@ -5697,7 +5697,7 @@ img.map-player-list-avatar.is-offline {
   display: grid;
   place-items: center;
   height: 100vh;
-  color: var(--yct-color-text, #0f172a);
+  color: var(--yct-color-text);
   font-size: 14px;
 }
 
@@ -5709,7 +5709,7 @@ img.map-player-list-avatar.is-offline {
   display: flex;
   gap: 6px;
   border-radius: 10px;
-  background: var(--yct-color-surface-panel, #fff);
+  background: var(--yct-color-surface-panel);
   padding: 6px;
   box-shadow: 0 8px 24px rgb(15 23 42 / 16%);
 }
@@ -5719,13 +5719,13 @@ img.map-player-list-avatar.is-offline {
   border-radius: 7px;
   background: transparent;
   padding: 5px 10px;
-  color: var(--yct-color-text, #0f172a);
+  color: var(--yct-color-text);
   font-size: 12px;
   cursor: pointer;
 }
 
 .map-3d-prototype-modes button[aria-pressed='true'] {
-  background: var(--yct-color-primary, #0f766e);
+  background: var(--yct-color-primary);
   color: #fff;
 }
 

@@ -5345,9 +5345,9 @@
   display: grid;
   gap: var(--yct-space-3);
   padding: var(--yct-space-4);
-  border: 1px solid var(--yct-color-warning, #d97706);
+  border: 1px solid var(--yct-color-warning);
   border-radius: var(--yct-radius-lg);
-  background: color-mix(in srgb, var(--yct-color-warning, #d97706) 8%, var(--yct-color-surface));
+  background: color-mix(in srgb, var(--yct-color-warning) 8%, var(--yct-color-surface));
 }
 
 .admin-api-token-created-heading {
@@ -5428,8 +5428,8 @@
 }
 
 .admin-api-token-status.is-active {
-  background: color-mix(in srgb, var(--yct-color-success, #15803d) 14%, transparent);
-  color: var(--yct-color-success, #15803d);
+  background: color-mix(in srgb, var(--yct-color-success) 14%, transparent);
+  color: var(--yct-color-success);
 }
 
 .admin-api-token-status.is-expired,
