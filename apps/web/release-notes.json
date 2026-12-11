@@ -5,8 +5,8 @@
     {
       "version": "2.32.1",
       "releasedAt": "2026-12-11T10:35:54.774Z",
-      "sourceFingerprint": "ecb3027c8557df69ba3630bcef6c8e7a0b95f5d16fec9a6958dc51a3050595a2",
-      "themes": ["map"],
+      "sourceFingerprint": "9201abf626a4e38b7c38963e7cd1409bc3b2b9292ceb54f625aeb7c688f4a234",
+      "themes": ["map", "web"],
       "changes": [
         {
           "category": "fix",
