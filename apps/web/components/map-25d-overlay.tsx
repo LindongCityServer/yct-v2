@@ -120,7 +120,7 @@ function signedArea(ring: Array<[number, number]>): number {
 
 function orientRing(ring: Array<[number, number]>, clockwise: boolean): Array<[number, number]> {
   const area = signedArea(ring);
-  if ((area > 0) === clockwise) {
+  if (area > 0 === clockwise) {
     return [...ring].reverse();
   }
   return ring;
@@ -142,19 +142,12 @@ function buildVolumeRings(
     const isCourtyard = options.courtyardAreaIds.has(marker.id);
     if (isCourtyard) continue;
     const selected = marker.id === options.focusedMarkerId;
-    const semanticColor = resolvePoiSemanticColor(
-      marker.categoryId,
-      options.areaColorByCategory,
-    );
+    const semanticColor = resolvePoiSemanticColor(marker.categoryId, options.areaColorByCategory);
     const baseColor = marker.spatial?.style?.fillColor ?? BUILDING_ROOF_COLOR;
     const palette = getExtrusionPalette(selected ? semanticColor : baseColor);
     shapeSets.forEach((rings, shapeIndex) => {
       const cleanRings = rings
-        .map((ring) =>
-          ring.filter(
-            ([x, z]) => Number.isFinite(x) && Number.isFinite(z),
-          ),
-        )
+        .map((ring) => ring.filter(([x, z]) => Number.isFinite(x) && Number.isFinite(z)))
         .filter((ring) => ring.length >= 3);
       const outer = cleanRings[0];
       if (!outer || outer.length < 3) return;
@@ -164,11 +157,9 @@ function buildVolumeRings(
       const height =
         explicitHeight !== undefined
           ? explicitHeight
-          : getDefaultBuildingHeightBlocks(
-              marker.categoryId,
-              footprint.area,
-              footprint.aspect,
-            );
+          : getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect, {
+              forceBuilding: marker.spatial?.areaKind === 'building',
+            });
       if (!(height > 0) || !Number.isFinite(height)) return;
       const dimmed = Boolean(options.focusedMarkerId) && !selected;
       volumes.push({
@@ -179,9 +170,7 @@ function buildVolumeRings(
         roofColor: palette.roof,
         roofStrokeColor: palette.roofStroke,
         wallColors: palette.walls,
-        roofOpacity: selected
-          ? 0.86
-          : getExtrusionRoofOpacity(marker.spatial?.style?.fillOpacity),
+        roofOpacity: selected ? 0.86 : getExtrusionRoofOpacity(marker.spatial?.style?.fillOpacity),
         wallOpacity: dimmed ? 0.3 : map25DMaxWallOpacity,
         dimmed,
       });
@@ -190,10 +179,7 @@ function buildVolumeRings(
   return volumes;
 }
 
-function wallTone(
-  from: [number, number],
-  to: [number, number],
-): number {
+function wallTone(from: [number, number], to: [number, number]): number {
   const edgeX = to[0] - from[0];
   const edgeZ = to[1] - from[1];
   const length = Math.hypot(edgeX, edgeZ) || 1;

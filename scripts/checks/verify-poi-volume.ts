@@ -11,8 +11,13 @@ import {
 import {
   buildMapVolumeFromGeometry,
   getPerShapeVolumeBounds,
+  getPoiVolumeHeight,
   getPoiVolumeHeightError,
+  getPoiVolumeHeightInputError,
+  getPoiVolumeShapeIndexForLayer,
   synchronizePoiVolumeGeometry,
+  withPoiVolumeHeight,
+  withUniformPoiVolumeHeight,
 } from '../../apps/web/lib/poi-volume';
 
 const first = { minX: 0, minZ: 0, maxX: 40, maxZ: 30 };
@@ -164,4 +169,49 @@ test('#62 switching to a non-area removes volume; ordinary POIs remain accepted'
   assert.equal(next.volume, undefined);
   assert.equal(next.defaultY, 64);
   assert.equal(poiSubmissionSchema.safeParse(payload(point, next)).success, true);
+});
+
+test('height field derives from bounds and moves only the top Y', () => {
+  assert.equal(getPoiVolumeHeight({ minY: 64, maxY: 84 }), 20);
+  assert.deepEqual(withPoiVolumeHeight({ minY: 64, maxY: 68 }, 20), { minY: 64, maxY: 84 });
+  assert.deepEqual(withPoiVolumeHeight({ minY: -3.5, maxY: 0.25 }, 3.75), {
+    minY: -3.5,
+    maxY: 0.25,
+  });
+});
+
+test('uniform height keeps each shape base Y', () => {
+  assert.deepEqual(
+    withUniformPoiVolumeHeight(
+      [
+        { minY: 64, maxY: 68 },
+        { minY: 70, maxY: 90 },
+      ],
+      10,
+    ),
+    [
+      { minY: 64, maxY: 74 },
+      { minY: 70, maxY: 80 },
+    ],
+  );
+  assert.deepEqual(withUniformPoiVolumeHeight([], 10), []);
+});
+
+test('workspace layer path maps to the right shape index for every region type', () => {
+  assert.equal(getPoiVolumeShapeIndexForLayer('Rectangle', '0:0'), 0);
+  assert.equal(getPoiVolumeShapeIndexForLayer('MultiRectangle', '2:0'), 2);
+  assert.equal(getPoiVolumeShapeIndexForLayer('Polygon', '0:1'), 0);
+  assert.equal(getPoiVolumeShapeIndexForLayer('MultiPolygon', '1:0'), 1);
+  assert.equal(getPoiVolumeShapeIndexForLayer('Point', '0:0'), null);
+  assert.equal(getPoiVolumeShapeIndexForLayer('LineString', '0:0'), null);
+});
+
+test('height input rejects empty, zero, negative and inconsistent values', () => {
+  const bounds = [{ minY: 64, maxY: 84 }];
+  assert.ok(getPoiVolumeHeightInputError(bounds, [Number.NaN]));
+  assert.ok(getPoiVolumeHeightInputError(bounds, [0]));
+  assert.ok(getPoiVolumeHeightInputError(bounds, [-1]));
+  assert.ok(getPoiVolumeHeightInputError(bounds, [16]));
+  assert.equal(getPoiVolumeHeightInputError(bounds, [20]), undefined);
+  assert.equal(getPoiVolumeHeightInputError([{ minY: -3.5, maxY: 0.25 }], [3.75]), undefined);
 });

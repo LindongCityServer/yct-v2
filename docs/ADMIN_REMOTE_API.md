@@ -247,6 +247,41 @@ Authorization: Bearer <token>
 线路/班次的 body 字段较多，且随 schema 版本变化；建议先在后台页面完成一次操作，用浏览器开发者工具
 复制真实请求体，再改造成脚本。远程接口不提供另一套字段定义。
 
+### 4.6 区域 POI 的显式院落 / 楼栋
+
+区域 POI 可以在 `spatial.areaKind` 写 `"courtyard"`（平面院落）或 `"building"`（挤出楼栋）；
+缺省时按“场地类目 / 嵌套子区域 / volume”启发式判断。
+
+```json
+{
+  "operations": [
+    { "method": "GET", "path": "/api/admin/map/poi-submissions?status=published" },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/map/poi-submissions/<poiId>",
+      "body": {
+        "title": "示例公园",
+        "categoryId": "park",
+        "geometry": {
+          "type": "Rectangle",
+          "bounds": { "minX": 0, "minZ": 0, "maxX": 40, "maxZ": 30 }
+        },
+        "spatial": { "areaKind": "building" }
+      }
+    }
+  ]
+}
+```
+
+注意：
+
+- 两条 PATCH 都是**整表单/整对象替换**语义，`spatial` 会整体覆盖；请先 `GET` 当前记录，把
+  原有 `volume/style/defaultY` 等字段一并回传，否则会被清空；
+- 设置 `areaKind` 时必须同时提供区域 `geometry`，且只允许矩形/多矩形/多边形/多重多边形；
+- `"courtyard"` 不能与 `spatial.volume` 同时存在，schema 会返回 400；
+- 旧标记点路径是 `PATCH /api/admin/map/legacy-markers/<markerId>`，必填字段是 `label` 而不是 `title`；
+- 已发布投稿修改后会按公开快照重新读取，无需额外发布动作。
+
 ## 5. 审计与故障排查
 
 - 每次非 `dryRun` 的批量调用会发布 `AdminRemoteBatchExecuted` 领域事件，记录操作数量、成功/失败数、

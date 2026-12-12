@@ -39,12 +39,17 @@ import { CurrentPlayerLocationButton } from './current-player-location-button';
 import { AdminRefreshButton } from './admin-refresh-button';
 import { LayeredMapTile } from './layered-map-tile';
 import { MaterialSymbol } from './material-symbol';
-import { PoiVolumeHeightEditor } from './poi-volume-height-editor';
+import { PoiVolumeEnableControl, PoiVolumeHeightEditor } from './poi-volume-height-editor';
+import { PoiAreaKindSelect } from './poi-area-kind-select';
 import {
   buildMapVolumeFromGeometry,
   getPerShapeVolumeBounds,
+  getPoiVolumeHeight,
+  getPoiVolumeShapeIndexForLayer,
   getVolumeShapeCount,
   synchronizePoiVolumeGeometry,
+  withUniformPoiVolumeHeight,
+  type PoiVolumeHeightBounds,
 } from '../lib/poi-volume';
 import { PoiFacilityEditor, PoiFacilityRow } from './poi-facility-editor';
 import { ProgressiveImage } from './progressive-image';
@@ -2463,6 +2468,10 @@ function normalizePoiSpatialInput(
   if (geometry && typeof geometry !== 'string') {
     spatial = synchronizePoiVolumeGeometry(spatial, geometry);
   }
+  // 院落是平面：历史/远程数据若同时带 volume，进入编辑器时就按院落语义清掉体块。
+  if (spatial?.areaKind === 'courtyard' && spatial.volume) {
+    spatial = { ...spatial, volume: undefined };
+  }
   const isRoadGeometry = geometryType === 'LineString';
   const isRoadCategory = isRoadPoiCategory(categoryId);
   const networkKind =
@@ -2850,36 +2859,60 @@ function PoiSpatialMetadataEditor({
             }
           />
         </label>
-        <label className="admin-inline-checkbox">
-          <input
-            type="checkbox"
-            disabled={!volumeSupported}
-            checked={Boolean(normalizedValue?.volume)}
-            onChange={(event) => {
-              const minY = normalizedValue?.defaultY ?? 64;
-              onVolumeValidityChange(true);
-              update({
-                volume:
-                  event.currentTarget.checked && geometry
-                    ? buildMapVolumeFromGeometry(geometry, minY, minY + 4)
-                    : undefined,
-              });
-            }}
-          />
-          <span>按当前区域生成 2.5D 体块</span>
-        </label>
-        {normalizedValue?.volume && geometry ? (
-          <PoiVolumeHeightEditor
-            bounds={perShapeVolumeBounds}
-            onValidityChange={onVolumeValidityChange}
-            onChange={(bounds) => {
-              const first = bounds[0];
-              if (!first) return;
-              update({
-                volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, bounds),
-              });
-            }}
-          />
+        {regionGeometrySupported ? (
+          <>
+            <PoiAreaKindSelect
+              value={normalizedValue?.areaKind}
+              onChange={(areaKind) =>
+                update({
+                  areaKind,
+                  volume: areaKind === 'courtyard' ? undefined : normalizedValue?.volume,
+                })
+              }
+            />
+            <p className="muted">
+              自动：场地类目（公园、停车场、车站等）或内部套着 ≥2
+              个区域几何时判院落，其余判楼栋；显式选择会覆盖该启发式。院落是平面，不能同时设置显式体块。
+            </p>
+          </>
+        ) : null}
+        {volumeSupported ? (
+          <>
+            <p className="muted admin-poi-volume-hint">
+              底部/顶部 Y 都是 Minecraft 世界绝对高度（海拔），体块高度 = 顶部 Y − 底部 Y，1 格约 1
+              米。2.5D 预览只按高差绘制（需在地图图层面板打开「俯视 2.5D」），不会按底部 Y
+              把体块抬到对应海拔。
+            </p>
+            {normalizedValue?.areaKind === 'courtyard' ? (
+              <p className="muted">院落保持平面；需要体块高度时请把区域类型改为楼栋或自动。</p>
+            ) : normalizedValue?.volume && geometry ? (
+              <PoiVolumeHeightEditor
+                bounds={perShapeVolumeBounds}
+                onValidityChange={onVolumeValidityChange}
+                onChange={(bounds) => {
+                  const first = bounds[0];
+                  if (!first) return;
+                  update({
+                    volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, bounds),
+                  });
+                }}
+                onClear={() => {
+                  onVolumeValidityChange(true);
+                  update({ volume: undefined });
+                }}
+              />
+            ) : geometry ? (
+              <PoiVolumeEnableControl
+                onEnable={(height) => {
+                  const minY = normalizedValue?.defaultY ?? 64;
+                  onVolumeValidityChange(true);
+                  update({
+                    volume: buildMapVolumeFromGeometry(geometry, minY, minY + height),
+                  });
+                }}
+              />
+            ) : null}
+          </>
         ) : null}
       </PoiEditorSection>
       <PoiEditorSection summary="地铁出入口、道路与高速编号" title="标记符号">
@@ -2920,6 +2953,125 @@ function PoiSpatialMetadataEditor({
         </div>
       </PoiEditorSection>
     </>
+  );
+}
+
+function PoiGeometryVolumeEditor({
+  defaultMinY,
+  geometry,
+  onChange,
+  onValidityChange,
+  shapeIndex,
+  spatial,
+}: Readonly<{
+  defaultMinY: number;
+  geometry?: MapGeometry;
+  onChange: (spatial: MapMarkerSpatialMetadata | undefined) => void;
+  onValidityChange: (valid: boolean) => void;
+  shapeIndex: number | null;
+  spatial?: MapMarkerSpatialMetadata;
+}>) {
+  const shapeCount = getVolumeShapeCount(geometry);
+  if (!geometry || shapeCount === 0) {
+    return null;
+  }
+  const bounds = getPerShapeVolumeBounds(spatial?.volume, shapeCount, defaultMinY);
+  const formatHeight = (value: number) => String(Math.round(value * 100) / 100);
+  const updateBounds = (next: PoiVolumeHeightBounds[]) => {
+    const first = next[0];
+    if (!first) {
+      return;
+    }
+    onChange({
+      ...spatial,
+      volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, next),
+    });
+  };
+  const clearVolume = () => {
+    onValidityChange(true);
+    onChange({ ...spatial, volume: undefined });
+  };
+  const enableVolume = (height: number) => {
+    updateBounds(withUniformPoiVolumeHeight(bounds, height));
+    onValidityChange(true);
+  };
+  if (shapeIndex === null) {
+    return (
+      <fieldset className="poi-editor-subsection">
+        <legend>整体体块</legend>
+        <PoiAreaKindSelect
+          value={spatial?.areaKind}
+          onChange={(areaKind) => {
+            onValidityChange(true);
+            onChange({
+              ...spatial,
+              areaKind,
+              volume: areaKind === 'courtyard' ? undefined : spatial?.volume,
+            });
+          }}
+        />
+        <p className="muted">显式院落/楼栋优先于分类与子区域启发式；院落是平面，会清除显式体块。</p>
+        {spatial?.areaKind === 'courtyard' ? (
+          <p className="muted">院落保持平面；需要体块高度时请把区域类型改为楼栋或自动。</p>
+        ) : spatial?.volume ? (
+          <>
+            <p className="muted">
+              {`显式体块：${bounds
+                .map(
+                  (item, index) => `形状 ${index + 1} ${formatHeight(getPoiVolumeHeight(item))} 格`,
+                )
+                .join(' · ')}`}
+            </p>
+            <PoiVolumeHeightEditor
+              bounds={bounds}
+              onChange={updateBounds}
+              onClear={clearVolume}
+              onValidityChange={onValidityChange}
+            />
+          </>
+        ) : (
+          <>
+            <p className="muted">
+              当前跟随分类和占地自动估算高度。填写高度会为全部形状启用显式体块。
+            </p>
+            <PoiVolumeEnableControl onEnable={enableVolume} />
+          </>
+        )}
+      </fieldset>
+    );
+  }
+  const selectedBounds = bounds[shapeIndex] ?? bounds[0];
+  if (!selectedBounds) {
+    return null;
+  }
+  return (
+    <fieldset className="poi-editor-subsection">
+      <legend>{`形状 ${shapeIndex + 1} 体块`}</legend>
+      {spatial?.areaKind === 'courtyard' ? (
+        <p className="muted">院落保持平面；需要体块高度时请把区域类型改为楼栋或自动。</p>
+      ) : spatial?.volume ? (
+        <PoiVolumeHeightEditor
+          bounds={[selectedBounds]}
+          onChange={(nextBounds) => {
+            const next = nextBounds[0];
+            if (!next) {
+              return;
+            }
+            updateBounds(bounds.map((item, index) => (index === shapeIndex ? next : item)));
+          }}
+          onClear={clearVolume}
+          onValidityChange={onValidityChange}
+          showUniform={false}
+        />
+      ) : (
+        <>
+          <p className="muted">
+            尚未启用显式体块。启用后会先为全部形状生成同一高度，再回来逐形状调整。
+          </p>
+          <PoiVolumeEnableControl onEnable={enableVolume} />
+        </>
+      )}
+    </fieldset>
   );
 }
 
@@ -3076,7 +3228,9 @@ function EditLegacyPoiMarkerDialog({
   const save = async (): Promise<boolean> => {
     if (form.spatial?.volume && !volumeInputsValid) {
       setActiveTab('advanced');
-      setError('请检查体块高度：顶部 Y 必须大于底部 Y，且两个字段均须填写完整。');
+      setError(
+        '请检查体块高度：底部 Y、高度和顶部 Y 都必须填写有效数字，且顶部 Y 必须大于底部 Y。',
+      );
       return false;
     }
     if (!form.label.trim()) {
@@ -3179,6 +3333,7 @@ function EditLegacyPoiMarkerDialog({
       );
     }
 
+    const volumeGeometry = buildMapGeometryFromDraft(geometryDraft).geometry;
     return (
       <VisualEditorShell
         actions={
@@ -3206,6 +3361,20 @@ function EditLegacyPoiMarkerDialog({
           draft={geometryDraft}
           entityLabel={marker.label}
           pointYText={pointYText}
+          renderVolumeEditor={
+            getVolumeShapeCount(volumeGeometry) > 0
+              ? (shapeIndex) => (
+                  <PoiGeometryVolumeEditor
+                    defaultMinY={form.spatial?.defaultY ?? 64}
+                    geometry={volumeGeometry}
+                    onChange={(spatial) => updateForm({ spatial })}
+                    onValidityChange={setVolumeInputsValid}
+                    shapeIndex={shapeIndex}
+                    spatial={form.spatial}
+                  />
+                )
+              : undefined
+          }
           tilePreviewConfig={tilePreviewConfig}
           onChange={updateGeometryDraft}
           onPointYChange={(value) => {
@@ -4869,7 +5038,10 @@ function EditPoiSubmissionDialog({
     };
 
     if (form.spatial?.volume && !volumeInputsValid) {
-      return fail('advanced', '请检查体块高度：顶部 Y 必须大于底部 Y，且两个字段均须填写完整。');
+      return fail(
+        'advanced',
+        '请检查体块高度：底部 Y、高度和顶部 Y 都必须填写有效数字，且顶部 Y 必须大于底部 Y。',
+      );
     }
 
     if (!form.title.trim()) {
@@ -5125,6 +5297,7 @@ function EditPoiSubmissionDialog({
       );
     }
 
+    const volumeGeometry = buildMapGeometryFromDraft(geometryDraft).geometry;
     return (
       <VisualEditorShell
         actions={
@@ -5152,6 +5325,20 @@ function EditPoiSubmissionDialog({
           draft={geometryDraft}
           entityLabel={submission?.title ?? 'POI'}
           pointYText={pointYText}
+          renderVolumeEditor={
+            getVolumeShapeCount(volumeGeometry) > 0
+              ? (shapeIndex) => (
+                  <PoiGeometryVolumeEditor
+                    defaultMinY={form.spatial?.defaultY ?? 64}
+                    geometry={volumeGeometry}
+                    onChange={(spatial) => updateForm({ spatial })}
+                    onValidityChange={setVolumeInputsValid}
+                    shapeIndex={shapeIndex}
+                    spatial={form.spatial}
+                  />
+                )
+              : undefined
+          }
           tilePreviewConfig={tilePreviewConfig}
           onChange={updateGeometryDraft}
           onPointYChange={(value) => {
@@ -7651,6 +7838,7 @@ function PoiStandaloneGeometryWorkspace({
   onChange,
   onPointYChange,
   pointYText,
+  renderVolumeEditor,
   showCoordinateY = true,
   showGroupStructureActions = false,
   tilePreviewConfig,
@@ -7669,6 +7857,8 @@ function PoiStandaloneGeometryWorkspace({
   onChange: (draft: PoiGeometryDraft) => void;
   onPointYChange: (value: string) => void;
   pointYText: string;
+  /** 区域几何的体块高度编辑器；null 表示全局属性，数字表示选中的分形状。 */
+  renderVolumeEditor?: (shapeIndex: number | null) => ReactNode;
   /** 区划没有高度，隐藏坐标里的 Y 字段。 */
   showCoordinateY?: boolean;
   /** 选中边界时在检查器里直接提供结构操作。 */
@@ -8170,6 +8360,10 @@ function PoiStandaloneGeometryWorkspace({
   }`;
   const selectedLayerGroup = layerSelection
     ? (layerGroups.find((group) => group.path === layerSelection.path) ?? null)
+    : null;
+  // 体块按分形状编辑：多矩形/多重多边形取图层路径的第一段，单形状固定 0。
+  const selectedVolumeShapeIndex = selectedLayerGroup
+    ? getPoiVolumeShapeIndexForLayer(draft.type, selectedLayerGroup.path)
     : null;
   const selectedPointIndex = layerSelection?.index ?? null;
   const selectedPoint =
@@ -9148,7 +9342,15 @@ function PoiStandaloneGeometryWorkspace({
                   {showCoordinateY &&
                   draft.type !== 'Rectangle' &&
                   draft.type !== 'MultiRectangle' ? (
-                    <Field label={<>高度 Y</>}>
+                    <Field
+                      label={
+                        <>
+                          {draft.type === 'Polygon' || draft.type === 'MultiPolygon'
+                            ? '坐标 Y'
+                            : '高度 Y'}
+                        </>
+                      }
+                    >
                       <Input
                         inputMode="decimal"
                         placeholder="继承默认"
@@ -9158,6 +9360,11 @@ function PoiStandaloneGeometryWorkspace({
                     </Field>
                   ) : null}
                 </div>
+                {draft.type === 'Polygon' || draft.type === 'MultiPolygon' ? (
+                  <p className="poi-visual-panel-empty">
+                    顶点 Y 只保存坐标海拔，不参与 2.5D 体块；体块高度请在形状属性里设置。
+                  </p>
+                ) : null}
               </>
             ) : selectedLayerGroup ? (
               <>
@@ -9213,6 +9420,15 @@ function PoiStandaloneGeometryWorkspace({
                     ) : null}
                   </div>
                 ) : null}
+                {selectedVolumeShapeIndex !== null && renderVolumeEditor ? (
+                  <div className="poi-visual-volume-section">
+                    <div className="poi-visual-inspector-heading">
+                      <strong>体块高度</strong>
+                      <span>{`形状 ${selectedVolumeShapeIndex + 1}`}</span>
+                    </div>
+                    {renderVolumeEditor(selectedVolumeShapeIndex)}
+                  </div>
+                ) : null}
                 <p className="poi-visual-panel-empty">
                   {draft.type === 'Rectangle' || draft.type === 'MultiRectangle'
                     ? '在左侧选择矩形的 4 个顶点之一编辑坐标；修改顶点会同步更新它所在的两条边。'
@@ -9235,6 +9451,15 @@ function PoiStandaloneGeometryWorkspace({
                     <dd>{geometrySizeLabel}</dd>
                   </div>
                 </dl>
+                {renderVolumeEditor ? (
+                  <div className="poi-visual-volume-section">
+                    <div className="poi-visual-inspector-heading">
+                      <strong>体块高度</strong>
+                      <span>全部形状</span>
+                    </div>
+                    {renderVolumeEditor(null)}
+                  </div>
+                ) : null}
                 {globalFields}
                 <p className="poi-visual-panel-empty">
                   在画布或图层树中单击选中，双击直接进入编辑。

@@ -182,6 +182,7 @@ export const mapMarkerSpatialMetadataSchema = z
       })
       .optional(),
     style: mapStyleBindingSchema.optional(),
+    areaKind: z.enum(['courtyard', 'building']).optional(),
     volume: mapVolumeGeometrySchema.optional(),
     dynamicSymbol: z
       .object({
@@ -493,6 +494,43 @@ function validatePoiVolumeGeometry(
   }
 }
 
+/** 显式区域类型只允许用于区域几何；院落是平面，不能同时设置显式体块。 */
+function validatePoiAreaKindGeometry(
+  value: {
+    geometry?: z.infer<typeof mapGeometrySchema>;
+    spatial?: z.infer<typeof mapMarkerSpatialMetadataSchema>;
+  },
+  context: z.RefinementCtx,
+): void {
+  const areaKind = value.spatial?.areaKind;
+  if (!areaKind) {
+    return;
+  }
+  if (!value.geometry) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '设置院落/楼栋时必须同时提供当前区域几何。',
+      path: ['geometry'],
+    });
+    return;
+  }
+  if (!['Rectangle', 'MultiRectangle', 'Polygon', 'MultiPolygon'].includes(value.geometry.type)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '院落/楼栋只允许用于矩形或多边形区域 POI。',
+      path: ['spatial', 'areaKind'],
+    });
+    return;
+  }
+  if (areaKind === 'courtyard' && value.spatial?.volume) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '院落是平面区域，不能同时设置显式体块。',
+      path: ['spatial', 'volume'],
+    });
+  }
+}
+
 function validatePoiTraversalBarrierGeometry(
   value: {
     categoryId?: string;
@@ -544,6 +582,7 @@ export const poiSubmissionSchema = z
   })
   .superRefine(validatePoiAddressRoadBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);
 
 export const poiSubmissionReviewDecisionSchema = z.object({
@@ -573,6 +612,7 @@ const poiSubmissionAdminUpdateBaseSchema = z.object({
 export const poiSubmissionAdminUpdateSchema = poiSubmissionAdminUpdateBaseSchema
   .superRefine(validatePoiAddressRoadBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);
 
 export const poiSubmissionAdminCreateSchema = poiSubmissionAdminUpdateBaseSchema
@@ -583,6 +623,7 @@ export const poiSubmissionAdminCreateSchema = poiSubmissionAdminUpdateBaseSchema
   })
   .superRefine(validatePoiAddressRoadBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);
 
 export const poiConflictDecisionUpdateSchema = z.object({
@@ -621,6 +662,7 @@ export const legacyMapMarkerAdminUpdateSchema = z
   })
   .superRefine(validatePoiAddressRoadBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
+  .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);
 
 export const mapMarkerSourceConfigSchema = z.object({
