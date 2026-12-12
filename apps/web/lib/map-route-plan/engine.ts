@@ -1431,8 +1431,9 @@ function createRouteStepDetail(
   label: string,
   meta?: string,
   kind?: RoutePlanStepDetail['kind'],
+  markerId?: string,
 ): RoutePlanStepDetail {
-  return { icon, label, meta, kind };
+  return { icon, label, meta, kind, markerId };
 }
 
 export function getRouteStepMarkerText(step: RoutePlanStep, t: Translate): string {
@@ -4568,6 +4569,7 @@ export function buildTransitStopStepDetails(stops: TransitRouteStop[]): RoutePla
         formatMarkerDisplayName(stop.marker.label),
         undefined,
         'place_pass',
+        stop.marker.id,
       ),
     );
 }

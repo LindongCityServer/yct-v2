@@ -18,6 +18,8 @@ const surfaceSelector = [
   '.map-marker-list',
   '.map-coordinate-pick-hint',
   '.map-toolbar',
+  '.map-3d-control-bar',
+  '.map-measure-panel',
   '.map-poi-detail-panel',
   '.map-layer-panel',
   '.transit-visual-route-panel',

@@ -30,6 +30,8 @@ export interface Map3DShape {
   opacity: number;
   flatColor: string;
   flatOpacity: number;
+  /** 分类语义色：选中态把整个体块染成该颜色（与 2D 选中样式一致）。 */
+  selectionColor: string;
   selected: boolean;
 }
 
@@ -161,16 +163,17 @@ export function buildMap3DShapes(
       const footprint = getRingFootprintMetrics(outer);
       const explicitHeight = getExplicitHeight(marker.spatial, shapeIndex);
       // 3D 里大占地楼栋如果只有 6 格高，会像一块巨大的平板；给楼栋一个更高的
-      // 下限，显式 volume 仍然优先。
-      const height =
-        explicitHeight !== undefined
+      // 下限，显式 volume 仍然优先。显式/启发式院落始终是平面。
+      const height = isCourtyard
+        ? 0
+        : explicitHeight !== undefined
           ? explicitHeight
-          : isCourtyard
-            ? 0
-            : Math.max(
-                10,
-                getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect),
-              );
+          : Math.max(
+              10,
+              getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect, {
+                forceBuilding: marker.spatial?.areaKind === 'building',
+              }),
+            );
       shapes.push({
         markerId: marker.id,
         label: marker.label,
@@ -183,6 +186,7 @@ export function buildMap3DShapes(
         opacity: selected ? 0.94 : isCourtyard ? 0.32 : 0.86,
         flatColor: isCourtyard ? semanticColor : baseColor,
         flatOpacity: isCourtyard ? 0.3 : 0.16,
+        selectionColor: semanticColor,
         selected,
       });
     });

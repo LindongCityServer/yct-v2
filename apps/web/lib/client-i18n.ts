@@ -389,6 +389,7 @@ export type CommonMessageKey =
   | 'map.layer.map3d'
   | 'map.layer.map3dHidden'
   | 'map.layer.map3dVisible'
+  | 'map.layer.map3dHint'
   | 'map.3d.title'
   | 'map.3d.rotateLeft'
   | 'map.3d.rotateRight'
@@ -637,6 +638,7 @@ export type CommonMessageKey =
   | 'map.share.title'
   | 'map.share.unavailable'
   | 'map.toolbar.reset'
+  | 'map.toolbar.toggle3d'
   | 'map.toolbar.zoomIn'
   | 'map.toolbar.zoomOut'
   | 'map.title'
@@ -1325,6 +1327,12 @@ export type CommonMessageKey =
   | 'shortcut.listOpen'
   | 'shortcut.listSelect'
   | 'shortcut.map'
+  | 'shortcut.map3d'
+  | 'shortcut.map3dOrbit'
+  | 'shortcut.map3dPinchPitch'
+  | 'shortcut.map3dPinchRotate'
+  | 'shortcut.map3dPitch'
+  | 'shortcut.map3dRotate'
   | 'shortcut.moveElement'
   | 'shortcut.openMenu'
   | 'shortcut.openTemplateLibrary'
@@ -2339,5 +2347,3 @@ export function useI18n() {
     [locale],
   );
 }
-
-

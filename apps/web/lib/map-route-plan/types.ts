@@ -189,6 +189,8 @@ export interface RoutePlanStepDetail {
   kind?: 'process' | 'place_origin' | 'place_pass' | 'place_destination';
   label: string;
   meta?: string;
+  /** 沿途站点对应的地图 POI id：避免仅按名称匹配到同名但类别不符的站点（如公交站 vs 地铁站）。 */
+  markerId?: string;
 }
 
 export interface RoutePlanTraceSegment {

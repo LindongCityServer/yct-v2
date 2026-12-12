@@ -532,6 +532,44 @@ export function KeyboardShortcutBridge() {
           </section>
         ) : null}
 
+        {isMapPage ? (
+          <section className="shortcut-section" aria-labelledby="shortcut-map-3d-title">
+            <h3 id="shortcut-map-3d-title">{t('shortcut.map3d')}</h3>
+            <dl className="shortcut-list">
+              <div>
+                <dt>{t('shortcut.map3dRotate')}</dt>
+                <dd>
+                  <KeyboardKeys keys={['Q / E', 'Home / End']} />
+                </dd>
+              </div>
+              <div>
+                <dt>{t('shortcut.map3dPitch')}</dt>
+                <dd>
+                  <KeyboardKeys keys={['R / V', 'PgUp / PgDn']} />
+                </dd>
+              </div>
+              <div>
+                <dt>{t('shortcut.map3dOrbit')}</dt>
+                <dd>
+                  <KeyboardKeys keys={['滚轮拖拽']} />
+                </dd>
+              </div>
+              <div>
+                <dt>{t('shortcut.map3dPinchPitch')}</dt>
+                <dd>
+                  <KeyboardKeys keys={['双指上下移']} />
+                </dd>
+              </div>
+              <div>
+                <dt>{t('shortcut.map3dPinchRotate')}</dt>
+                <dd>
+                  <KeyboardKeys keys={['双指旋转']} />
+                </dd>
+              </div>
+            </dl>
+          </section>
+        ) : null}
+
         {isLineEditorPage
           ? EDITOR_SHORTCUT_GROUPS.map((group) => {
               const shortcuts = LINE_EDITOR_SHORTCUT_IDS.map(
