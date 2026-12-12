@@ -3,6 +3,80 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.33.0",
+      "releasedAt": "2026-12-12T12:18:59.607Z",
+      "sourceFingerprint": "1bcaf37b3e8a42a7f642bd5bbe8dad373fc4b63a44e52f5f8d660400f915a354",
+      "themes": ["map", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "真 3D 地图视图正式上线：支持 2D/3D 平滑切换、平移缩放、旋转俯仰（鼠标/键盘/触屏）与体块生长收缩动画"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "支持 WebGL 的设备默认以 3D 视图加载地图，2D 视图由 3D 渲染器俯视呈现；不支持设备继续保持 2D 视图"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图新增可拖动的视角控制浮窗与指北针，指北针随当前朝向与俯仰角实时变化"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图支持路线规划展示：起终点填充图标、上下车站/沿途站点与出入口按优先级保留，无关 POI 隐藏"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图支持选中道路/地铁线路高亮：强调色加粗、沿线站名分字摆放、被体块遮挡时淡化显示"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图新增当前位置白边蓝点与回到当前位置跳转，并支持通过俯仰角手势/键盘在 2D/3D 之间切换"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图道路与线路名称改为沿路径逐字摆放，缩放时线宽保持屏幕可读"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "后台 POI 编辑支持显式指定院落/楼栋区域类型，并可按分体块编辑高度"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复 3D 地图标签被体块遮挡时直接裁切、道路名逐字重叠、比例尺不更新等问题"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复路线规划沿途站按名称误匹配同名异类站点（例如公交线匹配到地铁站）"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复 3D 地图起终点 pin/flag 图标在字体未就绪时显示异常"
+        },
+        {
+          "category": "perf",
+          "breaking": false,
+          "summary": "3D 地图标签、线宽与瓦片按视距动态调整并缓存，缩放与视图切换更流畅"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "3D 地图按明暗主题调整背景与体块配色，图层面板移除 2.5D 入口"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
       "version": "2.32.0",
       "releasedAt": "2026-12-10T07:32:08.940Z",
       "sourceFingerprint": "c6b79ea2381a9c55331be4110c1d51a98c3026abbcde80fd88a35a0f8560e653",

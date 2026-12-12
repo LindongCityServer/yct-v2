@@ -6,10 +6,43 @@
 ## Unreleased
 
 <!-- changelog:unreleased:start -->
-区间：2026-12-05T14:34:47.118Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-10T07:32:08.940Z → 当前时间；已合并 PR 1 个。
+
+### 修复
+- 修复区域 POI 标签详情入口（[#64](https://github.com/LindongCityServer/yct-v2/pull/64)，@WangKai-878787，关闭 [#58](https://github.com/LindongCityServer/yct-v2/issues/58)）
+<!-- changelog:unreleased:end -->
+
+## 2.31.2 — 2026-12-08
+
+<!-- changelog:release:2.31.2:start -->
+区间：2.31.1（2026-12-05T14:34:47.118Z） → 2.31.2（2026-12-08T14:29:46.078Z）；已合并 PR 0 个。
 
 本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
-<!-- changelog:unreleased:end -->
+<!-- changelog:release:2.31.2:end -->
+
+## 2.31.3 — 2026-12-10
+
+<!-- changelog:release:2.31.3:start -->
+区间：2.31.2（2026-12-08T14:29:46.078Z） → 2.31.3（2026-12-10T00:40:18.901Z）；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+<!-- changelog:release:2.31.3:end -->
+
+## 2.31.4 — 2026-12-10
+
+<!-- changelog:release:2.31.4:start -->
+区间：2.31.3（2026-12-10T00:40:18.901Z） → 2.31.4（2026-12-10T01:35:36.880Z）；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+<!-- changelog:release:2.31.4:end -->
+
+## 2.32.0 — 2026-12-10
+
+<!-- changelog:release:2.32.0:start -->
+区间：2.31.4（2026-12-10T01:35:36.880Z） → 2.32.0（2026-12-10T07:32:08.940Z）；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+<!-- changelog:release:2.32.0:end -->
 
 ## 2.31.1 — 2026-12-05
 
