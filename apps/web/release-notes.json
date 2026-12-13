@@ -3,6 +3,55 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.33.1",
+      "releasedAt": "2026-12-13T05:20:39.608Z",
+      "sourceFingerprint": "100515427d6e444ee019ed2a48f43bb2b1944399bb2b5bbacd19675b87a3dad8",
+      "themes": ["map", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图天空改为按临东日出日落连续渐变，并随俯仰、朝向与画幅实时更新，浅色主题夜间按黄昏显示"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图锚点随俯仰角在画面中心与底部 1/5~1/4 之间动态调整，选中体块按当前视角自动取景并计算不溢出画面的最大放大倍数"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图道路加宽到最小 10 米、拐角改用棱台补全断点，悬停道路或搜索条目时高亮整条路径并优先显示其标签"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图道路名按可视范围智能放置：同一条路最多两个且尽量分散，编号与路名错开显示，同路两个路名之间需夹着其它标签，竖排路名方向修正"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复 3D 地图使用带透明通道的瓦片源时出现的黑块与边缘损坏"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "通过按钮进入 3D 视图时保持当前视角高度与朝向、仅让体块生长，快捷键与手势进入的初始视角不受影响"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "后台 POI 编辑支持显式选择区域类型（自动/院落/楼栋）与分形状体块高度，并按地图估算高度预填"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "3D 地图视角控制条展开收起方向调整，帮助中心补充 3D 地图与区域体块说明"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.33.0",
       "releasedAt": "2026-12-12T12:18:59.607Z",
       "sourceFingerprint": "1bcaf37b3e8a42a7f642bd5bbe8dad373fc4b63a44e52f5f8d660400f915a354",
