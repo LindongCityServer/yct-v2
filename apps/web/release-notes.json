@@ -5,7 +5,7 @@
     {
       "version": "2.33.1",
       "releasedAt": "2026-12-13T05:20:39.608Z",
-      "sourceFingerprint": "100515427d6e444ee019ed2a48f43bb2b1944399bb2b5bbacd19675b87a3dad8",
+      "sourceFingerprint": "19d4bc3dbcd5575ee871d2807b23b3b07023bb10b9212a321a142f9b97136f91",
       "themes": ["map", "web"],
       "changes": [
         {
