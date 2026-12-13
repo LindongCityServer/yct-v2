@@ -7,6 +7,9 @@ import {
   withUniformPoiVolumeHeight,
   type PoiVolumeHeightBounds,
 } from '../lib/poi-volume';
+import { Button } from './ui/button';
+import { Field, FieldGroup, Input } from './ui/field';
+import { FormErrorText } from './ui/status';
 
 interface VolumeDraft {
   minY: string;
@@ -40,6 +43,9 @@ function parseDrafts(drafts: VolumeDraft[]): {
 /**
  * 体块高度编辑器：底部 Y（海拔）、高度、顶部 Y 三个字段同步；高度只移动顶部，
  * 底部 Y 只移动底部，遵循 #60 “不静默改写用户未编辑的字段”。
+ *
+ * 字段与按钮全部使用展示板登记的标准控件（Field / Input / Button），
+ * 说明文案只在 FAQ 中维护，编辑器内不再重复大段解释。
  */
 export function PoiVolumeHeightEditor({
   bounds,
@@ -57,7 +63,6 @@ export function PoiVolumeHeightEditor({
   showUniform?: boolean;
 }>) {
   const errorId = useId();
-  const uniformErrorId = useId();
   const incomingKey = JSON.stringify(bounds);
   const lastEmittedKey = useRef(incomingKey);
   const validityCallbackRef = useRef(onValidityChange);
@@ -170,42 +175,31 @@ export function PoiVolumeHeightEditor({
   return (
     <div className="admin-poi-volume-shape-list">
       {showUniform && drafts.length > 1 ? (
-        <fieldset className="poi-editor-subsection admin-poi-volume-uniform">
-          <legend>统一高度</legend>
+        <FieldGroup label="统一高度">
           <div className="admin-poi-volume-uniform-row">
-            <label>
-              <span>全部形状统一高度</span>
-              <input
+            <Field label="全部形状统一高度" error={uniformError || undefined}>
+              <Input
                 type="number"
                 min="0.1"
                 step="any"
                 value={uniformHeight}
                 placeholder={uniformPlaceholder}
-                aria-invalid={Boolean(uniformError)}
-                aria-describedby={uniformError ? uniformErrorId : undefined}
                 onChange={(event) => {
                   setUniformHeight(event.currentTarget.value);
                   setUniformError('');
                 }}
               />
-            </label>
-            <button type="button" onClick={applyUniformHeight}>
+            </Field>
+            <Button variant="secondary" onClick={applyUniformHeight}>
               应用到全部形状
-            </button>
+            </Button>
           </div>
-          <p className="muted">保持每个形状自己的底部 Y，只把顶部 Y 设为底部 Y + 统一高度。</p>
-          {uniformError ? (
-            <p id={uniformErrorId} role="alert">
-              {uniformError}
-            </p>
-          ) : null}
-        </fieldset>
+        </FieldGroup>
       ) : null}
       {drafts.map((draft, index) => (
         <div className="admin-poi-edit-coordinate-fields admin-poi-volume-shape-row" key={index}>
-          <label>
-            <span>{drafts.length > 1 ? `形状 ${index + 1} 底部 Y` : '体块底部 Y'}</span>
-            <input
+          <Field label={drafts.length > 1 ? `形状 ${index + 1} 底部 Y` : '体块底部 Y'}>
+            <Input
               type="number"
               step="any"
               required
@@ -214,10 +208,9 @@ export function PoiVolumeHeightEditor({
               aria-describedby={error ? errorId : undefined}
               onChange={(event) => updateBound(index, 'minY', event.currentTarget.value)}
             />
-          </label>
-          <label>
-            <span>{drafts.length > 1 ? `形状 ${index + 1} 高度` : '体块高度'}</span>
-            <input
+          </Field>
+          <Field label={drafts.length > 1 ? `形状 ${index + 1} 高度` : '体块高度'}>
+            <Input
               type="number"
               min="0.1"
               step="any"
@@ -227,10 +220,9 @@ export function PoiVolumeHeightEditor({
               aria-describedby={error ? errorId : undefined}
               onChange={(event) => updateHeight(index, event.currentTarget.value)}
             />
-          </label>
-          <label>
-            <span>{drafts.length > 1 ? `形状 ${index + 1} 顶部 Y` : '体块顶部 Y'}</span>
-            <input
+          </Field>
+          <Field label={drafts.length > 1 ? `形状 ${index + 1} 顶部 Y` : '体块顶部 Y'}>
+            <Input
               type="number"
               step="any"
               required
@@ -239,24 +231,25 @@ export function PoiVolumeHeightEditor({
               aria-describedby={error ? errorId : undefined}
               onChange={(event) => updateBound(index, 'maxY', event.currentTarget.value)}
             />
-          </label>
+          </Field>
         </div>
       ))}
-      {error ? (
-        <p id={errorId} role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <FormErrorText id={errorId}>{error}</FormErrorText> : null}
       {onClear ? (
-        <button type="button" onClick={onClear}>
+        <Button variant="secondary" onClick={onClear}>
           恢复默认高度（取消显式体块）
-        </button>
+        </Button>
       ) : null}
     </div>
   );
 }
 
-/** 尚未启用显式体块时，用一个高度输入创建体块；替代原来的“生成 2.5D 体块”复选框。 */
+/**
+ * 尚未启用显式体块时，用一个高度输入创建体块；替代原来的“生成 2.5D 体块”复选框。
+ *
+ * `defaultHeight` 由调用方按 `/map` 的估算高度传入（如 3D 视图当前绘制的高度），
+ * 调用方切换形状或估算值变化时会同步刷新输入。
+ */
 export function PoiVolumeEnableControl({
   defaultHeight = 4,
   onEnable,
@@ -266,9 +259,16 @@ export function PoiVolumeEnableControl({
   onEnable: (height: number) => void;
   disabled?: boolean;
 }>) {
-  const [height, setHeight] = useState(String(defaultHeight));
+  const defaultText = String(defaultHeight);
+  const [height, setHeight] = useState(defaultText);
+  const [syncedDefault, setSyncedDefault] = useState(defaultText);
   const [error, setError] = useState('');
-  const errorId = useId();
+  useEffect(() => {
+    if (defaultText === syncedDefault) return;
+    setSyncedDefault(defaultText);
+    setHeight(defaultText);
+    setError('');
+  }, [defaultText, syncedDefault]);
   const apply = () => {
     const parsed = Number(height);
     if (!height.trim() || !Number.isFinite(parsed) || parsed <= 0) {
@@ -279,33 +279,23 @@ export function PoiVolumeEnableControl({
     onEnable(parsed);
   };
   return (
-    <div className="admin-poi-volume-enable">
-      <div className="admin-poi-volume-uniform-row">
-        <label>
-          <span>体块高度</span>
-          <input
-            type="number"
-            min="0.1"
-            step="any"
-            value={height}
-            disabled={disabled}
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? errorId : undefined}
-            onChange={(event) => {
-              setHeight(event.currentTarget.value);
-              setError('');
-            }}
-          />
-        </label>
-        <button type="button" disabled={disabled} onClick={apply}>
-          启用显式体块
-        </button>
-      </div>
-      {error ? (
-        <p id={errorId} role="alert">
-          {error}
-        </p>
-      ) : null}
+    <div className="admin-poi-volume-uniform-row">
+      <Field label="体块高度" error={error || undefined}>
+        <Input
+          type="number"
+          min="0.1"
+          step="any"
+          value={height}
+          disabled={disabled}
+          onChange={(event) => {
+            setHeight(event.currentTarget.value);
+            setError('');
+          }}
+        />
+      </Field>
+      <Button variant="secondary" disabled={disabled} onClick={apply}>
+        启用显式体块
+      </Button>
     </div>
   );
 }

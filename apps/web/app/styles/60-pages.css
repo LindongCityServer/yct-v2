@@ -1403,6 +1403,22 @@
   background: color-mix(in srgb, var(--yct-color-surface-muted) 72%, transparent);
 }
 
+/* 选中项图标+文字超框时：隐藏非选中项文字、只留图标，把宽度让给选中项。 */
+.map-browse-mode-control-wrap.is-label-compact .map-browse-mode-control {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.map-browse-mode-control-wrap.is-label-compact
+  .map-browse-mode-control
+  button:not(.is-active)
+  > span:not(.material-symbols-outlined) {
+  display: none;
+}
+
+.map-browse-mode-control-wrap.is-label-compact .map-browse-mode-control button {
+  gap: 0;
+}
+
 .map-browse-mode-control button {
   display: inline-flex;
   align-items: center;

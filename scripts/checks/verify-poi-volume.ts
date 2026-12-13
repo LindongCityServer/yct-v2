@@ -19,6 +19,15 @@ import {
   withPoiVolumeHeight,
   withUniformPoiVolumeHeight,
 } from '../../apps/web/lib/poi-volume';
+import {
+  buildMap3DShapes,
+  getMap3DShapeHeights,
+  MAP_3D_MIN_BUILDING_HEIGHT,
+} from '../../apps/web/lib/map-3d';
+import {
+  getDefaultBuildingHeightBlocks,
+  getRingFootprintMetrics,
+} from '../../apps/web/lib/map-extrusion';
 
 const first = { minX: 0, minZ: 0, maxX: 40, maxZ: 30 };
 const second = { minX: 50, minZ: 0, maxX: 80, maxZ: 30 };
@@ -214,4 +223,50 @@ test('height input rejects empty, zero, negative and inconsistent values', () =>
   assert.ok(getPoiVolumeHeightInputError(bounds, [16]));
   assert.equal(getPoiVolumeHeightInputError(bounds, [20]), undefined);
   assert.equal(getPoiVolumeHeightInputError([{ minY: -3.5, maxY: 0.25 }], [3.75]), undefined);
+});
+
+test('workbench prefill reads the same per-shape heights as the 3D map', () => {
+  // 显式体块逐形状取 maxY - minY，后台输入应与地图完全一致。
+  const multiVolume = buildMapVolumeFromGeometry(regions[1]!, 64, 84, [
+    { minY: 64, maxY: 68 },
+    { minY: 70, maxY: 90 },
+  ])!;
+  assert.deepEqual(getMap3DShapeHeights(regions[1]!, { volume: multiVolume }, 'commerce'), [4, 20]);
+  const shapes = buildMap3DShapes(
+    [
+      {
+        id: 'multi',
+        label: 'multi',
+        categoryId: 'commerce',
+        geometry: regions[1]!,
+        spatial: { volume: multiVolume },
+      },
+    ],
+    { courtyardAreaIds: new Set(), areaColorByCategory: new Map() },
+  );
+  assert.deepEqual(
+    shapes.map((shape) => shape.height),
+    getMap3DShapeHeights(regions[1]!, { volume: multiVolume }, 'commerce'),
+  );
+
+  // 没有显式体块时按类目 + 占地估算，并套用 3D 视图的 10 格下限。
+  const footprint = getRingFootprintMetrics(ring(first));
+  assert.deepEqual(getMap3DShapeHeights(regions[0]!, undefined, 'facility'), [
+    Math.max(
+      MAP_3D_MIN_BUILDING_HEIGHT,
+      getDefaultBuildingHeightBlocks('facility', footprint.area, footprint.aspect),
+    ),
+  ]);
+  // 场地类目默认保持平面（院落）；显式楼栋才走通用楼栋曲线。
+  assert.equal(getMap3DShapeHeights(regions[0]!, undefined, 'metro-station')[0], 10);
+  assert.ok(getMap3DShapeHeights(regions[0]!, { areaKind: 'building' }, 'metro-station')[0]! > 10);
+  // 院落恒为 0，点和线没有体块高度。
+  assert.deepEqual(
+    getMap3DShapeHeights(regions[1]!, undefined, 'commerce', { isCourtyard: true }),
+    [0, 0],
+  );
+  assert.deepEqual(
+    getMap3DShapeHeights({ type: 'Point', coordinates: [0, 0] }, undefined, 'commerce'),
+    [],
+  );
 });

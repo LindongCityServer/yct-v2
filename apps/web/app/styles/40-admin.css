@@ -321,11 +321,6 @@
   gap: var(--yct-space-2);
 }
 
-.admin-poi-volume-hint {
-  margin: 0;
-  line-height: 1.55;
-}
-
 .admin-poi-volume-shape-list .admin-poi-volume-shape-row {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -337,33 +332,12 @@
   gap: var(--yct-space-2);
 }
 
+/* 输入框与按钮由标准控件（Field / Input / Button）自带尺寸与配色，这里只负责排列。 */
 .admin-poi-volume-uniform-row label {
   display: grid;
   flex: 1 1 180px;
   gap: var(--yct-space-1);
   min-width: 0;
-}
-
-.admin-poi-volume-uniform-row input {
-  width: 100%;
-  min-width: 0;
-}
-
-.admin-poi-volume-uniform-row button,
-.admin-poi-volume-shape-list > button {
-  min-height: 34px;
-  padding: 0 var(--yct-space-3);
-  border: 1px solid var(--yct-color-border);
-  border-radius: var(--yct-radius-md);
-  background: var(--yct-color-surface);
-  color: var(--yct-color-text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.admin-poi-volume-uniform-row button:is(:hover, :focus-visible),
-.admin-poi-volume-shape-list > button:is(:hover, :focus-visible) {
-  border-color: var(--yct-color-accent);
 }
 
 .poi-visual-volume-section {
@@ -372,10 +346,6 @@
   margin-top: var(--yct-space-2);
   padding-top: var(--yct-space-2);
   border-top: 1px solid var(--yct-color-border);
-}
-
-.poi-visual-volume-section .poi-editor-subsection {
-  margin: 0;
 }
 
 .poi-visual-volume-section .admin-poi-volume-shape-row {
@@ -1140,24 +1110,6 @@
 
 .poi-editor-chip button .material-symbols-outlined {
   font-size: var(--yct-font-size-16);
-}
-
-.poi-editor-subsection {
-  display: grid;
-  gap: var(--yct-space-2);
-  min-width: 0;
-  margin: 0;
-  padding: var(--yct-space-2);
-  border: 1px solid var(--yct-color-border);
-  border-radius: var(--yct-radius-sm);
-  background: var(--yct-color-surface-muted);
-}
-
-.poi-editor-subsection > legend {
-  padding: 0 var(--yct-space-1);
-  color: var(--yct-color-text-secondary);
-  font-size: var(--yct-font-size-12);
-  font-weight: 700;
 }
 
 .admin-entity-translations,

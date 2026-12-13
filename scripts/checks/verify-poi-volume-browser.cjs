@@ -108,9 +108,10 @@ const esbuild = createRequire(require.resolve('tsx/package.json'))('esbuild');
       { minY: 64, maxY: 84 },
     ]);
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
-    assert.equal(await page.getByLabel('形状 1 底部 Y', { exact: true }).inputValue(), '-3.5');
-    assert.equal(await page.getByLabel('形状 1 高度', { exact: true }).inputValue(), '3.75');
-    assert.equal(await page.getByLabel('形状 1 顶部 Y', { exact: true }).inputValue(), '0.25');
+    // 外部重置为单形状：标签回到不带序号的单形状文案（多形状时才显示「形状 N …」）。
+    assert.equal(await page.getByLabel('体块底部 Y', { exact: true }).inputValue(), '-3.5');
+    assert.equal(await page.getByLabel('体块高度', { exact: true }).inputValue(), '3.75');
+    assert.equal(await page.getByLabel('体块顶部 Y', { exact: true }).inputValue(), '0.25');
     assert.equal((await model()).valid, true);
     await page.getByRole('button', { name: '院落（平面）', exact: true }).click();
     assert.equal((await model()).areaKind, 'courtyard');

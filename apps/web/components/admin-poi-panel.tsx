@@ -30,6 +30,8 @@ import { publishAdminDataChanged } from '../lib/client-admin-data-events';
 import { publishEditorDraftChanged } from '../lib/client-editor-events';
 import { roadNameTranslationEntityId } from '../lib/entity-translation-keys';
 import { selectMapTileTemplates } from '../lib/map-tile-templates';
+import { buildCourtyardAreaIndex } from '../lib/map-area-poi-kind';
+import { getMap3DShapeHeights } from '../lib/map-3d';
 import {
   findPoiAddressMarkerMatches,
   inferPoiFloorLabel,
@@ -44,7 +46,6 @@ import { PoiAreaKindSelect } from './poi-area-kind-select';
 import {
   buildMapVolumeFromGeometry,
   getPerShapeVolumeBounds,
-  getPoiVolumeHeight,
   getPoiVolumeShapeIndexForLayer,
   getVolumeShapeCount,
   synchronizePoiVolumeGeometry,
@@ -81,9 +82,10 @@ import { useEditorShortcuts } from '../lib/editor/use-editor-shortcuts';
 import { useListKeyboardNavigation } from './use-list-keyboard-navigation';
 import { StatusChip } from './ui/chip';
 import { CheckboxRow } from './ui/checkbox-row';
-import { Field, Input, Select, Textarea } from './ui/field';
+import { Field, FieldGroup, Input, Select, Textarea } from './ui/field';
 import { Button, ButtonLink, IconButton } from './ui/button';
 import { Modal } from './ui/modal';
+import { StatusText } from './ui/status';
 
 type StatusFilter = PoiSubmissionStatus | 'all' | 'todo' | 'blocked' | 'legacy';
 type PoiAdminSection = 'submissions' | 'categories';
@@ -2585,18 +2587,28 @@ function parseCommaSeparatedValues(value: string): string[] | undefined {
 
 function PoiSpatialMetadataEditor({
   categoryId,
+  courtyard = false,
   geometry,
   onChange,
   onVolumeValidityChange,
   value,
 }: Readonly<{
   categoryId: string;
+  /** 地图启发式判定的院落状态；显式 areaKind 仍优先。 */
+  courtyard?: boolean;
   geometry?: MapGeometry;
   onChange: (value: MapMarkerSpatialMetadata | undefined) => void;
   value?: MapMarkerSpatialMetadata;
   onVolumeValidityChange: (valid: boolean) => void;
 }>) {
   const normalizedValue = normalizePoiSpatialInput(value, categoryId, geometry);
+  const isCourtyard =
+    normalizedValue?.areaKind === 'courtyard' ||
+    (normalizedValue?.areaKind !== 'building' && courtyard);
+  // 没有显式体块时，预填 /map 当前绘制的高度（多形状取最高），避免编辑器显示 4 格而地图是高楼。
+  const estimatedEnableHeight = geometry
+    ? Math.max(0, ...getMap3DShapeHeights(geometry, normalizedValue, categoryId, { isCourtyard }))
+    : 0;
   const update = (patch: Partial<MapMarkerSpatialMetadata>) => {
     onChange(compactPoiSpatialMetadata({ ...normalizedValue, ...patch }));
   };
@@ -2694,8 +2706,7 @@ function PoiSpatialMetadataEditor({
             />
           </div>
         </div>
-        <fieldset className="poi-editor-subsection">
-          <legend>允许通行方式</legend>
+        <FieldGroup label="允许通行方式">
           <div className="admin-inline-checkboxes">
             {(
               [
@@ -2705,17 +2716,15 @@ function PoiSpatialMetadataEditor({
                 ['coach', '客运'],
               ] as const
             ).map(([mode, label]) => (
-              <label key={mode}>
-                <input
-                  type="checkbox"
-                  checked={normalizedValue?.allowedModes?.includes(mode) ?? false}
-                  onChange={() => toggleMode(mode)}
-                />
-                <span>{label}</span>
-              </label>
+              <CheckboxRow
+                key={mode}
+                checked={normalizedValue?.allowedModes?.includes(mode) ?? false}
+                label={label}
+                onChange={() => toggleMode(mode)}
+              />
             ))}
           </div>
-        </fieldset>
+        </FieldGroup>
         <div className="admin-poi-edit-coordinate-fields">
           <label>
             <span>跨层连接器</span>
@@ -2736,38 +2745,31 @@ function PoiSpatialMetadataEditor({
               <option value="elevator">电梯</option>
             </select>
           </label>
-          <label className="admin-inline-checkbox">
-            <input
-              type="checkbox"
-              checked={normalizedValue?.accessible ?? false}
-              onChange={(event) => update({ accessible: event.currentTarget.checked || undefined })}
-            />
-            <span>无障碍可通行</span>
-          </label>
+          <CheckboxRow
+            checked={normalizedValue?.accessible ?? false}
+            label="无障碍可通行"
+            onChange={(event) => update({ accessible: event.currentTarget.checked || undefined })}
+          />
         </div>
       </PoiEditorSection>
       <PoiEditorSection summary="阻断区域与禁止穿越方式" title="通行限制">
-        <label className="admin-inline-checkbox">
-          <input
-            type="checkbox"
-            disabled={!regionGeometrySupported || waterCategory}
-            checked={Boolean(normalizedValue?.traversalBarrier)}
-            onChange={(event) =>
-              update({
-                traversalBarrier: event.currentTarget.checked
-                  ? {
-                      kind: 'blocked_area',
-                      blockedModes: [...defaultTraversalBarrierModes],
-                    }
-                  : undefined,
-              })
-            }
-          />
-          <span>{waterCategory ? '水域分类默认阻断直接穿越' : '作为通行阻断区域'}</span>
-        </label>
+        <CheckboxRow
+          checked={Boolean(normalizedValue?.traversalBarrier)}
+          disabled={!regionGeometrySupported || waterCategory}
+          label={waterCategory ? '水域分类默认阻断直接穿越' : '作为通行阻断区域'}
+          onChange={(event) =>
+            update({
+              traversalBarrier: event.currentTarget.checked
+                ? {
+                    kind: 'blocked_area',
+                    blockedModes: [...defaultTraversalBarrierModes],
+                  }
+                : undefined,
+            })
+          }
+        />
         {normalizedValue?.traversalBarrier?.kind === 'blocked_area' ? (
-          <fieldset className="poi-editor-subsection">
-            <legend>阻断直接穿越的方式</legend>
+          <FieldGroup label="阻断直接穿越的方式">
             <div className="admin-inline-checkboxes">
               {(
                 [
@@ -2777,21 +2779,19 @@ function PoiSpatialMetadataEditor({
                   ['coach', '客运'],
                 ] as const
               ).map(([mode, label]) => (
-                <label key={mode}>
-                  <input
-                    type="checkbox"
-                    checked={barrierModes.includes(mode)}
-                    disabled={barrierModes.length === 1 && barrierModes.includes(mode)}
-                    onChange={() => toggleBarrierMode(mode)}
-                  />
-                  <span>{label}</span>
-                </label>
+                <CheckboxRow
+                  key={mode}
+                  checked={barrierModes.includes(mode)}
+                  disabled={barrierModes.length === 1 && barrierModes.includes(mode)}
+                  label={label}
+                  onChange={() => toggleBarrierMode(mode)}
+                />
               ))}
             </div>
-          </fieldset>
+          </FieldGroup>
         ) : null}
       </PoiEditorSection>
-      <PoiEditorSection summary="区域填充、线路色与 2.5D 体块" title="地图展示与立体样式">
+      <PoiEditorSection summary="区域填充、线路色与立体体块" title="地图展示与立体样式">
         <div className="admin-poi-edit-coordinate-fields">
           <label>
             <span>填充颜色</span>
@@ -2860,59 +2860,47 @@ function PoiSpatialMetadataEditor({
           />
         </label>
         {regionGeometrySupported ? (
-          <>
-            <PoiAreaKindSelect
-              value={normalizedValue?.areaKind}
-              onChange={(areaKind) =>
-                update({
-                  areaKind,
-                  volume: areaKind === 'courtyard' ? undefined : normalizedValue?.volume,
-                })
-              }
-            />
-            <p className="muted">
-              自动：场地类目（公园、停车场、车站等）或内部套着 ≥2
-              个区域几何时判院落，其余判楼栋；显式选择会覆盖该启发式。院落是平面，不能同时设置显式体块。
-            </p>
-          </>
+          <PoiAreaKindSelect
+            value={normalizedValue?.areaKind}
+            onChange={(areaKind) =>
+              update({
+                areaKind,
+                volume: areaKind === 'courtyard' ? undefined : normalizedValue?.volume,
+              })
+            }
+          />
         ) : null}
         {volumeSupported ? (
-          <>
-            <p className="muted admin-poi-volume-hint">
-              底部/顶部 Y 都是 Minecraft 世界绝对高度（海拔），体块高度 = 顶部 Y − 底部 Y，1 格约 1
-              米。2.5D 预览只按高差绘制（需在地图图层面板打开「俯视 2.5D」），不会按底部 Y
-              把体块抬到对应海拔。
-            </p>
-            {normalizedValue?.areaKind === 'courtyard' ? (
-              <p className="muted">院落保持平面；需要体块高度时请把区域类型改为楼栋或自动。</p>
-            ) : normalizedValue?.volume && geometry ? (
-              <PoiVolumeHeightEditor
-                bounds={perShapeVolumeBounds}
-                onValidityChange={onVolumeValidityChange}
-                onChange={(bounds) => {
-                  const first = bounds[0];
-                  if (!first) return;
-                  update({
-                    volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, bounds),
-                  });
-                }}
-                onClear={() => {
-                  onVolumeValidityChange(true);
-                  update({ volume: undefined });
-                }}
-              />
-            ) : geometry ? (
-              <PoiVolumeEnableControl
-                onEnable={(height) => {
-                  const minY = normalizedValue?.defaultY ?? 64;
-                  onVolumeValidityChange(true);
-                  update({
-                    volume: buildMapVolumeFromGeometry(geometry, minY, minY + height),
-                  });
-                }}
-              />
-            ) : null}
-          </>
+          normalizedValue?.areaKind === 'courtyard' ? (
+            <StatusText>院落为平面，没有体块高度。</StatusText>
+          ) : normalizedValue?.volume && geometry ? (
+            <PoiVolumeHeightEditor
+              bounds={perShapeVolumeBounds}
+              onValidityChange={onVolumeValidityChange}
+              onChange={(bounds) => {
+                const first = bounds[0];
+                if (!first) return;
+                update({
+                  volume: buildMapVolumeFromGeometry(geometry, first.minY, first.maxY, bounds),
+                });
+              }}
+              onClear={() => {
+                onVolumeValidityChange(true);
+                update({ volume: undefined });
+              }}
+            />
+          ) : geometry ? (
+            <PoiVolumeEnableControl
+              defaultHeight={estimatedEnableHeight > 0 ? estimatedEnableHeight : undefined}
+              onEnable={(height) => {
+                const minY = normalizedValue?.defaultY ?? 64;
+                onVolumeValidityChange(true);
+                update({
+                  volume: buildMapVolumeFromGeometry(geometry, minY, minY + height),
+                });
+              }}
+            />
+          ) : null
         ) : null}
       </PoiEditorSection>
       <PoiEditorSection summary="地铁出入口、道路与高速编号" title="标记符号">
@@ -2957,6 +2945,8 @@ function PoiSpatialMetadataEditor({
 }
 
 function PoiGeometryVolumeEditor({
+  categoryId,
+  courtyard = false,
   defaultMinY,
   geometry,
   onChange,
@@ -2964,6 +2954,9 @@ function PoiGeometryVolumeEditor({
   shapeIndex,
   spatial,
 }: Readonly<{
+  categoryId: string;
+  /** 地图启发式判定的院落状态；显式 areaKind 仍优先。 */
+  courtyard?: boolean;
   defaultMinY: number;
   geometry?: MapGeometry;
   onChange: (spatial: MapMarkerSpatialMetadata | undefined) => void;
@@ -2976,7 +2969,18 @@ function PoiGeometryVolumeEditor({
     return null;
   }
   const bounds = getPerShapeVolumeBounds(spatial?.volume, shapeCount, defaultMinY);
-  const formatHeight = (value: number) => String(Math.round(value * 100) / 100);
+  const isCourtyard =
+    spatial?.areaKind === 'courtyard' || (spatial?.areaKind !== 'building' && courtyard);
+  // 没有显式体块时，输入框预填 /map 当前绘制的高度：单形状取本形状，整体取最高形状。
+  const estimatedHeights = getMap3DShapeHeights(geometry, spatial, categoryId, { isCourtyard });
+  const estimateFor = (index: number | null) => {
+    if (!estimatedHeights.length) return undefined;
+    const value =
+      index === null
+        ? Math.max(...estimatedHeights)
+        : (estimatedHeights[index] ?? Math.max(...estimatedHeights));
+    return value > 0 ? value : undefined;
+  };
   const updateBounds = (next: PoiVolumeHeightBounds[]) => {
     const first = next[0];
     if (!first) {
@@ -2995,10 +2999,11 @@ function PoiGeometryVolumeEditor({
     updateBounds(withUniformPoiVolumeHeight(bounds, height));
     onValidityChange(true);
   };
+  /** 院落是平面：区域类型仍可选，体块字段整体不渲染。 */
+  const courtyardStatus = <StatusText>院落为平面，没有体块高度。</StatusText>;
   if (shapeIndex === null) {
     return (
-      <fieldset className="poi-editor-subsection">
-        <legend>整体体块</legend>
+      <>
         <PoiAreaKindSelect
           value={spatial?.areaKind}
           onChange={(areaKind) => {
@@ -3010,68 +3015,44 @@ function PoiGeometryVolumeEditor({
             });
           }}
         />
-        <p className="muted">显式院落/楼栋优先于分类与子区域启发式；院落是平面，会清除显式体块。</p>
         {spatial?.areaKind === 'courtyard' ? (
-          <p className="muted">院落保持平面；需要体块高度时请把区域类型改为楼栋或自动。</p>
+          courtyardStatus
         ) : spatial?.volume ? (
-          <>
-            <p className="muted">
-              {`显式体块：${bounds
-                .map(
-                  (item, index) => `形状 ${index + 1} ${formatHeight(getPoiVolumeHeight(item))} 格`,
-                )
-                .join(' · ')}`}
-            </p>
-            <PoiVolumeHeightEditor
-              bounds={bounds}
-              onChange={updateBounds}
-              onClear={clearVolume}
-              onValidityChange={onValidityChange}
-            />
-          </>
+          <PoiVolumeHeightEditor
+            bounds={bounds}
+            onChange={updateBounds}
+            onClear={clearVolume}
+            onValidityChange={onValidityChange}
+          />
         ) : (
-          <>
-            <p className="muted">
-              当前跟随分类和占地自动估算高度。填写高度会为全部形状启用显式体块。
-            </p>
-            <PoiVolumeEnableControl onEnable={enableVolume} />
-          </>
+          <PoiVolumeEnableControl defaultHeight={estimateFor(null)} onEnable={enableVolume} />
         )}
-      </fieldset>
+      </>
     );
   }
   const selectedBounds = bounds[shapeIndex] ?? bounds[0];
   if (!selectedBounds) {
     return null;
   }
-  return (
-    <fieldset className="poi-editor-subsection">
-      <legend>{`形状 ${shapeIndex + 1} 体块`}</legend>
-      {spatial?.areaKind === 'courtyard' ? (
-        <p className="muted">院落保持平面；需要体块高度时请把区域类型改为楼栋或自动。</p>
-      ) : spatial?.volume ? (
-        <PoiVolumeHeightEditor
-          bounds={[selectedBounds]}
-          onChange={(nextBounds) => {
-            const next = nextBounds[0];
-            if (!next) {
-              return;
-            }
-            updateBounds(bounds.map((item, index) => (index === shapeIndex ? next : item)));
-          }}
-          onClear={clearVolume}
-          onValidityChange={onValidityChange}
-          showUniform={false}
-        />
-      ) : (
-        <>
-          <p className="muted">
-            尚未启用显式体块。启用后会先为全部形状生成同一高度，再回来逐形状调整。
-          </p>
-          <PoiVolumeEnableControl onEnable={enableVolume} />
-        </>
-      )}
-    </fieldset>
+  if (spatial?.areaKind === 'courtyard') {
+    return courtyardStatus;
+  }
+  return spatial?.volume ? (
+    <PoiVolumeHeightEditor
+      bounds={[selectedBounds]}
+      onChange={(nextBounds) => {
+        const next = nextBounds[0];
+        if (!next) {
+          return;
+        }
+        updateBounds(bounds.map((item, index) => (index === shapeIndex ? next : item)));
+      }}
+      onClear={clearVolume}
+      onValidityChange={onValidityChange}
+      showUniform={false}
+    />
+  ) : (
+    <PoiVolumeEnableControl defaultHeight={estimateFor(shapeIndex)} onEnable={enableVolume} />
   );
 }
 
@@ -3175,6 +3156,11 @@ function EditLegacyPoiMarkerDialog({
   const [volumeInputsValid, setVolumeInputsValid] = useState(true);
   const selectedCategory = categories.find((category) => category.id === form.categoryId);
   const iconOptions = selectedCategory?.iconMapping.iconFileNames ?? [];
+  // 地图启发式院落：区域标记与 /map 共用同一套索引（非区域标记会被索引忽略）。
+  const courtyard = useMemo(
+    () => buildCourtyardAreaIndex(regionMarkerOptions).has(marker.id),
+    [regionMarkerOptions, marker.id],
+  );
   /** 简介工作台复用投稿表单结构，仅主标题字段名不同。 */
   const introForm: PoiSubmissionFormInput = { ...form, title: form.label };
   // 返回后台时带上 POI 标识，后台会自动重新打开该 POI 的编辑弹窗。
@@ -3365,6 +3351,8 @@ function EditLegacyPoiMarkerDialog({
             getVolumeShapeCount(volumeGeometry) > 0
               ? (shapeIndex) => (
                   <PoiGeometryVolumeEditor
+                    categoryId={form.categoryId}
+                    courtyard={courtyard}
                     defaultMinY={form.spatial?.defaultY ?? 64}
                     geometry={volumeGeometry}
                     onChange={(spatial) => updateForm({ spatial })}
@@ -3542,6 +3530,7 @@ function EditLegacyPoiMarkerDialog({
           <PoiSpatialMetadataEditor
             onVolumeValidityChange={setVolumeInputsValid}
             categoryId={form.categoryId}
+            courtyard={courtyard}
             geometry={buildMapGeometryFromDraft(geometryDraft).geometry}
             value={form.spatial}
             onChange={(spatial) => updateForm({ spatial })}
@@ -4984,6 +4973,12 @@ function EditPoiSubmissionDialog({
   const submissionMarkerId = submission ? `poi-${submission.id}` : null;
   const selectedCategory = categories.find((category) => category.id === form.categoryId);
   const iconOptions = selectedCategory?.iconMapping.iconFileNames ?? [];
+  // 已发布的投稿按其地图标记 id 命中院落索引；草稿尚未上图，按楼栋估算。
+  const courtyard = useMemo(() => {
+    if (!submission || !isRegionGeometry(submission.geometry)) return false;
+    const courtyardAreaIds = buildCourtyardAreaIndex(regionMarkerOptions);
+    return courtyardAreaIds.has(submission.id) || courtyardAreaIds.has(`poi-${submission.id}`);
+  }, [regionMarkerOptions, submission]);
   /** 已保存的草稿 id：新建弹窗自动保存后即可进入几何/简介工作台。 */
   const effectivePoiId = submission?.id ?? draftId;
   // 返回后台时带上 POI 标识，后台会自动重新打开该 POI 的编辑弹窗。
@@ -5329,6 +5324,8 @@ function EditPoiSubmissionDialog({
             getVolumeShapeCount(volumeGeometry) > 0
               ? (shapeIndex) => (
                   <PoiGeometryVolumeEditor
+                    categoryId={form.categoryId}
+                    courtyard={courtyard}
                     defaultMinY={form.spatial?.defaultY ?? 64}
                     geometry={volumeGeometry}
                     onChange={(spatial) => updateForm({ spatial })}
@@ -5610,6 +5607,7 @@ function EditPoiSubmissionDialog({
           <PoiSpatialMetadataEditor
             onVolumeValidityChange={setVolumeInputsValid}
             categoryId={form.categoryId}
+            courtyard={courtyard}
             geometry={buildMapGeometryFromDraft(geometryDraft).geometry}
             value={form.spatial}
             onChange={(spatial) => updateForm({ spatial })}
@@ -9361,9 +9359,7 @@ function PoiStandaloneGeometryWorkspace({
                   ) : null}
                 </div>
                 {draft.type === 'Polygon' || draft.type === 'MultiPolygon' ? (
-                  <p className="poi-visual-panel-empty">
-                    顶点 Y 只保存坐标海拔，不参与 2.5D 体块；体块高度请在形状属性里设置。
-                  </p>
+                  <p className="poi-visual-panel-empty">顶点 Y 只保存坐标海拔，不决定体块高度。</p>
                 ) : null}
               </>
             ) : selectedLayerGroup ? (

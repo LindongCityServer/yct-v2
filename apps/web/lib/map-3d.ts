@@ -103,6 +103,43 @@ function getExplicitHeight(
   return item ? Math.max(0, item.maxY - item.minY) : undefined;
 }
 
+/** 3D 视图给楼栋的高度下限：大占地楼栋按 6 格画会像平板，至少抬到 10 格。 */
+export const MAP_3D_MIN_BUILDING_HEIGHT = 10;
+
+/**
+ * 区域标记每个子图形在 3D 视图里的方块高度，顺序与几何子形状一致。
+ *
+ * 规则与 `/map` 的 3D 渲染完全一致：
+ * - 院落（显式或启发式）恒为 0，保持平面；
+ * - 有显式 `spatial.volume` 时用 `maxY - minY`，逐形状取值；
+ * - 否则按类目与占地估算，并套用 3D 视图的 10 格下限。
+ *
+ * 后台几何工作台用它预填「体块高度」，避免编辑器写死的默认值与地图观感不一致。
+ */
+export function getMap3DShapeHeights(
+  geometry: MapGeometry,
+  spatial: MapMarkerSpatialMetadata | undefined,
+  categoryId: string | null | undefined,
+  options: Readonly<{ isCourtyard?: boolean }> = {},
+): number[] {
+  if (!isMap3DAreaGeometry(geometry)) return [];
+  const isCourtyard = Boolean(options.isCourtyard);
+  return getGeometryShapeRings(geometry).map((rings, shapeIndex) => {
+    const outer = rings[0];
+    if (!outer || outer.length < 3) return 0;
+    if (isCourtyard) return 0;
+    const explicitHeight = getExplicitHeight(spatial, shapeIndex);
+    if (explicitHeight !== undefined) return explicitHeight;
+    const footprint = getRingFootprintMetrics(outer);
+    return Math.max(
+      MAP_3D_MIN_BUILDING_HEIGHT,
+      getDefaultBuildingHeightBlocks(categoryId, footprint.area, footprint.aspect, {
+        forceBuilding: spatial?.areaKind === 'building',
+      }),
+    );
+  });
+}
+
 /** 标记在 world 平面的代表点，用于相机取景和标签。 */
 export function getMap3DMarkerCenter(marker: MarkerLike): [number, number] {
   const geometry = marker.geometry;
@@ -157,29 +194,18 @@ export function buildMap3DShapes(
       marker.spatial?.style?.fillColor ?? (isCourtyard ? semanticColor : BUILDING_ROOF_COLOR);
     const palette = getExtrusionPalette(selected ? semanticColor : baseColor);
     const center = getMap3DMarkerCenter(marker);
+    const heights = getMap3DShapeHeights(geometry, marker.spatial, marker.categoryId, {
+      isCourtyard,
+    });
     shapeRings.forEach((rings, shapeIndex) => {
       const outer = rings[0];
       if (!outer || outer.length < 3) return;
-      const footprint = getRingFootprintMetrics(outer);
-      const explicitHeight = getExplicitHeight(marker.spatial, shapeIndex);
-      // 3D 里大占地楼栋如果只有 6 格高，会像一块巨大的平板；给楼栋一个更高的
-      // 下限，显式 volume 仍然优先。显式/启发式院落始终是平面。
-      const height = isCourtyard
-        ? 0
-        : explicitHeight !== undefined
-          ? explicitHeight
-          : Math.max(
-              10,
-              getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect, {
-                forceBuilding: marker.spatial?.areaKind === 'building',
-              }),
-            );
       shapes.push({
         markerId: marker.id,
         label: marker.label,
         categoryId: marker.categoryId,
         center,
-        height,
+        height: heights[shapeIndex] ?? 0,
         rings,
         roofColor: palette.roof,
         wallColors: palette.walls,
