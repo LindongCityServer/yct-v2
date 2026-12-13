@@ -1,18 +1,17 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-17",
+  "updatedAt": "2026-12-13",
   "note": "由 scripts/ui-plan.mjs --update 生成；债务只降不升，覆盖只升不降。不要手改数字。",
   "ratchet": {
-    "rawStandardClassUsage": 24,
-    "rawStandardClassFiles": 15,
+    "rawStandardClassUsage": 22,
+    "rawStandardClassFiles": 14,
     "perFile": {
       "apps/web/components/app-shell.tsx": 6,
       "apps/web/components/client-dialog-bridge.tsx": 1,
       "apps/web/components/global-search-panel.tsx": 1,
       "apps/web/components/map-layer-toggle.tsx": 1,
       "apps/web/components/map-stage-loader.tsx": 1,
-      "apps/web/components/map-stage.tsx": 2,
-      "apps/web/components/material-studio-panel.tsx": 1,
+      "apps/web/components/map-stage.tsx": 1,
       "apps/web/components/material-studio-topbar-actions.tsx": 1,
       "apps/web/components/metro-wayfinding-editor.tsx": 1,
       "apps/web/components/poi-facility-editor.tsx": 1,
@@ -36,7 +35,7 @@
     "sections": 24,
     "sectionsWithPreview": 8,
     "sharedPreviews": 20,
-    "sharedComponents": 56
+    "sharedComponents": 63
   },
   "primitives": {
     "files": 9,
@@ -44,10 +43,10 @@
     "previewed": 13
   },
   "typography": {
-    "fontSizeDeclarations": 1041,
-    "fontSizeTokenized": 908
+    "fontSizeDeclarations": 1136,
+    "fontSizeTokenized": 1000
   },
-  "controlTokenUses": 81,
+  "controlTokenUses": 87,
   "targets": {
     "rawStandardClassUsage": 30,
     "registryPhantomClasses": 0,

@@ -960,6 +960,9 @@ export function MapStage() {
   const tapRef = useRef<TapState | null>(null);
   const suppressedMarkerClickRef = useRef<string | null>(null);
   const [layerPanelOpen, setLayerPanelOpen] = useState(false);
+  /** 图层面板图层模式选择：选中项内容超框时隐藏非选中项文字，只保留图标。 */
+  const [browseModeLabelsCompact, setBrowseModeLabelsCompact] = useState(false);
+  const browseModeControlWrapRef = useRef<HTMLDivElement | null>(null);
   const [markerQuery, setMarkerQuery] = useState('');
   const [tileResponse, setTileResponse] = useState<MapTileProvidersResponse | null>(null);
   const [selectedTileProviderId, setSelectedTileProviderId] = useState('');
@@ -1071,6 +1074,25 @@ export function MapStage() {
   const [markerListCategoryId, setMarkerListCategoryId] = useState('all');
   const [markerCategoryExpanded, setMarkerCategoryExpanded] = useState(false);
   const [browseMode, setBrowseMode] = useState<MapBrowseMode>('satellite');
+  // 图层模式控件的选中项若图标+文字超框，则隐藏非选中项文字只保留图标。
+  useEffect(() => {
+    if (!layerPanelOpen) {
+      setBrowseModeLabelsCompact(false);
+      return undefined;
+    }
+    const wrapper = browseModeControlWrapRef.current;
+    if (!wrapper) return undefined;
+    const measure = () => {
+      const active = wrapper.querySelector<HTMLButtonElement>(
+        '.map-browse-mode-control button.is-active',
+      );
+      setBrowseModeLabelsCompact(Boolean(active && active.scrollWidth > active.clientWidth + 1));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, [browseMode, layerPanelOpen]);
   const [markersVisible, setMarkersVisible] = useState(true);
   const [playersVisible, setPlayersVisible] = useState(true);
   const [linearFeaturesVisible, setLinearFeaturesVisible] = useState(true);
@@ -2974,6 +2996,15 @@ export function MapStage() {
   );
   /** 3D 渲染器常驻挂载（平视 2D 也由它渲染），因此不再做挂载/退场切换。 */
   const map3dMounted = webglRenderAvailable;
+  // 测量工具暂只支持俯视 2D（3D 渲染器的平视模式）；切到 3D 透视时自动退出测量。
+  useEffect(() => {
+    if (map3dActive && measureMode) {
+      setMeasureMode(null);
+      setMeasurePoints([]);
+      setMeasureLocked(false);
+      setMeasureNotice('');
+    }
+  }, [map3dActive, measureMode]);
   const map3dLeaving = false;
   // 3D 视角控制浮窗：与测量面板一致的面板材质 + 可拖动位置。
   const [map3dControlsPosition, setMap3dControlsPosition] = useState<{
@@ -2983,6 +3014,21 @@ export function MapStage() {
   const map3dControlsRef = useRef<HTMLDivElement | null>(null);
   /** 3D 相机朝向/俯仰：驱动控制条里的指北针图标。 */
   const [map3dOrientation, setMap3dOrientation] = useState({ heading: 0, pitch: 62 });
+  /** 视角控制条收起态：隐藏旋转/俯仰四个按钮，只保留指北针复位与展开按钮。 */
+  const [map3dControlsCollapsed, setMap3dControlsCollapsed] = useState(false);
+  const lastControlsInteractionRef = useRef(0);
+  const previousOrientationRef = useRef({ heading: 0, pitch: 62 });
+  useEffect(() => {
+    const previous = previousOrientationRef.current;
+    previousOrientationRef.current = map3dOrientation;
+    const changed =
+      Math.abs(previous.heading - map3dOrientation.heading) > 0.4 ||
+      Math.abs(previous.pitch - map3dOrientation.pitch) > 0.4;
+    if (!changed) return;
+    // 通过手势/快捷键调整视角时自动收起；控制条按钮自身操作不收起。
+    if (Date.now() - lastControlsInteractionRef.current < 900) return;
+    setMap3dControlsCollapsed(true);
+  }, [map3dOrientation]);
   useEffect(() => {
     if (!map3dActive || !map3dMounted) return undefined;
     const timer = window.setInterval(() => {
@@ -5833,6 +5879,8 @@ export function MapStage() {
                             type="button"
                             key={marker.id}
                             disabled={!center}
+                            onPointerEnter={() => handleMarkerHoverStart(marker.id)}
+                            onPointerLeave={() => handleMarkerHoverEnd(marker.id)}
                             onClick={() => handleMapMarkerActivate(marker)}
                           >
                             {content}
@@ -6512,6 +6560,9 @@ export function MapStage() {
             externalControls
             flatView={!map3dActive}
             focusedMarkerId={focusedMarkerId}
+            hoveredMarkerId={hoveredMarkerId}
+            // 3D 渲染器接管指针事件后由它回报光标处地面坐标，HUD 的「查看坐标」chip 才能继续工作。
+            onCursorWorldChange={setCursorWorld}
             initialCenterX={mapView.centerX}
             initialCenterZ={mapView.centerZ}
             initialHeading={
@@ -7303,16 +7354,15 @@ export function MapStage() {
           onClick={resetView}
         />
         {webglRenderAvailable ? (
-          <button
-            className={map3dActive ? 'icon-button is-active' : 'icon-button'}
-            type="button"
-            aria-label={t('map.toolbar.toggle3d')}
-            aria-pressed={map3dActive}
+          <IconButton
+            variant="icon"
+            className={map3dActive ? 'is-active' : undefined}
+            icon="view_in_ar"
+            label={t('map.toolbar.toggle3d')}
             title={t('map.layer.map3dHint')}
+            aria-pressed={map3dActive}
             onClick={toggleMap3d}
-          >
-            <span className="material-symbols-outlined">view_in_ar</span>
-          </button>
+          />
         ) : null}
         <button
           ref={measureButtonRef}
@@ -7320,6 +7370,8 @@ export function MapStage() {
           type="button"
           aria-label={t('map.measure.entry')}
           aria-pressed={measureMode !== null}
+          disabled={map3dActive}
+          title={map3dActive ? t('map.measure.unsupported3d') : undefined}
           onClick={() => {
             if (measureMode) {
               exitMeasure();
@@ -7330,16 +7382,15 @@ export function MapStage() {
         >
           <span className="material-symbols-outlined">straighten</span>
         </button>
-        <button
-          className={layerPanelOpen ? 'icon-button is-active' : 'icon-button'}
-          type="button"
-          aria-label={t('map.layer.open')}
+        <IconButton
+          variant="icon"
+          className={layerPanelOpen ? 'is-active' : undefined}
+          icon="layers"
+          label={t('map.layer.open')}
           aria-expanded={layerPanelOpen}
           aria-controls="map-layer-panel"
           onClick={() => setLayerPanelOpen((current) => !current)}
-        >
-          <span className="material-symbols-outlined">layers</span>
-        </button>
+        />
       </div>
 
       {map3dActive && map3dMounted ? (
@@ -7378,31 +7429,44 @@ export function MapStage() {
             </span>
           </span>
           <span className="map-3d-control-bar-divider" aria-hidden="true" />
-          <button
-            type="button"
-            aria-label={t('map.3d.rotateLeft')}
-            title={t('map.3d.rotateLeft')}
-            onClick={() => map3dControllerRef.current?.rotateBy(-15)}
-          >
-            <span className="material-symbols-outlined" aria-hidden="true">
-              rotate_left
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-label={t('map.3d.pitchDown')}
-            title={t('map.3d.pitchDown')}
-            onClick={() => map3dControllerRef.current?.pitchBy(-8)}
-          >
-            <span className="material-symbols-outlined" aria-hidden="true">
-              keyboard_arrow_down
-            </span>
-          </button>
+          {!map3dControlsCollapsed ? (
+            <>
+              <button
+                type="button"
+                aria-label={t('map.3d.rotateLeft')}
+                title={t('map.3d.rotateLeft')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  map3dControllerRef.current?.rotateBy(-15);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  rotate_left
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={t('map.3d.pitchDown')}
+                title={t('map.3d.pitchDown')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  map3dControllerRef.current?.pitchBy(-8);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  keyboard_arrow_down
+                </span>
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             aria-label={t('map.3d.reset')}
             title={t('map.3d.reset')}
-            onClick={() => map3dControllerRef.current?.resetView()}
+            onClick={() => {
+              lastControlsInteractionRef.current = Date.now();
+              map3dControllerRef.current?.resetView();
+            }}
           >
             <span className="map-3d-compass-stage" aria-hidden="true">
               <span
@@ -7422,24 +7486,51 @@ export function MapStage() {
               </span>
             </span>
           </button>
+          {!map3dControlsCollapsed ? (
+            <>
+              <button
+                type="button"
+                aria-label={t('map.3d.pitchUp')}
+                title={t('map.3d.pitchUp')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  map3dControllerRef.current?.pitchBy(8);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  keyboard_arrow_up
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={t('map.3d.rotateRight')}
+                title={t('map.3d.rotateRight')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  map3dControllerRef.current?.rotateBy(15);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  rotate_right
+                </span>
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
-            aria-label={t('map.3d.pitchUp')}
-            title={t('map.3d.pitchUp')}
-            onClick={() => map3dControllerRef.current?.pitchBy(8)}
+            className="map-3d-control-bar-toggle"
+            aria-label={t(
+              map3dControlsCollapsed ? 'map.3d.expandControls' : 'map.3d.collapseControls',
+            )}
+            title={t(map3dControlsCollapsed ? 'map.3d.expandControls' : 'map.3d.collapseControls')}
+            aria-expanded={!map3dControlsCollapsed}
+            onClick={() => {
+              lastControlsInteractionRef.current = Date.now();
+              setMap3dControlsCollapsed((current) => !current);
+            }}
           >
             <span className="material-symbols-outlined" aria-hidden="true">
-              keyboard_arrow_up
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-label={t('map.3d.rotateRight')}
-            title={t('map.3d.rotateRight')}
-            onClick={() => map3dControllerRef.current?.rotateBy(15)}
-          >
-            <span className="material-symbols-outlined" aria-hidden="true">
-              rotate_right
+              {map3dControlsCollapsed ? 'unfold_more' : 'unfold_less'}
             </span>
           </button>
         </div>
@@ -7447,24 +7538,33 @@ export function MapStage() {
 
       {layerPanelOpen ? (
         <aside className="map-layer-panel" id="map-layer-panel" aria-label={t('map.layer.aria')}>
-          <SegmentedControl
-            className="map-browse-mode-control"
-            role="tablist"
-            ariaLabel={t('map.layer.modeAria')}
-            value={browseMode}
-            onChange={setBrowseMode}
-            options={mapBrowseModes.map((mode) => ({
-              value: mode.value,
-              label: (
-                <>
-                  <span className="material-symbols-outlined" aria-hidden="true">
-                    {mode.icon}
-                  </span>
-                  <span>{t(mode.labelKey)}</span>
-                </>
-              ),
-            }))}
-          />
+          <div
+            ref={browseModeControlWrapRef}
+            className={
+              browseModeLabelsCompact
+                ? 'map-browse-mode-control-wrap is-label-compact'
+                : 'map-browse-mode-control-wrap'
+            }
+          >
+            <SegmentedControl
+              className="map-browse-mode-control"
+              role="tablist"
+              ariaLabel={t('map.layer.modeAria')}
+              value={browseMode}
+              onChange={setBrowseMode}
+              options={mapBrowseModes.map((mode) => ({
+                value: mode.value,
+                label: (
+                  <>
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      {mode.icon}
+                    </span>
+                    <span>{t(mode.labelKey)}</span>
+                  </>
+                ),
+              }))}
+            />
+          </div>
           {browseMode === 'satellite' && tileProviders.length > 1 ? (
             <label className="map-tile-provider-select">
               <span className="material-symbols-outlined" aria-hidden="true">

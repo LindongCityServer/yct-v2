@@ -5728,6 +5728,16 @@ img.map-player-list-avatar.is-offline {
   cursor: pointer;
 }
 
+/* 收起/展开按钮：与其它控制按钮同尺寸，弱化前景色。 */
+.map-3d-control-bar .map-3d-control-bar-toggle {
+  color: var(--yct-color-text-secondary);
+}
+
+/* 控制条沿水平方向展开/收起：双箭头图标旋转 90°，改为指向左右。 */
+.map-3d-control-bar .map-3d-control-bar-toggle .material-symbols-outlined {
+  transform: rotate(90deg);
+}
+
 .map-3d-control-bar button:hover {
   background: var(--yct-color-interaction-hover);
 }
