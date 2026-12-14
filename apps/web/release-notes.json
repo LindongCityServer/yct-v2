@@ -3,6 +3,85 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.33.2",
+      "releasedAt": "2026-12-14T03:08:32.272Z",
+      "sourceFingerprint": "9d159442dbcf98c7e1a0bd994d301e202235b851b7a513bbc84eee0a390e36da",
+      "themes": ["map", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图瓦片格式自动跟随静态站的图片格式（jpeg/png/webp），静态地图改用 webp 导出后地图不再整层空白"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图拉远或压低视角时自动抬高镜头与拉近，不再出现大片顶部空白；反向缩放会逐步回到原来的视角"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "POI 图标悬停显示圆角描边框，图标与文字抬到锚点上方，远处图标与文字不再贴地或沉入地面"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图地名随视角变化立即重排，旋转与缩放时不再出现标签滞后或重叠堆积"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "聚焦某条线路时沿途车站按线路详情的停站列表点亮，包含区域站台面站点"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图默认显示地铁、有轨电车、轮渡与地方铁路走向；公交与客运线路在交通模式或选中该线路时显示"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "未开通线路以灰色虚线显示并可查看站序，已关闭线路与区段不再上图也不再参与导航"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "未开通线路的详情页用提示替代实时公交，导航入口按线路状态禁用"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "搜索栏新增路线规划按钮，可直接打开空白起终点面板"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复静态站没有声明 webp 图片类型时，整层瓦片被判成无效内容而显示空白"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复触屏长按地图标记无法进入详情的问题"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复区域站台面（如 1 号线冰岭西路）丢失线路连线的问题"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复客运站名省略区县前缀时无法匹配同名站（城海区客运站与城海客运站视为同一站）"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "轮渡运营段改用长虚线绘制，与道路、轨道走向区分更明显"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.33.1",
       "releasedAt": "2026-12-13T05:20:39.608Z",
       "sourceFingerprint": "19d4bc3dbcd5575ee871d2807b23b3b07023bb10b9212a321a142f9b97136f91",
