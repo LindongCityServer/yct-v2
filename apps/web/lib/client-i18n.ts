@@ -247,6 +247,7 @@ export type CommonMessageKey =
   | 'lineDetail.firstStation'
   | 'lineDetail.lastStation'
   | 'lineDetail.metroSuffix'
+  | 'lineDetail.plannedNotice'
   | 'lineDetail.oneWay.forward'
   | 'lineDetail.oneWay.reverse'
   | 'lineDetail.operator'

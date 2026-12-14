@@ -39,10 +39,9 @@ async function readTransitLinePoiMarkersUncached(): Promise<MapMarkerSnapshot['m
 
   return snapshot.lines.map((line) => {
     const profile = modeProfileByMode.get(line.mode);
+    // 未开通（planned）区段保留给地图以灰色虚线展示；已关闭区段只作数据锚点，不上图。
     const transitLineSegments = collectLineSegments(line, stationById).filter(
-      (segment): segment is VisibleTransitLineSegment =>
-        segment.operationStatus === 'operating' ||
-        (segment.operationStatus === 'planned' && profile?.showPlannedSegments === true),
+      (segment): segment is VisibleTransitLineSegment => segment.operationStatus !== 'closed',
     );
     const coordinates = transitLineSegments.flatMap((segment) => segment.coordinates);
     return {
@@ -55,6 +54,9 @@ async function readTransitLinePoiMarkersUncached(): Promise<MapMarkerSnapshot['m
       },
       symbolIcon: profile?.icon ?? 'route',
       accentColor: line.color ?? profile?.color,
+      transitLineMode: line.mode,
+      // 线路级运营状态：未开通/已关闭线路不能作为导航要素（空字符串按 operating 处理）。
+      transitOperationStatus: line.operationStatus || undefined,
       transitLineSegments,
       description: buildLineDescription(line, profile, coordinates.length),
       href: appPath(`/map?marker=${encodeURIComponent(`transit-line-${line.sourceId}`)}`),

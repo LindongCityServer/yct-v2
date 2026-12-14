@@ -238,7 +238,11 @@ import {
   type TransitSegmentRouteResolution,
 } from '../lib/map-route-plan';
 import { Modal } from './ui/modal';
-import type { Map3DViewController, Map3DRoutePlanOverlay } from './map-3d-scene';
+import type {
+  Map3DFocusedTransitLineInfo,
+  Map3DViewController,
+  Map3DRoutePlanOverlay,
+} from './map-3d-scene';
 import { Button, ButtonLink, IconButton } from './ui/button';
 import { EmptyState } from './ui/status';
 import { SearchField } from './ui/field';
@@ -1390,7 +1394,8 @@ export function MapStage() {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    // 地图标记首次请求需要构建道路图与线路投影，冷启动可能超过 12s，这里放宽到 60s。
+    const timeout = window.setTimeout(() => controller.abort(), 60000);
 
     async function loadMapData() {
       setLoadStatus('loading');
@@ -1509,13 +1514,18 @@ export function MapStage() {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    // 含未开通线路的地图总览首次构建也会更慢，放宽超时避免直接显示“加载失败”。
+    const timeout = window.setTimeout(() => controller.abort(), 60000);
 
     async function loadTransitOverview() {
       setTransitLoadStatus('loading');
       try {
         const [overviewResponse, stationDetailsResponse] = await Promise.all([
-          fetch(appPath('/api/transit/overview'), { cache: 'no-store', signal: controller.signal }),
+          // 地图可见范围包含未开通线路（灰色虚线），不含已关闭线路。
+          fetch(appPath('/api/transit/overview?includePlanned=1'), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }),
           fetch(appPath('/api/transit/station-details'), {
             cache: 'no-store',
             signal: controller.signal,
@@ -2301,6 +2311,33 @@ export function MapStage() {
     focusedTransitLine && transitLineDirectionSelection?.lineId === focusedTransitLine.id
       ? transitLineDirectionSelection.direction
       : 'forward';
+  /**
+   * 3D 线路聚焦的停站清单：直接取线路详情的 stationStops（含明确停靠 POI 绑定），
+   * 让 3D 沿途车站与详情面板的站序一致，而不是按 24 格距离猜附近站点。
+   */
+  const map3dFocusedTransitLineInfo = useMemo<Map3DFocusedTransitLineInfo | null>(() => {
+    if (!focusedTransitLine) return null;
+    const stationMarkerIds = new Set<string>();
+    for (const stop of focusedTransitLine.stationStops ?? []) {
+      for (const ref of stop.stopLocationRefs ?? []) stationMarkerIds.add(ref.markerId);
+      for (const markerId of stop.stationMarkerIds ?? []) stationMarkerIds.add(markerId);
+    }
+    const stationNames = [
+      ...(focusedTransitLine.stationStops ?? []).map((stop) => stop.stationName),
+      ...focusedTransitLine.stationNames,
+    ].filter(Boolean);
+    return {
+      mode: focusedTransitLine.mode,
+      stationNames,
+      stationMarkerIds: [...stationMarkerIds],
+    };
+  }, [focusedTransitLine]);
+  /** 未开通/已关闭线路不开放导航入口：优先用标记上的线路级状态，详情加载前也能拦住。 */
+  const focusedLineNotNavigable =
+    focusedMarker?.transitOperationStatus === 'planned' ||
+    focusedMarker?.transitOperationStatus === 'closed' ||
+    focusedTransitLine?.operationStatus === 'planned' ||
+    focusedTransitLine?.operationStatus === 'closed';
   const metroTransitLineMarkers = useMemo(
     () =>
       transitLineMarkers.filter(
@@ -2782,9 +2819,11 @@ export function MapStage() {
       : { mode: 'departure', minutes: requested ?? nowMinutes, nowMinutes };
     // 起点变化时刷新“现在”，避免长时间停留后仍按旧时刻规划。
   }, [routePlanNowAnchor, routePlanTimeMode, routePlanTimeValue]);
-  const routePlanCalculationKey = routePlanDraft
-    ? buildRoutePlanCalculationKey(routePlanDraft, routeTransportModes, routePlanTimeContext)
-    : null;
+  const routePlanAwaitingEndpoints = Boolean(routePlanDraft?.awaitingEndpoints);
+  const routePlanCalculationKey =
+    routePlanDraft && !routePlanAwaitingEndpoints
+      ? buildRoutePlanCalculationKey(routePlanDraft, routeTransportModes, routePlanTimeContext)
+      : null;
   const routePlanHasTwoLinearEndpoints =
     Boolean(routePlanDraft?.originId && routePlanDraft?.destinationId) &&
     isLinearDetailMarkerId(routePlanDraft?.originId, centerableMarkerById) &&
@@ -2840,8 +2879,11 @@ export function MapStage() {
   useEffect(() => {
     mapVisibleRectRef.current = effectiveMapVisibleRect;
   }, [effectiveMapVisibleRect]);
-  const currentRoutePlanStatus: RoutePlanStatus =
-    routePlanDraft && routePlanOptionsKey !== routePlanCalculationKey ? 'loading' : routePlanStatus;
+  const currentRoutePlanStatus: RoutePlanStatus = routePlanAwaitingEndpoints
+    ? 'idle'
+    : routePlanDraft && routePlanOptionsKey !== routePlanCalculationKey
+      ? 'loading'
+      : routePlanStatus;
   const selectedRouteOption =
     currentRoutePlanOptions.find((option) => option.id === selectedRouteOptionId) ??
     currentRoutePlanOptions[0];
@@ -3552,7 +3594,7 @@ export function MapStage() {
   };
   const routePlanRequest = useMemo(
     () =>
-      routePlanDraft
+      routePlanDraft && !routePlanDraft.awaitingEndpoints
         ? {
             draft: routePlanDraft,
             enabledModes: routeTransportModes,
@@ -3587,7 +3629,7 @@ export function MapStage() {
     ],
   );
   useEffect(() => {
-    if (!routePlanDraft) {
+    if (!routePlanDraft || routePlanDraft.awaitingEndpoints) {
       return;
     }
 
@@ -5235,6 +5277,16 @@ export function MapStage() {
   };
 
   const createRoutePlanDraft = (marker: CenterableMarker) => {
+    // 未开通/已关闭的线路不开放导航：线路标记上的状态可直接拦截，键盘快捷键也绕不过去。
+    if (marker.transitOperationStatus === 'planned' || marker.transitOperationStatus === 'closed') {
+      return;
+    }
+    if (isTransitLineMarker(marker)) {
+      const line = findTransitLineByMarker(marker, transitLineLookup);
+      if (line && (line.operationStatus === 'planned' || line.operationStatus === 'closed')) {
+        return;
+      }
+    }
     const origin = preferredCurrentLocation;
     const resolvedDestination = isLinearDetailMarker(marker)
       ? resolveLinearRouteEndpoint(marker, 'destination', origin)
@@ -5264,17 +5316,38 @@ export function MapStage() {
     setRouteEndpointQuery('');
   };
 
+  /** 搜索栏的「路线规划」按钮：打开空白起终点面板；已有草稿则直接展开。 */
+  const openRoutePlanPanelFromSearch = () => {
+    if (!routePlanDraft) {
+      const center: [number, number] = [mapView.centerX, mapView.centerZ];
+      setRoutePlanDraft({
+        origin: center,
+        destination: center,
+        originLabel: '',
+        destinationLabel: '',
+        awaitingEndpoints: true,
+      });
+    }
+    setRoutePlanCollapsed(false);
+    setSelectedRouteOptionId(null);
+    setEditingRouteEndpoint(null);
+    setRouteEndpointQuery('');
+  };
+
   const updateRoutePlanOriginToMapCenter = () => {
-    setRoutePlanDraft((current) =>
-      current
-        ? normalizeLinearRoutePlanDraft({
-            ...current,
-            originId: undefined,
-            origin: [mapView.centerX, mapView.centerZ],
-            originLabel: formatPoint([mapView.centerX, mapView.centerZ]),
-          })
-        : current,
-    );
+    setRoutePlanDraft((current) => {
+      if (!current) return current;
+      const normalized = normalizeLinearRoutePlanDraft({
+        ...current,
+        originId: undefined,
+        origin: [mapView.centerX, mapView.centerZ],
+        originLabel: formatPoint([mapView.centerX, mapView.centerZ]),
+      });
+      return {
+        ...normalized,
+        awaitingEndpoints: !(normalized.originLabel && normalized.destinationLabel),
+      };
+    });
     setEditingRouteEndpoint(null);
     setRouteEndpointQuery('');
     setSelectedRouteOptionId(null);
@@ -5392,7 +5465,11 @@ export function MapStage() {
               destinationAccessLabel: undefined,
               destinationRaw: undefined,
             };
-      return normalizeLinearRoutePlanDraft(next);
+      const normalized = normalizeLinearRoutePlanDraft(next);
+      return {
+        ...normalized,
+        awaitingEndpoints: !(normalized.originLabel && normalized.destinationLabel),
+      };
     });
     setFocusedMarkerId(marker.id);
     setPoiDetailCollapsed(true);
@@ -5431,7 +5508,11 @@ export function MapStage() {
               destinationAccessLabel: undefined,
               destinationRaw: undefined,
             };
-      return normalizeLinearRoutePlanDraft(next);
+      const normalized = normalizeLinearRoutePlanDraft(next);
+      return {
+        ...normalized,
+        awaitingEndpoints: !(normalized.originLabel && normalized.destinationLabel),
+      };
     });
     setEditingRouteEndpoint(null);
     setRouteEndpointQuery('');
@@ -5643,21 +5724,34 @@ export function MapStage() {
               onClear={() => updateMarkerQuery('')}
               trailing={
                 markerQuery ? null : (
-                  <button
-                    className={
-                      explorePending ? 'search-random-button is-loading' : 'search-random-button'
-                    }
-                    type="button"
-                    aria-label={t('map.explore.action')}
-                    title={t('map.explore.action')}
-                    aria-busy={explorePending || undefined}
-                    disabled={explorePending}
-                    onClick={triggerRandomExplore}
-                  >
-                    <span className="material-symbols-outlined" aria-hidden="true">
-                      casino
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      className="search-route-button"
+                      type="button"
+                      aria-label={t('map.route.aria')}
+                      title={t('map.route.aria')}
+                      onClick={openRoutePlanPanelFromSearch}
+                    >
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        directions
+                      </span>
+                    </button>
+                    <button
+                      className={
+                        explorePending ? 'search-random-button is-loading' : 'search-random-button'
+                      }
+                      type="button"
+                      aria-label={t('map.explore.action')}
+                      title={t('map.explore.action')}
+                      aria-busy={explorePending || undefined}
+                      disabled={explorePending}
+                      onClick={triggerRandomExplore}
+                    >
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        casino
+                      </span>
+                    </button>
+                  </>
                 )
               }
             />
@@ -6415,6 +6509,7 @@ export function MapStage() {
                 {/* 操作底栏固定在滚动区外：线性要素（公交线路/道路端点组）常显，其余仅摘要标签页显示 */}
                 {isLinearDetailMarker(focusedMarker) || poiDetailTab === 'summary' ? (
                   <PoiActionBar
+                    disablePlanRoute={focusedLineNotNavigable}
                     isFavorite={favoriteMarkerIds.has(focusedMarker.id)}
                     marker={focusedMarker}
                     onPlanRoute={() => createRoutePlanDraft(focusedMarker)}
@@ -6560,6 +6655,7 @@ export function MapStage() {
             externalControls
             flatView={!map3dActive}
             focusedMarkerId={focusedMarkerId}
+            focusedTransitLineInfo={map3dFocusedTransitLineInfo}
             hoveredMarkerId={hoveredMarkerId}
             // 3D 渲染器接管指针事件后由它回报光标处地面坐标，HUD 的「查看坐标」chip 才能继续工作。
             onCursorWorldChange={setCursorWorld}
@@ -6584,7 +6680,8 @@ export function MapStage() {
             }}
             onSelectMarker={(marker) => {
               const localized = markerSnapshot.find((item) => item.id === marker.id);
-              if (localized) focusMapMarker(localized);
+              // 与 2D 标记共用一个入口：路线端点输入聚焦时点击 POI 直接填入端点。
+              if (localized) handleMapMarkerActivate(localized);
             }}
             onViewChange={handleMap3dViewChange}
             routePlan={map3dRoutePlan}
@@ -8833,19 +8930,25 @@ function TransitLineMapDetail({
             ),
           }))}
         />
-        <TransitLineRealtimeSection
-          accentColor={detailColor}
-          dayBoard={stationDayBoard}
-          now={now}
-          selectedStationIndex={selectedStationIndex}
-          selectedStationLabel={selectedStationLabel}
-          snapshot={realtimeSnapshot}
-          stationBoard={stationBoard}
-          t={t}
-          tripCount={realtimeSchedules.length}
-          tripLabels={tripLabels}
-          vehicleIcon={vehicleIcon}
-        />
+        {line.operationStatus === 'planned' ? (
+          <p className="map-line-planned-notice" role="status">
+            {t('lineDetail.plannedNotice')}
+          </p>
+        ) : (
+          <TransitLineRealtimeSection
+            accentColor={detailColor}
+            dayBoard={stationDayBoard}
+            now={now}
+            selectedStationIndex={selectedStationIndex}
+            selectedStationLabel={selectedStationLabel}
+            snapshot={realtimeSnapshot}
+            stationBoard={stationBoard}
+            t={t}
+            tripCount={realtimeSchedules.length}
+            tripLabels={tripLabels}
+            vehicleIcon={vehicleIcon}
+          />
+        )}
       </div>
       {stationStops.length > 0 ? (
         <ol className="map-line-station-list">
@@ -9576,7 +9679,7 @@ function RoutePlanDraftCard({
                 autoFocus
                 value={endpointQuery}
                 onChange={(event) => onEndpointQueryChange(event.currentTarget.value)}
-                placeholder={draft.originLabel}
+                placeholder={draft.originLabel || t('map.route.input.origin')}
                 aria-label={t('map.route.input.origin')}
               />
             ) : (
@@ -9585,7 +9688,7 @@ function RoutePlanDraftCard({
                 type="button"
                 onClick={() => onBeginEndpointEdit('origin')}
               >
-                {draft.originLabel}
+                {draft.originLabel || t('map.route.input.origin')}
               </button>
             )}
             <button type="button" onClick={() => onBeginEndpointEdit('origin')}>
@@ -9604,7 +9707,7 @@ function RoutePlanDraftCard({
                 autoFocus
                 value={endpointQuery}
                 onChange={(event) => onEndpointQueryChange(event.currentTarget.value)}
-                placeholder={draft.destinationLabel}
+                placeholder={draft.destinationLabel || t('map.route.input.destination')}
                 aria-label={t('map.route.input.destination')}
               />
             ) : (
@@ -9613,7 +9716,7 @@ function RoutePlanDraftCard({
                 type="button"
                 onClick={() => onBeginEndpointEdit('destination')}
               >
-                {draft.destinationLabel}
+                {draft.destinationLabel || t('map.route.input.destination')}
               </button>
             )}
             <button type="button" onClick={() => onBeginEndpointEdit('destination')}>
@@ -11009,6 +11112,7 @@ function getMapMarkerListEmptyText(input: {
 }
 
 function PoiActionBar({
+  disablePlanRoute = false,
   isFavorite,
   marker,
   onPlanRoute,
@@ -11018,6 +11122,8 @@ function PoiActionBar({
   status,
   t,
 }: Readonly<{
+  /** 未开通/已关闭线路保留按钮位置，但禁用导航。 */
+  disablePlanRoute?: boolean;
   isFavorite: boolean;
   marker: CenterableMarker;
   onPlanRoute: () => void;
@@ -11030,7 +11136,12 @@ function PoiActionBar({
   return (
     <>
       <div className="map-poi-action-bar" aria-label={t('map.poi.actions')}>
-        <Button variant="primary" icon="directions" onClick={onPlanRoute}>
+        <Button
+          variant="primary"
+          icon="directions"
+          disabled={disablePlanRoute}
+          onClick={onPlanRoute}
+        >
           {t('map.poi.route')}
         </Button>
         <IconButton

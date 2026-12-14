@@ -28,6 +28,8 @@ import {
 } from '../lib/map-marker-presentation';
 import { resolveMapMarkerIconUrl } from '../lib/map-marker-icon-url';
 import { resolvePoiSemanticColor } from '../lib/map-poi-semantic-colors';
+import { getTransitPoiMarkerModes } from '../lib/transit-station-mode';
+import { getTransitStationNameMatchKeys } from '../lib/transit-station-detail-match';
 
 type MapMarker = MapMarkerSnapshot['markers'][number];
 
@@ -163,6 +165,8 @@ const avatarTextureCache = new Map<string, CanvasTextureAsset>();
 const plannedStationTextureCache = new Map<string, CanvasTextureAsset>();
 /** 路线起终点：实心 pin / flag 图标纹理。 */
 const routeSymbolTextureCache = new Map<string, CanvasTextureAsset>();
+/** POI 悬停时图标背后的圆角框纹理。 */
+const iconHoverFrameTextureCache = new Map<string, CanvasTextureAsset>();
 
 function invalidateAllTextureCaches(): void {
   for (const entry of labelTextureCache.values()) entry.texture.dispose();
@@ -177,6 +181,8 @@ function invalidateAllTextureCaches(): void {
   plannedStationTextureCache.clear();
   for (const entry of routeSymbolTextureCache.values()) entry.texture.dispose();
   routeSymbolTextureCache.clear();
+  for (const entry of iconHoverFrameTextureCache.values()) entry.texture.dispose();
+  iconHoverFrameTextureCache.clear();
   themeColorCache.clear();
   notifyTextureCachesInvalidated();
 }
@@ -333,6 +339,47 @@ function roundRectPath(
   context.arcTo(0, height, 0, 0, radius);
   context.arcTo(0, 0, width, 0, radius);
   context.closePath();
+}
+
+/**
+ * POI 图标悬停框：只有描边、不填充背景的圆角方框。
+ * 白色外描边 + 强调色内描边，保证在浅色瓦片与深色体块上都能看清。
+ */
+function getIconHoverFrameTexture(): CanvasTextureAsset {
+  const cacheKey = `outline|${getMapAccentColor()}`;
+  const cached = iconHoverFrameTextureCache.get(cacheKey);
+  if (cached) return cached;
+
+  const size = 96;
+  const pad = 8;
+  const box = size - pad * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) {
+    const asset = { texture: new THREE.CanvasTexture(canvas), aspect: 1, screenHeight: size };
+    iconHoverFrameTextureCache.set(cacheKey, asset);
+    return asset;
+  }
+  context.clearRect(0, 0, size, size);
+  context.save();
+  context.translate(pad, pad);
+  roundRectPath(context, box, box, 20);
+  // 只描边：先白色外框，再强调色内框，不填充任何背景色。
+  context.lineWidth = 7;
+  context.strokeStyle = 'rgba(255,255,255,0.92)';
+  context.stroke();
+  context.lineWidth = 3.5;
+  context.strokeStyle = getMapAccentColor();
+  context.stroke();
+  context.restore();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const asset: CanvasTextureAsset = { texture, aspect: 1, screenHeight: size };
+  iconHoverFrameTextureCache.set(cacheKey, asset);
+  return asset;
 }
 
 /**
@@ -889,8 +936,11 @@ function collectRoadLabelCandidates(
   const step = Math.max(40, spacing);
   const total = Math.max(1, Math.floor((end - start) / step) + 1);
   const count = Math.min(maxCount, total);
-  const candidates: Array<{ distance: number; point: [number, number]; direction: [number, number] }> =
-    [];
+  const candidates: Array<{
+    distance: number;
+    point: [number, number];
+    direction: [number, number];
+  }> = [];
   for (let index = 0; index < count; index += 1) {
     const ratio = count === 1 ? 0.5 : index / (count - 1);
     const target = start + (end - start) * ratio;
@@ -932,6 +982,37 @@ const transitStationLabelPattern =
 
 function isTransitStationLabel(label: string): boolean {
   return transitStationLabelPattern.test(label);
+}
+
+/**
+ * 默认（未聚焦）也绘制走向的线路：地铁/有轨/轮渡/地方铁路数量少，走向本身就是地图信息。
+ * 公交与客运线路数量多（本地数据 50+ 条），只在「交通」模式或聚焦单条线路时绘制，
+ * 避免一次铺满整张图、压住路网与 POI。
+ */
+const alwaysVisibleTransitLineModes = new Set(['metro', 'tram', 'ferry', 'railway']);
+
+/** 兼容没有新字段的旧快照：从 id 前缀或描述里的模式名反推线路方式。 */
+const transitLineModeByDescriptionLabel: Readonly<Record<string, string>> = {
+  地铁: 'metro',
+  有轨: 'tram',
+  公交: 'bus',
+  客运: 'coach',
+  轮渡: 'ferry',
+  地方铁路: 'railway',
+  铁路: 'railway',
+};
+
+function resolveTransitLineMode(marker: MapMarker): string | null {
+  if (marker.transitLineMode) return marker.transitLineMode;
+  const idPrefix = /^transit-line-([a-z][a-z-]*):/.exec(marker.id)?.[1];
+  if (idPrefix) return idPrefix === 'local-railway' ? 'railway' : idPrefix;
+  const descriptionLabel = (marker.description ?? '').split(' · ')[0]?.trim();
+  return descriptionLabel ? (transitLineModeByDescriptionLabel[descriptionLabel] ?? null) : null;
+}
+
+function isAlwaysVisibleTransitLine(marker: MapMarker): boolean {
+  const mode = resolveTransitLineMode(marker);
+  return Boolean(mode && alwaysVisibleTransitLineModes.has(mode));
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,6 +1083,14 @@ export interface Map3DRoutePlanOverlay {
   color?: string;
 }
 
+/** 聚焦线路的站点清单（与侧栏线路详情的停站列表一致），供 3D 精确高亮沿途车站。 */
+export interface Map3DFocusedTransitLineInfo {
+  mode: string;
+  stationNames: string[];
+  /** 线路明确绑定的停靠 POI 标记 id（stopLocationRefs / stationMarkerIds）。 */
+  stationMarkerIds?: string[];
+}
+
 /** 外部（/map 主页面控件）驱动 3D 相机的接口。 */
 export interface Map3DViewController {
   zoomBy(delta: number): void;
@@ -1020,6 +1109,8 @@ interface Map3DViewProps {
   areaColorByCategory: ReadonlyMap<string, string>;
   courtyardAreaIds: ReadonlySet<string>;
   focusedMarkerId: string | null;
+  /** 当前聚焦的线路（含停站清单）；用于让 3D 沿途车站与线路详情列表保持一致。 */
+  focusedTransitLineInfo?: Map3DFocusedTransitLineInfo | null;
   /** 页面侧（搜索/列表）悬停的 POI：3D 视图同步高亮对应标记/区域/体块。 */
   hoveredMarkerId?: string | null;
   /** 光标在 3D 画布上移动时回报地面坐标（X/Z）；移出画布回报 null。 */
@@ -1064,6 +1155,12 @@ interface LabelSpriteSet {
   entry: Map3DLabelEntry;
   iconMain: THREE.Sprite | null;
   iconGhost: THREE.Sprite | null;
+  /** 悬停时给图标补的圆角框（位于图标之后、文字之前）。 */
+  iconHoverFrame: THREE.Sprite | null;
+  /** 悬停框相对图标四周外扩的世界尺寸（跟随图标尺寸）。 */
+  hoverFramePad: number;
+  /** 图标是否以中心点对齐 POI 锚点（路线 pin/flag 仍用底部锚点）。 */
+  iconCentered: boolean;
   textMain: THREE.Sprite | null;
   textGhost: THREE.Sprite | null;
   iconVersion: number;
@@ -1242,6 +1339,7 @@ export function Map3DView({
   areaColorByCategory,
   courtyardAreaIds,
   focusedMarkerId,
+  focusedTransitLineInfo = null,
   hoveredMarkerId = null,
   onCursorWorldChange,
   initialCenterX,
@@ -1333,12 +1431,10 @@ export function Map3DView({
       ),
     [markers],
   );
-  // 地铁线路：与 2D 一致，只有 metro 模式的线路参与线路轨迹渲染（公交/客运不画线）。
+  // 全部交通线路（地铁/有轨/公交/轮渡/地方铁路/客运）。具体是否绘制由 mode 与聚焦状态决定：
+  // 常显方式见 `alwaysVisibleTransitLineModes`，其余在「交通」模式或聚焦时展示。
   const transitLineMarkers = useMemo(
-    () =>
-      markers.filter(
-        (marker) => marker.categoryId === 'transit-line' && /^transit-line-metro:/.test(marker.id),
-      ),
+    () => markers.filter((marker) => marker.categoryId === 'transit-line'),
     [markers],
   );
 
@@ -1352,6 +1448,7 @@ export function Map3DView({
   const areaColorRef = useRef(areaColorByCategory);
   const courtyardAreaIdsRef = useRef(courtyardAreaIds);
   const focusedMarkerIdRef = useRef(focusedMarkerId);
+  const focusedTransitLineInfoRef = useRef(focusedTransitLineInfo);
   const showMarkersRef = useRef(showMarkers);
   const showPlayersRef = useRef(showPlayers);
   const showLinearFeaturesRef = useRef(showLinearFeatures);
@@ -1375,6 +1472,7 @@ export function Map3DView({
   areaColorRef.current = areaColorByCategory;
   courtyardAreaIdsRef.current = courtyardAreaIds;
   focusedMarkerIdRef.current = focusedMarkerId;
+  focusedTransitLineInfoRef.current = focusedTransitLineInfo;
   showMarkersRef.current = showMarkers;
   showPlayersRef.current = showPlayers;
   showLinearFeaturesRef.current = showLinearFeatures;
@@ -1585,6 +1683,33 @@ export function Map3DView({
       Math.min(30000, height / (2 * Math.tan((cameraFov * Math.PI) / 360) * 2 ** initialZoom)),
     );
     distanceRef.current = initialDistance;
+    /**
+     * 用户手动控制的基准视角。实际 pitchRef/distanceRef = 基准值 + 构图联动补偿：
+     * - framingPitchAssist（度）：顶部空档过大、用户继续缩小时自动抬高的俯仰角；
+     * - framingZoomAssist（log）：顶部空档过大、用户继续压低视角时自动拉近的距离。
+     * 反向操作时优先回退这些补偿，保证镜头不会被联动「永久锁死」，死区见 FRAMING_* 常量。
+     */
+    const basePitchRef = { current: startupPitch };
+    const baseDistanceRef = { current: initialDistance };
+    let framingPitchAssist = 0;
+    let framingZoomAssist = 0;
+    const applyEffectiveCamera = () => {
+      pitchRef.current = Math.max(
+        minPitch,
+        Math.min(maxPitch, basePitchRef.current + framingPitchAssist),
+      );
+      distanceRef.current = Math.max(
+        60,
+        Math.min(30000, baseDistanceRef.current * Math.exp(-framingZoomAssist)),
+      );
+    };
+    /** 取景/复位等直接改写相机后调用：把当前视角当作新的用户基准并清空补偿。 */
+    const resetFramingAssist = () => {
+      framingPitchAssist = 0;
+      framingZoomAssist = 0;
+      basePitchRef.current = Math.max(minPitch, Math.min(maxPitch, pitchRef.current));
+      baseDistanceRef.current = Math.max(60, Math.min(30000, distanceRef.current));
+    };
     const initialView = {
       distance: initialDistance,
       pitch: startupPitch,
@@ -1639,18 +1764,14 @@ export function Map3DView({
     const clock = new THREE.Clock();
 
     /**
-     * 3D 透视时锚点（相机注视的地面点）在画面中的高度比例（0=底边，1=顶边）。
-     * 随俯仰角从高到低动态变化：接近俯视时回到画面中心，低仰角时压到画面底部 1/4~1/5 之间，
-     * 把更多屏幕留给前方视野。
+     * 锚点在画面中的高度比例（0=底边，1=顶边），规则明确为线性过渡：
+     * 2D 俯视（pitch≈90°）时锚点落在画面正中（0.5），俯仰角降到最低时线性下移，
+     * 最大下移量为屏高 1/6，即锚点最低停在距底边 1/3 处。
      */
+    const ANCHOR_MAX_DOWN_FRACTION = 1 / 6;
     const anchorScreenFractionForPitch = (pitch: number): number => {
-      const clamped = Math.max(0, Math.min(90, pitch));
-      if (clamped >= 45) {
-        const t = Math.min(1, (clamped - 45) / (maxPitch - 45));
-        return 0.25 + t * 0.25;
-      }
-      const t = Math.min(1, Math.max(0, (45 - clamped) / (45 - minPitch)));
-      return 0.25 - t * 0.04;
+      const t = Math.max(0, Math.min(1, (maxPitch - pitch) / (maxPitch - minPitch)));
+      return 0.5 - ANCHOR_MAX_DOWN_FRACTION * t;
     };
     const worldUp = new THREE.Vector3(0, 1, 0);
     const cameraForward = new THREE.Vector3();
@@ -1678,10 +1799,7 @@ export function Map3DView({
       } else {
         // 3D 透视：把视线从锚点向上抬一点（抬升角随俯仰角动态变化），让「当前位置锚点」
         // 落在画面底部 1/4~1/5（近俯视时回到居中）处，把更多屏幕留给前方视野。
-        cameraForward
-          .set(currentView.x, 0, currentView.z)
-          .sub(camera.position)
-          .normalize();
+        cameraForward.set(currentView.x, 0, currentView.z).sub(camera.position).normalize();
         cameraRight.crossVectors(cameraForward, worldUp).normalize();
         cameraSideUp.crossVectors(cameraRight, cameraForward).normalize();
         const anchorFraction = anchorScreenFractionForPitch(currentView.pitch);
@@ -1856,10 +1974,7 @@ export function Map3DView({
               const tileTexture = baked ?? texture;
               if (baked) texture.dispose();
               tileTexture.colorSpace = THREE.SRGBColorSpace;
-              tileTexture.anisotropy = Math.min(
-                8,
-                renderer.capabilities.getMaxAnisotropy(),
-              );
+              tileTexture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
               tileTextureCache.set(url, tileTexture);
               if (mesh.parent) {
                 material.map = tileTexture;
@@ -1941,19 +2056,19 @@ export function Map3DView({
       color: THREE.Color,
       y: number,
       dashed = false,
+      /** 虚线节拍（世界单位）：默认短线，轮渡/未开通线路用中长虚线。 */
+      dashPattern?: { dash: number; gap: number },
     ) => {
       const halfWidth = Math.max(0.04, ribbonWidth / 2);
-      const pushTriangle = (
-        a: [number, number],
-        b: [number, number],
-        c: [number, number],
-      ) => {
+      const pushTriangle = (a: [number, number], b: [number, number], c: [number, number]) => {
         for (const point of [a, b, c]) {
           positions.push(point[0], y, point[1]);
           colors.push(color.r, color.g, color.b);
         }
       };
-      const source = dashed ? buildDashedPolyline(coordinates, 7, 6) : [coordinates];
+      const source = dashed
+        ? buildDashedPolyline(coordinates, dashPattern?.dash ?? 7, dashPattern?.gap ?? 6)
+        : [coordinates];
       for (const part of source) {
         // 去掉相邻重复点，避免零长线段产生 NaN 法线。
         const points: Array<[number, number]> = [];
@@ -2103,9 +2218,12 @@ export function Map3DView({
         showLinearFeaturesRef.current || Boolean(focusedTransitLine) || Boolean(focusedRoad);
       if (!linearVisible) return;
 
-      // 地铁/有轨电车等线路：运营段用线路色，规划段用灰虚线（与 2D 一致）。
+      // 线路走向：常显方式（地铁/有轨/轮渡/地方铁路）用线路色绘制；公交/客运线路数量多，
+      // 只在「交通」模式或聚焦单条线路时绘制，并降低线宽与不透明度，避免一次铺满全图。
       const operatingPositions: number[] = [];
       const operatingColors: number[] = [];
+      const minorOperatingPositions: number[] = [];
+      const minorOperatingColors: number[] = [];
       const plannedPositions: number[] = [];
       const plannedColors: number[] = [];
       const selectedPositions: number[] = [];
@@ -2114,9 +2232,23 @@ export function Map3DView({
       const selectedCasingColors: number[] = [];
       const transitNormalPixels = mode === 'traffic' ? 7 : 5;
       const plannedColor = new THREE.Color(0x7a8380);
+      // 未开通线路/区段：灰色中长虚线；轮渡运营线：长虚线（与道路/轨道区分）。
+      const plannedDash = { dash: 26, gap: 14 };
+      const ferryDash = { dash: 34, gap: 18 };
+      const showAllTransitLines = mode === 'traffic';
       for (const marker of transitLineMarkersRef.current) {
         const isFocused = marker.id === focusedId;
-        if (!showLinearFeaturesRef.current && !isFocused) continue;
+        const isAlwaysVisible = isAlwaysVisibleTransitLine(marker);
+        const lineMode = resolveTransitLineMode(marker);
+        if (!isFocused) {
+          if (!showLinearFeaturesRef.current) continue;
+          // 公交线在交通模式下可批量显示；客运班线只跟随选中态，避免 17 条班线同时铺图。
+          const showInTraffic = showAllTransitLines && lineMode === 'bus';
+          if (!isAlwaysVisible && !showInTraffic) continue;
+        }
+        // 公交这类次要线路：交通模式下细一些、淡一些；聚焦时仍走选中高亮。
+        const isMinorLine = !isFocused && !isAlwaysVisible;
+        const isFerryLine = lineMode === 'ferry';
         const accent = marker.accentColor?.trim();
         const color = new THREE.Color(accent || getMapAccentColor());
         const segments = marker.transitLineSegments;
@@ -2124,8 +2256,12 @@ export function Map3DView({
           coordinates: Array<[number, number]>,
           segmentColor: THREE.Color,
           dashed: boolean,
+          normalPixels: number,
+          dashPattern?: { dash: number; gap: number },
         ) => {
           if (coordinates.length < 2) return;
+          // 轮渡等线路即使「运营段」也要画长虚线：用 dashPattern 而不只靠 dashed。
+          const useDash = dashed || Boolean(dashPattern);
           if (isFocused) {
             // 选中线路：线宽提高到常规的 3~4 倍；总览视角下仍保证足够屏幕宽度。
             const wpp = Math.max(1e-6, worldPerPixelAtDepth(currentView.distance));
@@ -2140,7 +2276,8 @@ export function Map3DView({
               selectedWorldWidth + 6,
               casingColor,
               0.2,
-              dashed,
+              useDash,
+              dashPattern,
             );
             pushRibbon(
               selectedPositions,
@@ -2149,11 +2286,12 @@ export function Map3DView({
               selectedWorldWidth,
               segmentColor,
               0.22,
-              dashed,
+              useDash,
+              dashPattern,
             );
             return;
           }
-          const width = Math.max(transitNormalPixels, transitNormalPixels * 1.1);
+          const width = Math.max(normalPixels, normalPixels * 1.1);
           if (dashed) {
             pushRibbon(
               plannedPositions,
@@ -2163,27 +2301,44 @@ export function Map3DView({
               plannedColor,
               0.16,
               true,
+              plannedDash,
             );
           } else {
             pushRibbon(
-              operatingPositions,
-              operatingColors,
+              isMinorLine ? minorOperatingPositions : operatingPositions,
+              isMinorLine ? minorOperatingColors : operatingColors,
               coordinates,
               lineWidthForScreenPixels(width),
               segmentColor,
               0.16,
+              useDash,
+              dashPattern,
             );
           }
         };
+        const normalPixels = isMinorLine ? 3.5 : transitNormalPixels;
         if (segments && segments.length > 0) {
           for (const segment of segments) {
-            pushSegments(segment.coordinates, color, segment.operationStatus === 'planned');
+            const isPlanned = segment.operationStatus === 'planned';
+            pushSegments(
+              segment.coordinates,
+              color,
+              isPlanned,
+              normalPixels,
+              isFerryLine && !isPlanned ? ferryDash : undefined,
+            );
           }
         } else if (
           marker.geometry.type === 'MultiPoint' &&
           marker.geometry.coordinates.length >= 2
         ) {
-          pushSegments(marker.geometry.coordinates, color, false);
+          pushSegments(
+            marker.geometry.coordinates,
+            color,
+            false,
+            normalPixels,
+            isFerryLine ? ferryDash : undefined,
+          );
         }
       }
       const operating = buildLineMesh(
@@ -2193,6 +2348,8 @@ export function Map3DView({
         2,
       );
       if (operating) lineGroup.add(operating);
+      const minorOperating = buildLineMesh(minorOperatingPositions, minorOperatingColors, 0.46, 2);
+      if (minorOperating) lineGroup.add(minorOperating);
       const planned = buildLineMesh(plannedPositions, plannedColors, 0.72, 2);
       if (planned) lineGroup.add(planned);
 
@@ -2280,12 +2437,251 @@ export function Map3DView({
         // 2D 俯视），只需把接近 90° 的平视角度收进 3D 的俯仰上限内。
         pitchRef.current = Math.max(minPitch, Math.min(maxPitch, pitchRef.current));
       }
+      // 2D/3D 切换后旧的构图补偿不再适用，把当前视角作为新的用户基准。
+      resetFramingAssist();
       if (!flat) {
         // 从拍平进入 3D：先构建体块（从 0 进度开始生长），地面暂时保留拍平轮廓。
         buildVolumes();
       }
       buildLines();
       refreshLabels(true);
+    };
+
+    // ------------------------- 构图联动：顶部空档约束 -------------------------
+    /**
+     * 「顶部空档」= 画面内容（地平线/体块顶面）最上缘到安全区顶边的屏幕距离。
+     * 俯仰角越低、缩得越远，空档越大：
+     * - 缩小 / 抬高俯仰用更小的阈值 `FRAMING_GAP_SHRINK`：空档一出现就抬镜头；
+     * - 放大 / 压低俯仰用 `FRAMING_GAP_ENLARGE`：空档更大时才拉近，避免近距离频繁联动。
+     * 反向操作会按比例回退自动补偿，形成带死区的对称联动。
+     */
+    const FRAMING_GAP_SHRINK = 0.06;
+    const FRAMING_GAP_ENLARGE = 0.12;
+    /** 空档超过阈值后再增加这么多屏高，补偿权重到 1。 */
+    const FRAMING_GAP_SPAN = 0.28;
+    /** 每 1 个对数缩放单位折合的俯仰角补偿（度）。 */
+    const FRAMING_PITCH_PER_LOG = 42;
+    const FRAMING_MAX_PITCH_ASSIST = 28;
+    const FRAMING_MAX_ZOOM_ASSIST = Math.log(2);
+    const framingProbeCamera = new THREE.PerspectiveCamera(cameraFov, 1, 5, 120000);
+    const framingForward = new THREE.Vector3();
+    const framingRight = new THREE.Vector3();
+    const framingSideUp = new THREE.Vector3();
+    const framingLookTarget = new THREE.Vector3();
+    const framingProbePoint = new THREE.Vector3();
+    let framingProbeSource: readonly Map3DShape[] | null = null;
+    let framingProbes: Array<[number, number, number]> = [];
+
+    /** 体块顶面采样点：每个体块取包围盒 4 个角，最多 160 个体块，够判断内容上缘。 */
+    const ensureFramingProbes = () => {
+      if (framingProbeSource === shapesRef.current) return;
+      framingProbeSource = shapesRef.current;
+      framingProbes = [];
+      const volumetric = shapesRef.current.filter((shape) => shape.height > 0.5);
+      if (volumetric.length === 0) return;
+      const stride = Math.max(1, Math.ceil(volumetric.length / 160));
+      for (let index = 0; index < volumetric.length; index += stride) {
+        const shape = volumetric[index]!;
+        const outer = shape.rings[0];
+        if (!outer || outer.length < 3) continue;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const [x, z] of outer) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+        const topY = Math.max(4, shape.height * volumeHeightScale + 4);
+        framingProbes.push(
+          [minX, topY, minZ],
+          [maxX, topY, minZ],
+          [minX, topY, maxZ],
+          [maxX, topY, maxZ],
+        );
+      }
+    };
+
+    /** 地平线在屏幕上的 Y（像素，向下为正）；高于画面顶部时为负。 */
+    const horizonScreenYForPitch = (pitch: number): number => {
+      const tanHalfFov = Math.tan((cameraFov * Math.PI) / 360);
+      const anchorFraction = anchorScreenFractionForPitch(pitch);
+      const anchorTilt = Math.atan((1 - 2 * anchorFraction) * tanHalfFov);
+      const fraction = 0.5 + (0.5 * Math.tan((pitch * Math.PI) / 180 - anchorTilt)) / tanHalfFov;
+      return (1 - fraction) * height;
+    };
+
+    /** 当前视角下顶部空档占画面高度的比例（负值表示内容已铺到顶部之外）。 */
+    const computeFramingGap = (pitch: number, distance: number): number => {
+      const safeTop = Math.max(2, safeInsetRef.current?.top ?? 0);
+      let topY = Infinity;
+      ensureFramingProbes();
+      if (framingProbes.length > 0 && volumeGroup.visible && !flatMode) {
+        const pitchRadians = (pitch * Math.PI) / 180;
+        const headingRadians = (headingRef.current * Math.PI) / 180;
+        framingProbeCamera.aspect = width / Math.max(1, height);
+        framingProbeCamera.updateProjectionMatrix();
+        framingProbeCamera.position.set(
+          targetRef.current.x + distance * Math.cos(pitchRadians) * Math.sin(headingRadians),
+          distance * Math.sin(pitchRadians),
+          targetRef.current.z + distance * Math.cos(pitchRadians) * Math.cos(headingRadians),
+        );
+        framingProbeCamera.up.set(0, 1, 0);
+        framingForward
+          .set(
+            -Math.cos(pitchRadians) * Math.sin(headingRadians),
+            -Math.sin(pitchRadians),
+            -Math.cos(pitchRadians) * Math.cos(headingRadians),
+          )
+          .normalize();
+        framingRight.crossVectors(framingForward, worldUp).normalize();
+        framingSideUp.crossVectors(framingRight, framingForward).normalize();
+        const anchorFraction = anchorScreenFractionForPitch(pitch);
+        const anchorTilt = Math.atan(
+          (1 - 2 * anchorFraction) * Math.tan((cameraFov * Math.PI) / 360),
+        );
+        framingLookTarget
+          .copy(framingForward)
+          .multiplyScalar(Math.cos(anchorTilt))
+          .addScaledVector(framingSideUp, Math.sin(anchorTilt))
+          .multiplyScalar(Math.max(1, distance))
+          .add(framingProbeCamera.position);
+        framingProbeCamera.lookAt(framingLookTarget);
+        framingProbeCamera.updateMatrixWorld();
+        for (const [x, y, z] of framingProbes) {
+          framingProbePoint.set(x, y, z).project(framingProbeCamera);
+          if (framingProbePoint.z < -1 || framingProbePoint.z > 1) continue;
+          if (framingProbePoint.x < -1 || framingProbePoint.x > 1) continue;
+          topY = Math.min(topY, (-framingProbePoint.y * 0.5 + 0.5) * height);
+        }
+      }
+      // 没有可见体块时（远视图/平视）用地平线代表内容上缘。
+      if (!Number.isFinite(topY)) topY = horizonScreenYForPitch(pitch);
+      return (topY - safeTop) / Math.max(1, height);
+    };
+
+    const framingOverflowForGap = (gap: number, threshold: number): number =>
+      Math.max(0, Math.min(1, (gap - threshold) / FRAMING_GAP_SPAN));
+
+    /**
+     * 统一的缩放入口（zoomLog > 0 表示拉远/缩小，< 0 表示拉近/放大）。
+     * 顶部空档过大时，继续拉远的行程会有一部分转成抬高俯仰角；
+     * 拉近时优先回退此前自动抬高的俯仰角。
+     */
+    const applyZoomLog = (zoomLog: number) => {
+      if (!Number.isFinite(zoomLog) || Math.abs(zoomLog) < 1e-6) return;
+      if (flatMode) {
+        baseDistanceRef.current = Math.max(
+          60,
+          Math.min(30000, baseDistanceRef.current * Math.exp(zoomLog)),
+        );
+        // 平视 2D 由页面覆盖层负责缩放，俯仰保持 89.5°，不要走 3D 的有效视角钳制。
+        distanceRef.current = baseDistanceRef.current;
+        return;
+      }
+      if (zoomLog > 0) {
+        let remaining = zoomLog;
+        // 手动拉远先回退「压低视角自动拉近」的补偿。
+        if (framingZoomAssist > 0.001) {
+          const release = Math.min(framingZoomAssist, remaining);
+          framingZoomAssist -= release;
+          remaining -= release;
+          applyEffectiveCamera();
+        }
+        if (remaining > 1e-4) {
+          const gap = computeFramingGap(pitchRef.current, distanceRef.current);
+          // 空档越大，越多缩放行程被换成抬高俯仰：接近满溢时几乎只抬镜头不拉远。
+          const pitchGain =
+            remaining * framingOverflowForGap(gap, FRAMING_GAP_SHRINK) * FRAMING_PITCH_PER_LOG;
+          if (pitchGain > 1e-3) {
+            const budget = Math.max(
+              0,
+              Math.min(maxPitch - pitchRef.current, FRAMING_MAX_PITCH_ASSIST - framingPitchAssist),
+            );
+            const applied = Math.min(pitchGain, budget);
+            if (applied > 0) {
+              framingPitchAssist += applied;
+              remaining -= applied / FRAMING_PITCH_PER_LOG;
+              applyEffectiveCamera();
+            }
+          }
+        }
+        baseDistanceRef.current = Math.max(
+          60,
+          Math.min(30000, baseDistanceRef.current * Math.exp(remaining)),
+        );
+        applyEffectiveCamera();
+        return;
+      }
+      let remaining = zoomLog;
+      // 拉近时按比例回退系统自动抬高的俯仰角，让镜头随放大逐步回到用户原来的平视角度。
+      if (framingPitchAssist > 0.001) {
+        const gap = computeFramingGap(pitchRef.current, distanceRef.current);
+        // 死区（空档 < LOW）内回退更快，否则只做温和回退，避免来回拉扯。
+        const releaseRate = gap < FRAMING_GAP_ENLARGE ? 0.75 : 0.35;
+        const release = Math.min(
+          framingPitchAssist,
+          -remaining * FRAMING_PITCH_PER_LOG * releaseRate,
+        );
+        framingPitchAssist -= release;
+        remaining += release / FRAMING_PITCH_PER_LOG;
+        applyEffectiveCamera();
+      }
+      baseDistanceRef.current = Math.max(
+        60,
+        Math.min(30000, baseDistanceRef.current * Math.exp(remaining)),
+      );
+      applyEffectiveCamera();
+    };
+
+    /**
+     * 统一的俯仰入口（delta < 0 表示压低视角/更接近平视）。
+     * 顶部空档过大时，继续压低的行程会有一部分转成拉近（放大）。
+     */
+    const applyPitchInput = (delta: number) => {
+      if (!Number.isFinite(delta) || Math.abs(delta) < 1e-6) return;
+      if (flatMode) {
+        applyPitchDelta(delta);
+        return;
+      }
+      if (delta < 0) {
+        let remaining = delta;
+        // 先消耗系统自动抬高的角度，用户仍能按自己的节奏压回平视。
+        if (framingPitchAssist > 0.001) {
+          const consume = Math.min(framingPitchAssist, -remaining);
+          framingPitchAssist -= consume;
+          remaining += consume;
+          applyEffectiveCamera();
+        }
+        if (remaining < -1e-4) {
+          const gap = computeFramingGap(pitchRef.current, distanceRef.current);
+          const overflow = framingOverflowForGap(gap, FRAMING_GAP_ENLARGE);
+          if (overflow > 0 && framingZoomAssist < FRAMING_MAX_ZOOM_ASSIST - 1e-4) {
+            const zoomAdd = Math.min(
+              (-remaining * 0.9 * overflow) / FRAMING_PITCH_PER_LOG,
+              FRAMING_MAX_ZOOM_ASSIST - framingZoomAssist,
+            );
+            if (zoomAdd > 1e-4) {
+              framingZoomAssist += zoomAdd;
+              remaining += zoomAdd * FRAMING_PITCH_PER_LOG;
+              applyEffectiveCamera();
+            }
+          }
+          if (remaining < -1e-4) applyPitchDelta(remaining);
+        }
+        return;
+      }
+      // 抬高视角：按比例回退「压低视角自动拉近」的补偿。
+      applyPitchDelta(delta);
+      if (framingZoomAssist > 0.001) {
+        const gap = computeFramingGap(pitchRef.current, distanceRef.current);
+        const releaseRate = gap < FRAMING_GAP_SHRINK ? 0.75 : 0.35;
+        const release = Math.min(framingZoomAssist, (delta / FRAMING_PITCH_PER_LOG) * releaseRate);
+        framingZoomAssist -= release;
+        applyEffectiveCamera();
+      }
     };
 
     /** 统一的俯仰角变化入口：平视时降低俯仰可进入 3D；3D 已到最大俯仰继续增大则切回 2D。 */
@@ -2299,7 +2695,8 @@ export function Map3DView({
         requestEnter3D();
         return;
       }
-      pitchRef.current = Math.max(minPitch, Math.min(maxPitch, before + delta));
+      basePitchRef.current = Math.max(minPitch, Math.min(maxPitch, basePitchRef.current + delta));
+      applyEffectiveCamera();
       if (delta > 0) {
         if (before >= maxPitch - 0.01) {
           exit3DTravel += delta;
@@ -2351,7 +2748,8 @@ export function Map3DView({
           routeSegmentWidths[kind] ?? 11,
           (routeMinScreenWidths[kind] ?? 8) * worldPerPixelAtDepth(distanceRef.current),
         );
-        const dashed = kind !== 'transit';
+        // 打车路径用实线；步行/换乘段保留虚线，公交/轨道段用实线。
+        const dashed = kind === 'walk' || kind === 'transfer';
         // 白色描边衬底：让高亮线路在深色底图/瓦片上都能看清。
         const casingColor = new THREE.Color(isDarkTheme() ? 0xf8fafc : 0xffffff);
         pushRibbon(
@@ -2378,7 +2776,13 @@ export function Map3DView({
 
     const labelSprites = new Map<string, LabelSpriteSet>();
     const disposeLabelSet = (set: LabelSpriteSet) => {
-      for (const sprite of [set.iconMain, set.iconGhost, set.textMain, set.textGhost]) {
+      for (const sprite of [
+        set.iconMain,
+        set.iconGhost,
+        set.iconHoverFrame,
+        set.textMain,
+        set.textGhost,
+      ]) {
         if (!sprite) continue;
         labelGroup.remove(sprite);
         const material = sprite.material as THREE.SpriteMaterial;
@@ -2453,6 +2857,8 @@ export function Map3DView({
         entry.icon?.symbol?.ref ?? entry.icon?.name ?? entry.icon?.url ?? '',
       ].join('|');
 
+    /** 标签重算不再按时间限制：视角一变就允许在下一帧重算，视角静止时不重复重建。 */
+
     const syncLabelSprites = (entries: Map3DLabelEntry[]) => {
       if (labelTextureCacheInvalidatedFlag) {
         for (const set of labelSprites.values()) disposeLabelSet(set);
@@ -2475,6 +2881,9 @@ export function Map3DView({
             entry,
             iconMain: null,
             iconGhost: null,
+            iconHoverFrame: null,
+            hoverFramePad: 0,
+            iconCentered: entry.icon?.kind !== 'pin' && entry.icon?.kind !== 'flag',
             textMain: null,
             textGhost: null,
             iconVersion: -1,
@@ -2493,14 +2902,14 @@ export function Map3DView({
           };
           if (entry.icon) {
             const iconTexture = getIconPart(entry);
-            // 图标底边贴住锚点高度：远处按屏幕像素换算出的世界尺寸很大时，
-            // 居中锚定会让图标下半截沉进地面/瓦片，因此统一用底部锚点。
-            // 被体块遮挡时用幽灵层淡化显示，而不是整块裁掉。
+            // POI 图标以中心对齐锚点（标签/图标整体上下居中于 POI 位置）；
+            // 路线 pin / flag 仍用底部锚点，尖端指向位置点。
+            const iconCentered = set.iconCentered;
             const iconGhost = createSprite(iconTexture, 8, {
               depthTest: false,
               opacity: entry.dimmed ? 0.14 : 0.32,
               centerX: 0.5,
-              centerY: 0,
+              centerY: iconCentered ? 0.5 : 0,
             });
             iconGhost.userData.markerId = entry.markerId;
             iconGhost.userData.kind = 'icon';
@@ -2509,12 +2918,24 @@ export function Map3DView({
             const iconSprite = createSprite(iconTexture, 12, {
               depthTest: true,
               centerX: 0.5,
-              centerY: 0,
+              centerY: iconCentered ? 0.5 : 0,
             });
             iconSprite.userData.markerId = entry.markerId;
             iconSprite.userData.kind = 'icon';
             labelGroup.add(iconSprite);
             set.iconMain = iconSprite;
+            // 悬停框：位于图标之后，默认隐藏，悬停时按图标尺寸居中铺开。
+            const hoverFrame = createSprite(getIconHoverFrameTexture().texture, 13, {
+              depthTest: false,
+              opacity: 0.96,
+              centerX: 0.5,
+              centerY: 0.5,
+            });
+            hoverFrame.userData.markerId = entry.markerId;
+            hoverFrame.userData.kind = 'icon-frame';
+            hoverFrame.visible = false;
+            labelGroup.add(hoverFrame);
+            set.iconHoverFrame = hoverFrame;
           }
           if (entry.text) {
             // 文字与 2D 一致：被体块遮挡时用半透明幽灵层保持可读。
@@ -2522,7 +2943,7 @@ export function Map3DView({
               depthTest: false,
               opacity: 0.34,
               centerX: 0,
-              centerY: 0,
+              centerY: 0.5,
             });
             ghost.userData.markerId = entry.markerId;
             ghost.userData.kind = 'text';
@@ -2530,7 +2951,7 @@ export function Map3DView({
             const main = createSprite(null, 10, {
               depthTest: true,
               centerX: 0,
-              centerY: 0,
+              centerY: 0.5,
             });
             main.userData.markerId = entry.markerId;
             main.userData.kind = 'text';
@@ -2549,6 +2970,10 @@ export function Map3DView({
         set.retired = false;
         set.targetVisible = true;
         set.entry = entry;
+        set.iconCentered = entry.icon?.kind !== 'pin' && entry.icon?.kind !== 'flag';
+        for (const sprite of [set.iconMain, set.iconGhost]) {
+          if (sprite) sprite.center.set(0.5, set.iconCentered ? 0.5 : 0);
+        }
 
         if (set.iconMain) {
           const texture = getIconPart(entry);
@@ -2674,6 +3099,8 @@ export function Map3DView({
       'coach-station',
       'ferry-port',
       'airport',
+      // 公交站也是线路停站：聚焦公交线路时要沿线路保留站名。
+      'bus-stop',
     ]);
 
     const emphasisState: { current: LabelEmphasisContext | null } = { current: null };
@@ -2696,11 +3123,39 @@ export function Map3DView({
             ? focusedTransitLine.geometry.coordinates
             : []);
         if (coordinates.length >= 2) {
-          for (const marker of pointMarkersRef.current) {
-            if (marker.geometry.type !== 'Point') continue;
+          // 沿途车站以线路详情的停站列表为准（名称 + 明确绑定标记 + 交通方式兼容），
+          // 避免只按几何距离把别的线路同名站/邻近站也点亮；没有站点清单时退回距离判断。
+          const lineInfo = focusedTransitLineInfoRef.current;
+          const lineMode = lineInfo?.mode ?? resolveTransitLineMode(focusedTransitLine);
+          const stationTolerance = lineMode === 'bus' || lineMode === 'coach' ? 30 : 24;
+          const stationNameKeys = new Set(
+            (lineInfo?.stationNames ?? []).flatMap(getTransitStationNameMatchKeys),
+          );
+          const boundStationMarkerIds = new Set(lineInfo?.stationMarkerIds ?? []);
+          for (const marker of markerRef.current) {
+            if (marker.transitOperationStatus === 'closed') continue;
             if (!stationCategoryIds.has(marker.categoryId ?? '')) continue;
-            const projection = projectPointOntoMapRoad(marker.geometry.coordinates, coordinates);
-            if (projection && projection.distance <= 18) lineStationIds.add(marker.id);
+            const [x, z] = getMap3DMarkerCenter(marker);
+            const projection = projectPointOntoMapRoad([x, z], coordinates);
+            const nearLine = Boolean(projection && projection.distance <= stationTolerance);
+            // 区域几何站点（例如 1 号线冰岭西路的 Polygon 站台面）也用代表点参与判断。
+            if (!lineInfo) {
+              if (nearLine) lineStationIds.add(marker.id);
+              continue;
+            }
+            const explicitlyBound = boundStationMarkerIds.has(marker.id);
+            const modeCompatible =
+              !lineMode || getTransitPoiMarkerModes(marker).some((mode) => mode === lineMode);
+            const nameMatched =
+              stationNameKeys.size > 0 &&
+              getTransitStationNameMatchKeys(marker.label).some((key) => stationNameKeys.has(key));
+            // 同名站可能在别处有重名：名称命中时要求离线路不太远（90 格内）。
+            if (
+              explicitlyBound ||
+              (modeCompatible && nameMatched && Boolean(projection) && projection!.distance <= 90)
+            ) {
+              lineStationIds.add(marker.id);
+            }
           }
         }
       }
@@ -2951,7 +3406,10 @@ export function Map3DView({
         const marker = markerByIdRef.current.get(markerId);
         if (!marker) continue;
         const isFocused = markerId === focusedId;
-        const isForced = isFocused || emphasis.forcedIds.has(markerId);
+        // 聚焦线路沿途的区域几何站点（如 1 号线冰岭西路的 Polygon 站台面）：
+        // 它们的名字走区域标签，需要和点状站点一样在「线路聚焦」时强制保留。
+        const isLineStation = emphasis.lineStationIds.has(markerId);
+        const isForced = isFocused || emphasis.forcedIds.has(markerId) || isLineStation;
         const distance = Math.hypot(shape.center[0] - centerX, shape.center[1] - centerZ);
         if (!isForced && distance > radius) continue;
         // 路线规划：无关院落/楼栋标签直接隐藏，只保留路线起终点/上下车点。
@@ -3384,11 +3842,32 @@ export function Map3DView({
       const focusedId = focusedMarkerIdRef.current;
       const intersections = collectRoadIntersections(roadMarkersRef.current);
       const wppAtTarget = worldPerPixelAtDepth(distanceRef.current);
-      for (const marker of transitLineMarkersRef.current) {
+      const showAllTransitLines = mode === 'traffic';
+      // 聚焦线路优先；其余按「离画面中心近→远」排序，并限制条数，
+      // 避免交通模式下 60+ 条公交线同时生成几百个逐字精灵。
+      const labelCandidates = transitLineMarkersRef.current
+        .filter((marker) => {
+          if (marker.id === focusedId) return true;
+          if (emphasis.focusedTransitLine) return false;
+          if (!showLinearFeaturesRef.current) return false;
+          if (isAlwaysVisibleTransitLine(marker)) return true;
+          // 客运班线只在选中态显示名称；公交在交通模式下可批量显示。
+          return showAllTransitLines && resolveTransitLineMode(marker) === 'bus';
+        })
+        .map((marker) => {
+          const [x, z] = getMap3DMarkerCenter(marker);
+          return { marker, distance: Math.hypot(x - centerX, z - centerZ) };
+        })
+        .sort((left, right) => {
+          if ((left.marker.id === focusedId) !== (right.marker.id === focusedId)) {
+            return left.marker.id === focusedId ? -1 : 1;
+          }
+          return left.distance - right.distance;
+        })
+        .slice(0, 24)
+        .map((item) => item.marker);
+      for (const marker of labelCandidates) {
         const focused = marker.id === focusedId;
-        if (emphasis.focusedTransitLine && !focused) continue;
-        // 与 2D 一致：线路名默认只在线路聚焦或交通模式下显示，避免压住 POI 标签。
-        if (mode !== 'traffic' && !focused) continue;
         const coordinates =
           marker.transitLineSegments?.flatMap((segment) => segment.coordinates) ??
           (marker.geometry.type === 'MultiPoint' ? marker.geometry.coordinates : []);
@@ -3405,7 +3884,7 @@ export function Map3DView({
           spacing,
           18,
           [],
-          focused ? 3 : mode === 'traffic' ? 2 : 1,
+          focused ? 3 : showAllTransitLines ? 2 : 1,
         );
         const nearbyIntersections = intersections;
         let anchorIndex = 0;
@@ -3455,11 +3934,11 @@ export function Map3DView({
               letterSpacing: 0,
               icon: null,
               world: [sample.point[0], 6, sample.point[1]],
-              priority: (mode === 'traffic' ? 34 : 12) + (focused ? 1000 : 0),
+              priority: (showAllTransitLines ? 34 : 12) + (focused ? 1000 : 0),
               focused,
               forceText: focused,
               // 线路名整组优先显示：避免被沿线车站/POI 图标挤掉。
-              forceVisible: focused || mode === 'traffic',
+              forceVisible: focused || showAllTransitLines,
               groupKey,
             });
           });
@@ -3522,7 +4001,8 @@ export function Map3DView({
         if (!path) return;
         const tokens = splitRoadLabelTokens(roadLabel.label);
         if (tokens.length === 0) return;
-        const textColor = roadLabel.color ?? plan.color ?? getMapAccentColor();
+        // 路线规划沿途的路名统一用黑字：之前跟随路线色（尤其打车）在浅色路面上对比不足。
+        const textColor = '#000000';
         const widthPx = measureLabelScreenWidth(roadLabel.label, 0);
         const spacingWorld = Math.max(
           120,
@@ -3608,7 +4088,18 @@ export function Map3DView({
 
     const CAMERA_RIGHT = new THREE.Vector3();
     let labelEntries: Map3DLabelEntry[] = [];
-    let lastLabelRefresh = 0;
+    /**
+     * 上一次重建标签时的相机状态。不做时间节流：视角一有可见变化就立刻重算，
+     * 只跳过亚像素级抖动，避免每一帧都为同一构图反复重建。
+     */
+    let lastLabelCameraState: {
+      x: number;
+      z: number;
+      distance: number;
+      pitch: number;
+      heading: number;
+    } | null = null;
+    let labelRefreshCount = 0;
     let lastLabelKey = '';
 
     /** 按优先级裁剪每一类标签数量，避免远景一次性创建过多精灵。 */
@@ -3620,10 +4111,33 @@ export function Map3DView({
         })
         .slice(0, limit);
 
+    /** 视角变化是否足以需要重算标签锚点（不做时间限制）。 */
+    const cameraMovedForLabelRebuild = (): boolean => {
+      const previous = lastLabelCameraState;
+      if (!previous) return true;
+      const distance = currentView.distance;
+      const worldPerPixel = Math.max(1e-6, worldPerPixelAtDepth(distance));
+      const movedPixels =
+        Math.hypot(currentView.x - previous.x, currentView.z - previous.z) / worldPerPixel;
+      return (
+        movedPixels > 4 ||
+        Math.abs(distance - previous.distance) / Math.max(1, previous.distance) > 0.015 ||
+        Math.abs(currentView.pitch - previous.pitch) > 0.8 ||
+        Math.abs(shortestAngleDelta(previous.heading, currentView.heading)) > 1.5
+      );
+    };
+
     const refreshLabels = (force = false) => {
-      const now = performance.now();
-      if (!force && now - lastLabelRefresh < 320) return;
-      lastLabelRefresh = now;
+      // 视角一有可见变化就重算；静止/亚像素变化不重复重建，也不做时间节流。
+      if (!force && !cameraMovedForLabelRebuild()) return;
+      lastLabelCameraState = {
+        x: currentView.x,
+        z: currentView.z,
+        distance: currentView.distance,
+        pitch: currentView.pitch,
+        heading: currentView.heading,
+      };
+      labelRefreshCount += 1;
       const centerX = targetRef.current.x;
       const centerZ = targetRef.current.z;
       const radius = Math.min(2200, Math.max(260, distanceRef.current * 0.9));
@@ -3700,7 +4214,9 @@ export function Map3DView({
       const forcedGroups = new Set<string>();
       /** 图标/文字底面离地的高度：远处屏幕像素换算出的世界尺寸很大，避免沉入地面。 */
       const groundLift = 3;
-      const hoveredId = hoveredMarkerIdRef.current;
+      // 页面侧（列表/搜索）悬停优先；没有页面悬停时使用画布内的悬停标记，
+      // 这样鼠标/触屏悬停也能点亮图标框与文字底。
+      const hoveredId = hoveredMarkerIdRef.current ?? hoveredMarkerId;
 
       const sorted = [...labelEntries].sort((left, right) => {
         // 页面侧（列表/搜索结果）悬停的条目优先排版：先占位，其它标签给它让位。
@@ -3723,12 +4239,15 @@ export function Map3DView({
         if (!visible) {
           set.iconVisible = false;
           set.textVisible = false;
+          if (set.iconHoverFrame) set.iconHoverFrame.visible = false;
         }
       };
 
       for (const entry of sorted) {
         const set = labelSprites.get(entry.id);
         if (!set) continue;
+        // 悬停框每帧先隐藏，只有真正悬停且图标可用时再显示。
+        if (set.iconHoverFrame) set.iconHoverFrame.visible = false;
         const hoveredEntry = hoveredId !== null && entry.markerId === hoveredId;
         // 默认可见，碰撞/离屏/文字被抑制时再逐个关掉。
         set.targetVisible = true;
@@ -3772,7 +4291,24 @@ export function Map3DView({
           iconSprite.scale.set(iconScaleWidth, iconWorldHeight, 1);
         }
         set.iconVisible = iconReady;
-        set.desiredIcon = [entry.world[0], entry.world[1] + groundLift, entry.world[2]];
+        // POI 图标按屏幕像素抬升：中心抬高半个图标高度，底边始终落在锚点上，
+        // 远近图标都不会因为固定世界高度而在远处沉进地面。
+        set.desiredIcon = [
+          entry.world[0],
+          entry.world[1] + groundLift + (set.iconCentered ? iconWorldHeight / 2 : 0),
+          entry.world[2],
+        ];
+        // 悬停时把图标提到最前并关闭深度测试，避免被体块边缘裁掉。
+        if (set.iconMain) {
+          const material = set.iconMain.material as THREE.SpriteMaterial;
+          material.depthTest = !(hoveredEntry && iconReady);
+          set.iconMain.renderOrder = hoveredEntry && iconReady ? 14 : 12;
+        }
+        if (hoveredEntry && iconReady && set.iconHoverFrame) {
+          // 只记录外扩量；具体锚点/缩放由过渡循环直接复刻图标精灵，避免任何独立换算误差。
+          set.hoverFramePad = worldHeightForPixels(depth, 9);
+          set.iconHoverFrame.visible = true;
+        }
 
         const showText = Boolean(entry.text) && !entry.suppressText;
         const textAsset = showText && entry.text ? getTextAsset(entry, set.textHovered) : null;
@@ -3783,7 +4319,7 @@ export function Map3DView({
           const iconRect: LabelRect = {
             left: screenX - iconWidthPx / 2 - 2,
             right: screenX + iconWidthPx / 2 + 2,
-            top: anchorY - iconScreenSize - groundLift,
+            top: anchorY - iconScreenSize,
             bottom: anchorY,
           };
           if (entry.groupKey) {
@@ -3823,9 +4359,12 @@ export function Map3DView({
           ? iconWidthPx / 2 + ICON_TEXT_GAP
           : -textWidthPx / 2;
         const textWorldOffset = worldHeightForPixels(depth, textLeftOffsetPx);
-        const textWorldY = hasVisibleIcon
-          ? entry.world[1] + groundLift + (iconWorldHeight - textWorldHeight) / 2
-          : entry.world[1] + groundLift;
+        // 文字与图标一起抬升：图标+文字以图标中心对齐；纯文字标签也做较轻的
+        // 屏幕像素抬升（4px），避免远处文字贴地/沉入地面。
+        const textOnlyLiftPx = 4;
+        const textOnlyLiftWorld = worldHeightForPixels(depth, textOnlyLiftPx);
+        const textWorldY =
+          entry.world[1] + groundLift + (hasVisibleIcon ? iconWorldHeight / 2 : textOnlyLiftWorld);
         for (const sprite of [set.textMain, set.textGhost]) {
           sprite.scale.set(textWorldHeight * textAsset.aspect, textWorldHeight, 1);
         }
@@ -3836,9 +4375,11 @@ export function Map3DView({
           entry.world[2] + CAMERA_RIGHT.z * textWorldOffset,
         ];
         const textLeft = screenX + textLeftOffsetPx;
-        const textCenterY = hasVisibleIcon
-          ? anchorY - iconHeightPx / 2
-          : anchorY - textScreenHeight / 2;
+        const textCenterY = hasVisibleIcon ? anchorY - iconHeightPx / 2 : anchorY - textOnlyLiftPx;
+        const iconTop = hasVisibleIcon
+          ? anchorY - iconHeightPx
+          : textCenterY - textScreenHeight / 2;
+        const iconBottom = hasVisibleIcon ? anchorY : textCenterY + textScreenHeight / 2;
         const rect: LabelRect = {
           left:
             (hasIcon && iconReady ? Math.min(screenX - iconWidthPx / 2, textLeft) : textLeft) - 2,
@@ -3846,10 +4387,8 @@ export function Map3DView({
             (hasIcon && iconReady
               ? Math.max(screenX + iconWidthPx / 2, textLeft + textWidthPx)
               : textLeft + textWidthPx) + 2,
-          top:
-            (hasIcon && iconReady ? anchorY - iconHeightPx : textCenterY - textScreenHeight / 2) -
-            2,
-          bottom: textCenterY + textScreenHeight / 2 + 2,
+          top: Math.min(iconTop, textCenterY - textScreenHeight / 2) - 2,
+          bottom: Math.max(iconBottom, textCenterY + textScreenHeight / 2) + 2,
         };
         if (entry.ignoreCollision) {
           // 玩家标记：文字层（若有）始终显示，也不占用其它标签的空间。
@@ -3867,7 +4406,8 @@ export function Map3DView({
           rect.left < 2 || rect.right > width - 2 || rect.top < 2 || rect.bottom > height - 2;
         const collides =
           outOfBounds ||
-          (!(entry.forceVisible || hoveredEntry) && accepted.some((other) => overlaps(rect, other)));
+          (!(entry.forceVisible || hoveredEntry) &&
+            accepted.some((other) => overlaps(rect, other)));
         if (collides && !entry.focused && !entry.forceText && !hoveredEntry) {
           hideEntry(set, false);
         } else {
@@ -4052,6 +4592,18 @@ export function Map3DView({
           material.opacity = (isGhost ? (dimmed ? 0.14 : 0.32) : dimmed ? 0.4 : 1) * set.alpha;
           iconSprite.visible = set.alpha > 0.015 && set.iconVisible && iconHasMap;
         }
+        // 悬停框严格复用图标的同一世界锚点与缩放：POI 图标本身已中心对齐锚点，
+        // 这里只需把外扩后的框同样居中，避免透视产生径向偏移。
+        if (set.iconHoverFrame?.visible && set.iconMain) {
+          set.iconHoverFrame.position.copy(set.iconMain.position);
+          if (!set.iconCentered) set.iconHoverFrame.position.y += set.iconMain.scale.y / 2;
+          set.iconHoverFrame.center.set(0.5, 0.5);
+          set.iconHoverFrame.scale.set(
+            set.iconMain.scale.x + set.hoverFramePad,
+            set.iconMain.scale.y + set.hoverFramePad,
+            1,
+          );
+        }
         for (const textSprite of [set.textMain, set.textGhost]) {
           if (!textSprite) continue;
           textSprite.position.copy(set.displayText);
@@ -4125,7 +4677,14 @@ export function Map3DView({
         const colors: number[] = [];
         for (const coordinates of coordinatesList) {
           if (coordinates.length < 2) continue;
-          pushRibbon(casingPositions, casingColors, coordinates, ribbonWidth + 7, casingColor, 0.26);
+          pushRibbon(
+            casingPositions,
+            casingColors,
+            coordinates,
+            ribbonWidth + 7,
+            casingColor,
+            0.26,
+          );
           pushRibbon(positions, colors, coordinates, ribbonWidth, color, 0.27);
         }
         const casing = buildLineMesh(casingPositions, casingColors, 0.9, 7);
@@ -4358,11 +4917,17 @@ export function Map3DView({
         cancelLongPress();
         longPressFired = false;
         longPressPointerId = event.pointerId;
-        const pressX = event.clientX;
-        const pressY = event.clientY;
+        // 必须记录按下位置：pointermove 用它判断手指是否移动超过阈值。
+        // 之前只存了局部变量 pressX/pressY，longPressStartX/Y 一直是 0，
+        // 触屏上第一次 pointermove 就会被误判成「移动过远」而取消长按。
+        longPressStartX = event.clientX;
+        longPressStartY = event.clientY;
+        const pressX = longPressStartX;
+        const pressY = longPressStartY;
         longPressTimer = window.setTimeout(() => {
           longPressTimer = null;
           if (longPressPointerId !== event.pointerId) return;
+          // 长按期间手指移动超过阈值就当作拖动，不进入详情。
           if (moved > 8) return;
           longPressFired = true;
           pick(pressX, pressY);
@@ -4399,10 +4964,7 @@ export function Map3DView({
         if (currentDistance > 12 && twoFingerState.distance > 12) {
           const ratio = twoFingerState.distance / currentDistance;
           if (Number.isFinite(ratio) && ratio > 0) {
-            distanceRef.current = Math.max(
-              60,
-              Math.min(30000, distanceRef.current * Math.max(0.85, Math.min(1.18, ratio))),
-            );
+            applyZoomLog(Math.log(Math.max(0.85, Math.min(1.18, ratio))));
           }
         }
         let deltaAngle = ((angle - twoFingerState.angle) * 180) / Math.PI;
@@ -4410,7 +4972,7 @@ export function Map3DView({
         if (deltaAngle < -180) deltaAngle += 360;
         twoFingerState = { centerX, centerY, angle, distance: currentDistance };
         // 双指上下移动调俯仰，双指旋转调朝向；平视模式下向上滑动可进入 3D。
-        applyPitchDelta(-deltaY * 0.25);
+        applyPitchInput(-deltaY * 0.25);
         if (!flatMode) headingRef.current = (headingRef.current + deltaAngle) % 360;
         event.preventDefault();
         return;
@@ -4427,7 +4989,7 @@ export function Map3DView({
       moved += Math.abs(dx) + Math.abs(dy);
       if (orbiting && !flatMode) {
         headingRef.current = (headingRef.current + dx * 0.35 + 360) % 360;
-        applyPitchDelta(-dy * 0.28);
+        applyPitchInput(-dy * 0.28);
         return;
       }
       // 平视模式下按住滚轮/Shift+左键向上拖动 = 降低俯仰角进入 3D（带触发行程）。
@@ -4445,6 +5007,8 @@ export function Map3DView({
         x: targetRef.current.x - (dx * rightX - dy * forwardX) * worldPerPixel,
         z: targetRef.current.z - (dx * rightZ - dy * forwardZ) * worldPerPixel,
       };
+      // 平移后画面内容分布已变，旧的构图补偿不再适用，把当前视角收为用户基准。
+      resetFramingAssist();
     };
 
     const onPointerUp = (event: PointerEvent) => {
@@ -4475,8 +5039,8 @@ export function Map3DView({
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const factor = Math.exp(event.deltaY * 0.0012);
-      distanceRef.current = Math.max(60, Math.min(30000, distanceRef.current * factor));
+      // 滚轮向上（deltaY<0）拉近；向下拉远。构图联动由 applyZoomLog 统一处理。
+      applyZoomLog(event.deltaY * 0.0012);
     };
     const onAuxClick = (event: MouseEvent) => {
       if (event.button === 1) event.preventDefault();
@@ -4762,9 +5326,10 @@ export function Map3DView({
         pitchRef.current = maxPitch;
         headingRef.current = 0;
       }
+      resetFramingAssist();
     };
 
-    /** 标记几何在平面上的包围盒（体块选中取景用）。 */    const getMarkerGroundBounds = (
+    /** 标记几何在平面上的包围盒（体块选中取景用）。 */ const getMarkerGroundBounds = (
       marker: MapMarker,
     ): { minX: number; maxX: number; minZ: number; maxZ: number } | null => {
       const points: Array<[number, number]> = [];
@@ -4833,6 +5398,7 @@ export function Map3DView({
               distance,
             );
             if (!flatMode && pitchRef.current > 66) pitchRef.current = 58;
+            resetFramingAssist();
             return;
           }
         }
@@ -4861,6 +5427,7 @@ export function Map3DView({
               distance,
             );
             if (!flatMode && pitchRef.current > 70) pitchRef.current = 60;
+            resetFramingAssist();
             return;
           }
         }
@@ -4896,6 +5463,7 @@ export function Map3DView({
         setCameraTargetForBounds(center[0], center[1], distance);
         if (!flatMode && pitchRef.current > 72) pitchRef.current = 60;
       }
+      resetFramingAssist();
     };
 
     // 选中项变化或选中项位置变化时触发取景（组件侧只负责派发，去重与取景在场景内完成）。
@@ -5040,6 +5608,51 @@ export function Map3DView({
           routeMeshes: routeGroup.children.length,
         }),
         getDebugStats: () => ({ pointerDowns, pointerUps, picks, lastPickId }),
+        /** 开发调试：当前显示悬停框的图标。 */
+        getHoverFrameDebug: () =>
+          [...labelSprites.values()]
+            .filter((set) => set.iconHoverFrame?.visible)
+            .map((set) => set.entry.markerId),
+        /** 开发调试：标签重算节流状态。 */
+        getLabelDebug: () => ({
+          lastCamera: lastLabelCameraState,
+          refreshCount: labelRefreshCount,
+          entryCount: labelEntries.length,
+        }),
+        /** 开发调试：构图联动的空档与补偿状态。 */
+        getFramingDebug: () => ({
+          gap: computeFramingGap(pitchRef.current, distanceRef.current),
+          pitch: pitchRef.current,
+          distance: distanceRef.current,
+          assistPitch: framingPitchAssist,
+          assistZoom: framingZoomAssist,
+          anchorFraction: anchorScreenFractionForPitch(pitchRef.current),
+          gapShrinkThreshold: FRAMING_GAP_SHRINK,
+          gapEnlargeThreshold: FRAMING_GAP_ENLARGE,
+          probeCount: framingProbes.length,
+          shapeCount: shapesRef.current.length,
+          volumetricShapeCount: shapesRef.current.filter((shape) => shape.height > 0.5).length,
+          volumeVisible: volumeGroup.visible,
+          farOut: farOutMode,
+        }),
+        /** 开发调试：可视标签的屏幕坐标，便于无头浏览器核对点击/长按命中。 */
+        getLabelScreenPositions: () =>
+          labelEntries.flatMap((entry) => {
+            const set = labelSprites.get(entry.id);
+            if (!set || (!set.textVisible && !set.iconVisible)) return [];
+            const projected = new THREE.Vector3(...entry.world).project(camera);
+            if (projected.z < -1 || projected.z > 1) return [];
+            return [
+              {
+                id: entry.id,
+                markerId: entry.markerId,
+                text: entry.text,
+                hasIcon: Boolean(entry.icon),
+                x: (projected.x * 0.5 + 0.5) * width,
+                y: (-projected.y * 0.5 + 0.5) * height,
+              },
+            ];
+          }),
         getSpriteStates: () =>
           [...labelSprites.entries()]
             .filter(([, set]) => set.entry.icon?.kind === 'avatar')
@@ -5096,8 +5709,8 @@ export function Map3DView({
     apiRef.current = api;
     const controller: Map3DViewController = {
       zoomBy: (delta: number) => {
-        const factor = 2 ** -delta;
-        distanceRef.current = Math.max(60, Math.min(30000, distanceRef.current * factor));
+        // delta > 0 = 拉近；统一走构图联动的缩放入口。
+        applyZoomLog(-delta * Math.LN2);
       },
       panByScreenDelta: (deltaX: number, deltaY: number) => {
         const worldPerPixel = worldPerPixelAtDepth(distanceRef.current);
@@ -5110,23 +5723,26 @@ export function Map3DView({
           x: targetRef.current.x - (deltaX * rightX - deltaY * forwardX) * worldPerPixel,
           z: targetRef.current.z - (deltaX * rightZ - deltaY * forwardZ) * worldPerPixel,
         };
+        resetFramingAssist();
       },
       rotateBy: (degrees: number) => {
         if (flatMode) return;
         headingRef.current = (headingRef.current + degrees + 360) % 360;
       },
       pitchBy: (degrees: number) => {
-        applyPitchDelta(degrees);
+        applyPitchInput(degrees);
       },
       // 重置视角只恢复俯仰角与朝向；位置与缩放保持不变。
       resetView: () => {
         if (flatMode) return;
         pitchRef.current = initialView.pitch;
         headingRef.current = initialView.heading;
+        resetFramingAssist();
       },
       focusLocation: (x: number, z: number) => {
         targetRef.current = { x, z };
         distanceRef.current = initialView.distance;
+        resetFramingAssist();
       },
       getOrientation: () => ({ heading: headingRef.current, pitch: pitchRef.current }),
     };

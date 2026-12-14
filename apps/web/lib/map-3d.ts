@@ -146,12 +146,14 @@ export function getMap3DMarkerCenter(marker: MarkerLike): [number, number] {
   if (geometry.type === 'Point') return geometry.coordinates;
   if (geometry.type === 'MultiPoint') {
     const points = geometry.coordinates;
+    if (points.length === 0) return [0, 0];
     return [
       points.reduce((sum, point) => sum + point[0], 0) / points.length,
       points.reduce((sum, point) => sum + point[1], 0) / points.length,
     ];
   }
   if (geometry.type === 'LineString') {
+    if (geometry.coordinates.length === 0) return [0, 0];
     const middle = geometry.coordinates[Math.floor(geometry.coordinates.length / 2)];
     return middle ?? [0, 0];
   }

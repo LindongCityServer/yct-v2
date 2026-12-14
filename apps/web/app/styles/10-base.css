@@ -1136,7 +1136,8 @@ body .material-symbols-outlined {
 }
 
 .search-clear-button,
-.search-random-button {
+.search-random-button,
+.search-route-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1157,13 +1158,19 @@ body .material-symbols-outlined {
   color: var(--yct-color-primary);
 }
 
+.search-route-button {
+  color: var(--yct-color-primary);
+}
+
 .search-clear-button:hover,
-.search-random-button:hover {
+.search-random-button:hover,
+.search-route-button:hover {
   background: var(--yct-color-surface-muted);
 }
 
 .search-clear-button .material-symbols-outlined,
-.search-random-button .material-symbols-outlined {
+.search-random-button .material-symbols-outlined,
+.search-route-button .material-symbols-outlined {
   font-size: var(--yct-font-size-18);
 }
 
@@ -5661,6 +5668,10 @@ img.map-player-list-avatar.is-offline {
   width: 100%;
   height: 100%;
   touch-action: none;
+  /* 触屏长按进入详情：阻止 iOS/Android 把长按识别成文字选择或系统菜单。 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* 视角控制浮窗：与地图测量浮窗同款胶囊底，提供旋转/俯仰/复位五个按钮。 */

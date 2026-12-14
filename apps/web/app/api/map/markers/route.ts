@@ -12,6 +12,11 @@ import {
   entityTranslationKey,
   listEntityTranslations,
 } from '../../../../lib/entity-translation-store';
+import {
+  buildTransitStationCoordinateIndex,
+  collectTransitLineControlCoordinates,
+  type TransitLineControlCollection,
+} from '../../../../lib/map-transit-line-coordinates';
 import { readTransitLinePoiMarkers } from '../../../../lib/map-transit-line-markers';
 import { enrichMapMarkerPlaceRelations } from '../../../../lib/map-place-relations';
 import { writePublicMapMarkerSnapshot } from '../../../../lib/map-marker-public-snapshot-store';
@@ -32,12 +37,6 @@ import {
   buildVisualRoadGraph,
   resolveVisualRoute,
 } from '../../../../lib/transit-line-visual-routing';
-import {
-  isTransitLineDirectionIncluded,
-  type TransitLineTravelDirection,
-} from '../../../../lib/transit-line-direction';
-import { getTransitStopLocationMarkerIdsForDirection } from '../../../../lib/transit-stop-location';
-import { isTransitPoiMarkerCompatibleWithStation } from '../../../../lib/transit-station-mode';
 import type {
   TransitLineStopSummary,
   TransitOverview,
@@ -340,11 +339,7 @@ function resolveTransitLineMarkerCoordinates(
   }
 
   const lineById = new Map(overview.lines.map((line) => [line.id, line]));
-  const modeProfileByMode = new Map(
-    (overview.modeProfiles ?? []).map((profile) => [profile.mode, profile] as const),
-  );
-  const stationCoordinateIndex = buildStationCoordinateIndex(markerSnapshot.markers);
-  const markerById = new Map(markerSnapshot.markers.map((marker) => [marker.id, marker]));
+  const stationCoordinateIndex = buildTransitStationCoordinateIndex(markerSnapshot.markers);
   const roadGraph = buildVisualRoadGraph(
     markerSnapshot.markers,
     spatialProfile.roadTiming.junctionSnapTolerance,
@@ -366,18 +361,12 @@ function resolveTransitLineMarkerCoordinates(
       return marker;
     }
 
-    const collected = collectTransitLineControlCoordinates(
-      line,
-      'forward',
-      stationCoordinateIndex,
-      markerById,
-    );
+    const collected = collectTransitLineControlCoordinates(line, 'forward', stationCoordinateIndex);
     if (collected.coordinates.length < 2) {
       return marker;
     }
     const routeMode =
       line.routeMode ?? (line.mode === 'bus' || line.mode === 'coach' ? 'road' : 'straight');
-    const modeProfile = modeProfileByMode.get(line.mode);
     const resolvedSegments = resolveTransitLineMarkerSegments(
       collected,
       line,
@@ -385,19 +374,23 @@ function resolveTransitLineMarkerCoordinates(
       roadGraph,
       line.mode === 'coach' ? 'coach' : 'bus',
     );
+    // 已关闭的线路/区段不进入地图几何：不能作为可绘制走向，也不能参与导航。
+    // 未开通（planned）区段保留，前端用灰色中长虚线绘制。
+    const visibleSegments = resolvedSegments.filter(
+      (segment) => segment.operationStatus !== 'closed',
+    );
     const coordinates = dedupeConsecutiveCoordinates(
-      resolvedSegments.flatMap((segment) => segment.coordinates),
+      visibleSegments.flatMap((segment) => segment.coordinates),
     );
     if (coordinates.length < 2) {
-      return marker;
+      return {
+        ...marker,
+        geometry: { type: 'MultiPoint', coordinates: [] },
+        transitLineSegments: [],
+      };
     }
     // 分段几何需与整条线路一致地做道路投影，否则地图只画出站点间的原始直线。
-    const visibleSegments = resolvedSegments.filter(
-      (segment) =>
-        segment.operationStatus === 'operating' ||
-        (segment.operationStatus === 'planned' && modeProfile?.showPlannedSegments === true),
-    );
-    const unresolvedSegmentCount = resolvedSegments.reduce(
+    const unresolvedSegmentCount = visibleSegments.reduce(
       (total, segment) => total + segment.unresolvedSegmentCount,
       0,
     );
@@ -420,12 +413,6 @@ function resolveTransitLineMarkerCoordinates(
       ),
     };
   });
-}
-
-interface TransitLineControlCollection {
-  coordinates: Array<[number, number]>;
-  /** 站点坐标在坐标序列中的下标；相邻两站之间即为一个可投影的道路区段。 */
-  stationPositions: Array<{ index: number; stop: TransitLineStopSummary }>;
 }
 
 interface ResolvedTransitLineSegment {
@@ -509,163 +496,6 @@ function getTransitSegmentOperationStatus(
     : statuses.includes('planned')
       ? 'planned'
       : 'operating';
-}
-
-function collectTransitLineControlCoordinates(
-  line: TransitLineSummary,
-  direction: TransitLineTravelDirection,
-  index: Map<string, Marker[]>,
-  markerById: Map<string, Marker>,
-): TransitLineControlCollection {
-  const stopByStationId = new Map(
-    line.stationStops.flatMap((stop) =>
-      stop.stationSourceId ? [[stop.stationSourceId, stop] as const] : [],
-    ),
-  );
-  const stationPositions: TransitLineControlCollection['stationPositions'] = [];
-  const appendStopCoordinate = (
-    coordinates: Array<[number, number]>,
-    stop: TransitLineStopSummary | undefined,
-  ) => {
-    if (!stop) {
-      return;
-    }
-    const coordinate = findStationCoordinate(stop, line, direction, index, markerById);
-    if (!coordinate) {
-      return;
-    }
-    coordinates.push(coordinate);
-    stationPositions.push({ index: coordinates.length - 1, stop });
-  };
-
-  if (line.routeNodes?.length) {
-    const coordinates: Array<[number, number]> = [];
-    const directionalNodes = line.routeNodes.filter((node) => {
-      if (!isTransitLineDirectionIncluded(node.direction, direction)) {
-        return false;
-      }
-      if (node.kind === 'waypoint') {
-        return true;
-      }
-      return isTransitLineDirectionIncluded(
-        stopByStationId.get(node.stationSourceId)?.oneWay,
-        direction,
-      );
-    });
-    if (direction === 'reverse') {
-      directionalNodes.reverse();
-    }
-    for (const node of directionalNodes) {
-      if (node.kind === 'waypoint') {
-        coordinates.push([node.x, node.z]);
-      } else {
-        appendStopCoordinate(coordinates, stopByStationId.get(node.stationSourceId));
-      }
-    }
-    if (coordinates.length >= 2) {
-      return { coordinates, stationPositions };
-    }
-    stationPositions.length = 0;
-  }
-
-  const pathBySegment = new Map<
-    string,
-    { path: NonNullable<typeof line.segmentPaths>[number]; reverse: boolean }
-  >();
-  for (const path of line.segmentPaths ?? []) {
-    pathBySegment.set(`${path.fromStationSourceId}\u0000${path.toStationSourceId}`, {
-      path,
-      reverse: false,
-    });
-    pathBySegment.set(`${path.toStationSourceId}\u0000${path.fromStationSourceId}`, {
-      path,
-      reverse: true,
-    });
-  }
-  const directionalStops = line.stationStops
-    .filter((stop) => isTransitLineDirectionIncluded(stop.oneWay, direction))
-    .sort((left, right) => left.sequence - right.sequence);
-  if (direction === 'reverse') {
-    directionalStops.reverse();
-  }
-  const coordinates: Array<[number, number]> = [];
-  for (const [stopIndex, stop] of directionalStops.entries()) {
-    appendStopCoordinate(coordinates, stop);
-    const nextStop = directionalStops[stopIndex + 1];
-    if (!stop.stationSourceId || !nextStop?.stationSourceId) {
-      continue;
-    }
-    const configuredPath = pathBySegment.get(
-      `${stop.stationSourceId}\u0000${nextStop.stationSourceId}`,
-    );
-    const waypoints = (configuredPath?.path.waypoints ?? []).filter((waypoint) =>
-      isTransitLineDirectionIncluded(waypoint.direction, direction),
-    );
-    if (configuredPath?.reverse) {
-      waypoints.reverse();
-    }
-    for (const waypoint of waypoints) {
-      coordinates.push([waypoint.x, waypoint.z]);
-    }
-  }
-  return { coordinates, stationPositions };
-}
-
-function buildStationCoordinateIndex(markers: Marker[]): Map<string, Marker[]> {
-  const index = new Map<string, Marker[]>();
-
-  for (const marker of markers) {
-    if (marker.geometry.type !== 'Point') {
-      continue;
-    }
-
-    const key = normalizeMarkerLabelText(marker.label);
-    if (!key) {
-      continue;
-    }
-
-    const group = index.get(key) ?? [];
-    group.push(marker);
-    index.set(key, group);
-  }
-
-  return index;
-}
-
-function findStationCoordinate(
-  stop: TransitLineStopSummary,
-  line: TransitLineSummary,
-  direction: TransitLineTravelDirection,
-  index: Map<string, Marker[]>,
-  markerById: Map<string, Marker>,
-): [number, number] | undefined {
-  const isCompatiblePointMarker = (
-    marker: Marker,
-  ): marker is Marker & { geometry: Extract<Marker['geometry'], { type: 'Point' }> } =>
-    marker.geometry.type === 'Point' &&
-    isTransitPoiMarkerCompatibleWithStation(marker, [line.mode]);
-  const configuredLocationMarkerIds = new Set(
-    (stop.stopLocationRefs ?? []).map((ref) => ref.markerId),
-  );
-  const markerIds = [
-    ...getTransitStopLocationMarkerIdsForDirection(stop.stopLocationRefs, direction),
-    ...(stop.stationMarkerIds ?? []).filter(
-      (markerId) => !configuredLocationMarkerIds.has(markerId),
-    ),
-  ];
-  const boundMarker = markerIds
-    .flatMap((markerId) => {
-      const marker = markerById.get(markerId);
-      return marker ? [marker] : [];
-    })
-    .find(isCompatiblePointMarker);
-  if (boundMarker) {
-    return boundMarker.geometry.coordinates;
-  }
-  const matched = (index.get(normalizeMarkerLabelText(stop.stationName)) ?? [])
-    .filter(isCompatiblePointMarker)
-    .sort((left, right) => left.id.localeCompare(right.id, 'zh-CN'))[0];
-  return matched?.geometry.coordinates;
 }
 
 function describeTransitLineCoordinates(

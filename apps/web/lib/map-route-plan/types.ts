@@ -87,6 +87,8 @@ export interface TransitModeProfileForMap {
 }
 
 export interface RoutePlanDraft {
+  /** 空面板（尚未选择起终点）：保留面板结构但不触发寻路。 */
+  awaitingEndpoints?: boolean;
   destinationId?: string;
   originId?: string;
   destinationAccessId?: string;
