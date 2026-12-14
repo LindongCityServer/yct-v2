@@ -23,6 +23,112 @@
 排序与切换：日期已知的 `active` 版本按 `worldDataDate` 升序，日期未知的版本排在最后，
 且不参与「上一期/下一期」。首尾没有相邻版本时按钮禁用。
 
+## 归档上一版静态地图（同一站点版本化子目录）
+
+`map.shangxiaoguan.top` 是 uNmINeD 的纯静态输出，重新生成时 uNmINeD 会覆盖 `tiles/`。
+只要在生成前把上一版的 `tiles/` 挪到同一站点的版本化子目录，就能直接作为历史版本登记：
+同一个站点的静态文件，同盘移动不占额外空间，也不需要新的服务器或对象存储。
+
+### 目录约定
+
+下面以 `C:\wwwroot` 为例，实际路径按服务器现状替换：
+
+```text
+C:\wwwroot\map.shangxiaoguan.top\          # uNmINeD 的输出目录，随时会被重新生成覆盖
+C:\wwwroot\map-archive\2026-12-14\tiles\   # 上一版瓦片；归档目录放在输出目录之外
+```
+
+归档目录不要放在 uNmINeD 的输出目录内部：重新生成时工具会清理输出目录下的地图文件，
+放在外面才能保证快照长期不变。只归档 `tiles/` 就够了；如果想继续用 uNmINeD 自带的浏览页
+看旧快照，把 `index.html`、`unmined.js` 等整站文件一并复制到 `C:\wwwroot\map-archive\<id>\` 即可，
+YCT 不会读取它们。
+
+### 1. 移动旧瓦片（在生成新地图之前）
+
+同一块盘用 `Move-Item` 几秒完成，跨盘只能复制：
+
+```powershell
+$mapRoot = 'C:\wwwroot\map.shangxiaoguan.top'
+$archiveId = '2026-12-14'
+$archiveRoot = "C:\wwwroot\map-archive\$archiveId"
+
+New-Item -ItemType Directory -Force -Path $archiveRoot | Out-Null
+Move-Item -LiteralPath "$mapRoot\tiles" -Destination "$archiveRoot\tiles"
+Copy-Item -LiteralPath "$mapRoot\unmined.map.properties.js" -Destination $archiveRoot
+Copy-Item -LiteralPath "$mapRoot\unmined.map.regions.js" -Destination $archiveRoot
+```
+
+`properties.js` / `regions.js` 只是留档，用于事后核对日期、层级和瓦片格式；历史模式不会读取它们。
+
+### 2. 让归档目录可以被 HTTP 读取
+
+在 `map.shangxiaoguan.top` 的 Nginx server 块里加一条只读路由（宝塔：网站 → 配置文件），
+这样归档和 uNmINeD 的覆盖范围彻底解耦：
+
+```nginx
+location ^~ /archive/ {
+    alias C:/wwwroot/map-archive/;
+    autoindex off;
+    limit_except GET HEAD { deny all; }
+    expires 365d;
+}
+```
+
+```powershell
+curl.exe -I "https://map.shangxiaoguan.top/archive/2026-12-14/tiles/zoom.0/-1/-1/tile.-5.-4.jpeg"
+# 期望 200；Content-Type 为 image/*。返回 octet-stream 也能用（代理会按文件头识别），
+# 但建议顺手在 Nginx 里补 image/webp 等 MIME，便于其他客户端直接访问。
+```
+
+### 3. 登记版本
+
+`YCT_TILE_HISTORY_VERSIONS` 追加一条。`tileTemplate` 指向归档目录，**扩展名用快照自己的格式**：
+这一版是 jpeg 就写 `.jpeg`；以后用 webp 导出的快照写 `.webp`，两者可以并存：
+
+```dotenv
+YCT_TILE_HISTORY_VERSIONS=[{"id":"2026-12-14","name":"2026 年 12 月","worldDataDate":"2026-12-14","tileTemplate":"https://map.shangxiaoguan.top/archive/2026-12-14/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.jpeg","coverage":{"minX":-102400,"minZ":-25600,"maxX":14848,"maxZ":19968},"zoomRange":{"minZoom":-8,"maxZoom":3},"status":"active"}]
+```
+
+必须现场核对的点：
+
+- `id` 发布后不能改（进 URL 与缓存键）；建议直接用归档日期。
+- `worldDataDate` 是**世界数据日期**，不是归档日期；不确定就写 `null`。
+- `zoomRange` 按快照实际导出的层级填；写窄了只会让切换被收拢并提示，不会报错。
+- `coverage` 是**世界坐标矩形，不是探索区域轮廓**。不要直接抄 `unmined.map.properties.js`
+  的 `minRegionX/minRegionZ/maxRegionX/maxRegionZ`：uNmINeD 只保证「至少探索过一点」，
+  世界边缘一个孤立 chunk 就能把这些值撑到整张世界地图，覆盖框随之失去意义。
+  上例按 2026-12 的探索现状取主区矩形（x 约 -102400…14848，z 约 -25600…19968），
+  已经剔除几处几十万格开外的孤立区块；框外区域在历史模式下留白。
+- 历史模式不读 `regions` 索引，只按 `coverage` 矩形决定取哪些瓦片，
+  所以 `coverage` 必须自己给，且宁可按主区收一点。
+
+### 4. 验证
+
+```powershell
+# 版本清单：history 数组应出现新版本
+curl.exe -s "https://yct.shangxiaoguan.top/api/map/tile-providers"
+
+# 历史瓦片：期望 200 + X-YCT-Tile-Version: 2026-12-14
+curl.exe -s -o NUL -D - "https://yct.shangxiaoguan.top/api/map/tile-proxy?version=2026-12-14&z=0&x=-5&y=-4"
+```
+
+再到 `/map` 打开「历史地图」，确认瓦片能加载、上一期/下一期按日期排序、分享链接能复现视图。
+缺图会显示斜线占位并提示缺失数量，属于预期行为。
+
+### 5. 再生成新地图
+
+确认旧版本可切换之后，才让 uNmINeD 重新生成到 `C:\wwwroot\map.shangxiaoguan.top\`。
+新瓦片的扩展名由站点 `imageFormat` 决定（jpeg / png / webp），YCT 的静态 Provider 会自动跟随，
+不需要改模板或环境变量。
+
+### 6. 后续维护
+
+- 空间：整套 12 个层级大约 50 万张瓦片（按当前探索区域估算），现有 jpeg 在 5 GB 量级，
+  高层级占绝大多数；换成 webp 导出后通常还能再小一半左右。
+- 磁盘紧张时只归档低层级（例如从 `zoom.-8` 到 `zoom.1`），`zoomRange` 相应收窄即可。
+- 不再需要某个快照时，把 `status` 改成 `archived`：它从选择列表消失、代理不再提供，
+  文件可以保留，旧分享链接会回退到当前地图并提示。
+
 ## 缺数据与不回退
 
 历史模式只渲染所选版本自己的瓦片：
@@ -47,8 +153,9 @@
 
 ## 运维检查清单
 
-1. 快照目录完整、模板能直接取到图片（404 应为真实缺失，而不是路径写错）。
+1. 快照目录完整、模板能直接取到图片（404 应为真实缺失，而不是路径写错）；
+   `tileTemplate` 的扩展名与快照实际格式一致（jpeg / png / webp 都支持，但不做自动探测）。
 2. `worldDataDate` 与快照实际数据日期一致；不确定就写 `null`。
-3. `coverage` 与快照范围一致，避免把大片空白算进覆盖区。
+3. `coverage` 与快照范围一致，避免把大片空白算进覆盖区；不要用 `minRegionX` 那组世界边界代替。
 4. `status` 置为 `archived` 前，确认旧分享链接可以接受回退到当前地图。
 5. 发布后检查 `/api/map/tile-providers` 的 `history` 数组与日志中的配置告警。

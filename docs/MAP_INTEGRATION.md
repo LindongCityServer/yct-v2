@@ -33,13 +33,32 @@ tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.{format}
 - `{x}` / `{y}` 是 uNmINeD tile 坐标。
 - `{xd}` = `Math.floor(tileX / 10)`。
 - `{yd}` = `Math.floor(tileY / 10)`。
-- 当前静态站 `imageFormat` 为 `jpeg`。
+- `{format}` 取自站点自己的 `unmined.map.properties.js` 里的 `imageFormat`，uNmINeD 会导出
+  `jpeg`、`png` 或 `webp` 三种。当前静态站为 `jpeg`，较新的 HTTP 源 `ld.cmsy.xyz:19136` 为 `webp`。
 
 因此该源不能简单当成标准 `{z}/{x}/{y}.png` 瓦片源使用。后续完整地图渲染应直接接 OpenLayers/uNmINeD 规则，或在 `TileProvider` 中明确标记为 `unmined-static` 风格。
 
+### 瓦片格式（webp）
+
+`/api/map/tile-providers` 不再写死 `.jpeg`：服务端会读取站点的 `imageFormat` 并据此生成模板，
+站点重新导出成 webp 后前端模板自动变成 `.webp`，不需要改代码或环境变量。取值优先级：
+
+1. `YCT_UNMINED_TILE_FORMAT`（`jpeg` / `png` / `webp`）：只用于 properties 读不到、或站点声明与
+   实际文件不一致时兜底；
+2. `unmined.map.properties.js` 的 `imageFormat`；
+3. 默认 `jpeg`（保持历史行为）。
+
+`YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE` 一旦显式配置，就完全以该模板为准（含扩展名），
+服务端不会改写它，只会继续尝试从模板推导站点根地址读取缩放范围。
+
+瓦片代理 `/api/map/tile-proxy` 对上游 `Content-Type` 为 `image/*` 的响应直接透传；
+当静态站没给 `.webp` 配 MIME、返回 `application/octet-stream` 时，会按文件头
+（PNG / JPEG / GIF / WebP / AVIF）重新判定并写回正确类型，历史瓦片代理同样适用。
+
 ## 3. 当前 v2 已实现
 
-- `/api/map/tile-providers`：在没有显式 HTTPS 瓦片模板时，返回 `lindong-unmined-static` Provider 描述。
+- `/api/map/tile-providers`：在没有显式 HTTPS 瓦片模板时，返回 `lindong-unmined-static` Provider 描述，
+  瓦片模板的扩展名跟随站点 `imageFormat`（jpeg / png / webp）。
 - `/api/map/markers`：
   - 配置 `YCT_MARKER_BDSLM_BASE_URL` 时读取 BDSLM 实时标记。
   - 未配置时读取 `custom.markers.js` 并转换为统一 `MapMarkerSnapshot`。

@@ -45,9 +45,48 @@ function intersectTileZoomRange(
   return minZoom <= maxZoom ? { maxZoom, minZoom } : null;
 }
 
-export function buildUnminedTileTemplate(baseUrl: string): string {
+/** uNmINeD 实际会导出的瓦片格式；`unmined.map.properties.js` 的 `imageFormat` 只会有这三种。 */
+export type UnminedTileImageFormat = 'jpeg' | 'png' | 'webp';
+
+export const defaultUnminedTileImageFormat: UnminedTileImageFormat = 'jpeg';
+
+/**
+ * 规范化配置或 uNmINeD 属性里的图片格式。
+ * `jpg` 视作 `jpeg`；其余无法识别的值返回 null，由调用方决定回退。
+ */
+export function normalizeUnminedTileImageFormat(
+  value: string | null | undefined,
+): UnminedTileImageFormat | null {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+
+  const candidate = normalized === 'jpg' ? 'jpeg' : normalized;
+  return isUnminedTileImageFormat(candidate) ? candidate : null;
+}
+
+function isUnminedTileImageFormat(value: string): value is UnminedTileImageFormat {
+  return value === 'jpeg' || value === 'png' || value === 'webp';
+}
+
+/**
+ * uNmINeD 静态瓦片模板。
+ *
+ * 格式必须跟随站点自己的 `imageFormat`：站点改成 webp 导出后，
+ * 写死 `.jpeg` 会让整层瓦片 404，表现为地图全空。默认仍是 jpeg，
+ * 让未配置、且读不到 properties 的环境保持既有行为。
+ */
+export function buildUnminedTileTemplate(baseUrl: string, imageFormat?: string | null): string {
   const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-  return `${normalizedBaseUrl}tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.jpeg`;
+  const format = normalizeUnminedTileImageFormat(imageFormat) ?? defaultUnminedTileImageFormat;
+  return `${normalizedBaseUrl}tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.${format}`;
+}
+
+/** 从 uNmINeD 模板反推静态站根地址，用于回读同一个站点的 properties。 */
+export function resolveUnminedBaseUrl(tileTemplate: string): string | null {
+  const index = tileTemplate.indexOf('tiles/');
+  return index > 0 ? tileTemplate.slice(0, index) : null;
 }
 
 export function buildMapTileProxyTemplate(source: MapTileProxySource): string {
