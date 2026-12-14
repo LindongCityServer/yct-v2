@@ -78,6 +78,7 @@
     "map:poi-categories:sync": "tsx scripts/sync-production-poi-categories.ts",
     "map:extrusion:check": "tsx scripts/checks/verify-map-extrusion.ts",
     "transit:area-stations:check": "tsx scripts/checks/verify-transit-line-area-stations.ts",
+    "production:data:pull": "node scripts/pull-production-data.mjs",
     "images:placeholders": "tsx scripts/warm-image-placeholders.ts",
     "admin:init": "tsx scripts/init-admin.ts",
     "admin:remote:check": "tsx scripts/checks/verify-admin-remote-api.ts",
