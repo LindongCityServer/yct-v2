@@ -1040,6 +1040,10 @@
   </div>
 </div>
 <p class="small" style="margin-bottom:0"><b>影响：</b>只改文案即可消除“隐私承诺与实现不一致”的合规风险，不改变请求链路与费用模型；但用户会明确知道 Key 会经过服务端，可能降低部分用户配置自带 Key 的意愿。若后续要恢复“不上传”的承诺，需要改为浏览器直连模型服务商（涉及 CORS、限流与密钥泄露面），属于实现改造，不在 F6 范围。FAQ 多语言版本需同步更新，避免中英文口径不一致。</p>
+
+<h3 style="margin-top:22px">渠道差异（只记录，列为后续产品要求）</h3>
+<p class="small" style="margin-bottom:6px"><b>现状（代码已有，非本轮改动）：</b>网页版保持完整说明，允许 Markdown、引用编号 [n]、<code>ui</code> 卡片与追问建议；QQ 渠道由 <code>buildAssistantChannelPrompt</code> 覆盖输出格式——群聊 2–3 句、约 120–180 字，单聊 3–4 句、约 150–220 字，最多 3 条「·」要点，且不输出 Markdown、引用编号、URL、卡片和网页操作指引，群聊还必须把位置模糊化（<code>apps/web/lib/assistant/chat.ts:125-141</code>；路由侧在 <code>apps/web/app/api/assistant/chat/route.ts:279</code> 拼接渠道提示）。</p>
+<p class="small" style="margin-bottom:0"><b>后续产品要求：</b>网页与 QQ 两个渠道必须<b>分别控制长度与口吻</b>，共用同一事实源和检索结果，但网页负责完整解释与可核对引用，QQ 负责短句结论与下一步；不得把网页答案原样投递到 QQ，也不得为了适配 QQ 反向压缩网页答案。后续任何提示词或输出格式改动，都要在网页端与 QQ 群聊/单聊分别回归长度、引用隐藏、卡片剥离、群聊位置隐私四项，避免某一渠道出现超长消息或泄露引用/坐标。</p>
 </div>
 
 <h2>9. 阻塞点与最小改动方案</h2>
