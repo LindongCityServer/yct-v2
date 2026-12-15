@@ -59,6 +59,13 @@ import { withDeadline, isRetrievalTimeoutReason } from './retrieval-deadline';
 import { matchEntityNames, normalizeLineName } from './entity-normalize';
 import { parseServiceDate } from './service-date';
 import type { ScheduleIntent } from './schedule-intent';
+import {
+  buildExclusionSnippet,
+  buildWaypointGuidance,
+  detectExclusionQuery,
+  detectWaypointQuery,
+  findLinesExcludingStation,
+} from './query-capabilities';
 
 export interface AssistantReference {
   id: number;
@@ -161,6 +168,7 @@ export async function buildAssistantRetrieval(
   const references: AssistantReference[] = [];
   const seen = new Set<string>();
   const statuses: DataSourceStatus[] = [];
+  const capabilityNotes: string[] = [];
 
   if (!normalizedQuery) {
     return {
@@ -507,6 +515,41 @@ export async function buildAssistantRetrieval(
       href: '/map',
       snippet:
         '没有解析出可预填的起终点。打开地图后点“路线”按钮，设置起点和终点，即可查看步行、公交、驾车等方案。',
+      tone: 'line',
+    });
+  }
+
+  // 多段行程没有对应工具：给出分段指引，不交给模型编造直达方案。
+  const waypointQuery = detectWaypointQuery(query);
+  if (waypointQuery) {
+    const guidance = buildWaypointGuidance(waypointQuery);
+    capabilityNotes.push(guidance);
+    addReference({
+      title: '分段行程规划',
+      source: '路线规划',
+      href: '/map',
+      snippet: guidance,
+      tone: 'line',
+    });
+  }
+
+  // 集合补集：按已收录线路的站点包含关系筛选，明确不是全网穷举。
+  const exclusionQuery = detectExclusionQuery(query);
+  if (exclusionQuery && transitResult.status === 'fulfilled') {
+    const excludedLines = findLinesExcludingStation(
+      transitResult.value.lines.map((line) => ({
+        name: line.name,
+        mode: line.mode,
+        stationNames: line.stationNames,
+      })),
+      exclusionQuery,
+    );
+    addReference({
+      title: `不经过${exclusionQuery.stationName}的${
+        exclusionQuery.mode === 'metro' ? '地铁' : '公交'
+      }线路`,
+      source: '线路筛选',
+      snippet: buildExclusionSnippet(excludedLines, exclusionQuery, locale),
       tone: 'line',
     });
   }
@@ -1168,6 +1211,7 @@ export async function buildAssistantRetrieval(
     references,
     contextText: [
       buildContextText(references, { timedOut, unavailable }),
+      capabilityNotes.length > 0 ? `组合查询能力说明：${capabilityNotes.join(' ')}` : '',
       sourceTimeoutNames.length > 0
         ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
         : '',

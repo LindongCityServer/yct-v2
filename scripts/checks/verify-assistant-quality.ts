@@ -17,6 +17,14 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
+import {
+  buildExclusionSnippet,
+  buildWaypointGuidance,
+  detectExclusionQuery,
+  detectWaypointQuery,
+  findLinesExcludingStation,
+} from '../../apps/web/lib/assistant/query-capabilities';
+import { buildPlaceQueryCandidates } from '../../apps/web/lib/assistant/place-synonyms';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
@@ -486,6 +494,39 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   // 强制调用入口必须经过 shouldForceScheduleTool 的槽位/意图判断。
   assert.match(source, /shouldForceScheduleTool\(/u);
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
+});
+
+await test('多跳/否定/亲子组合查询有结构化能力', () => {
+  const waypoint = detectWaypointQuery('从临东大学北门坐317到临东站，再换地铁去冰岭西路');
+  assert.equal(waypoint?.origin, '临东大学北门');
+  assert.equal(waypoint?.transfer, '临东站');
+  assert.equal(waypoint?.destination, '冰岭西路');
+  const guidance = buildWaypointGuidance(waypoint!);
+  assert.match(guidance, /暂不支持一次性规划/u);
+  assert.match(guidance, /临东大学北门→临东站/u);
+  assert.match(guidance, /临东站→冰岭西路/u);
+  assert.equal(detectWaypointQuery('从临东站到机场怎么走'), undefined);
+
+  const exclusion = detectExclusionQuery('哪些公交线路不经过临东站');
+  assert.equal(exclusion?.stationName, '临东站');
+  assert.equal(exclusion?.mode, 'bus');
+  const excluded = findLinesExcludingStation(
+    [
+      { name: '3路', mode: 'bus', stationNames: ['临东站', '临东大学'] },
+      { name: '5路', mode: 'bus', stationNames: ['市府广场'] },
+      { name: '1号线', mode: 'metro', stationNames: ['临东站'] },
+    ],
+    exclusion!,
+  );
+  assert.deepEqual(
+    excluded.map((line) => line.name),
+    ['5路'],
+  );
+  assert.match(buildExclusionSnippet(excluded, exclusion!, 'zh-CN'), /只覆盖已收录线路/u);
+
+  const family = buildPlaceQueryCandidates('松山湖附近适合带孩子玩的地方');
+  assert.ok(family.includes('景点'));
+  assert.ok(family.includes('公园绿地'));
 });
 
 console.log(`\n${passed} 项问一问质量检查通过。`);
