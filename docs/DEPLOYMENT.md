@@ -633,10 +633,10 @@ cd C:\wwwroot\qq-bot
 当前仓库根 `package.json` 要求：
 
 ```text
-node >=20.9.0
+node >=22.5.0
 ```
 
-项目使用 Next.js 16。云服务器当前如果仍是 Node.js 18.6.0，需要先升级到 Node.js 20.9+，建议使用 22 LTS。否则即使上传 standalone 包，也可能运行失败。
+项目使用 Next.js 16，并依赖 Node 22.5+ 的 `node:sqlite`。Node 22.5–22.12 需要 `--experimental-sqlite` 标志，建议使用 22.13+ 或 24 LTS。云服务器当前如果仍是 Node.js 18/20，需要先升级；否则即使上传 standalone 包，也可能在分析接口等运行路径失败。
 
 如果宝塔面板的 Node 版本列表最高只有 18.6.0，可以不使用宝塔内置 Node，改用便携版 Node：
 
