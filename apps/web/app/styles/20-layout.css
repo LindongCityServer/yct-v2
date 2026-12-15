@@ -1750,6 +1750,26 @@
   object-fit: contain;
 }
 
+.operations-social-footer {
+  display: flex;
+  padding-top: var(--yct-space-4);
+  border-top: 1px solid var(--yct-color-border);
+}
+
+@media (max-width: 760px) {
+  /* 首页首屏减负：分类筛选收成单行横向滚动，不再换成三行挤压资讯列表。 */
+  .operations-category-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    overscroll-behavior-x: contain;
+  }
+
+  .operations-category-strip > * {
+    flex: 0 0 auto;
+  }
+}
+
 .category-chip {
   --category-chip-active-tone: var(--yct-color-text-secondary);
   --category-chip-active-background: color-mix(
