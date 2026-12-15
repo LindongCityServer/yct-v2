@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>雨城通 GIS 能力评估（方块世界版）· 2026-12-15</title>
+<style>
+  :root {
+    --ink:#17202a; --ink-2:#46505c; --ink-3:#6b7683;
+    --line:#dfe4ea; --line-2:#eef1f4; --bg-2:#f7f9fb;
+    --accent:#1f6feb; --accent-soft:#eaf1fe;
+    --danger:#b42318; --danger-soft:#fdecea;
+    --warn:#b54708; --warn-soft:#fff4e5;
+    --ok:#067647; --ok-soft:#e8f5ee;
+    --muted:#667085; --muted-soft:#f2f4f7;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Source Han Sans SC","Noto Sans CJK SC",sans-serif;
+    line-height:1.72; font-size:15px; }
+  .wrap { max-width:1120px; margin:0 auto; padding:40px 28px 96px; }
+  header.doc { border-bottom:3px solid var(--ink); padding-bottom:22px; margin-bottom:30px; }
+  .kicker { font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); font-weight:700; }
+  h1 { font-size:30px; line-height:1.33; margin:10px 0 8px; letter-spacing:-.01em; }
+  .sub { color:var(--ink-2); font-size:14px; }
+  .meta-row { display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:14px; font-size:12.5px; color:var(--ink-3); }
+  .meta-row b { color:var(--ink-2); font-weight:600; }
+  h2 { font-size:21px; margin:46px 0 14px; padding-left:12px; border-left:4px solid var(--accent); }
+  h3 { font-size:16.5px; margin:26px 0 10px; }
+  h4 { font-size:14.5px; margin:18px 0 8px; color:var(--ink-2); }
+  p { margin:10px 0; }
+  ul,ol { margin:8px 0 12px; padding-left:22px; }
+  li { margin:5px 0; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace; font-size:12.6px;
+    background:var(--bg-2); border:1px solid var(--line-2); border-radius:4px; padding:1px 5px; white-space:nowrap; }
+  pre { background:#0f172a; color:#e2e8f0; padding:14px 16px; border-radius:6px; overflow-x:auto; font-size:12.5px; line-height:1.6; }
+  pre code { background:none; border:none; padding:0; color:inherit; white-space:pre; }
+  table { width:100%; border-collapse:collapse; margin:14px 0 20px; font-size:13.2px; }
+  th,td { border:1px solid var(--line); padding:8px 10px; vertical-align:top; text-align:left; }
+  th { background:var(--bg-2); font-weight:650; color:var(--ink-2); font-size:12.6px; }
+  td code { white-space:normal; word-break:break-all; }
+  tbody tr:nth-child(even) td { background:#fcfdfe; }
+  .badge { display:inline-block; font-size:11.5px; font-weight:700; padding:1px 7px; border-radius:999px; white-space:nowrap; }
+  .b-block { background:var(--danger-soft); color:var(--danger); }
+  .b-high { background:var(--warn-soft); color:var(--warn); }
+  .b-mid { background:#fffbe6; color:#8a6100; }
+  .b-low { background:var(--muted-soft); color:var(--muted); }
+  .b-ok { background:var(--ok-soft); color:var(--ok); }
+  .b-info { background:var(--accent-soft); color:var(--accent); }
+  .lead { background:var(--bg-2); border:1px solid var(--line); border-left:5px solid var(--accent); padding:18px 20px; border-radius:6px; margin:18px 0 24px; }
+  .lead p { margin:8px 0; }
+  .callout { border:1px solid var(--line); background:#fff; border-radius:6px; padding:14px 16px; margin:14px 0; }
+  .callout.warn { border-left:4px solid var(--warn); background:#fffdf8; }
+  .callout.danger { border-left:4px solid var(--danger); background:#fffbfa; }
+  .callout.ok { border-left:4px solid var(--ok); background:#fbfefc; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:16px 18px; background:#fff; }
+  .card h3 { margin-top:0; }
+  .ev { font-size:12.4px; color:var(--ink-3); }
+  .small { font-size:12.6px; color:var(--ink-3); }
+  .num { font-variant-numeric:tabular-nums; }
+  .sum { background:#f5f8ff; border:1px solid #cfe0ff; border-radius:8px; padding:14px 18px; margin:14px 0 20px; }
+  .sum .big { font-size:26px; font-weight:800; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .phase { border:1px solid var(--line); border-radius:8px; margin:14px 0; overflow:hidden; }
+  .ph-head { display:flex; align-items:baseline; gap:12px; padding:12px 18px; background:var(--bg-2); border-bottom:1px solid var(--line); }
+  .ph-no { font-weight:800; color:var(--accent); font-size:13px; letter-spacing:.08em; }
+  .ph-title { font-weight:700; font-size:15.5px; }
+  .ph-body { padding:6px 18px 14px; }
+  footer.doc { margin-top:56px; padding-top:18px; border-top:1px solid var(--line); color:var(--ink-3); font-size:12.4px; }
+  @media (max-width:860px){ .grid2{grid-template-columns:1fr;} h1{font-size:24px;} table{font-size:12.4px;} }
+  @media print { .wrap{max-width:none;padding:0;} h2{break-after:avoid;} table,.card,.sum,.phase{break-inside:avoid;} pre{background:#f5f5f5;color:#111;border:1px solid #ddd;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="kicker">BLOCK-WORLD GIS READINESS · READ-ONLY</div>
+  <h1>雨城通 GIS 能力评估<br />（方块世界版）</h1>
+  <div class="sub">前提：Minecraft 是方块世界，世界坐标即原生空间模型；不以 CRS/投影为主线 · 代码基线 yct-v2 <code>b14adf0</code> · 线上 https://yct.shangxiaoguan.top/</div>
+  <div class="meta-row">
+    <span><b>方法</b> 线上只读 GET + 页面浏览 + 仓库代码/文档交叉验证</span>
+    <span><b>未做</b> 登录、表单提交、写接口、issue/PR</span>
+    <span><b>标注</b> 推断项单列一节并给出验证方式</span>
+  </div>
+</header>
+
+<div class="lead">
+  <p><b>结论一句话：</b>雨城通已经是一个「能看、能点、能测」的方块世界专题地图，但离「能查询、能交换、能拓扑校验」的 GIS 还差三件事——<b>世界坐标契约</b>（不是投影）、<b>要素服务与空间索引</b>、<b>数据进出</b>。其余大多不缺，缺的是把已有能力从「渲染管线里的副产品」提升为「可被程序消费的数据」。</p>
+  <p><b>先厘清边界：</b>方块世界 GIS 的数学基础是<b>整数格网 + 图</b>，不是椭球 + 投影。因此 EPSG、投影带、椭球、WKT、测地线在这里不是「暂时没做」，而是<b>不应该做</b>；反过来，地球 GIS 里不重要的东西——区块/区域/瓦片三层格网、Y 高度、世界与维度、格网距离度量、体块——在这里是核心。</p>
+  <p><b>最小值：</b>如果只做三件事：<b>① 世界坐标契约与单一换算模块；② 要素服务（bbox + 分页 + 索引）；③ 数据导入导出（以行政区划首批数据为载体）</b>。合计约 <b class="num">24 人日</b>，做完才算「可用的基础 GIS」。</p>
+  <p><b>最大值：</b>完整落地（含要素化路网、编辑增强、区划数据、图层目录）约 <b class="num">59 人日</b>；瓦片缓存、制图出图、3D/DEM、多世界、外部 GIS 适配为可选，约 <b class="num">36–41 人日</b>。</p>
+</div>
+
+<h2>1. 重新定义：方块世界 GIS 的能力边界</h2>
+
+<div class="callout ok">
+  <b>定义：</b>方块世界 GIS 是在<b>离散体素世界</b>上，以方块为最小空间单元，对点、线、面、体要素进行<b>采集、存储、查询、拓扑校验、交换与呈现</b>的能力集合。它的坐标是整数格（可带小数），它的距离可以是直线、曼哈顿或路网图上的最短路径，它的「面」本质上是一组格子或一个覆盖范围，而不是连续曲面。
+</div>
+
+<table>
+  <thead><tr><th style="width:132px">能力域</th><th style="width:88px">是否需要</th><th style="width:250px">方块世界语义</th><th>为什么需要 / 为什么不需要</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><b>坐标与度量</b></td>
+      <td><span class="badge b-ok">需要</span></td>
+      <td>轴向、1 格 = 1 米、坐标顺序、精度、世界 ID；<b>只需契约，不需投影</b></td>
+      <td>方块坐标本身已是完整空间定位，缺的是「说清楚它是哪个世界的哪种顺序、什么精度」。不定就会静默出错：负坐标错格、小数判不等、z 被当成 y。</td>
+    </tr>
+    <tr>
+      <td><b>拓扑与空间关系</b></td>
+      <td><span class="badge b-ok">需要（核心）</span></td>
+      <td>邻接、包含、连通、共边、最短格路径；点—线—面—体的关系</td>
+      <td>这是「GIS」区别于「地图图片」的唯一硬标准。当前路线规划已经在用图算法，但图是从端点<b>推断</b>出来的，不是存储的拓扑。</td>
+    </tr>
+    <tr>
+      <td><b>图层与要素服务</b></td>
+      <td><span class="badge b-ok">需要</span></td>
+      <td>图层 = 可查询的要素集合（带分类、样式、缩放区间）；服务 = 能按范围/属性取子集</td>
+      <td>没有要素服务，所有数据只能整包下发给渲染器，前端过滤；任何第三方、嵌入端、AI 工具都无法按需取数。</td>
+    </tr>
+    <tr>
+      <td><b>数据交换</b></td>
+      <td><span class="badge b-ok">需要（有条件）</span></td>
+      <td>首选 JSON/CSV；GeoJSON 仅在交给外部 GIS 时作为出口格式</td>
+      <td>运营侧批量维护、审核侧导入外部数据、对外交付成果都需要。但它不是第一天就要，属于「一旦要运营就绕不开」。</td>
+    </tr>
+    <tr>
+      <td><b>可视化</b></td>
+      <td><span class="badge b-info">需要，但已领先</span></td>
+      <td>2D 瓦片、连续缩放、3D 体块、标签避让、导视版式</td>
+      <td>雨城通的可视化已经强于多数「GIS 平台」；真正缺的是<b>专题制图输出</b>（图例、注记、出图），而不是再堆渲染效果。</td>
+    </tr>
+    <tr>
+      <td><b>权限与审核</b></td>
+      <td><span class="badge b-ok">需要（已完成）</span></td>
+      <td>管理员角色、Token、草稿/发布/归档、审计、限流</td>
+      <td>空间数据的可信度靠审核链；这块已经是三仓里最成熟的部分，不应重做，只需补「要素级权限」。</td>
+    </tr>
+    <tr>
+      <td><b>时间维度</b></td>
+      <td><span class="badge b-mid">可选</span></td>
+      <td>世界存档快照、历史瓦片、要素版本</td>
+      <td>历史瓦片已有（按版本时间切片），但要素没有版本。只有在「要回答某地点半年前是什么样」时才需要，优先级低。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>2. 地球 GIS 概念的去留</h2>
+
+<h3>2.1 明确不需要（不要写进任何契约）</h3>
+<table>
+  <thead><tr><th style="width:170px">概念</th><th>为什么不需要</th></tr></thead>
+  <tbody>
+    <tr><td>EPSG 编码</td><td>没有地球参考对象；编造编码只会误导外部工具与后来者。</td></tr>
+    <tr><td>投影 / 投影带 / 中央经线 / 比例因子</td><td>方块坐标到屏幕只是缩放 + 平移，没有曲面展开。叫「投影」会让人以为存在可调参数。</td></tr>
+    <tr><td>椭球 / 基准面 / 大地水准面</td><td>Y 是游戏高度，不是海拔；没有重力面。</td></tr>
+    <tr><td>WKT / WKT2 / PROJ 字符串</td><td>外部 GIS 无法解析非地球坐标系；写在核心只会增加维护负担。</td></tr>
+    <tr><td>测地线 / 大地线距离</td><td>平面欧氏距离与图最短路已满足需求；测地线公式在这里没有物理意义。</td></tr>
+    <tr><td>磁偏角 / 真北</td><td>没有磁场；「北」只是 −Z 的命名约定，不是物理方向。</td></tr>
+    <tr><td>测绘级比例尺分母 / 图幅分带</td><td>没有测绘成图需求；瓦片金字塔已承担切片职责。</td></tr>
+    <tr><td>地理编码（地址→经纬度）</td><td>没有经纬度；等价能力是「地址/别名 → 世界坐标」，属于 POI 索引问题，不是地理编码服务。</td></tr>
+  </tbody>
+</table>
+
+<h3>2.2 必须按方块世界重新定义</h3>
+<table>
+  <thead><tr><th style="width:150px">项</th><th style="width:250px">方块世界语义</th><th>为什么不能照搬地球 GIS</th></tr></thead>
+  <tbody>
+    <tr><td>世界 / 维度 ID</td><td>主世界、下界、末地等独立坐标空间；下界与主世界存在 <b>1:8</b> 的坐标对应关系</td><td>地球 GIS 的「同一坐标系全球唯一」在这里不成立；跨维度不是重投影，而是<b>命名空间 + 固定比例</b>。</td></tr>
+    <tr><td>坐标顺序</td><td>二维 <code>(x, z)</code>、三维 <code>(x, z, y)</code></td><td>看似小事，但任何按 <code>(x, y)</code> 解析的库都会把 z 当北向，静默出错。</td></tr>
+    <tr><td>区块 / 区域 / 瓦片</td><td>chunk 16×16；region 32×32 chunk = 512×512；uNmINeD 瓦片 256 px，zoom −9…3</td><td>三层格网各有自己的整数索引与边界规则，必须显式定义 <code>floor</code> 与边界含入，否则负坐标处出现接缝。</td></tr>
+    <tr><td>Y 高度</td><td>方块高度，建造范围约 −64…320，默认 64，垂直容差 0</td><td>不是海拔、不是椭球高；3D 体块与楼层判断都依赖它。</td></tr>
+    <tr><td>边界</td><td>世界边界（可配置）+ 有底图的服务范围 + 要素实际范围</td><td>不存在「国界/经纬度范围」；边界是运维与数据质量参数，不是坐标系属性。</td></tr>
+    <tr><td>精度</td><td>方块坐标可整数（方块）或小数（实体）；建议存储 0.01 格，显示分场景</td><td>地球 GIS 的「米级/厘米级」在这里对应「格的小数位」；不定就会出现同一地点判不等。</td></tr>
+    <tr><td>多边形口径</td><td>面是覆盖范围（格集合的近似）；面积单位格²；首尾不重复；自交拒绝出面积</td><td>体素世界的「面」本质是格子，用连续多边形表达属于<b>近似建模</b>；必须明确这是近似，避免有人拿它做精确格统计。</td></tr>
+    <tr><td>距离度量</td><td>直线（欧氏）、曼哈顿（四向移动）、切比雪夫（八向）、路网图最短路径</td><td>地球 GIS 默认欧氏/测地线；方块世界不同移动方式对应不同度量，不能全用欧氏糊过去。</td></tr>
+    <tr><td>体块 / 可通行性</td><td>volume（底面 + minY/maxY）、门/电梯/楼梯、阻断区</td><td>地球 GIS 的 3D 是表面模型；方块世界天然是体，且「能不能过」是路网语义的一部分。</td></tr>
+  </tbody>
+</table>
+
+<h2>3. 现状盘点：哪些能展示，哪些能当 GIS 用</h2>
+
+<p class="small">判定「能作 GIS 使用」用三条硬标准：<b>① 能按空间条件查询子集；② 能与其他系统交换数据；③ 能做拓扑/一致性校验。</b>三条都不满足的，即使画得再好，也只是展示层。</p>
+
+<table>
+  <thead><tr><th style="width:128px">模块</th><th style="width:74px">状态</th><th style="width:70px">能展示</th><th style="width:86px">能作 GIS 用</th><th>事实与证据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>瓦片底图</td><td><span class="badge b-ok">已有</span></td><td>是</td><td>部分</td>
+      <td>uNmINeD 静态瓦片（webp），zoom <code>−9…3</code>；前端 48 个 <code>&lt;img&gt;</code> 平铺、连续缩放、region 索引过滤；代理只放行枚举 source，有 10s 超时与透明占位。可作为底图，但不是标准瓦片服务。</td>
+    </tr>
+    <tr>
+      <td>要素数据（POI/标记）</td><td><span class="badge b-ok">已有</span></td><td>是</td><td>部分</td>
+      <td>线上 1035 条：Point 647、LineString 94、Rectangle 138、MultiRectangle 16、Polygon 30、MultiPolygon 4、MultiPoint 106；176 条已发布 POI + 80 条线路 POI。几何词汇是自有扩展，不是标准 GeoJSON。</td>
+    </tr>
+    <tr>
+      <td>检索</td><td><span class="badge b-mid">半成品</span></td><td>是</td><td>否</td>
+      <td>前端全量文本过滤（标签/分类/描述/地址/多语言），服务端无搜索端点；<code>/api/map/markers</code> 无 bbox/分页，实测加 bbox 仍返回 1035 条、582 KB，且响应 <code>no-store</code> 无 ETag。</td>
+    </tr>
+    <tr>
+      <td>空间关系</td><td><span class="badge b-mid">半成品</span></td><td>—</td><td>部分</td>
+      <td>有欧氏距离、点在矩形/多边形内、沿线垂距与里程、图最短路；缺缓冲、相交、最近邻、空间连接、拓扑校验。全部为 O(n) 线性扫描，无空间索引。</td>
+    </tr>
+    <tr>
+      <td>路线规划</td><td><span class="badge b-mid">半成品</span></td><td>是</td><td>部分</td>
+      <td>从道路标记构建 <code>RoadRouteGraph</code>，节点按 60 格容差吸附。线上实测两站间 248 格 / 5 分钟 / 含转向步骤，注明「沿道路估算」，无法连通时回退直线。拓扑是推断的，不是存储的。</td>
+    </tr>
+    <tr>
+      <td>行政区划</td><td><span class="badge b-mid">半成品</span></td><td>否（无数据）</td><td>否</td>
+      <td>模型、后台编辑器、公共只读接口、地图投影渲染四段链路齐全，但线上 <code>/api/map/administrative-areas</code> 返回空数组，地图上没有任何区划面。</td>
+    </tr>
+    <tr>
+      <td>测量</td><td><span class="badge b-ok">已有</span></td><td>是</td><td>部分</td>
+      <td>测距/测面积双模式，鞋带公式、周长、自交与退化校验；界面声明「水平投影 · 1 格 = 1 米」。不能导出结果，不能选距离度量。</td>
+    </tr>
+    <tr>
+      <td>图层管理</td><td><span class="badge b-mid">半成品</span></td><td>是</td><td>否</td>
+      <td>三种浏览模式（卫星/路网/交通）+ 三个显示开关 + 历史瓦片版本；无图层目录 API（<code>/api/map/layers</code> 404）、无 z-order/透明度/样式编辑。</td>
+    </tr>
+    <tr>
+      <td>编辑与审核</td><td><span class="badge b-ok">已有</span></td><td>—</td><td>部分</td>
+      <td>后台 POI 几何编辑（点/线/面/多形状/减法环/顶点树）与行政区工作台；草稿→发布→归档；公众投稿需实名 ldpass 用户并走审核。缺捕捉、拓扑约束、版本 diff、并发控制。</td>
+    </tr>
+    <tr>
+      <td>3D / 高程</td><td><span class="badge b-ok">已有（超配）</span></td><td>是</td><td>否</td>
+      <td>three.js 真 3D 体块（7,234 行），高度来自离线 heightmap 标定（水域 B=84 → Y≈62.5 对齐海平面 62）；高程分析仍是离线 Python，未服务化。</td>
+    </tr>
+    <tr>
+      <td>导视 / 物料</td><td><span class="badge b-ok">已有</span></td><td>是</td><td>否</td>
+      <td>地铁导视是 SVG 版式引擎（mm/px 布局），站点数据只提供文字与颜色；PNG 导出经 resvg，带 SHA-256 审计与匿名限流（6 次/分钟）。属于制图消费端，不是 GIS 本体。</td>
+    </tr>
+    <tr>
+      <td>权限与审计</td><td><span class="badge b-ok">已有</span></td><td>—</td><td>是</td>
+      <td>ldpass 会话 + 管理员角色 + 个人 API Token（SHA-256、可撤销、继承权限）+ 远程批量接口（资源白名单）+ 审计事件 + 投稿审阅 + 冲突裁决。缺要素级权限与只读 Key 配额。</td>
+    </tr>
+    <tr>
+      <td>数据交换</td><td><span class="badge b-block">缺失</span></td><td>否</td><td>否</td>
+      <td>全仓无 GeoJSON / KML / GPX / Shapefile / CSV 解析或导出（仅一份文档提到 GeoJSON 一词）。对内只有后台 JSON 批量写，对外只有 PNG 与分享图。</td>
+    </tr>
+    <tr>
+      <td>要素级拓扑</td><td><span class="badge b-block">缺失</span></td><td>否</td><td>否</td>
+      <td>路网靠端点坐标推断：193 个道路标记、451 个坐标、381 个不同端点、仅 69 个端点被两条以上道路共享，另有 71 个道路标记只有单点、没有几何。这不是拓扑，是启发式。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <b>盘点结论：</b>「能展示」的模块有 10 个以上，「能作 GIS 使用」的只有权限审计 1 个。差距不在渲染，而在<b>数据出口、空间查询与拓扑表达</b>。
+</div>
+
+<h2>4. 候选能力：必要性、最小形态、代价、风险、依赖</h2>
+
+<p class="small">必要性分三档：<b>必需</b>（不做就不是 GIS）、<b>高</b>（直接影响可用性）、<b>中/低</b>（可延后）。代价为 1 名熟悉仓库的工程师人日，含自测，不含评审。</p>
+
+<table>
+  <thead><tr><th style="width:44px">ID</th><th style="width:150px">能力</th><th style="width:64px">必要性</th><th style="width:280px">最小可行形态</th><th style="width:62px">代价</th><th>风险 / 依赖</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>G1</td><td>世界坐标契约</td><td><span class="badge b-ok">必需</span></td>
+      <td>一页规范 + 常量：轴向、1 格=1 米、<code>(x,z)</code> 顺序、精度/舍入、世界 ID、三层格网与换算（256 / 2^zoom / floor）</td>
+      <td class="num">3.5</td>
+      <td>风险低；依赖产品确认「1 格 = 1 米」为正式度量。不做则负坐标、精度、顺序三类错误会长期隐匿。</td>
+    </tr>
+    <tr>
+      <td>G2</td><td>单一换算模块</td><td><span class="badge b-ok">必需</span></td>
+      <td>world↔tile↔screen 纯函数库 + 单测（负数、0、±256、zoom −9/0/3）</td>
+      <td class="num">2.5</td>
+      <td>依赖 G1；风险是替换时改变现有像素行为，需逐像素回归。</td>
+    </tr>
+    <tr>
+      <td>G3</td><td>要素服务（bbox/分页/过滤）</td><td><span class="badge b-ok">必需</span></td>
+      <td><code>/map/features?bbox=&amp;layer=&amp;category=&amp;limit=&amp;cursor=</code>，带 ETag 与 30s 缓存；返回稳定 ID 与几何</td>
+      <td class="num">4</td>
+      <td>依赖 G1；风险是内部 Rectangle 与外部 Polygon 的往返失真，需往返测试。</td>
+    </tr>
+    <tr>
+      <td>G4</td><td>空间索引</td><td><span class="badge b-ok">必需</span></td>
+      <td>内存网格（1000 格单元）+ 替换 nearby/along-line 全表扫描</td>
+      <td class="num">3</td>
+      <td>依赖 G3；1035 条规模下收益是「可扩展性」而非当下性能，别过度设计。</td>
+    </tr>
+    <tr>
+      <td>G5</td><td>空间算子最小集</td><td><span class="badge b-high">高</span></td>
+      <td>within / intersects / buffer / nearest（格单位），服务端纯函数</td>
+      <td class="num">2</td>
+      <td>依赖 G3/G4；不要引入完整 turf 到前端，避免包体膨胀。</td>
+    </tr>
+    <tr>
+      <td>G6</td><td>图层目录与元数据</td><td><span class="badge b-high">高</span></td>
+      <td><code>/api/map/layers</code>：图层 id、名称、分类、缩放区间、要素数、更新时间、attribution</td>
+      <td class="num">3</td>
+      <td>依赖 G3；风险是前端现有硬编码图层需要改成消费目录，改动集中在单体组件。</td>
+    </tr>
+    <tr>
+      <td>G7</td><td>数据导入导出</td><td><span class="badge b-high">高</span></td>
+      <td>CSV（点）+ JSON/GeoJSON（全几何），干跑 diff、冲突策略、失败回滚</td>
+      <td class="num">12</td>
+      <td>依赖 G1/G3；风险在「坐标语义不一致」而非解析器；外部数据必须强制声明世界与顺序。</td>
+    </tr>
+    <tr>
+      <td>G8</td><td>行政区划数据与归属</td><td><span class="badge b-high">高</span></td>
+      <td>首批区/街道边界落地 + 点在面内反查 + 「区内搜索」</td>
+      <td class="num">4</td>
+      <td>依赖 G5；风险是手工绘制边界缺拓扑清理，统计会不可信。</td>
+    </tr>
+    <tr>
+      <td>G9</td><td>要素化路网</td><td><span class="badge b-high">高</span></td>
+      <td>RoadNode/RoadSegment 显式存储 + 转向限制；替换 60 格吸附</td>
+      <td class="num">8</td>
+      <td>依赖 G1/G3；最大风险是数据生产（谁画、如何审核），不是代码。</td>
+    </tr>
+    <tr>
+      <td>G10</td><td>编辑增强</td><td><span class="badge b-mid">中</span></td>
+      <td>顶点/线段捕捉、拓扑校验、版本 diff、编辑锁</td>
+      <td class="num">9</td>
+      <td>依赖 G8/G9；JSON 文件存储在并发编辑下会丢写，需先定单实例或换存储。</td>
+    </tr>
+    <tr>
+      <td>G11</td><td>瓦片缓存</td><td><span class="badge b-mid">中</span></td>
+      <td>nginx/CDN 缓存 + 版本化 immutable 路径，修正 <code>no-store</code></td>
+      <td class="num">3</td>
+      <td>依赖运维；风险是缓存与历史版本冲突，需按 version 分路径。</td>
+    </tr>
+    <tr>
+      <td>G12</td><td>制图输出</td><td><span class="badge b-low">低-中</span></td>
+      <td>比例尺、图例、注记避让、出图（复用现有 SVG/resvg 链路）</td>
+      <td class="num">6</td>
+      <td>依赖 G6；只有在做导览图/印刷品时才需要。</td>
+    </tr>
+    <tr>
+      <td>G13</td><td>多世界 / 维度</td><td><span class="badge b-low">低-中</span></td>
+      <td>worldId 从 profile 下钻到瓦片/要素/路线；下界 1:8 换算作为命名空间规则</td>
+      <td class="num">6</td>
+      <td>依赖产品是否开放下界/末地；不开放就不要提前做。</td>
+    </tr>
+    <tr>
+      <td>G14</td><td>高程 / DEM 服务化</td><td><span class="badge b-low">低</span></td>
+      <td>把现有 heightmap 标定结果做成静态接口，供 3D/分析复用</td>
+      <td class="num">6</td>
+      <td>依赖数据管线；当前离线脚本已够内部使用。</td>
+    </tr>
+    <tr>
+      <td>G15</td><td>外部 GIS 适配</td><td><span class="badge b-low">可选</span></td>
+      <td>GeoJSON 导出（含 northup 选项）、外部导入、真实地理配准</td>
+      <td class="num">15–20</td>
+      <td>必须有明确外部消费者才做；真实底图还涉及 Key、合规、审图号。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>5. 分阶段路线与工作量</h2>
+
+<div class="sum">
+  <div>MVP <span class="big">24</span> 人日　·　完整 <span class="big">59</span> 人日　·　可选 <span class="big">36–41</span> 人日</div>
+  <div class="small">按 1 名熟悉仓库的工程师折算：MVP 约 5 周，完整约 12 周；不含评审、等待产品决策与线上观察。估算精度约 ±30%。</div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">P0</span><span class="ph-title">正确性底座：世界契约 + 单一换算 + 精度 + 对账</span><span class="badge b-block">10 人日</span></div>
+  <div class="ph-body">
+    <table>
+      <thead><tr><th style="width:240px">工作项</th><th style="width:64px">人日</th><th>交付</th></tr></thead>
+      <tbody>
+        <tr><td>契约文档 + 常量</td><td class="num">1.5</td><td>轴向、顺序、单位、精度、世界 ID、三层格网与公式</td></tr>
+        <tr><td>换算模块 + 单测</td><td class="num">2.5</td><td>负数/边界/zoom 全覆盖；前端只引用一处</td></tr>
+        <tr><td>精度与舍入统一</td><td class="num">2</td><td>存储 0.01、显示分场景、负数四舍五入；1,285 个非整数坐标纳入样本</td></tr>
+        <tr><td>三源对账（只读）</td><td class="num">1.5</td><td>旧标记 / 玩家位置 / 后台 POI 残差报告</td></tr>
+        <tr><td>API 元数据</td><td class="num">1</td><td>world / unit / axis / tileScheme / 版本</td></tr>
+        <tr><td>文档与回归</td><td class="num">1.5</td><td>现有 map:* 检查全绿</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">P1</span><span class="ph-title">要素服务：bbox + 索引 + 图层目录 + 算子</span><span class="badge b-high">14 人日</span></div>
+  <div class="ph-body">
+    <table>
+      <thead><tr><th style="width:240px">工作项</th><th style="width:64px">人日</th><th>交付</th></tr></thead>
+      <tbody>
+        <tr><td>features 端点</td><td class="num">4</td><td>bbox/分类/分页/ETag；不再整包下发</td></tr>
+        <tr><td>网格索引 + 改造查询</td><td class="num">3</td><td>nearby/along-line 走索引</td></tr>
+        <tr><td>图层目录 API + 前端消费</td><td class="num">3</td><td>图层元数据可被外部读取</td></tr>
+        <tr><td>空间算子最小集</td><td class="num">2</td><td>within/intersects/buffer/nearest</td></tr>
+        <tr><td>回归与文档</td><td class="num">2</td><td>OpenAPI 更新；性能对比</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">P2</span><span class="ph-title">数据进出：导入导出 + 行政区首批数据</span><span class="badge b-high">18 人日</span></div>
+  <div class="ph-body">
+    <table>
+      <thead><tr><th style="width:240px">工作项</th><th style="width:64px">人日</th><th>交付</th></tr></thead>
+      <tbody>
+        <tr><td>CSV 导入导出（点）</td><td class="num">3</td><td>运营可批量维护 POI</td></tr>
+        <tr><td>JSON/GeoJSON 导入导出</td><td class="num">5</td><td>面/线可交换；矩形转多边形</td></tr>
+        <tr><td>校验/干跑/冲突/审计</td><td class="num">4</td><td>dryRun diff；可回滚</td></tr>
+        <tr><td>行政区首批数据 + 归属反查</td><td class="num">4</td><td>区/街道边界；区内搜索</td></tr>
+        <tr><td>回归与文档</td><td class="num">2</td><td>往返测试</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">P3</span><span class="ph-title">拓扑与协作：要素化路网 + 编辑增强</span><span class="badge b-mid">17 人日</span></div>
+  <div class="ph-body">
+    <table>
+      <thead><tr><th style="width:240px">工作项</th><th style="width:64px">人日</th><th>交付</th></tr></thead>
+      <tbody>
+        <tr><td>RoadNode/RoadSegment + 构建 + 切换</td><td class="num">8</td><td>导航不再依赖 60 格吸附</td></tr>
+        <tr><td>捕捉与拓扑校验</td><td class="num">5</td><td>端点吸附、重叠/缝隙检测</td></tr>
+        <tr><td>版本 diff / 并发 / 回滚</td><td class="num">4</td><td>多人编辑不丢写</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">P4</span><span class="ph-title">可选：缓存、制图、3D/DEM、多世界、外部适配</span><span class="badge b-low">36–41 人日</span></div>
+  <div class="ph-body">
+    <p>瓦片缓存 3、制图输出 6、3D/DEM 服务化 6、多世界 6、外部 GIS 适配 15–20。每一项都由明确的产品触发条件启动，不进入主线。</p>
+  </div>
+</div>
+
+<h3>5.1 关键依赖与并行</h3>
+<ul>
+  <li><b>关键路径：</b>G1 → G2 → G3 → G4 → G7/G8 → G9。P0 不完成，P1 会重复返工。</li>
+  <li><b>可并行：</b>P0 的「三源对账」与「文档」可在换算模块完成后独立推进；P2 的行政区数据可与 P1 的图层目录并行。</li>
+  <li><b>建议合并：</b>G7（导入导出）与 G8（区划数据）合并交付——区划首批数据正好用导入通道落地，能一次性验证「导入→校验→渲染→反查」全链路。</li>
+</ul>
+
+<h2>6. 如果只做三件事</h2>
+
+<div class="grid2">
+  <div class="card">
+    <h3>① 世界坐标契约 + 单一换算 + 精度对账（10 人日）</h3>
+    <p>解决「负坐标错格、精度判不等、坐标顺序误读、换算公式两份」的静默错误。它是唯一一件<b>不做就会让后续全部返工</b>的事。</p>
+  </div>
+  <div class="card">
+    <h3>② 要素服务 + 索引（7 人日）</h3>
+    <p>让数据能按范围和属性取子集。做完这一件，嵌入端、AI 工具、第三方才有东西可调，而不是只能拿 582 KB 全量包自己过滤。</p>
+  </div>
+</div>
+<div class="grid2" style="margin-top:16px">
+  <div class="card">
+    <h3>③ 数据进出（7 人日：CSV 3 + 区划首批 4）</h3>
+    <p>让数据能进能出。以行政区划首批边界为载体，一次打通「导入→校验→渲染→区内反查」，同时补齐当前最大的空地。</p>
+  </div>
+  <div class="card" style="border-left:4px solid var(--warn)">
+    <h3>合计 24 人日</h3>
+    <p>这三件完成后，雨城通可以被称为「具备基础 GIS 能力」；剩下的路网要素化、编辑协作、制图、3D 都属于「更好用」，而不是「能不能用」。</p>
+  </div>
+</div>
+
+<h2>7. 什么都不做，会限制哪些产品能力</h2>
+
+<table>
+  <thead><tr><th style="width:44px">#</th><th style="width:230px">被限制的能力</th><th>具体表现</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>嵌入端只能「看图」</td><td>FluentOS / KJ OS 嵌入地图无法按视野取数、无法做周边查询，只能整包下发后本地过滤。</td></tr>
+    <tr><td>2</td><td>「附近 / 沿线 / 区内」不可信</td><td>nearby 与 along-line 能跑，但没有区划面，无法回答「这个站属于哪个街道」「这个区有多少站」。</td></tr>
+    <tr><td>3</td><td>导航不能对外承诺</td><td>路网靠 60 格吸附 + 直线回退，产品文案只能写「估算」，无法支撑正式导航或到站时间承诺。</td></tr>
+    <tr><td>4</td><td>运营无法自助</td><td>新增/修改 POI、导入新区域只能找开发写脚本调后台 JSON 接口。</td></tr>
+    <tr><td>5</td><td>成果无法交付</td><td>不能把数据交给排版、印刷、合作方或 AI 客户端；只能给图片。</td></tr>
+    <tr><td>6</td><td>专题制图做不了</td><td>导视与物料是版式引擎，无法生成带图例/比例尺/注记的专题地图。</td></tr>
+    <tr><td>7</td><td>数据质量不可控</td><td>没有拓扑校验与导入校验，脏数据只能靠人工发现（例如 71 个只有单点的道路标记）。</td></tr>
+    <tr><td>8</td><td>多维度扩展被锁死</td><td>worldId 字段在但从未落数据，接末地/下界时会把所有要素当成主世界。</td></tr>
+  </tbody>
+</table>
+
+<h2>8. 推断项与验证方式</h2>
+
+<p class="small">以下结论含推断成分，已标注验证方法；未验证前不应写进对外承诺。</p>
+
+<table>
+  <thead><tr><th style="width:44px">#</th><th style="width:250px">推断</th><th style="width:90px">置信度</th><th>验证方式</th></tr></thead>
+  <tbody>
+    <tr><td>I1</td><td>线上部署与仓库 <code>b14adf0</code> 不完全一致</td><td><span class="badge b-mid">中</span></td><td>瓦片代理线上返回 <code>cache-control: no-store</code>，与代码里设置的 <code>public, max-age=300</code> 不符；需运维比对构建号与响应头。</td></tr>
+    <tr><td>I2</td><td>道路拓扑稀疏、断头多</td><td><span class="badge b-high">较高</span></td><td>已统计：193 个道路标记、451 个坐标、381 个不同端点、仅 69 个端点被复用、71 个道路标记只有单点无几何；可再用连通分量脚本确认。</td></tr>
+    <tr><td>I3</td><td>小数坐标主要来自线路与道路几何</td><td><span class="badge b-high">较高</span></td><td>已统计非整数坐标：线路型 781、道路 221、公交站 8、地铁口 1；可导出清单逐个复核。</td></tr>
+    <tr><td>I4</td><td>行政区为空是「未上线」而非「无法实现」</td><td><span class="badge b-mid">中</span></td><td>代码四段链路齐全；需产品确认与后台审计事件核对（未登录，无法查）。</td></tr>
+    <tr><td>I5</td><td>生产为单实例、JSON 文件存储</td><td><span class="badge b-mid">中</span></td><td>存储实现为 <code>.yct-data</code> 下 JSON 读改写；需运维确认实例数与是否有共享盘。</td></tr>
+    <tr><td>I6</td><td>3D 视图对普通访客默认可用</td><td><span class="badge b-low">低</span></td><td>代码有 WebGL 检测；浏览器实测未看到 3D 开关，需在不同设备/浏览器复测。</td></tr>
+    <tr><td>I7</td><td>要素量短期不会破万</td><td><span class="badge b-low">低</span></td><td>当前 1035 条；需看增长曲线（历史快照或后台统计），否则索引方案要按万级设计。</td></tr>
+    <tr><td>I8</td><td>暂无外部 GIS 消费者</td><td><span class="badge b-mid">中</span></td><td>公共 OpenAPI 无空间查询参数、仓库无导入导出；需查访问日志确认是否有第三方调用。</td></tr>
+  </tbody>
+</table>
+
+<h2>9. 验收标准</h2>
+
+<ol>
+  <li>同一坐标在 HUD、编辑器、URL、API 中读回一致（按各自精度规则），无「假相等/假不等」。</li>
+  <li>给定 <code>x/z/zoom</code>，共享模块算出的瓦片与屏幕位置与现有渲染逐像素一致，覆盖负数与边界。</li>
+  <li><code>features?bbox=</code> 返回的要素数随视野变化，响应时间不随总量线性增长，且有 ETag。</li>
+  <li>任一 POI 可反查所属行政区/街道，结果与区划面一致。</li>
+  <li>CSV 导入 → 干跑 diff → 发布 → 地图可见 → 导出，往返不丢形状与属性。</li>
+  <li>导入越界坐标、缺失世界声明、把 OpenMap 示意图坐标写入地图要素，均被明确拒绝。</li>
+  <li>图层目录可被外部读取，前端不再硬编码图层清单。</li>
+  <li>现有 <code>map:tiles:check</code>、<code>map:measure:check</code>、<code>map:navigation:check</code> 全绿，且新增单测覆盖负数、边界、精度。</li>
+</ol>
+
+<h2>附录 A：线上只读实测（2026-12-15，均为 GET）</h2>
+
+<table>
+  <thead><tr><th style="width:330px">请求</th><th style="width:120px">结果</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><code>/map</code></td><td>200</td><td>瓦片以 <code>&lt;img&gt;</code> 拼贴；比例尺「100 格」；图层三模式 + 三开关；测量双模式；面板注明「水平投影 · 1 格 = 1 米」。</td></tr>
+    <tr><td><code>/api/map/markers</code></td><td>200 · 582 KB</td><td>1035 条；几何类型 7 种；176 条已发布 POI + 80 条线路 POI；响应 <code>no-store</code>、无 ETag；bbox 参数被忽略。</td></tr>
+    <tr><td><code>/api/map/tile-providers</code></td><td>200</td><td>zoom <code>−9…3</code>（静态）与 <code>−4…2</code>（fresh-http）；历史版本 <code>2026-07-18</code> 及 coverage。</td></tr>
+    <tr><td><code>/api/map/administrative-areas</code></td><td>200</td><td><code>items: []</code>——区划能力已备、数据为零。</td></tr>
+    <tr><td><code>/api/map/spatial-profile</code></td><td>200</td><td><code>worldId lindong-overworld</code>、<code>defaultY 64</code>、<code>junctionSnapTolerance 60</code>。</td></tr>
+    <tr><td><code>/api/v1/public/map/nearby</code></td><td>200</td><td>按距离返回，锚点可为坐标；响应 <code>public, max-age=30, stale-while-revalidate=120</code>。</td></tr>
+    <tr><td><code>/api/v1/public/map/route-plan</code></td><td>200</td><td>两站间 248 格 / 5 分钟 / 含转向；note 明示「无法连通回退直线」。</td></tr>
+    <tr><td><code>/api/map/tile-proxy</code></td><td>200 / 404</td><td>fresh-http 可用；safe-https-static 返回 <code>not_configured</code>；响应 <code>no-store</code>。</td></tr>
+    <tr><td><code>/api/map/layers</code>、<code>/legend</code>、<code>/search</code>、<code>/geocode</code></td><td>404</td><td>无图层目录、图例、服务端搜索、地理编码端点。</td></tr>
+    <tr><td><code>/api/v1/public/openapi</code></td><td>200</td><td>10 条只读路径；无空间 bbox 参数、无坐标系声明。</td></tr>
+  </tbody>
+</table>
+
+<h2>附录 B：代码与文档证据索引</h2>
+
+<table>
+  <thead><tr><th style="width:360px">位置</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td><code>apps/web/lib/map-spatial.ts:3,19-23,130-147,164-197</code></td><td><code>[x,z]</code> 二元组、平面距离、点在面内、周边线性扫描</td></tr>
+    <tr><td><code>apps/web/lib/map-spatial-query.ts:102-145</code></td><td>周边/沿线查询（垂距、里程、区内区外）</td></tr>
+    <tr><td><code>apps/web/lib/map-measure.ts:1-106</code></td><td>测距/测面积、自交与退化校验、1 位小数</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:851,13154-13161,15561-15563</code></td><td>tileSize=256、2^zoom、tile 范围 floor</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:666-668,1002,3387,15544-15546</code></td><td>浏览模式、区划状态与渲染、HUD 坐标取整</td></tr>
+    <tr><td><code>apps/web/lib/map-route-plan/engine.ts:1500</code>、<code>service.ts:296-336</code></td><td>道路图构建（端点吸附）与路线服务</td></tr>
+    <tr><td><code>packages/contracts/src/domain.ts:160-175,235,264-286,325-337</code></td><td>几何类型、worldId 可选、行政区、空间档案</td></tr>
+    <tr><td><code>packages/schemas/src/map.ts:4,254-286,564-586</code></td><td>坐标仅校验 finite；区划/投稿 schema</td></tr>
+    <tr><td><code>apps/web/lib/administrative-area-store.ts:1-50</code></td><td>区划 JSON 文件存储（无事务/索引）</td></tr>
+    <tr><td><code>apps/web/lib/i18n-catalog.ts:431</code></td><td>「水平投影 · 1 格 = 1 米」</td></tr>
+    <tr><td><code>apps/web/lib/openmap-loop-direction.ts:1</code>、<code>docs/OPENMAP_DATA_SOURCE.md:28</code></td><td>OpenMap 为示意图坐标（y 向下），非经纬度</td></tr>
+    <tr><td><code>docs/MAP_INTEGRATION.md:60-92</code>、<code>docs/REQUIREMENTS.md:1072-1090</code></td><td>坐标换算与原点/轴向仍列为待验证</td></tr>
+  </tbody>
+</table>
+
+<footer class="doc">
+  本报告为只读评估，未修改代码、未创建 PR/issue。结论基于 2026-12-15 的线上实测与仓库 <code>b14adf0</code>；旧报告仅作为证据来源，不构成本报告结论基础。人日估算基于 1 名熟悉该仓库的工程师，含自测、不含评审与等待决策，精度约 ±30%。
+</footer>
+
+</div>
+</body>
+</html>
