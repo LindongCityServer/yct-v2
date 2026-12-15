@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>雨城通本地工程 CRS 方案与可行性 / 工作量评估（2026-12-15）</title>
+<style>
+  :root {
+    --ink: #17202a; --ink-2: #46505c; --ink-3: #6b7683;
+    --line: #dfe4ea; --line-2: #eef1f4; --bg-2: #f7f9fb;
+    --accent: #1f6feb; --accent-soft: #eaf1fe;
+    --danger: #b42318; --danger-soft: #fdecea;
+    --warn: #b54708; --warn-soft: #fff4e5;
+    --ok: #067647; --ok-soft: #e8f5ee;
+    --muted: #667085; --muted-soft: #f2f4f7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #fff; color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Source Han Sans SC", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.72; font-size: 15px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 40px 28px 96px; }
+  header.doc { border-bottom: 3px solid var(--ink); padding-bottom: 22px; margin-bottom: 30px; }
+  .kicker { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 29px; line-height: 1.35; margin: 10px 0 8px; letter-spacing: -.01em; }
+  .sub { color: var(--ink-2); font-size: 14px; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: 12.5px; color: var(--ink-3); }
+  .meta-row b { color: var(--ink-2); font-weight: 600; }
+  h2 { font-size: 21px; margin: 44px 0 14px; padding-left: 12px; border-left: 4px solid var(--accent); }
+  h3 { font-size: 16.5px; margin: 26px 0 10px; }
+  h4 { font-size: 14.5px; margin: 18px 0 8px; color: var(--ink-2); }
+  p { margin: 10px 0; }
+  ul, ol { margin: 8px 0 12px; padding-left: 22px; }
+  li { margin: 5px 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 12.6px; background: var(--bg-2); border: 1px solid var(--line-2);
+    border-radius: 4px; padding: 1px 5px; white-space: nowrap;
+  }
+  pre { background: #0f172a; color: #e2e8f0; padding: 14px 16px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
+  pre code { background: none; border: none; padding: 0; color: inherit; white-space: pre; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.2px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+  th { background: var(--bg-2); font-weight: 650; color: var(--ink-2); font-size: 12.6px; }
+  td code { white-space: normal; word-break: break-all; }
+  tbody tr:nth-child(even) td { background: #fcfdfe; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+  .b-block { background: var(--danger-soft); color: var(--danger); }
+  .b-high { background: var(--warn-soft); color: var(--warn); }
+  .b-mid { background: #fffbe6; color: #8a6100; }
+  .b-low { background: var(--muted-soft); color: var(--muted); }
+  .b-ok { background: var(--ok-soft); color: var(--ok); }
+  .b-info { background: var(--accent-soft); color: var(--accent); }
+  .lead { background: var(--bg-2); border: 1px solid var(--line); border-left: 5px solid var(--accent); padding: 18px 20px; border-radius: 6px; margin: 18px 0 24px; }
+  .lead p { margin: 8px 0; }
+  .callout { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 14px 16px; margin: 14px 0; }
+  .callout.warn { border-left: 4px solid var(--warn); background: #fffdf8; }
+  .callout.danger { border-left: 4px solid var(--danger); background: #fffbfa; }
+  .callout.ok { border-left: 4px solid var(--ok); background: #fbfefc; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; background: #fff; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .ev { font-size: 12.4px; color: var(--ink-3); }
+  .small { font-size: 12.6px; color: var(--ink-3); }
+  .num { font-variant-numeric: tabular-nums; }
+  .sum { background: #f5f8ff; border: 1px solid #cfe0ff; border-radius: 8px; padding: 14px 18px; margin: 14px 0 20px; }
+  .sum .big { font-size: 26px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+  footer.doc { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12.4px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } h1 { font-size: 24px; } table { font-size: 12.4px; } }
+  @media print { .wrap { max-width: none; padding: 0; } h2 { break-after: avoid; } table, .card, .sum { break-inside: avoid; } pre { background: #f5f5f5; color: #111; border: 1px solid #ddd; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="kicker">LOCAL CRS SPECIFICATION · READ-ONLY</div>
+  <h1>雨城通本地工程 CRS 方案<br />可行性与工作量评估</h1>
+  <div class="sub">承接《GIS 能力评估报告》阶段 0 · 代码基线 yct-v2 <code>b14adf0</code> · 线上 https://yct.shangxiaoguan.top/</div>
+  <div class="meta-row">
+    <span><b>性质</b> 方案与评估，未改代码</span>
+    <span><b>证据</b> 仓库代码 + 文档 + 线上 GET 实测</span>
+    <span><b>估算单位</b> 人日（person-day）</span>
+  </div>
+</header>
+
+<div class="lead">
+  <p><b>结论 1：方向对，标识要改。</b><code>CRS:YCT:WORLD</code> 作为「本地工程坐标系」的概念正确，但缺少<b>世界维度</b>与<b>语义版本</b>。建议改为 <code>YCT:WORLD:&lt;worldId&gt;@&lt;revision&gt;</code>（如 <code>YCT:WORLD:lindong-overworld@1</code>），否则未来多世界/多维度时无法区分，也无法在不破坏兼容的前提下修订轴向或单位。</p>
+  <p><b>结论 2：1 格 = 1 米可以直接定稿。</b>它已经是产品现有口径（UI 文案「水平投影 · 1 格 = 1 米」），代码里票价、限速、距离也都按米处理，把隐式约定写成显式规范属于零业务改动。</p>
+  <p><b>结论 3：没有技术阻塞，但有三项产品决策卡点。</b>分别是：① 是否正式承认「1 格 = 1 米」为度量定义；② 世界边界/有效范围取哪一档；③ 导出到 GeoJSON 时 Y 轴是保持「南为正」还是翻转为「北为正」。这三项不决策，导入导出与第三方对接就无法定稿。</p>
+  <p><b>结论 4：工作量可控。</b>最小可用（契约 + 换算 + API 元数据 + 编辑器标注 + 对账）约 <b class="num">15 人日</b>；完整落地（含导入导出、历史兼容、多世界）约 <b class="num">43 人日</b>，其中导入导出 11 人日可与 GIS 路线图的阶段 2 合并计算。</p>
+  <p><b>结论 5：最大的隐性风险不是公式，而是数据。</b>线上 1035 条要素里只有 183 条带 <code>spatial</code> 元数据、<b>0 条带 <code>worldId</code></b>、<b>0 条带 <code>defaultY</code></b>、已有 <b>9 条小数坐标</b>，且旧地图标记、BDSLM 玩家、后台 POI 三源并存。CRS 落地必须先做一次只读「控制点对账」，否则会把历史偏差固化成规范。</p>
+</div>
+
+<h2>1. CRS 定义</h2>
+
+<h3>1.1 标识与定位</h3>
+<table>
+  <thead><tr><th style="width:150px">项</th><th>取值</th><th style="width:300px">依据 / 说明</th></tr></thead>
+  <tbody>
+    <tr><td>CRS 类型</td><td>本地工程坐标系（Local / Engineering CRS），非大地基准、非地图投影</td><td>城市为虚构，底图为 Minecraft 世界；不存在椭球、基准面与中央经线</td></tr>
+    <tr><td>建议标识</td><td><code>YCT:WORLD:&lt;worldId&gt;@&lt;revision&gt;</code><br />实例：<code>YCT:WORLD:lindong-overworld@1</code></td><td>沿用报告中的概念，补 <code>worldId</code> 与 <code>@revision</code>；不申请 EPSG 编码（虚构世界无对应）</td></tr>
+    <tr><td>兼容别名</td><td><code>CRS:YCT:WORLD</code> 保留为「默认世界」的简写</td><td>仅在单世界部署时使用；API 元数据仍输出完整标识</td></tr>
+    <tr><td>datum</td><td><code>none</code>（虚构世界基准，不作地球配准）</td><td>若未来要与真实地理关联，需另立控制点与七参数/四参数，属于独立课题</td></tr>
+    <tr><td>单位</td><td>水平与垂直统一为 <b>格 = 米（1 block = 1 m）</b></td><td>线上测量面板与 HUD 口径：<code>map.measure.projectionNote</code>「水平投影 · 1 格 = 1 米」</td></tr>
+    <tr><td>轴向</td><td>X → 东（+X 向东）<br />Z → 南（+Z 向南）<br />Y → 上（垂直）</td><td>Minecraft 规则，仓库文档与 <code>WorldPosition{x,z,y}</code> 一致</td></tr>
+    <tr><td>坐标顺序</td><td>二维 <code>(x, z)</code>；三维 <code>(x, z, y)</code></td><td>保持与 Minecraft、现有契约一致；API 必须显式声明 <code>axisOrder: ["east","south"]</code>，避免被当成 <code>(lat, lon)</code></td></tr>
+    <tr><td>高度</td><td>Y 为世界高度（方块），默认 <code>defaultY = 64</code>，垂直容差 <code>0</code></td><td>线上 <code>/api/map/spatial-profile</code> 实测值</td></tr>
+    <tr><td>投影</td><td>恒等投影（identity）</td><td>不存在比例因子、中央经线、假东假北；换算只有「缩放 + 平移」</td></tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <b>关键提醒：</b>「无投影」不等于「无坐标问题」。真正需要治理的是<b>原点、轴向、单位、范围、精度、版本</b>这六件事，而不是投影公式。
+</div>
+
+<h3>1.2 有效范围（三档，避免一个数字包打天下）</h3>
+<table>
+  <thead><tr><th style="width:120px">档位</th><th style="width:300px">X / Z 范围</th><th>含义与用途</th></tr></thead>
+  <tbody>
+    <tr><td>有效域 valid</td><td>x, z ∈ [-29,999,984, 29,999,984]</td><td>世界边界量级（region 索引约 ±30,000,000）；超出即判为脏数据，导入时直接拒绝</td></tr>
+    <tr><td>服务域 served</td><td>x [-102400, 14848]<br />z [-25600, 19968]</td><td>历史瓦片 coverage；超出此范围地图无底图，仍可存要素但要标注「无底图」</td></tr>
+    <tr><td>核心域 core</td><td>x [-9616, 7937]<br />z [-10066, 13716]</td><td>线上 1035 条要素的实际包围盒；用于索引分块与首屏预取</td></tr>
+  </tbody>
+</table>
+<p class="small">注意：线上 region 索引 <code>minRegionX -58594 / maxRegionX 58593</code> 左右不对称，且历史 coverage 与当前瓦片 coverage 不同源，<b>不要用 region 索引反推有效域</b>，应显式写进 CRS 契约。</p>
+
+<h3>1.3 精度与舍入规则</h3>
+<table>
+  <thead><tr><th style="width:150px">环节</th><th style="width:170px">规则</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td>存储 / 传输</td><td>最多 2 位小数（0.01 格 = 1 cm）</td><td>线上已存在 9 条小数坐标，必须现在定规则，否则后续无法判定「相等」</td></tr>
+    <tr><td>比较 / 去重</td><td>容差 <code>1e-6</code>（严格）或 <code>0.01</code>（业务去重）</td><td>测量去重现用 <code>0.01</code> 格；拓扑校验建议 <code>1e-6</code></td></tr>
+    <tr><td>HUD 坐标读数</td><td>整数</td><td>现实现为 <code>Math.round(value)</code>，与「格」粒度一致，保持</td></tr>
+    <tr><td>编辑器 / URL</td><td>整数原样，小数保留 2 位</td><td>现实现已如此（整数不带 <code>.00</code>）</td></tr>
+    <tr><td>测量结果</td><td>长度/面积保留 1 位，整数不带 <code>.0</code></td><td>现实现如此，保持</td></tr>
+    <tr><td>舍入方式</td><td><b>四舍五入（远离零）</b>，不用 <code>Math.round</code> 直接处理负数</td><td>JS <code>Math.round(-0.5)</code> 得 <code>-0</code>（向 +∞），负坐标会出现 1 格偏差；需统一 <code>sign(v)*Math.round(abs(v)*k)/k</code></td></tr>
+    <tr><td>计算精度</td><td>内部全程 double，只在输出边界舍入</td><td>禁止中间步骤 <code>toFixed</code>，否则自交判断与面积会漂移</td></tr>
+  </tbody>
+</table>
+
+<h3>1.4 与 Minecraft / 瓦片 / 屏幕的换算</h3>
+
+<pre><code>常量：tileSize = 256（像素）；scale(zoom) = 2^zoom（像素/格）
+      zoom ∈ [-9, 3] 共 13 个整数级（uNmINeD world zoom，非 Web Mercator）
+
+1) 世界 → 瓦片（含负坐标，必须 floor 而非 trunc）
+   tileX = floor(x · 2^z / 256)
+   tileZ = floor(z · 2^z / 256)
+   xd = floor(tileX / 10),  yd = floor(tileZ / 10)
+
+2) 瓦片 → 世界（瓦片西北角）
+   x0 = tileX · 256 / 2^z
+   z0 = tileZ · 256 / 2^z
+
+3) 世界 → 屏幕
+   sx = W/2 + (x - centerX) · 2^zoom
+   sy = H/2 + (z - centerZ) · 2^zoom
+
+4) 屏幕 → 世界（逆变换）
+   x = centerX + (sx - W/2) / 2^zoom
+   z = centerZ + (sy - H/2) / 2^zoom
+
+5) 分辨率参考
+   z = 3  → 8 像素/格（1 格 ≈ 8 px，建筑级）
+   z = 0  → 1 像素/格
+   z = -9 → 0.00195 像素/格（全域总览）
+   瓦片覆盖格数 = 256 / 2^z
+</code></pre>
+
+<ul>
+  <li><b>无环绕：</b>x/z 不折返、不存在 ±180° 经线，越界就是无数据，不需要 wrap 处理。</li>
+  <li><b>连续缩放：</b>瓦片按最近的整数级请求，屏幕按连续 <code>2^zoom</code> 缩放，因此同一瓦片在不同 zoom 下需要重新计算屏幕尺寸（现有实现已如此）。</li>
+  <li><b>与 Minecraft 的关系：</b>恒等映射，无需任何纠偏。X 正东、Z 正南，玩家坐标可直接作为要素坐标。</li>
+  <li><b>与 OpenMap 的关系：</b>OpenMap 的 <code>x/y</code> 是<b>示意图画布坐标</b>（y 向下），不是本 CRS。必须单独命名（建议 <code>YCT:SCHEMATIC:openmap</code>），禁止混用。</li>
+</ul>
+
+<h3>1.5 版本化规则</h3>
+<ul>
+  <li><code>@revision</code> 只在<b>语义变化</b>时 +1：轴向翻转、单位变更、原点位移、轴序调整。</li>
+  <li><b>范围扩展、精度提高（收紧）、新增图层</b>都属于数据级变化，<b>不</b>升 revision，只更新元数据中的 <code>extent</code>。</li>
+  <li>每个要素可携带 <code>crsId</code>；缺省时继承 <code>worldId</code> 的默认 CRS（当前全部 1035 条均属缺省，等价于 <code>@1</code>）。</li>
+  <li>历史瓦片版本（线上 <code>2026-07-18</code>）与 CRS 版本<b>正交</b>：瓦片版本是时间维度，CRS 版本是空间语义维度，不要合并编号。</li>
+</ul>
+
+<h2>2. 契约落点：改哪里、怎么兼容</h2>
+
+<table>
+  <thead><tr><th style="width:150px">位置</th><th style="width:290px">需要做什么</th><th>兼容与注意</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><b>contracts</b><br /><code>packages/contracts/src/crs.ts</code>（新增）</td>
+      <td>定义 <code>YctCrs</code> 常量：<code>id / revision / unit / axisOrder / extent / tileScheme</code>；导出 <code>DEFAULT_CRS</code> 与 <code>resolveCrs(worldId)</code>。</td>
+      <td>只加不改；<code>MapSpatialProfile</code> 增加 <code>crsId</code> 与 <code>extent</code> 字段（可选，缺省即默认值），旧读端不受影响。</td>
+    </tr>
+    <tr>
+      <td><b>contracts</b><br /><code>domain.ts:160-175</code>、<code>:264-286</code>、<code>:325-337</code></td>
+      <td>为 <code>MapGeometry</code>、<code>AdministrativeArea</code>、<code>MapSpatialProfile</code> 补注释：坐标均属 <code>YCT:WORLD:&lt;worldId&gt;@1</code>、单位米、轴序 <code>(x,z)</code>。</td>
+      <td><b>不要</b>改字段名（<code>x/z</code> 已经贯穿全仓），只加文档与可选元数据，避免大范围重命名带来的回归。</td>
+    </tr>
+    <tr>
+      <td><b>schemas</b><br /><code>packages/schemas/src/map.ts:4</code></td>
+      <td><code>coordinateSchema</code> 增加范围校验（valid extent）与精度约束（小数 ≤ 2 位，或直接放宽为 <code>finite</code> + 写入前量化）；<code>poiSubmissionSchema</code>、<code>administrativeAreaUpsertSchema</code> 增加可选 <code>crsId</code>。</td>
+      <td>校验过严会拒掉历史数据（线上有 9 条小数坐标），建议<b>读取不校验、写入才量化</b>。</td>
+    </tr>
+    <tr>
+      <td><b>API 元数据</b><br /><code>/api/map/markers</code>、<code>nearby</code>、<code>along-line</code>、<code>route-plan</code>、<code>tile-providers</code>、<code>administrative-areas</code>、<code>spatial-profile</code></td>
+      <td>统一在 <code>meta</code> 中加：<code>crs: { id, revision, unit:"m", axisOrder:["east","south"], worldId, extent:{valid,served} }</code>；瓦片 provider 额外加 <code>tileScheme: { tileSize:256, zoomAxis:"world", zoomRange:[-9,3] }</code>。</td>
+      <td>纯增量字段，旧客户端忽略即可；OpenAPI 同步声明。</td>
+    </tr>
+    <tr>
+      <td><b>地图前端</b><br /><code>components/map-stage.tsx:851,13154-13161,15561-15563,2717-2720</code></td>
+      <td>把 <code>tileSize</code>、<code>getScale</code>、tile↔world 换算抽到共享模块并消费 CRS 常量；HUD 坐标读数旁标注单位与 CRS 简写；缩放范围从 provider 元数据读取，不写死。</td>
+      <td>现状是常量散落在 16,209 行的单体组件里，<code>tileSize</code> 与 <code>2**zoom</code> 各出现多处；抽取时保持行为不变，先加适配层再替换。</td>
+    </tr>
+    <tr>
+      <td><b>编辑器</b><br /><code>app/admin/map-poi/editor</code>、<code>app/admin/map-areas/editor</code></td>
+      <td>坐标输入与顶点检查器显示 CRS 简写与单位；写入前按 0.01 量化；越界（valid extent 外）给出阻断提示；显示「世界 / 维度」。</td>
+      <td>现有工作台已支持多形状、减法环、顶点树（<code>docs/EDITOR_WORKSPACE_PLAN.md:87-102</code>），属于增强而非重写。</td>
+    </tr>
+    <tr>
+      <td><b>测量</b><br /><code>lib/map-measure.ts</code>、<code>map-measure-panel.tsx</code>、<code>i18n-catalog.ts:431</code></td>
+      <td>把「1 格 = 1 米」从文案改为<b>来自 CRS 的单位</b>；结果格式化沿用 1 位小数；面板显示 CRS 标识。</td>
+      <td>文案已存在，改动极小；注意保留现有「水平投影」说明，避免用户误以为是测地线距离。</td>
+    </tr>
+    <tr>
+      <td><b>GeoJSON 导出</b><br />（新增）</td>
+      <td>内部几何 → <code>FeatureCollection</code>：<code>Rectangle/MultiRectangle</code> 转 Polygon，<code>MultiPoint</code> 保留；顶层用<b>外来成员</b> <code>yct_crs</code> 声明坐标系（RFC 7946 已移除 <code>crs</code> 成员）；提供 <code>profile=northup</code> 选项把 Z 取负，便于外部工具识别。</td>
+      <td>GeoJSON 名义上只支持 WGS84，用在虚构世界属于「事实标准外的约定」；必须在文档中显著声明，避免下游误判为经纬度。默认保持南为正以保证往返无损。</td>
+    </tr>
+    <tr>
+      <td><b>CSV 导出/导入</b><br />（新增）</td>
+      <td>列定义：<code>id,label,category,x,z,y,crs,updatedAt</code>；导入时强制校验 <code>crs</code> 列，缺失则拒绝并提示可选值。</td>
+      <td>CSV 不带几何类型时仅支持点；面/线走 GeoJSON。避免「CSV 里塞 WKT」的双轨设计。</td>
+    </tr>
+    <tr>
+      <td><b>OpenMap 兼容</b><br /><code>lib/openmap-*.ts</code>、<code>docs/OPENMAP_DATA_SOURCE.md:24-27</code></td>
+      <td>明确 OpenMap 坐标为「示意图画布坐标」，命名为独立 CRS，禁止写入地图要素；如需在真地图上显示，必须显式提供逐工程仿射参数。</td>
+      <td>OpenMap 40 城数据是真实城市线网的示意图（如南京 S2），与临东世界无空间关系；混用会造成「线路飘到海里」。</td>
+    </tr>
+    <tr>
+      <td><b>文档</b><br /><code>docs/MAP_CRS.md</code>（新增）+ 现有 3 篇</td>
+      <td>新增 CRS 规范（本方案 1 节内容）；更新 <code>MAP_INTEGRATION.md:60-92</code> 的「待验证」清单为「已验证 + 回归脚本」；更新 <code>REQUIREMENTS.md:1072-1090</code> 的待定项。</td>
+      <td>把「待验证」变成「有测试」是本次治理的核心价值，否则三个月后又会回到原点。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>2.1 兼容历史数据（不批量改数）</h3>
+<ol>
+  <li><b>隐式即 v1：</b>所有无 <code>crsId</code>、无 <code>worldId</code> 的既有要素，一律按 <code>YCT:WORLD:lindong-overworld@1</code> 解释。线上 1035 条全部适用，零迁移。</li>
+  <li><b>写时补齐：</b>只在编辑/导入/审核通过时写入 <code>crsId</code> 与 <code>worldId</code>，不做全量重写——JSON 文件存储无事务，批量重写风险大于收益。</li>
+  <li><b>脏数据隔离：</b>用只读脚本产出「越界 / 小数超精度 / 缺 worldId」三张清单，先报告不修数。</li>
+  <li><b>三源对账：</b>旧 <code>custom.markers.js</code>、BDSLM 玩家位置、后台 POI 取同名地标做控制点，量化偏差；偏差超过 1 格的地标进入人工复核清单。</li>
+  <li><b>历史瓦片：</b>版本化瓦片沿用现有 coverage 校验，CRS 不变，无需处理。</li>
+</ol>
+
+<h3>2.2 与自定义 OpenMap 工程的关系</h3>
+<p>OpenMap 数据里车站带 <code>x/y</code>（<code>openmap-loop-direction.ts:1</code> 明确注释「X 向右、Y 向下（向南），不是经纬度」），线路走向用折线绘制。它是<b>示意图坐标系</b>：单位是画布像素/抽象单位，原点由各城市工程自定，城市之间也不共享。</p>
+<ul>
+  <li>命名：<code>YCT:SCHEMATIC:openmap@1</code>，永不与 <code>YCT:WORLD</code> 互转（除非单独立项做配准）。</li>
+  <li>导视、线路图继续用示意图坐标；地图上的线路仍走 <code>legacy transit snapshot</code> 的世界坐标（<code>map-transit-line-markers.ts:120-132</code>）。</li>
+  <li>若未来要把示意图「贴」到地图上，必须逐工程提供 2 组以上控制点 + 相似变换参数，并单独标注为「示意叠加」，不可当作真实位置。</li>
+</ul>
+
+<h2>3. 可行性判断</h2>
+
+<div class="grid2">
+  <div class="card">
+    <h3>可以直接做（无外部依赖）</h3>
+    <ul>
+      <li>CRS 常量与契约（纯新增文件）</li>
+      <li>共享 tile/screen 换算模块 + 负数/边界单测</li>
+      <li>API <code>meta.crs</code> 注入（纯增量字段）</li>
+      <li>编辑器/测量/HUD 的单位与 CRS 标注</li>
+      <li>只读对账脚本与差异报告</li>
+      <li>文档更新与回归脚本</li>
+    </ul>
+    <p class="small">这些都不改变现有业务语义，属于「把隐式约定显式化」，风险低、可独立合入。</p>
+  </div>
+  <div class="card">
+    <h3>依赖产品/数据决策</h3>
+    <ul>
+      <li><b>1 格 = 1 米</b>是否作为正式度量定义（影响票价、限速、导航文案口径）</li>
+      <li><b>有效范围</b>取「世界边界」还是「服务域」作为硬校验</li>
+      <li><b>导出轴向</b>：GeoJSON 保持南为正，还是额外提供北为正</li>
+      <li><b>多世界</b>是否近期要做（末地/下界/副本）</li>
+      <li>是否需要与真实地理关联（决定是否引入大地基准与控制点）</li>
+    </ul>
+  </div>
+</div>
+
+<div class="callout ok" style="margin-top:16px">
+  <b>结论：</b>CRS 本体<b>没有技术阻塞</b>。真正的阻塞点是上面 5 项决策；其中前 3 项建议在开工前一次性拍板，后 2 项可延后（契约设计已为它们留了扩展位）。
+</div>
+
+<h3>3.1 现状证据（支撑「隐式」判断）</h3>
+<ul>
+  <li>坐标类型只有二元组：<code>lib/map-spatial.ts:3</code> <code>export type MapCoordinate = [number, number]</code>，无 CRS 字段。</li>
+  <li>空间档案已有 <code>mapId/worldId</code> 但仅 1 组硬编码默认值：<code>lib/map-spatial-profile-store.ts:12-13</code>。</li>
+  <li>要素的 <code>worldId</code> 是可选字段（<code>contracts/domain.ts:235</code>），线上 183 条带 spatial 的要素里 <b>0 条</b>填写。</li>
+  <li>换算常量分散在单体组件：<code>tileSize = 256</code>（<code>map-stage.tsx:851</code>）、<code>getScale = 2**zoom</code>（<code>:15561-15563</code>）、tile 范围 <code>Math.floor((world*scale)/tileSize)</code>（<code>:13159-13161</code>）。</li>
+  <li>文档自认未验证：<code>docs/MAP_INTEGRATION.md:60-92</code>、<code>docs/REQUIREMENTS.md:1072-1090</code>。</li>
+</ul>
+
+<h2>4. 工作量评估</h2>
+
+<div class="sum">
+  <div>最小可用（MVP）<span class="big">15</span> 人日</div>
+  <div>完整落地（含导入导出、兼容、多世界）<span class="big">43</span> 人日</div>
+  <div class="small">按 1 名熟悉该仓库的工程师投入折算：MVP 约 3 周、完整落地约 8–9 周；不含评审、等待产品决策与线上观察期。若与 GIS 路线图的阶段 1（要素服务）并行，可省去约 3 人日的重复改造。</div>
+</div>
+
+<h3>4.1 最小可用（MVP）WBS</h3>
+<table>
+  <thead><tr><th style="width:56px">编号</th><th style="width:280px">工作项</th><th style="width:76px">人日</th><th>产出 / 完成定义</th><th style="width:210px">前置</th></tr></thead>
+  <tbody>
+    <tr><td>M1</td><td>CRS 规格定稿 + <code>contracts/crs.ts</code></td><td class="num">2.0</td><td>常量、类型、默认值、WKT2 互操作样例；规格文档可评审</td><td>产品决策 ①②</td></tr>
+    <tr><td>M2</td><td>zod 校验与量化规则</td><td class="num">1.5</td><td><code>coordinateSchema</code> 范围/精度；写入前量化函数 + 单测</td><td>M1</td></tr>
+    <tr><td>M3</td><td>共享换算模块（world↔tile↔screen）+ 单测</td><td class="num">2.5</td><td>负数、0 点、±256 边界、zoom -9/0/3、非整数坐标全绿</td><td>M1</td></tr>
+    <tr><td>M4</td><td>API <code>meta.crs</code> 注入（6 个端点）+ OpenAPI</td><td class="num">2.0</td><td>curl 可见字段；旧字段不变</td><td>M1</td></tr>
+    <tr><td>M5</td><td>前端消费：HUD / 测量 / 编辑器标注与越界提示</td><td class="num">2.0</td><td>界面显示 CRS 简写与单位；越界输入被拦截</td><td>M2、M3</td></tr>
+    <tr><td>M6</td><td>三源控制点对账脚本（只读）</td><td class="num">2.0</td><td>差异清单 + 残差统计；不改数据</td><td>M3</td></tr>
+    <tr><td>M7</td><td>文档：新增 <code>MAP_CRS.md</code> + 更新 3 篇</td><td class="num">1.5</td><td>「待验证」改为「已验证 + 脚本链接」</td><td>M3、M6</td></tr>
+    <tr><td>M8</td><td>回归：新增单测 + 现有 <code>map:*</code> 检查</td><td class="num">1.5</td><td><code>map:tiles:check</code>、<code>map:measure:check</code>、<code>map:navigation:check</code> 全绿</td><td>M2–M5</td></tr>
+    <tr><th colspan="2">合计</th><th class="num">15.0</th><th colspan="2"></th></tr>
+  </tbody>
+</table>
+
+<h3>4.2 完整落地追加 WBS</h3>
+<table>
+  <thead><tr><th style="width:56px">编号</th><th style="width:280px">工作项</th><th style="width:76px">人日</th><th>产出 / 完成定义</th><th style="width:210px">前置</th></tr></thead>
+  <tbody>
+    <tr><td>F1</td><td>GeoJSON 导出（含 northup 选项、Rectangle→Polygon）</td><td class="num">4.0</td><td>往返后几何与属性无损；文档声明非 WGS84</td><td>M1–M4</td></tr>
+    <tr><td>F2</td><td>CSV 导出 + 模板</td><td class="num">2.0</td><td>点要素可导出；列含 <code>crs</code></td><td>F1</td></tr>
+    <tr><td>F3</td><td>GeoJSON / CSV 导入（校验、dryRun、冲突策略）</td><td class="num">5.0</td><td>错坐标被拒；dryRun 产出 diff；可回滚</td><td>F1、F2</td></tr>
+    <tr><td>F4</td><td>历史数据兼容与写时补齐</td><td class="num">3.0</td><td>三张清单归零或转人工；无全量重写</td><td>M6</td></tr>
+    <tr><td>F5</td><td>OpenMap 示意图 CRS 隔离</td><td class="num">2.0</td><td>类型层禁止混用；文档与校验同步</td><td>M1</td></tr>
+    <tr><td>F6</td><td>多世界支持（profile → provider → feature → route）</td><td class="num">4.0</td><td>按 <code>worldId</code> 隔离要素与瓦片；缺省回落默认世界</td><td>产品决策 ④</td></tr>
+    <tr><td>F7</td><td>精度全链路（存储/显示/URL/导出/比较）</td><td class="num">2.0</td><td>四舍五入规则统一；负坐标单测覆盖</td><td>M2</td></tr>
+    <tr><td>F8</td><td>前端取数适配层（为 bbox 要素服务铺路）</td><td class="num">3.0</td><td>map-stage 通过适配层取数，行为不变</td><td>M5</td></tr>
+    <tr><td>F9</td><td>验收扩展（边界、往返、性能、文档）</td><td class="num">3.0</td><td>8 条验收标准全部可自动化</td><td>全部</td></tr>
+    <tr><th colspan="2">追加合计</th><th class="num">28.0</th><th colspan="2">MVP + 追加 = <b>43 人日</b></th></tr>
+  </tbody>
+</table>
+
+<h3>4.3 关键路径与并行</h3>
+<ul>
+  <li><b>关键路径：</b>M1 → M2/M3 → M4/M5 → F1 → F3 → F9。任一环延误都会顺延整体。</li>
+  <li><b>可并行：</b>M6（对账）与 M7（文档）可在 M3 完成后独立推进；F5、F6 与 F1–F3 无依赖冲突。</li>
+  <li><b>建议合并：</b>F1–F3（导入导出 11 人日）与 GIS 路线图的「阶段 2 数据交换」是同一件事，合并立项可省去重复的评审与联调。</li>
+  <li><b>不建议拆得过细：</b>M3 与 M4 若分开交付，前端会先拿到 meta 却没有共享换算模块，容易出现「两套公式」——这正是当前要消除的问题。</li>
+</ul>
+
+<h2>5. 风险清单</h2>
+
+<table>
+  <thead><tr><th style="width:44px">#</th><th style="width:170px">风险</th><th style="width:70px">等级</th><th>表现与缓解</th></tr></thead>
+  <tbody>
+    <tr><td>R1</td><td>坐标漂移（三源不一致）</td><td><span class="badge b-high">高</span></td><td>旧 <code>custom.markers.js</code>、BDSLM 实时位置、后台 POI 对同一地标给出不同坐标。缓解：先只读对账（M6），残差 &gt; 1 格的地标进人工清单，不批量改数。</td></tr>
+    <tr><td>R2</td><td>负坐标与整除取整</td><td><span class="badge b-high">高</span></td><td><code>Math.trunc</code>/位运算会把 <code>-0.5</code> 归到错误瓦片，产生接缝或错位。缓解：统一 <code>Math.floor</code>，单测覆盖 <code>-0.0001</code>、<code>-256</code>、<code>-999</code>。</td></tr>
+    <tr><td>R3</td><td>跨城市 / 跨工程混用</td><td><span class="badge b-high">高</span></td><td>OpenMap 40 城的示意图坐标若被当成世界坐标，线路会落到错误位置。缓解：类型层隔离 + 导入时拒绝未声明 CRS 的数据（F5）。</td></tr>
+    <tr><td>R4</td><td>精度语义不一致</td><td><span class="badge b-mid">中</span></td><td>线上已有 9 条小数坐标；HUD 取整、URL 2 位、测量 1 位。缓解：明确「存储 2 位 / 显示分场景」并统一舍入函数（M2、F7）。</td></tr>
+    <tr><td>R5</td><td>前后端各写一套公式</td><td><span class="badge b-mid">中</span></td><td><code>map-stage.tsx</code> 的 <code>tileSize</code>/<code>2**zoom</code> 与 <code>lib/map-tile-templates.ts</code> 的模板各自演进。缓解：M3 单一来源，前端只引用。</td></tr>
+    <tr><td>R6</td><td>旧数据迁移风险</td><td><span class="badge b-mid">中</span></td><td>JSON 文件存储无事务，批量重写可能丢写或半写。缓解：只做「写时补齐」，永不批量重写；迁移前做快照。</td></tr>
+    <tr><td>R7</td><td>多世界缺省回落</td><td><span class="badge b-mid">中</span></td><td><code>worldId</code> 可选（线上 0 条填写），未来接入下界/末地时可能全部被当成主世界。缓解：F6 中把「缺省 = 默认世界」写成显式规则并加校验告警。</td></tr>
+    <tr><td>R8</td><td>GeoJSON 语义被误读</td><td><span class="badge b-mid">中</span></td><td>下游 GIS 工具默认按 WGS84 经纬度解析，<code>[-1000, 1000]</code> 会被当成非法经度。缓解：<code>yct_crs</code> 外来成员 + 文档显著声明；提供 northup 选项。</td></tr>
+    <tr><td>R9</td><td>瓦片覆盖率变化</td><td><span class="badge b-low">低</span></td><td>静态源与 fresh-http 的 zoomRange 不同（<code>-9…3</code> vs <code>-4…2</code>），换源后比例尺与可见层会变。缓解：M4 把 tileScheme 纳入元数据，前端按元数据渲染。</td></tr>
+    <tr><td>R10</td><td>线上与仓库基线不一致</td><td><span class="badge b-low">低</span></td><td>瓦片代理响应头 <code>no-store</code> 与代码不符（见上一份报告）。缓解：CRS 落地前先确认部署版本，避免把旧行为写进新契约。</td></tr>
+  </tbody>
+</table>
+
+<h2>6. 验收标准</h2>
+
+<ol>
+  <li><b>可自描述：</b>任一空间接口的 <code>meta.crs</code> 同时给出 id、revision、unit、axisOrder、worldId、extent。</li>
+  <li><b>可复现：</b>给定 <code>x/z/zoom</code>，共享模块算出的 tile 与屏幕坐标与线上现有渲染逐像素一致（含负坐标与边界）。</li>
+  <li><b>可对账：</b>三源控制点残差有量化报告，超标地标有清单与处理结论。</li>
+  <li><b>可往返：</b>GeoJSON 导出 → 导入 → 导出，几何与属性一致；面要素不丢环、不丢减法形状。</li>
+  <li><b>可拒绝：</b>越界坐标、缺 CRS 声明的导入数据、把 OpenMap 坐标写入世界要素，均被明确拒绝并给出原因。</li>
+  <li><b>可解释：</b>用户在 HUD、测量、编辑器、导出文件里都能看到「这是什么坐标、什么单位」。</li>
+  <li><b>可回归：</b>新增单测 + 现有 <code>map:tiles:check</code>、<code>map:measure:check</code>、<code>map:navigation:check</code> 全绿。</li>
+  <li><b>可演进：</b>升 revision 的流程有文档、有示例、有兼容策略（旧数据不迁移也能读）。</li>
+</ol>
+
+<h2>附录：关键证据索引</h2>
+
+<table>
+  <thead><tr><th style="width:360px">位置</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td><code>apps/web/lib/map-spatial.ts:3</code></td><td><code>MapCoordinate = [number, number]</code>，无 CRS 信息</td></tr>
+    <tr><td><code>apps/web/lib/map-spatial.ts:19-23</code></td><td>平面欧氏距离，隐含「单位 = 格」</td></tr>
+    <tr><td><code>packages/contracts/src/domain.ts:160-175</code></td><td>自有几何类型，含 Rectangle/MultiRectangle 扩展</td></tr>
+    <tr><td><code>packages/contracts/src/domain.ts:235,325-337</code></td><td><code>worldId</code> 可选；<code>MapSpatialProfile</code> 的 mapId/worldId/defaultY/verticalTolerance</td></tr>
+    <tr><td><code>packages/schemas/src/map.ts:4,564-586</code></td><td><code>coordinateSchema</code> 仅校验 finite；POI 投稿几何未带 CRS</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:851,13154-13161,15561-15563</code></td><td>tileSize=256、缩放=2^zoom、tile 范围计算（floor）</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:2717-2720,6861-6863</code></td><td>世界→屏幕变换、HUD 坐标读数</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:15544-15546</code></td><td>HUD 坐标取整规则</td></tr>
+    <tr><td><code>apps/web/lib/map-navigation/route-intent.ts:111-113</code></td><td>URL 坐标格式：整数或 2 位小数</td></tr>
+    <tr><td><code>apps/web/lib/map-measure.ts:101-106</code></td><td>测量结果 1 位小数</td></tr>
+    <tr><td><code>apps/web/lib/i18n-catalog.ts:431</code></td><td>「水平投影 · 1 格 = 1 米」</td></tr>
+    <tr><td><code>apps/web/lib/map-spatial-profile-store.ts:12-13</code></td><td>mapId / worldId 硬编码默认值</td></tr>
+    <tr><td><code>apps/web/lib/openmap-loop-direction.ts:1</code>、<code>docs/OPENMAP_DATA_SOURCE.md:24-27</code></td><td>OpenMap 为示意图坐标，不是经纬度</td></tr>
+    <tr><td><code>apps/web/lib/map-transit-line-markers.ts:120-132</code></td><td>地图线路使用 legacy 世界坐标，与 OpenMap 分离</td></tr>
+    <tr><td><code>docs/MAP_INTEGRATION.md:60-92</code>、<code>docs/REQUIREMENTS.md:1072-1090</code></td><td>坐标转换与原点/轴向仍列为待验证</td></tr>
+    <tr><td>线上 <code>/api/map/spatial-profile</code></td><td><code>worldId lindong-overworld</code>、<code>defaultY 64</code>、<code>verticalTolerance 0</code></td></tr>
+    <tr><td>线上 <code>/api/map/markers</code></td><td>1035 条；183 条带 spatial、0 条 worldId、0 条 defaultY、9 条小数坐标</td></tr>
+    <tr><td>线上 <code>/api/map/tile-providers</code></td><td>zoomRange <code>-9…3</code> / <code>-4…2</code>；历史 coverage</td></tr>
+  </tbody>
+</table>
+
+<footer class="doc">
+  本方案为只读评估与设计建议，未修改任何代码、未创建 PR/issue。人日估算基于当前仓库规模与「1 名熟悉该仓库的工程师」假设，不含评审、等待决策与线上观察；若与 GIS 路线图阶段 1 合并实施，可压缩约 3 人日重复改造。
+</footer>
+
+</div>
+</body>
+</html>
