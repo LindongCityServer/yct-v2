@@ -210,6 +210,15 @@
   display: inline-grid;
 }
 
+/* POI 几何 / 简介工作台：桌面双栏只在选中图层时显示返回按钮。选中后右侧检查器停在
+ * 图层属性，而区域类型只存在于全局属性；此前该按钮在桌面被隐藏，选中状态无法取消。
+ * 未选中时检查器本来就是全局属性，隐藏按钮避免出现无效操作。 */
+@media (min-width: 1280px) {
+  .poi-visual-workspace.has-layer-selection .poi-visual-inspector-back {
+    display: inline-grid;
+  }
+}
+
 @media (max-width: 760px) {
   .editor-toolbar {
     top: var(--yct-space-3);

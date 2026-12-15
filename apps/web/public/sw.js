@@ -1,4 +1,4 @@
-const YCT_SW_VERSION = '2026-08-19-01';
+const YCT_SW_VERSION = '2026-12-15-02';
 const YCT_SHELL_CACHE = `yct-shell-${YCT_SW_VERSION}`;
 const YCT_RUNTIME_CACHE = `yct-runtime-${YCT_SW_VERSION}`;
 const YCT_DATA_CACHE = `yct-data-${YCT_SW_VERSION}`;
@@ -17,6 +17,7 @@ const YCT_CORE_URLS = [
   '/services/road-materials',
   '/services/transit-materials',
   '/map',
+  '/map/navigate',
   '/offline',
   '/manifest.webmanifest',
   '/icons/yct-icon-192.png',
@@ -31,6 +32,7 @@ const YCT_DATA_PATHS = new Set([
   '/api/services/entries',
   '/api/settings/bootstrap',
   '/api/map/markers',
+  '/api/map/navigation-plan',
   '/api/map/poi-categories',
   '/api/map/tile-providers',
   '/api/map/unmined-regions',
@@ -245,6 +247,26 @@ async function handleNavigation(request, url) {
       return await fetch(request);
     } catch {
       return (await caches.match(fromAppPath('/offline'))) || Response.error();
+    }
+  }
+
+  // 路线导航页带查询参数：在线时按完整 URL 缓存 HTML；离线时即使 URL 与
+  // 预热/上次访问不同，也回落到已缓存的导航壳，再由客户端读取对应路线缓存。
+  if (toAppPath(url) === '/map/navigate') {
+    const cache = await caches.open(YCT_SHELL_CACHE);
+    try {
+      const response = await fetch(request);
+      if (response.ok) {
+        await cache.put(request, response.clone());
+      }
+      return response;
+    } catch {
+      return (
+        (await cache.match(request)) ||
+        (await cache.match(fromAppPath('/map/navigate'))) ||
+        (await caches.match(fromAppPath('/offline'))) ||
+        Response.error()
+      );
     }
   }
 

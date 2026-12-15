@@ -1,0 +1,546 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { appPath } from '../lib/app-paths';
+import { useI18n } from '../lib/client-i18n';
+import type { NavigationViewMode } from '../lib/map-navigation/camera';
+import { clamp, type NavigationIndex } from '../lib/map-navigation/progress';
+import type {
+  NavigationVoiceGender,
+  NavigationVoiceLanguage,
+  NavigationVoiceMode,
+} from '../lib/map-navigation/voice';
+import { Button, ButtonLink, IconButton } from './ui/button';
+import { Modal } from './ui/modal';
+import { SegmentedControl } from './ui/segmented-control';
+
+const speedOptions = [1, 2, 4, 8] as const;
+type NavigationSpeed = (typeof speedOptions)[number];
+
+export interface NavigationProgressRailProps {
+  label: string;
+  max: number;
+  onChange: (distance: number) => void;
+  onSeekStart?: () => void;
+  ticks?: number[];
+  value: number;
+}
+
+/** 竖向行程进度条：拖动即暂停并跳到对应位置。 */
+export function NavigationProgressRail({
+  label,
+  max,
+  onChange,
+  onSeekStart,
+  ticks = [],
+  value,
+}: NavigationProgressRailProps) {
+  const { t } = useI18n();
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const ratio = max > 0 ? clamp(value / max, 0, 1) : 0;
+
+  const updateFromClientY = (clientY: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.height <= 0 || max <= 0) return;
+    const nextRatio = clamp((rect.bottom - clientY) / rect.height, 0, 1);
+    onChange(nextRatio * max);
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+    event.preventDefault();
+    event.currentTarget.focus();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    draggingRef.current = true;
+    onSeekStart?.();
+    updateFromClientY(event.clientY);
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    updateFromClientY(event.clientY);
+  };
+
+  const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    draggingRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = Math.max(20, Math.round(max / 100));
+    let next: number | null = null;
+    if (event.key === 'ArrowUp' || event.key === 'ArrowRight') next = value + step;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') next = value - step;
+    if (event.key === 'PageUp') next = value + max / 10;
+    if (event.key === 'PageDown') next = value - max / 10;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = max;
+    if (next === null) return;
+    event.preventDefault();
+    onSeekStart?.();
+    onChange(clamp(next, 0, max));
+  };
+
+  return (
+    <div
+      ref={railRef}
+      className="map-navigation-progress-rail"
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuemax={Math.max(1, Math.round(max))}
+      aria-valuenow={Math.round(value)}
+      aria-valuetext={t('map.route.distance.blocks', { count: Math.round(value) })}
+      onKeyDown={handleKeyDown}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
+    >
+      <div className="map-navigation-progress-track" ref={trackRef} aria-hidden="true">
+        {/* 蓝色标记「尚未走过」的路段：从当前位置一直延伸到终点，已走过的部分保留中性轨道。 */}
+        <span
+          className="map-navigation-progress-fill"
+          style={{ bottom: `${ratio * 100}%`, height: `${(1 - ratio) * 100}%` }}
+        />
+        {ticks.map((tick, index) => {
+          if (max <= 0) return null;
+          const tickRatio = clamp(tick / max, 0, 1);
+          return (
+            <span
+              key={`${Math.round(tick)}-${index}`}
+              className="map-navigation-progress-tick"
+              style={{ bottom: `${tickRatio * 100}%` }}
+            />
+          );
+        })}
+        <span className="map-navigation-progress-thumb" style={{ bottom: `${ratio * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export interface NavigationStepsModalProps {
+  currentActionKey?: string;
+  index: NavigationIndex;
+  onClose: () => void;
+  open: boolean;
+}
+
+export function NavigationStepsModal({
+  currentActionKey,
+  index,
+  onClose,
+  open,
+}: NavigationStepsModalProps) {
+  const { t } = useI18n();
+  const currentStepRef = useRef<HTMLLIElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      currentStepRef.current?.scrollIntoView({ block: 'center' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  if (!open) return null;
+
+  const scrollToCurrent = () => {
+    currentStepRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  return (
+    <Modal
+      labelledBy="map-navigation-steps-title"
+      className="map-navigation-modal map-navigation-steps-modal"
+      onBackdropClick={onClose}
+    >
+      <div className="section-heading">
+        <h2 id="map-navigation-steps-title">{t('map.navigation.steps.title')}</h2>
+        <div className="map-navigation-modal-heading-actions">
+          <IconButton
+            icon="my_location"
+            label={t('map.navigation.steps.locate')}
+            disabled={!currentActionKey}
+            onClick={scrollToCurrent}
+          />
+          <IconButton icon="close" label={t('map.navigation.steps.close')} onClick={onClose} />
+        </div>
+      </div>
+      <div className="map-navigation-steps-body">
+        {index.legs.map((leg) => {
+          const actions = index.actions.filter((entry) => entry.legIndex === leg.legIndex);
+          let previousDistance = leg.startDistance;
+          const modeIcon = leg.leg.mode === 'taxi' ? 'local_taxi' : 'directions_walk';
+          const modeLabel = t(
+            leg.leg.mode === 'taxi' ? 'map.route.mode.taxi' : 'map.route.mode.walk',
+          );
+          return (
+            <section key={leg.leg.id} className="map-navigation-steps-leg">
+              <header className="map-navigation-steps-leg-header" data-mode={leg.leg.mode}>
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  {modeIcon}
+                </span>
+                <div>
+                  <strong>{modeLabel}</strong>
+                  <p>
+                    {leg.leg.startLabel}
+                    <span aria-hidden="true"> → </span>
+                    {leg.leg.endLabel}
+                  </p>
+                </div>
+              </header>
+              <ol className="map-navigation-steps-list">
+                {actions.map((entry) => {
+                  const key = `${entry.legIndex}:${entry.action.id}`;
+                  const isCurrent = key === currentActionKey;
+                  const action = entry.action;
+                  // 完整步骤不照搬语音内容，也不显示转向/路口前缀：只排路段名与分段距离。
+                  const roadLabel = action.roadLabel?.trim();
+                  const segmentDistance = Math.max(0, entry.globalDistance - previousDistance);
+                  previousDistance = entry.globalDistance;
+                  const distanceText = t('map.route.distance.blocks', {
+                    count: Math.round(segmentDistance),
+                  });
+                  const primary = roadLabel || action.label;
+                  const meta = distanceText;
+                  return (
+                    <li
+                      key={key}
+                      ref={isCurrent ? currentStepRef : undefined}
+                      className={`map-navigation-step${isCurrent ? ' is-current' : ''}`}
+                      aria-current={isCurrent ? 'step' : undefined}
+                    >
+                      <span
+                        className="material-symbols-outlined map-navigation-step-icon"
+                        aria-hidden="true"
+                      >
+                        {entry.action.icon}
+                      </span>
+                      <span className="map-navigation-step-body">
+                        <span className="map-navigation-step-label">{primary}</span>
+                        <span className="map-navigation-step-meta">{meta}</span>
+                      </span>
+                      {isCurrent ? (
+                        <span className="map-navigation-step-current">
+                          {t('map.navigation.steps.current')}
+                        </span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          );
+        })}
+      </div>
+    </Modal>
+  );
+}
+
+export interface NavigationMoreModalProps {
+  onBackToPlan: () => void;
+  onClose: () => void;
+  onSatelliteChange: (enabled: boolean) => void;
+  onSpeedChange: (speed: NavigationSpeed) => void;
+  onViewModeChange: (mode: NavigationViewMode) => void;
+  onVoiceGenderChange: (gender: NavigationVoiceGender) => void;
+  onVoiceLanguageChange: (language: NavigationVoiceLanguage) => void;
+  onVoiceModeChange: (mode: NavigationVoiceMode) => void;
+  open: boolean;
+  satelliteEnabled: boolean;
+  speed: NavigationSpeed;
+  /** 准备态下视角选择要到开始导航后才生效。 */
+  viewAppliesAfterStart?: boolean;
+  viewMode: NavigationViewMode;
+  voiceGender: NavigationVoiceGender;
+  voiceLanguage: NavigationVoiceLanguage;
+  voiceMode: NavigationVoiceMode;
+}
+
+function NavigationOptionLabel({ icon, label }: { icon: string; label: string }) {
+  return (
+    <span className="map-navigation-segment-option">
+      <span className="material-symbols-outlined" aria-hidden="true">
+        {icon}
+      </span>
+      <span>{label}</span>
+    </span>
+  );
+}
+
+export function NavigationMoreModal({
+  onBackToPlan,
+  onClose,
+  onSatelliteChange,
+  onSpeedChange,
+  onViewModeChange,
+  onVoiceGenderChange,
+  onVoiceLanguageChange,
+  onVoiceModeChange,
+  open,
+  satelliteEnabled,
+  speed,
+  viewAppliesAfterStart = false,
+  viewMode,
+  voiceGender,
+  voiceLanguage,
+  voiceMode,
+}: NavigationMoreModalProps) {
+  const { locale, t } = useI18n();
+  if (!open) return null;
+  // 中文界面只给三种中文语音变体，英文界面只给两种英语变体，避免跨语言误选。
+  // “跟随”与当前界面的默认语音合并为“默认（XXX）”；其余变体单独列出。
+  const defaultLanguageLabel =
+    locale === 'en'
+      ? t('map.navigation.voiceLanguage.enUS')
+      : locale === 'zh-Hant'
+        ? t('map.navigation.voiceLanguage.zhTW')
+        : t('map.navigation.voiceLanguage.zhCN');
+  const voiceLanguageOptions: Array<{
+    label: string;
+    value: NavigationVoiceLanguage;
+  }> = [
+    {
+      label: t('map.navigation.voiceLanguage.default', { language: defaultLanguageLabel }),
+      value: 'auto',
+    },
+    ...(locale === 'en'
+      ? [{ label: t('map.navigation.voiceLanguage.enGB'), value: 'en-GB' as const }]
+      : locale === 'zh-Hant'
+        ? [
+            { label: t('map.navigation.voiceLanguage.zhCN'), value: 'zh-CN' as const },
+            { label: t('map.navigation.voiceLanguage.yueHK'), value: 'yue-HK' as const },
+          ]
+        : [
+            { label: t('map.navigation.voiceLanguage.zhTW'), value: 'zh-TW' as const },
+            { label: t('map.navigation.voiceLanguage.yueHK'), value: 'yue-HK' as const },
+          ]),
+  ];
+  const activeVoiceLanguage = voiceLanguageOptions.some((option) => option.value === voiceLanguage)
+    ? voiceLanguage
+    : 'auto';
+
+  return (
+    <Modal
+      labelledBy="map-navigation-more-title"
+      className="map-navigation-modal map-navigation-more-modal"
+      onBackdropClick={onClose}
+    >
+      <div className="section-heading">
+        <h2 id="map-navigation-more-title">{t('map.navigation.more.title')}</h2>
+        <IconButton icon="close" label={t('map.navigation.steps.close')} onClick={onClose} />
+      </div>
+      <div className="map-navigation-more-section">
+        <span className="map-navigation-more-section-label">{t('map.navigation.sound')}</span>
+        <SegmentedControl
+          wrapperClassName=""
+          ariaLabel={t('map.navigation.sound')}
+          value={voiceMode}
+          onChange={onVoiceModeChange}
+          options={[
+            {
+              value: 'off',
+              label: (
+                <NavigationOptionLabel icon="mic_none" label={t('map.navigation.sound.off')} />
+              ),
+              ariaLabel: t('map.navigation.sound.off'),
+            },
+            {
+              value: 'concise',
+              label: (
+                <NavigationOptionLabel
+                  icon="short_text"
+                  label={t('map.navigation.sound.concise')}
+                />
+              ),
+              ariaLabel: t('map.navigation.sound.concise'),
+            },
+            {
+              value: 'standard',
+              label: (
+                <NavigationOptionLabel
+                  icon="graphic_eq"
+                  label={t('map.navigation.sound.standard')}
+                />
+              ),
+              ariaLabel: t('map.navigation.sound.standard'),
+            },
+            {
+              value: 'detailed',
+              label: (
+                <NavigationOptionLabel icon="article" label={t('map.navigation.sound.detailed')} />
+              ),
+              ariaLabel: t('map.navigation.sound.detailed'),
+            },
+          ]}
+        />
+      </div>
+      <div className="map-navigation-more-section">
+        <span className="map-navigation-more-section-label">{t('map.navigation.voiceGender')}</span>
+        <SegmentedControl
+          wrapperClassName=""
+          ariaLabel={t('map.navigation.voiceGender')}
+          value={voiceGender}
+          onChange={onVoiceGenderChange}
+          options={[
+            {
+              value: 'auto',
+              label: (
+                <NavigationOptionLabel
+                  icon="auto_awesome"
+                  label={t('map.navigation.voiceGender.auto')}
+                />
+              ),
+              ariaLabel: t('map.navigation.voiceGender.auto'),
+            },
+            {
+              value: 'female',
+              label: (
+                <NavigationOptionLabel
+                  icon="woman"
+                  label={t('map.navigation.voiceGender.female')}
+                />
+              ),
+              ariaLabel: t('map.navigation.voiceGender.female'),
+            },
+            {
+              value: 'male',
+              label: (
+                <NavigationOptionLabel icon="man" label={t('map.navigation.voiceGender.male')} />
+              ),
+              ariaLabel: t('map.navigation.voiceGender.male'),
+            },
+          ]}
+        />
+      </div>
+      <div className="map-navigation-more-section">
+        <span className="map-navigation-more-section-label">
+          {t('map.navigation.voiceLanguage')}
+        </span>
+        <SegmentedControl
+          wrapperClassName="map-navigation-voice-language-control"
+          ariaLabel={t('map.navigation.voiceLanguage')}
+          value={activeVoiceLanguage}
+          onChange={onVoiceLanguageChange}
+          options={voiceLanguageOptions.map((option) => ({
+            value: option.value,
+            label: option.label,
+            ariaLabel: option.label,
+          }))}
+        />
+      </div>
+      <div className="map-navigation-more-section">
+        <span className="map-navigation-more-section-label">{t('map.navigation.view')}</span>
+        {viewAppliesAfterStart ? (
+          <p className="map-navigation-more-hint">{t('map.navigation.view.afterStart')}</p>
+        ) : null}
+        <SegmentedControl
+          wrapperClassName=""
+          ariaLabel={t('map.navigation.view')}
+          value={viewMode}
+          onChange={onViewModeChange}
+          options={[
+            {
+              value: '2d-route',
+              label: (
+                <NavigationOptionLabel icon="navigation" label={t('map.navigation.view.route')} />
+              ),
+              ariaLabel: t('map.navigation.view.route'),
+            },
+            {
+              value: '2d-north',
+              label: <NavigationOptionLabel icon="north" label={t('map.navigation.view.north')} />,
+              ariaLabel: t('map.navigation.view.north'),
+            },
+            {
+              value: '3d-route',
+              label: (
+                <NavigationOptionLabel icon="view_in_ar" label={t('map.navigation.view.3d')} />
+              ),
+              ariaLabel: t('map.navigation.view.3d'),
+            },
+          ]}
+        />
+      </div>
+      <div className="map-navigation-more-section">
+        <span className="map-navigation-more-section-label">{t('map.navigation.mapLayer')}</span>
+        <SegmentedControl
+          wrapperClassName=""
+          ariaLabel={t('map.navigation.mapLayer')}
+          value={satelliteEnabled ? 'satellite' : 'road'}
+          onChange={(value) => onSatelliteChange(value === 'satellite')}
+          options={[
+            {
+              value: 'road',
+              label: <NavigationOptionLabel icon="map" label={t('map.navigation.mapLayer.road')} />,
+              ariaLabel: t('map.navigation.mapLayer.road'),
+            },
+            {
+              value: 'satellite',
+              label: (
+                <NavigationOptionLabel
+                  icon="satellite_alt"
+                  label={t('map.navigation.mapLayer.satellite')}
+                />
+              ),
+              ariaLabel: t('map.navigation.mapLayer.satellite'),
+            },
+          ]}
+        />
+      </div>
+      <div className="map-navigation-more-section">
+        <span className="map-navigation-more-section-label">{t('map.navigation.speed')}</span>
+        <SegmentedControl
+          wrapperClassName="map-navigation-speed-control"
+          ariaLabel={t('map.navigation.speed')}
+          value={String(speed) as `${NavigationSpeed}`}
+          onChange={(value) => onSpeedChange(Number(value) as NavigationSpeed)}
+          options={speedOptions.map((value) => ({
+            value: String(value) as `${NavigationSpeed}`,
+            label: `${value}×`,
+            ariaLabel: `${t('map.navigation.speed')} ${value}×`,
+            title: `${t('map.navigation.speed')} ${value}×`,
+          }))}
+        />
+      </div>
+      <div className="map-navigation-more-links">
+        <Button variant="secondary" icon="map" onClick={onBackToPlan}>
+          {t('map.navigation.more.backToPlan')}
+        </Button>
+        <ButtonLink variant="secondary" icon="help" href={appPath('/services/faq')}>
+          {t('map.navigation.faq')}
+        </ButtonLink>
+        <ButtonLink variant="secondary" icon="history" href={appPath('/services/changelog')}>
+          {t('map.navigation.more.changelog')}
+        </ButtonLink>
+      </div>
+      <footer className="map-navigation-legal" aria-label={t('siteLegal.aria')}>
+        <h3>{t('map.navigation.legal')}</h3>
+        <p>{t('siteLegal.disclaimer')}</p>
+        <p>
+          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">
+            {t('siteLegal.icp')}
+          </a>
+          <a
+            href="https://beian.mps.gov.cn/#/query/webSearch?code=21100502000117"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t('siteLegal.police')}
+          </a>
+        </p>
+      </footer>
+    </Modal>
+  );
+}
+
+export { speedOptions };

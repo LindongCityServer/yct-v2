@@ -8,6 +8,7 @@ import type {
   TransitLine,
   TransitOperationStatus,
   TransitStation,
+  TransportMode,
   YctProfileId,
 } from './domain';
 import type { LdpassClientSessionResponse } from './ldpass';
@@ -53,6 +54,11 @@ export interface MapMarkerSnapshot {
     playerLocation?: MapPlayerLocationMetadata;
     /** 交通对象的运营状态；closed 仅作路线几何锚点，公开地图默认不渲染。 */
     transitOperationStatus?: TransitOperationStatus;
+    /**
+     * 线路标记的交通方式（仅 `categoryId === 'transit-line'` 的标记有值）。
+     * 渲染端据此决定默认可见性、线宽与站点类别，不再从标记 id 前缀反推。
+     */
+    transitLineMode?: Exclude<TransportMode, 'walk'>;
     transitLineSegments?: Array<{
       coordinates: Array<[number, number]>;
       operationStatus: 'operating' | 'planned';

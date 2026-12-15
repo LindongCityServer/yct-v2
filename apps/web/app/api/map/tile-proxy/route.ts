@@ -10,12 +10,16 @@ import {
   fillMapTileTemplate,
   type MapTileProxySource,
 } from '../../../../lib/map-tile-templates';
+import { resolveTileImageResponse } from '../../../../lib/tile-image-response';
+import {
+  pickUnminedTileImageFormat,
+  readUnminedMapMetadata,
+} from '../../../../lib/unmined-map-metadata';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
 
 export const dynamic = 'force-dynamic';
 
 const tileCoordinatePattern = /^-?\d+$/;
-const imageContentTypePattern = /^image\//i;
 /** 上游瓦片超时：避免源站无响应时请求长期占住 Node 进程，拖慢工作台与地图打开。 */
 const upstreamTileTimeoutMs = 10_000;
 const transparentTileSvg =
@@ -51,7 +55,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const template = resolveSourceTemplate(source);
+  const template = await resolveSourceTemplate(source);
   if (!template) {
     return NextResponse.json(
       { meta: { status: 'not_configured', message: '瓦片代理源尚未配置。' } },
@@ -74,14 +78,14 @@ export async function GET(request: NextRequest) {
       return createTransparentTileResponse(`upstream-${upstreamResponse.status}`);
     }
 
-    const contentType = upstreamResponse.headers.get('content-type') ?? 'image/jpeg';
-    if (!imageContentTypePattern.test(contentType)) {
+    const image = await resolveTileImageResponse(upstreamResponse);
+    if (!image) {
       return createTransparentTileResponse('invalid-content-type');
     }
 
-    return new Response(upstreamResponse.body, {
+    return new Response(image.body, {
       status: 200,
-      headers: createTileResponseHeaders(contentType, upstreamResponse.headers),
+      headers: createTileResponseHeaders(image.contentType, upstreamResponse.headers),
     });
   } catch {
     return createTransparentTileResponse('upstream-unavailable');
@@ -113,7 +117,11 @@ async function respondHistoryTile(
   const tileZoom = Number(coordinates.z);
   const tileX = Number(coordinates.x);
   const tileZ = Number(coordinates.y);
-  if (!Number.isSafeInteger(tileZoom) || !Number.isSafeInteger(tileX) || !Number.isSafeInteger(tileZ)) {
+  if (
+    !Number.isSafeInteger(tileZoom) ||
+    !Number.isSafeInteger(tileX) ||
+    !Number.isSafeInteger(tileZ)
+  ) {
     return createHistoryTileEmptyResponse(versionId, 'invalid-coordinate');
   }
   const minZoom = Math.min(version.zoomRange.minZoom, version.zoomRange.maxZoom);
@@ -140,15 +148,15 @@ async function respondHistoryTile(
       return createHistoryTileEmptyResponse(versionId, `upstream-${upstreamResponse.status}`);
     }
 
-    const contentType = upstreamResponse.headers.get('content-type') ?? 'image/png';
-    if (!imageContentTypePattern.test(contentType)) {
+    const image = await resolveTileImageResponse(upstreamResponse);
+    if (!image) {
       return createHistoryTileEmptyResponse(versionId, 'invalid-content-type');
     }
 
-    return new Response(upstreamResponse.body, {
+    return new Response(image.body, {
       status: 200,
       headers: createHistoryTileHeaders(versionId, {
-        contentType,
+        contentType: image.contentType,
         upstreamEtag: upstreamResponse.headers.get('etag'),
       }),
     });
@@ -174,7 +182,7 @@ function readTileCoordinate(value: string | null): string | null {
   return normalized;
 }
 
-function resolveSourceTemplate(source: MapTileProxySource): string | null {
+async function resolveSourceTemplate(source: MapTileProxySource): Promise<string | null> {
   const config = readRuntimeConfig();
 
   if (source === 'fresh-http') {
@@ -186,7 +194,15 @@ function resolveSourceTemplate(source: MapTileProxySource): string | null {
   }
 
   if (source === 'unmined-static') {
-    return config.unminedMapBaseUrl ? buildUnminedTileTemplate(config.unminedMapBaseUrl) : null;
+    if (!config.unminedMapBaseUrl) {
+      return null;
+    }
+    // 代理自己也要跟随站点 imageFormat，否则 webp 站点经代理会全是 404。
+    const metadata = await readUnminedMapMetadata(config.unminedMapBaseUrl);
+    return buildUnminedTileTemplate(
+      config.unminedMapBaseUrl,
+      pickUnminedTileImageFormat(config.unminedTileFormat, metadata),
+    );
   }
 
   return null;

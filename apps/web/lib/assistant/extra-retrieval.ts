@@ -1,6 +1,7 @@
 import type {
   MapGeometry,
   TransitLineSpecialTripSnapshot,
+  TransitOperationStatus,
   TransitServiceNotice,
 } from '@yct/contracts';
 import { readActiveOperationsForPoi } from '../content-poi-read-model';
@@ -453,6 +454,8 @@ export function buildLineTimetableReferences(
 export interface TimetableLine {
   id?: string;
   name: string;
+  /** 线路运营状态：未开通线路可以查站序，但不应该有首末班和下一班。 */
+  operationStatus?: TransitOperationStatus;
   firstLastBus?: { first?: string; last?: string };
   departureTimes?: string[];
   departureTimesByDirection?: { down?: string[]; up?: string[] };
@@ -463,12 +466,34 @@ export interface TimetableLine {
   };
 }
 
+/** 线路运营状态的中文标签；已运营线路返回 undefined，避免正常结果带上多余标签。 */
+export function getTransitLineOperationStatusLabel(
+  status: TransitOperationStatus | undefined,
+): string | undefined {
+  if (status === 'planned') return '未开通';
+  if (status === 'closed') return '已关闭';
+  return undefined;
+}
+
 /** 单条线路的发车时刻引用；工具调用可直接按线路名取用。 */
 export function buildLineTimetableReference(
   line: TimetableLine,
   now = getBeijingClockMinutes(),
   options: { serviceDate?: string; today?: string } = {},
 ): ExtraReference {
+  const statusLabel = getTransitLineOperationStatusLabel(line.operationStatus);
+  if (statusLabel) {
+    return {
+      title: `${line.name}（${statusLabel}）`,
+      source: '线路状态',
+      href: `/map?line=${encodeURIComponent(line.id ?? line.name)}`,
+      snippet:
+        statusLabel === '未开通'
+          ? '该线路尚未开通，暂无首末班、发车时刻和乘车方案；可打开地图查看站序。'
+          : '该线路已关闭，不提供首末班、发车时刻和乘车方案。',
+      tone: 'line',
+    };
+  }
   const { down, up } = resolveDirectionalDepartureTimes(line);
   const downTimes = down
     .map(toClockMinutes)

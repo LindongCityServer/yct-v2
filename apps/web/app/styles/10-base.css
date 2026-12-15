@@ -1136,7 +1136,8 @@ body .material-symbols-outlined {
 }
 
 .search-clear-button,
-.search-random-button {
+.search-random-button,
+.search-route-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1157,13 +1158,19 @@ body .material-symbols-outlined {
   color: var(--yct-color-primary);
 }
 
+.search-route-button {
+  color: var(--yct-color-primary);
+}
+
 .search-clear-button:hover,
-.search-random-button:hover {
+.search-random-button:hover,
+.search-route-button:hover {
   background: var(--yct-color-surface-muted);
 }
 
 .search-clear-button .material-symbols-outlined,
-.search-random-button .material-symbols-outlined {
+.search-random-button .material-symbols-outlined,
+.search-route-button .material-symbols-outlined {
   font-size: var(--yct-font-size-18);
 }
 
@@ -5604,12 +5611,56 @@ img.map-player-list-avatar.is-offline {
   font-weight: 400;
 }
 
-/* 3D 场景原型：透视相机渲染整张地图，样式目标与 2D 地图保持一致。 */
+/* 3D 视图用 WebGL 渲染全部地图元素，叠在瓦片/矢量层之上、工具条之下。 */
 .map-3d-view {
   position: absolute;
   inset: 0;
+  /* 低于 HUD/工具条的 z-index 3，避免地图层盖住页面控件。 */
+  z-index: 2;
   overflow: hidden;
   background: var(--yct-map-empty-background);
+  animation: map-3d-view-enter var(--yct-motion-duration-state) var(--yct-motion-easing-standard);
+}
+
+/* 2D/3D 切换：进场淡入 + 轻微放大，退场淡出。 */
+.map-3d-view.is-leaving {
+  pointer-events: none;
+  animation: map-3d-view-leave var(--yct-motion-duration-state) var(--yct-motion-easing-standard)
+    forwards;
+}
+
+@keyframes map-3d-view-enter {
+  from {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes map-3d-view-leave {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-3d-view,
+  .map-3d-view.is-leaving {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced'] .map-3d-view,
+:root[data-motion='reduced'] .map-3d-view.is-leaving {
+  animation: none;
 }
 
 .map-3d-canvas {
@@ -5617,73 +5668,142 @@ img.map-player-list-avatar.is-offline {
   width: 100%;
   height: 100%;
   touch-action: none;
+  /* 触屏长按进入详情：阻止 iOS/Android 把长按识别成文字选择或系统菜单。 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.map-3d-label-layer {
+/* 视角控制浮窗：与地图测量浮窗同款胶囊底，提供旋转/俯仰/复位五个按钮。 */
+/* 视角控制浮窗：与地图测量浮窗同款面板材质（表面色 + 模糊 + 浮动阴影），并提供拖动手柄。 */
+.map-3d-control-bar {
   position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  /* 标签改为参与深度测试的 WebGL sprite；DOM 层仅保留给后续无障碍/命中桥接。 */
-  display: none;
-}
-
-.map-3d-label {
-  position: absolute;
-  left: 0;
-  top: 0;
-  border: 0;
-  background: transparent;
-  color: var(--map-3d-label-color, #7a8684);
-  font-size: 12px;
-  font-weight: 900;
-  white-space: nowrap;
-  -webkit-text-stroke: 3px var(--map-poi-label-stroke-solid, #ffffff);
-  paint-order: stroke fill;
-  text-shadow: 0 1px 2px var(--map-poi-label-stroke-solid, #ffffff);
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.map-3d-controls {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  z-index: 3;
-  width: 230px;
-  display: grid;
-  gap: 8px;
-  border-radius: 12px;
-  background: var(--yct-color-surface-panel);
-  padding: 12px;
-  color: var(--yct-color-text);
-  font-size: 12px;
-  box-shadow: 0 10px 30px rgb(15 23 42 / 18%);
-}
-
-.map-3d-controls-heading {
+  left: 50%;
+  bottom: calc(var(--yct-map-bottom-controls-offset) + var(--yct-space-4));
+  z-index: 5;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--yct-space-1);
+  padding: 6px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-lg);
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 96%, transparent);
+  box-shadow: var(--yct-shadow-floating);
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  touch-action: none;
 }
 
-.map-3d-controls label {
+/* 拖动后由内联 left/top 接管定位，解除默认的底部居中。 */
+.map-3d-control-bar.is-positioned {
+  right: auto;
+  bottom: auto;
+}
+
+.map-3d-control-bar-handle {
   display: grid;
-  gap: 4px;
+  width: 26px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--yct-radius-md);
+  color: var(--yct-color-text-muted);
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.map-3d-controls-actions {
-  display: flex;
-  gap: 8px;
+.map-3d-control-bar-handle:active {
+  cursor: grabbing;
 }
 
-.map-3d-controls-actions button {
-  flex: 1;
-  border: 1px solid rgb(15 23 42 / 14%);
-  border-radius: 8px;
+.map-3d-control-bar-handle .material-symbols-outlined {
+  font-size: var(--yct-font-size-18);
+}
+
+.map-3d-control-bar-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--yct-color-border);
+}
+
+.map-3d-control-bar button {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
   background: transparent;
-  padding: 4px 8px;
+  color: var(--yct-color-text);
   cursor: pointer;
+}
+
+/* 收起/展开按钮：与其它控制按钮同尺寸，弱化前景色。 */
+.map-3d-control-bar .map-3d-control-bar-toggle {
+  color: var(--yct-color-text-secondary);
+}
+
+/* 控制条沿水平方向展开/收起：双箭头图标旋转 90°，改为指向左右。 */
+.map-3d-control-bar .map-3d-control-bar-toggle .material-symbols-outlined {
+  transform: rotate(90deg);
+}
+
+.map-3d-control-bar button:hover {
+  background: var(--yct-color-interaction-hover);
+}
+
+.map-3d-compass-stage {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  perspective: 120px;
+}
+
+/* 按当前俯仰角与朝向做真 3D 变换：俯仰越低，圆盘越仰起被压扁。 */
+.map-3d-compass-3d {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  transform: rotateX(var(--map-3d-compass-tilt, 0deg)) rotateZ(var(--map-3d-compass-rotation, 0deg));
+  transform-style: preserve-3d;
+  transition: transform 120ms var(--yct-motion-easing-standard);
+}
+
+.map-3d-compass-ring {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  opacity: 0.92;
+}
+
+/* 内部箭头只负责指示正北（随整体 3D 变换一起旋转/倾斜）。 */
+.map-3d-compass {
+  display: grid;
+  place-items: center;
+}
+
+.map-3d-compass .material-symbols-outlined {
+  font-size: var(--yct-font-size-20);
+}
+
+:root[data-motion='reduced'] .map-3d-compass-3d {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-3d-compass-3d {
+    transition: none;
+  }
+}
+
+.map-3d-control-bar .material-symbols-outlined {
+  font-size: var(--yct-font-size-20);
 }
 
 .map-3d-prototype {
@@ -5729,153 +5849,43 @@ img.map-player-list-avatar.is-offline {
   color: #fff;
 }
 
-.map-3d-view {
-  z-index: 60;
+/* 2D 图层在 3D 模式下淡出（保留 transition，避免切换瞬间硬切）。 */
+.map-marker-layer,
+.map-shape-poi-layer,
+.map-road-trace-layer,
+.map-route-trace-layer,
+.map-transit-trace-layer,
+.map-administrative-area-layer,
+.map-nearby-range-trace-layer,
+.unmined-tile-stack,
+.map-tile-layer {
+  transition: opacity var(--yct-motion-duration-state) var(--yct-motion-easing-standard);
 }
 
-.map-3d-compass {
-  position: absolute;
-  right: 18px;
-  bottom: 286px;
-  z-index: 4;
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-}
-
-.map-3d-compass-disc {
-  position: relative;
-  width: 94px;
-  height: 94px;
-  border: 1px solid rgb(15 23 42 / 8%);
-  border-radius: 50%;
-  background: rgb(255 255 255 / 96%);
-  box-shadow: 0 6px 18px rgb(15 23 42 / 22%);
-  cursor: grab;
-  touch-action: none;
-}
-
-.map-3d-compass-disc:active {
-  cursor: grabbing;
-}
-
-.map-3d-compass-disc::before,
-.map-3d-compass-disc::after {
-  position: absolute;
-  top: 50%;
-  width: 14px;
-  height: 24px;
-  border: 3px solid #9ca3af;
-  border-radius: 50%;
-  content: '';
-  transform: translateY(-50%);
-}
-
-.map-3d-compass-disc::before {
-  left: 9px;
-  border-right-color: transparent;
-}
-
-.map-3d-compass-disc::after {
-  right: 9px;
-  border-left-color: transparent;
-}
-
-.map-3d-compass-arrow {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 0;
-  height: 0;
-  margin-top: -30px;
-  margin-left: -8px;
-  border-right: 8px solid transparent;
-  border-bottom: 28px solid #e53935;
-  border-left: 8px solid transparent;
-  transform-origin: 50% 100%;
-  filter: drop-shadow(0 1px 2px rgb(15 23 42 / 24%));
-}
-
-.map-3d-compass-pitch {
-  position: absolute;
-  left: 50%;
-  display: grid;
-  width: 26px;
-  height: 22px;
-  place-items: center;
-  border: 0;
-  background: transparent;
-  color: #64748b;
-  cursor: pointer;
-  transform: translateX(-50%);
-}
-
-.map-3d-compass-pitch .material-symbols-outlined {
-  font-size: 18px;
-}
-
-.map-3d-compass-pitch.is-up {
-  top: 4px;
-}
-
-.map-3d-compass-pitch.is-down {
-  bottom: 4px;
-}
-
-.map-3d-compass-badge {
-  display: grid;
-  min-width: 34px;
-  height: 24px;
-  place-items: center;
-  border: 1px solid rgb(15 23 42 / 10%);
-  border-radius: 6px;
-  background: rgb(255 255 255 / 96%);
-  box-shadow: 0 2px 8px rgb(15 23 42 / 16%);
-  color: #0f172a;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.map-3d-pitch-panel {
-  position: absolute;
-  left: 50%;
-  bottom: calc(var(--yct-map-bottom-controls-offset, 24px) + 12px);
-  z-index: 5;
-  display: flex;
-  gap: 2px;
-  padding: 6px;
-  border: 1px solid var(--yct-color-border);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--yct-color-surface-panel) 96%, transparent);
-  box-shadow: var(--yct-shadow-floating);
-  transform: translateX(-50%);
-}
-
-.map-3d-pitch-panel button {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--yct-color-text);
-  cursor: pointer;
-}
-
-.map-3d-pitch-panel button:hover {
-  background: color-mix(in srgb, var(--yct-color-text) 8%, transparent);
-}
-
-.map-3d-pitch-panel .material-symbols-outlined {
-  font-size: 22px;
-}
-
+/* 3D 视图自带全部图层，隐藏 2D 覆盖层避免重复绘制与重复点击。 */
 .map-stage.is-map3d-active .map-marker-layer,
 .map-stage.is-map3d-active .map-shape-poi-layer,
+.map-stage.is-map3d-active .map-road-trace-layer,
+.map-stage.is-map3d-active .map-route-trace-layer,
+.map-stage.is-map3d-active .map-transit-trace-layer,
+.map-stage.is-map3d-active .map-administrative-area-layer,
+.map-stage.is-map3d-active .map-nearby-range-trace-layer,
 .map-stage.is-map3d-active .unmined-tile-stack,
 .map-stage.is-map3d-active .map-tile-layer {
-  visibility: hidden;
+  opacity: 0;
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-marker-layer,
+  .map-shape-poi-layer,
+  .map-road-trace-layer,
+  .map-route-trace-layer,
+  .map-transit-trace-layer,
+  .map-administrative-area-layer,
+  .map-nearby-range-trace-layer,
+  .unmined-tile-stack,
+  .map-tile-layer {
+    transition: none;
+  }
 }

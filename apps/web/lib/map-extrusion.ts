@@ -244,6 +244,11 @@ export function getRingFootprintMetrics(
   };
 }
 
+export interface DefaultBuildingHeightOptions {
+  /** 显式 `areaKind: 'building'`：即使类目峰值是 0，也按通用楼栋曲线估算。 */
+  forceBuilding?: boolean;
+}
+
 /**
  * 没有显式体块时，按「占地规模 + 类目峰值」估一个默认高度。
  *
@@ -254,17 +259,20 @@ export function getRingFootprintMetrics(
  *     （办公类约 200 米）；
  *   - 面积再大则回落到 5～6 米，避免商场、厂房、校园被拔成巨型地块。
  * 细长形状按长宽比折减，不参与细小物体尖峰，也不会因面积接近写字楼而被拔高。
- * 返回 0 表示该形状保持平面（道路、停车场、院落等）。
+ * 返回 0 表示该形状保持平面（道路、停车场、院落等）。显式 `forceBuilding`
+ * 会把场地类目的 0 峰值替换为通用楼栋峰值。
  */
 export function getDefaultBuildingHeightBlocks(
   categoryId: string | null | undefined,
   footprintAreaBlocks: number,
   aspectRatio = 1,
+  options: DefaultBuildingHeightOptions = {},
 ): number {
-  const peak = categoryId
+  const categoryPeak = categoryId
     ? (CATEGORY_PEAK_HEIGHT_M[categoryId] ?? DEFAULT_PEAK_HEIGHT_M)
     : DEFAULT_PEAK_HEIGHT_M;
-  if (peak <= 0) return 0;
+  if (categoryPeak <= 0 && !options.forceBuilding) return 0;
+  const peak = categoryPeak > 0 ? categoryPeak : DEFAULT_PEAK_HEIGHT_M;
   const area =
     Number.isFinite(footprintAreaBlocks) && footprintAreaBlocks > 0 ? footprintAreaBlocks : 0;
   const aspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;

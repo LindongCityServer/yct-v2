@@ -8,6 +8,7 @@ type TransitPoiMarker = Pick<
 >;
 
 const transitModeByCategoryId: Partial<Record<string, TransitStationServiceMode>> = {
+  airport: 'coach',
   'bus-stop': 'bus',
   'coach-station': 'coach',
   'ferry-port': 'ferry',

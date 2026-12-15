@@ -8,6 +8,7 @@ import {
   type ReactElement,
 } from 'react';
 import type { CommonMessageKey } from '../lib/client-i18n';
+import { resolveMapOverlayTopBoundary } from '../lib/map-overlay-bounds';
 import type { MapCoordinate } from '../lib/map-spatial';
 import {
   formatMeasureValue,
@@ -377,10 +378,15 @@ function clampPanelPosition(
   const panelWidth = panel?.offsetWidth ?? 0;
   const panelHeight = panel?.offsetHeight ?? 0;
   const maxLeft = Math.max(dragViewportInset, parentWidth - panelWidth - dragViewportInset);
-  const maxTop = Math.max(dragViewportInset, parentHeight - panelHeight - dragViewportInset);
+  // 顶栏固定覆盖在视口顶部，面板不能拖进去；边界按顶栏实际高度动态计算。
+  const minTop =
+    parent instanceof HTMLElement
+      ? resolveMapOverlayTopBoundary(parent, dragViewportInset)
+      : dragViewportInset;
+  const maxTop = Math.max(minTop, parentHeight - panelHeight - dragViewportInset);
 
   return {
     left: Math.min(Math.max(position.left, dragViewportInset), maxLeft),
-    top: Math.min(Math.max(position.top, dragViewportInset), maxTop),
+    top: Math.min(Math.max(position.top, minTop), maxTop),
   };
 }

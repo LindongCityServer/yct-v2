@@ -164,6 +164,8 @@ YCT_LEGACY_DATA_REMOTE_BASE_URL=https://yct.shangxiaoguan.top/data
 YCT_LEGACY_PUBLIC_BASE_URL=https://yct.shangxiaoguan.top
 YCT_FLIGHT_DATA_URL=https://haojin.guanmu233.cn/data/flight_data.txt
 YCT_UNMINED_MAP_BASE_URL=https://map.shangxiaoguan.top/
+YCT_UNMINED_TILE_FORMAT=
+YCT_TILE_HISTORY_VERSIONS=
 YCT_MARKER_BDSLM_BASE_URL=http://ld.cmsy.xyz:19136
 YCT_MAP_MARKER_PUBLIC_SNAPSHOT_STORE_PATH=.yct-data/map-marker-public-snapshot.json
 YCT_MAP_SHARE_LINK_STORE_PATH=.yct-data/map-share-links.json
@@ -180,6 +182,11 @@ YCT_MAP_SHARE_LINK_STORE_PATH=.yct-data/map-share-links.json
   可访问就自动重跑导入；迁移文档中的“一次性迁移”只能人工确认后执行。
 - `YCT_MARKER_BDSLM_BASE_URL`、瓦片地址和航班地址属于外部依赖。修改前先用只读 HTTP 请求确认
   目标确实返回当前格式，不得用模拟数据掩盖源站故障。
+- `YCT_UNMINED_TILE_FORMAT` 一般留空：服务端会读取静态站 `unmined.map.properties.js` 的
+  `imageFormat`（jpeg / png / webp）生成瓦片模板，静态地图重新导出成 webp 后不需要改配置。
+  只有 properties 读不到或声明与实际文件不一致时，才在这里写 `jpeg` / `png` / `webp` 兜底。
+- `YCT_TILE_HISTORY_VERSIONS` 是历史瓦片版本清单，归档上一版静态地图的完整步骤见
+  [MAP_HISTORY.md](./MAP_HISTORY.md)。这两项都在进程启动时读取，改完 `.env` 需要重启 Web 生效。
 - `YCT_MAP_MARKER_PUBLIC_SNAPSHOT_STORE_PATH` 和 `YCT_MAP_SHARE_LINK_STORE_PATH` 属于持久运行数据，必须和 `.yct-data` 一起备份；不要把它们放入部署包。删除短链接仓储会使已分享的 `/s/<token>` 失效。
 
 ### Material Symbols 动态图标

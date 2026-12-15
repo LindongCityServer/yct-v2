@@ -1,6 +1,6 @@
 # AI 接入基线
 
-更新时间：2026-12-01
+更新时间：2026-12-15
 
 雨城通采用“A+B+D”的 AI 接入路线：先建设可发现的语义化页面和稳定公共只读 API，再通过 MCP 提供只读工具服务。当前不部署大模型、Embedding、向量数据库或站内 RAG Worker；网页版问一问优先使用访问者自己配置的模型 Key，也可以由站点配置可选的默认 Key。
 
@@ -172,23 +172,34 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 
 当前工具：
 
-| 工具                      | 能力                                   |
-| ------------------------- | -------------------------------------- |
-| `search_places`           | 按名称或类别检索地图地点               |
-| `search_transit`          | 检索公交/地铁线路与站点详情            |
-| `nearby_places`           | 以地点为圆心的周边检索                 |
-| `along_line_places`       | 线路沿线地点检索                       |
-| `line_timetable`          | 线路首末班、上下行下一班与特殊班次标注 |
-| `plan_journey`            | 按客运班次规划起终点换乘               |
-| `plan_route`              | 地图路线规划（步行、打车、公共交通）   |
-| `poi_notices`             | 地点当前生效的运营公告                 |
-| `service_notices`         | 客运停运与调整公告                     |
-| `network_health`          | 线网数据健康摘要                       |
-| `search_wiki`             | 检索临东 Wiki，区分超时与无结果        |
-| `list_material_templates` | 已发布的物料模板                       |
-| `search_site_content`     | 运营公告、服务目录与 FAQ 检索          |
-| `get_operation_detail`    | 按 ID 读取运营公告正文                 |
-| `query_travel_schedules`  | 按站点、日期、类型浏览客运班次列表     |
+| 工具                      | 能力                                                           |
+| ------------------------- | -------------------------------------------------------------- |
+| `search_places`           | 按名称或类别检索地图地点                                       |
+| `search_transit`          | 检索公交/地铁线路与站点详情，含未开通线路状态                  |
+| `nearby_places`           | 以地点为圆心的周边检索                                         |
+| `along_line_places`       | 线路沿线地点检索                                               |
+| `line_timetable`          | 线路运营状态、首末班、上下行下一班与特殊班次标注               |
+| `plan_journey`            | 按客运班次规划起终点换乘                                       |
+| `plan_route`              | 地图路线规划（步行、打车、公共交通），可导航方案附模拟导航链接 |
+| `plan_navigation`         | 步行/打车路线的逐向导航指令与模拟导航链接                      |
+| `poi_notices`             | 地点当前生效的运营公告                                         |
+| `service_notices`         | 客运停运与调整公告                                             |
+| `network_health`          | 线网数据健康摘要                                               |
+| `search_wiki`             | 检索临东 Wiki，区分超时与无结果                                |
+| `list_material_templates` | 已发布的物料模板                                               |
+| `search_site_content`     | 运营公告、服务目录与 FAQ 检索                                  |
+| `search_release_notes`    | 按版本/关键词检索版本更新日志                                  |
+| `get_operation_detail`    | 按 ID 读取运营公告正文                                         |
+| `query_travel_schedules`  | 按站点、日期、类型浏览客运班次列表                             |
+| `get_server_status`       | 服务器状态与在线玩家名单                                       |
+| `railway_station`         | 中国铁路车站档案                                               |
+| `railway_train`           | 中国铁路车次时刻、经停与正晚点                                 |
+| `railway_bigscreen`       | 12306 车站出发/到达大屏                                        |
+| `railway_emu`             | 动车组车组配属与近期担当                                       |
+| `railway_prefix`          | 车次字头规则                                                   |
+| `weather_current`         | 城市天气（需要登录）                                           |
+| `metro_station`           | 真实城市地铁车站（含站外换乘/国铁接驳与出入口）                |
+| `metro_line`              | 真实城市地铁线路（站序、首末班与未开通区段）                   |
 
 约束：
 
@@ -197,3 +208,4 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 - 引用链接在 MCP 响应中会转换为绝对地址；`initialize` 的 instructions 会给出站点地址与 MCP 端点。
 - 当前限流为进程内内存（来源 IP 每分钟 60 次）。多实例部署时应改由上游网关限流，或替换为共享存储实现，否则每个实例会独立计数。
 - 工具复用已发布的读模型；`sourceStatus`、`asOf`、时区等时间语义仍以公共 API 或引用中的 `asOf` 为准。
+- 问一问里的工具结果还可能带结构化卡片；MCP 只接收 `summary` 与 `references`，不渲染卡片，因此需要 MCP 客户端也能看到的信息必须写进 `summary` 或 `references`。

@@ -16,7 +16,11 @@ import {
   buildMarkerRoadAccessIndex,
   buildRoadRouteGraph,
 } from '../../apps/web/lib/map-route-plan/engine';
-import type { EndpointGroupMarker, PointMarker } from '../../apps/web/lib/map-route-plan/types';
+import type {
+  CenterableMarker,
+  EndpointGroupMarker,
+  PointMarker,
+} from '../../apps/web/lib/map-route-plan/types';
 
 const mapDefaultY = 64;
 const worldId = 'lindong-overworld';
@@ -68,6 +72,23 @@ function createPoi(input: {
         }),
     ...(input.addressRoadMarkerId ? { addressRoadMarkerId: input.addressRoadMarkerId } : {}),
   } as unknown as PointMarker;
+}
+
+function createShapePoi(input: {
+  id: string;
+  label: string;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  addressRoadMarkerId?: string;
+}): CenterableMarker {
+  return {
+    id: input.id,
+    label: input.label,
+    sourceLabel: input.label,
+    categoryId: 'facility',
+    hasCurrentLanguageLabel: true,
+    geometry: { type: 'Rectangle', bounds: input.bounds },
+    ...(input.addressRoadMarkerId ? { addressRoadMarkerId: input.addressRoadMarkerId } : {}),
+  } as unknown as CenterableMarker;
 }
 
 function buildGraph(roads: EndpointGroupMarker[]) {
@@ -180,4 +201,53 @@ function buildGraph(roads: EndpointGroupMarker[]) {
   assert.ok(candidates.length > 0, '无高度信息的 POI 应正常接入道路');
 }
 
-console.log('地图路线规划 POI 道路接入校验通过：高度差回退、同层优先、显式绑定、普通接入。');
+// 场景 5：区域/楼栋（Rectangle / Polygon）端点也必须有道路接入候选，不能退回直线估算。
+{
+  const roads = [
+    createRoad({
+      id: 'road:frontage',
+      label: '临街路',
+      coordinates: [
+        [0, 0],
+        [100, 0],
+      ],
+    }),
+  ];
+  const graph = buildGraph(roads);
+  const shape = createShapePoi({
+    id: 'shape:building',
+    label: '没有入口子 POI 的楼栋',
+    bounds: { minX: 35, maxX: 65, minZ: 12, maxZ: 40 },
+  });
+  const candidates = buildMarkerRoadAccessIndex([shape], graph).get(shape.id) ?? [];
+  assert.ok(candidates.length > 0, '区域/楼栋端点也必须拿到道路接入候选');
+  assert.equal(candidates[0]?.roadId, 'road:frontage');
+}
+
+// 场景 6：显式绑定的道路不存在时，退回最近道路而不是整条路线失败。
+{
+  const roads = [
+    createRoad({
+      id: 'road:fallback',
+      label: '兜底路',
+      coordinates: [
+        [0, 0],
+        [100, 0],
+      ],
+    }),
+  ];
+  const graph = buildGraph(roads);
+  const shape = createShapePoi({
+    id: 'shape:stale-binding',
+    label: '地址道路失效的楼栋',
+    bounds: { minX: 35, maxX: 65, minZ: 2, maxZ: 20 },
+    addressRoadMarkerId: 'road:deleted',
+  });
+  const candidates = buildMarkerRoadAccessIndex([shape], graph).get(shape.id) ?? [];
+  assert.ok(candidates.length > 0, '绑定道路失效时应回退到最近可路由道路');
+  assert.equal(candidates[0]?.roadId, 'road:fallback');
+}
+
+console.log(
+  '地图路线规划 POI 道路接入校验通过：高度差回退、同层优先、显式绑定、普通接入、区域/楼栋接入、绑定失效兜底。',
+);

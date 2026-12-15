@@ -13,26 +13,45 @@ import {
 import {
   buildMapTileProxyTemplate,
   buildUnminedTileTemplate,
+  resolveUnminedBaseUrl,
 } from '../../../../lib/map-tile-templates';
+import {
+  pickUnminedTileImageFormat,
+  readUnminedMapMetadata,
+  zoomRangeFromMetadata,
+} from '../../../../lib/unmined-map-metadata';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
 
 export async function GET() {
   const config = readRuntimeConfig();
   const items: TileProviderDescriptor[] = [];
-  const staticTileTemplate =
-    config.tileSafeHttpsStaticTemplate ??
-    (config.unminedMapBaseUrl ? buildUnminedTileTemplate(config.unminedMapBaseUrl) : null);
+  const explicitStaticTemplate = config.tileSafeHttpsStaticTemplate ?? null;
+  // uNmINeD 静态站的瓦片扩展名必须跟随它自己的 imageFormat：
+  // 站点改成 webp 导出后仍写死 .jpeg，会让整层瓦片 404、地图全空。
+  const unminedMetadata = config.unminedMapBaseUrl
+    ? await readUnminedMapMetadata(config.unminedMapBaseUrl)
+    : null;
+  const unminedTileTemplate = config.unminedMapBaseUrl
+    ? buildUnminedTileTemplate(
+        config.unminedMapBaseUrl,
+        pickUnminedTileImageFormat(config.unminedTileFormat, unminedMetadata),
+      )
+    : null;
+  const staticTileTemplate = explicitStaticTemplate ?? unminedTileTemplate;
   const [staticZoomRange, freshZoomRange] = await Promise.all([
-    staticTileTemplate ? readUnminedZoomRange(staticTileTemplate) : undefined,
+    // 显式模板以它自己的站点为准；未显式配置时直接复用上面已读到的元信息。
+    explicitStaticTemplate
+      ? readUnminedZoomRange(explicitStaticTemplate)
+      : zoomRangeFromMetadata(unminedMetadata),
     config.tileFreshHttpTemplate ? readUnminedZoomRange(config.tileFreshHttpTemplate) : undefined,
   ]);
 
-  if (config.tileSafeHttpsStaticTemplate) {
+  if (explicitStaticTemplate) {
     const provider = tileProviderConfigSchema.parse({
       id: 'lindong-safe-https-static',
       name: '临东 HTTPS 静态瓦片',
       sourceKind: 'safe-https-static',
-      tileTemplate: config.tileSafeHttpsStaticTemplate,
+      tileTemplate: explicitStaticTemplate,
     });
 
     items.push({
@@ -44,12 +63,12 @@ export async function GET() {
     });
   }
 
-  if (!config.tileSafeHttpsStaticTemplate && config.unminedMapBaseUrl) {
+  if (!explicitStaticTemplate && config.unminedMapBaseUrl && unminedTileTemplate) {
     const provider = tileProviderConfigSchema.parse({
       id: 'lindong-unmined-static',
       name: '临东 uNmINeD 静态瓦片',
       sourceKind: 'safe-https-static',
-      tileTemplate: buildUnminedTileTemplate(config.unminedMapBaseUrl),
+      tileTemplate: unminedTileTemplate,
       attribution: 'uNmINeD / 临东市服务器',
     });
 
@@ -101,34 +120,10 @@ export async function GET() {
 
 /** 从瓦片模板推导 uNmINeD 静态站根地址，读取其声明的缩放层级范围。 */
 async function readUnminedZoomRange(tileTemplate: string): Promise<TileZoomRange | undefined> {
-  const tilesIndex = tileTemplate.indexOf('tiles/');
-  if (tilesIndex <= 0) {
+  const baseUrl = resolveUnminedBaseUrl(tileTemplate);
+  if (!baseUrl) {
     return undefined;
   }
 
-  try {
-    const response = await fetch(
-      new URL('unmined.map.properties.js', tileTemplate.slice(0, tilesIndex)),
-      { next: { revalidate: 300 }, signal: AbortSignal.timeout(3000) },
-    );
-    if (!response.ok) {
-      return undefined;
-    }
-
-    const source = await response.text();
-    const minZoom = readNumberProperty(source, 'minZoom');
-    const maxZoom = readNumberProperty(source, 'maxZoom');
-    if (minZoom === null || maxZoom === null || minZoom > maxZoom) {
-      return undefined;
-    }
-
-    return { maxZoom, minZoom };
-  } catch {
-    return undefined;
-  }
-}
-
-function readNumberProperty(source: string, propertyName: string): number | null {
-  const match = new RegExp(`${propertyName}:\\s*(-?\\d+)`).exec(source);
-  return match ? Number.parseInt(match[1] ?? '', 10) : null;
+  return zoomRangeFromMetadata(await readUnminedMapMetadata(baseUrl));
 }

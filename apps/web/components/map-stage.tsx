@@ -93,6 +93,8 @@ import {
   type MapCoordinate,
 } from '../lib/map-spatial';
 import { validateMeasureArea, type MapMeasureMode } from '../lib/map-measure';
+import { resolveMapOverlayTopBoundary } from '../lib/map-overlay-bounds';
+import { formatTransitLineShortLabel } from '../lib/transit-line-label';
 import {
   BUILDING_AREA_FILL_COLOR,
   BUILDING_AREA_FILL_OPACITY,
@@ -118,6 +120,15 @@ import {
   orderMapRoadCoordinates as orderRoadTracePoints,
   shouldUseVerticalMapRoadLabel,
 } from '../lib/map-road-geometry';
+import {
+  getMarkerPriorityForBrowseMode,
+  isHighwayIconFileName,
+  isNumberedEntranceMarker,
+  isTransparentRoadIcon,
+  resolveMarkerDynamicSymbol,
+  shouldShowMarkerLabelForBrowseMode,
+  type MapBrowseMode,
+} from '../lib/map-marker-presentation';
 import {
   isTransitLineDirectionIncluded,
   type TransitLineTravelDirection,
@@ -228,7 +239,14 @@ import {
   type TransitRouteStop,
   type TransitSegmentRouteResolution,
 } from '../lib/map-route-plan';
+import { getNavigationModeForRouteOption } from '../lib/map-navigation/eligibility';
+import { buildMapNavigationPath } from '../lib/map-navigation/route-intent';
 import { Modal } from './ui/modal';
+import type {
+  Map3DFocusedTransitLineInfo,
+  Map3DViewController,
+  Map3DRoutePlanOverlay,
+} from './map-3d-scene';
 import { Button, ButtonLink, IconButton } from './ui/button';
 import { EmptyState } from './ui/status';
 import { SearchField } from './ui/field';
@@ -642,7 +660,6 @@ interface ScaleBarInfo {
 
 type LoadStatus = 'loading' | 'ready' | 'unavailable';
 type RoadMarkerKind = 'road' | 'highway';
-type MapBrowseMode = 'satellite' | 'road-network' | 'traffic';
 type RoutePlanStatus = 'idle' | 'loading' | 'ready';
 
 const mapBrowseModes: Array<{ value: MapBrowseMode; labelKey: CommonMessageKey; icon: string }> = [
@@ -831,23 +848,24 @@ function isRouteTransportMode(mode: string): mode is RouteTransportMode {
   return routeTransportModeOptions.some((option) => option.mode === mode);
 }
 
-const highPriorityTransitCategoryIds = new Set([
-  'metro-station',
-  'tram-station',
-  'railway-station',
-  'coach-station',
-  'ferry-port',
-  'airport',
-]);
-
-const lowPriorityTrafficCategoryIds = new Set(['bus-stop', 'residence', 'industry', 'facility']);
-
 const tileSize = 256;
-const LazyMap25DOverlay = dynamic(() => import('./map-25d-overlay'), { ssr: false });
-const LazyMap3DView = dynamic(
-  () => import('./map-3d-scene').then((module) => module.Map3DView),
-  { ssr: false },
-);
+const LazyMap3DView = dynamic(() => import('./map-3d-scene').then((module) => module.Map3DView), {
+  ssr: false,
+});
+/** 是否具备 WebGL 渲染能力：支持时地图默认直接使用 3D 视图。 */
+function supportsWebglRendering(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(
+      canvas.getContext('webgl2') ??
+      canvas.getContext('webgl') ??
+      canvas.getContext('experimental-webgl'),
+    );
+  } catch {
+    return false;
+  }
+}
 const representativePoiPriorityBoost = 24;
 /** 当前语言下已有名称字段的 POI 优先获得标签，未翻译 POI 默认只显示图标。 */
 const localizedPoiLabelPriorityBoost = 18;
@@ -950,8 +968,15 @@ export function MapStage() {
   const tapRef = useRef<TapState | null>(null);
   const suppressedMarkerClickRef = useRef<string | null>(null);
   const [layerPanelOpen, setLayerPanelOpen] = useState(false);
+  /** 图层面板图层模式选择：选中项内容超框时隐藏非选中项文字，只保留图标。 */
+  const [browseModeLabelsCompact, setBrowseModeLabelsCompact] = useState(false);
+  const browseModeControlWrapRef = useRef<HTMLDivElement | null>(null);
   const [markerQuery, setMarkerQuery] = useState('');
   const [tileResponse, setTileResponse] = useState<MapTileProvidersResponse | null>(null);
+  /** 至少有一个可查看的历史版本时，把「历史」作为第四种地图模式显示。 */
+  const hasHistoryMode = (tileResponse?.history ?? []).some(
+    (version) => version.status === 'active',
+  );
   const [selectedTileProviderId, setSelectedTileProviderId] = useState('');
   // 历史瓦片：版本只存在内存与 URL 中，不写入 localStorage。
   const [historyVersionId, setHistoryVersionId] = useState<string | null>(null);
@@ -960,6 +985,7 @@ export function MapStage() {
   const [historyTileStatuses, setHistoryTileStatuses] = useState<
     Record<string, 'loaded' | 'missing'>
   >({});
+  const historyMissingToastKeyRef = useRef('');
   const [historyOverlaysFromCurrentData, setHistoryOverlaysFromCurrentData] = useState(false);
   const historyInitializedRef = useRef(false);
   const historyLayerPreferenceRef = useRef<{
@@ -1061,56 +1087,35 @@ export function MapStage() {
   const [markerListCategoryId, setMarkerListCategoryId] = useState('all');
   const [markerCategoryExpanded, setMarkerCategoryExpanded] = useState(false);
   const [browseMode, setBrowseMode] = useState<MapBrowseMode>('satellite');
+  // 图层模式控件的选中项若图标+文字超框，则隐藏非选中项文字只保留图标。
+  useEffect(() => {
+    if (!layerPanelOpen) {
+      setBrowseModeLabelsCompact(false);
+      return undefined;
+    }
+    const wrapper = browseModeControlWrapRef.current;
+    if (!wrapper) return undefined;
+    const measure = () => {
+      const active = wrapper.querySelector<HTMLButtonElement>(
+        '.map-browse-mode-control button.is-active',
+      );
+      setBrowseModeLabelsCompact(Boolean(active && active.scrollWidth > active.clientWidth + 1));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, [browseMode, layerPanelOpen]);
   const [markersVisible, setMarkersVisible] = useState(true);
   const [playersVisible, setPlayersVisible] = useState(true);
   const [linearFeaturesVisible, setLinearFeaturesVisible] = useState(true);
-  const [perspective2_5dVisible, setPerspective2_5dVisible] = useState(false);
-  // 3D 地图入口暂时封存，代码保留在 ?map3d=1 后面供后续继续开发。
+  // 3D 地图视角：由右侧操作条的 3D 按钮切换，偏好会跨访问记忆；支持 3D 的设备默认开启。
   const [map3dEnabled, setMap3dEnabled] = useState(false);
-  // 2.5D 的生长/收缩动画：动态效果关闭时直接跳变，不逐帧改挤出高度。
-  const perspectiveRequested = perspective2_5dVisible && browseMode !== 'satellite';
-  const [extrusionProgress, setExtrusionProgress] = useState(perspectiveRequested ? 1 : 0);
-  const [extrusionLayerVisible, setExtrusionLayerVisible] = useState(perspectiveRequested);
-  const extrusionProgressRef = useRef(extrusionProgress);
-  extrusionProgressRef.current = extrusionProgress;
-  useEffect(() => {
-    const root = document.documentElement;
-    const motionMode = root.dataset.motion;
-    const reduceMotion =
-      motionMode === 'reduced' ||
-      (motionMode !== 'full' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    const target = perspectiveRequested ? 1 : 0;
-    if (reduceMotion) {
-      setExtrusionProgress(target);
-      setExtrusionLayerVisible(perspectiveRequested);
-      return;
-    }
-    // 收起动画期间仍需保留体块图层，等进度归零再隐藏。
-    setExtrusionLayerVisible(true);
-    const from = extrusionProgressRef.current;
-    if (Math.abs(from - target) < 0.01) {
-      setExtrusionProgress(target);
-      setExtrusionLayerVisible(perspectiveRequested);
-      return;
-    }
-    let frame = 0;
-    const start = performance.now();
-    const duration = 280;
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - (1 - t) ** 3;
-      setExtrusionProgress(from + (target - from) * eased);
-      if (t < 1) {
-        frame = requestAnimationFrame(tick);
-      } else {
-        setExtrusionProgress(target);
-        setExtrusionLayerVisible(perspectiveRequested);
-      }
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [perspectiveRequested]);
+  /** 3D 视图暴露的相机控制器；工具栏缩放/复位与 WASD 平移在 3D 模式下转交给它。 */
+  const map3dControllerRef = useRef<Map3DViewController | null>(null);
+  // 2.5D 视图已移除：2D 主视图保持平面模式，体块挤出参数固定为关闭。
+  const extrusionProgress = 0;
+  const extrusionLayerVisible = false;
   // 图层模式与选项跨访问记忆：首次挂载读取，之后变化时写回本地。
   const layerPreferencesSaveReadyRef = useRef(false);
   useEffect(() => {
@@ -1132,12 +1137,14 @@ export function MapStage() {
       if (typeof value.linearFeaturesVisible === 'boolean') {
         setLinearFeaturesVisible(value.linearFeaturesVisible);
       }
-      if (typeof value.perspective2_5dVisible === 'boolean') {
-        setPerspective2_5dVisible(value.perspective2_5dVisible);
-      }
       if (typeof value.map3dEnabled === 'boolean') {
         setMap3dEnabled(value.map3dEnabled);
+      } else if (supportsWebglRendering()) {
+        // 支持 3D 的设备默认用 3D 视图加载地图（2.5D 视图已移除）。
+        setMap3dEnabled(true);
       }
+    } else if (supportsWebglRendering()) {
+      setMap3dEnabled(true);
     }
   }, []);
   useEffect(() => {
@@ -1158,7 +1165,6 @@ export function MapStage() {
           markersVisible,
           playersVisible,
           linearFeaturesVisible,
-          perspective2_5dVisible,
           map3dEnabled,
         }),
       );
@@ -1171,7 +1177,6 @@ export function MapStage() {
     linearFeaturesVisible,
     markersVisible,
     map3dEnabled,
-    perspective2_5dVisible,
     playersVisible,
   ]);
   const [markerListExpanded, setMarkerListExpanded] = useState(true);
@@ -1398,7 +1403,8 @@ export function MapStage() {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    // 地图标记首次请求需要构建道路图与线路投影，冷启动可能超过 12s，这里放宽到 60s。
+    const timeout = window.setTimeout(() => controller.abort(), 60000);
 
     async function loadMapData() {
       setLoadStatus('loading');
@@ -1517,13 +1523,18 @@ export function MapStage() {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    // 含未开通线路的地图总览首次构建也会更慢，放宽超时避免直接显示“加载失败”。
+    const timeout = window.setTimeout(() => controller.abort(), 60000);
 
     async function loadTransitOverview() {
       setTransitLoadStatus('loading');
       try {
         const [overviewResponse, stationDetailsResponse] = await Promise.all([
-          fetch(appPath('/api/transit/overview'), { cache: 'no-store', signal: controller.signal }),
+          // 地图可见范围包含未开通线路（灰色虚线），不含已关闭线路。
+          fetch(appPath('/api/transit/overview?includePlanned=1'), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }),
           fetch(appPath('/api/transit/station-details'), {
             cache: 'no-store',
             signal: controller.signal,
@@ -1815,6 +1826,27 @@ export function MapStage() {
   const historyPosition = activeHistoryVersion
     ? navigableHistoryVersions.findIndex((version) => version.id === activeHistoryVersion.id)
     : -1;
+  const mapModeOptions: Array<{
+    value: MapBrowseMode | 'history';
+    labelKey: CommonMessageKey;
+    icon: string;
+  }> = [
+    ...mapBrowseModes,
+    ...(hasHistoryMode
+      ? [
+          {
+            value: 'history' as const,
+            labelKey: 'map.layer.mode.history' as const,
+            icon: 'history',
+          },
+        ]
+      : []),
+  ];
+  /** 地图模式控件显示的值：历史版本激活时选中第四个「历史」标签。 */
+  const activeMapMode: MapBrowseMode | 'history' = activeHistoryVersion ? 'history' : browseMode;
+  /** 历史模式未叠加当前数据时只允许 2D 平视，避免 3D 视角与历史底图语义混淆。 */
+  const historyLocks2D = activeHistoryVersion !== null && !historyOverlaysFromCurrentData;
+  const compactMapModeLabels = mapModeOptions.length > 3 || browseModeLabelsCompact;
   const currentTileTemplate = activeTileProvider?.tileTemplate;
   // 历史模式只使用该版本自己的代理模板；没有版本数据时不会退回当前瓦片。
   const tileTemplate = activeHistoryVersion
@@ -1910,6 +1942,51 @@ export function MapStage() {
       markersVisible,
       playersVisible,
       returnToCurrentMap,
+    ],
+  );
+
+  /** 从历史模式切到某个当前地图模式：恢复进入历史前的图层偏好，再应用目标模式。 */
+  const leaveHistoryToMode = useCallback(
+    (mode: MapBrowseMode) => {
+      setHistoryVersionId(null);
+      setHistoryNotice(null);
+      setHistoryShareStatus('');
+      setHistoryOverlaysFromCurrentData(false);
+      setHistoryTileStatuses({});
+      const preferences = historyLayerPreferenceRef.current;
+      if (preferences) {
+        setMarkersVisible(preferences.markersVisible);
+        setPlayersVisible(preferences.playersVisible);
+        setLinearFeaturesVisible(preferences.linearFeaturesVisible);
+        historyLayerPreferenceRef.current = null;
+      }
+      setBrowseMode(mode);
+      applyMapHistoryUrl(null, mapViewRef.current);
+    },
+    [applyMapHistoryUrl],
+  );
+
+  const selectMapMode = useCallback(
+    (mode: MapBrowseMode | 'history') => {
+      if (mode === 'history') {
+        if (activeHistoryVersion) return;
+        // 默认进入最近一期有日期的历史版本；没有已知日期时退回排序后的第一期。
+        const fallback = navigableHistoryVersions.at(-1) ?? sortedHistoryVersions[0];
+        if (fallback) selectHistoryVersion(fallback.id);
+        return;
+      }
+      if (activeHistoryVersion) {
+        leaveHistoryToMode(mode);
+        return;
+      }
+      setBrowseMode(mode);
+    },
+    [
+      activeHistoryVersion,
+      leaveHistoryToMode,
+      navigableHistoryVersions,
+      selectHistoryVersion,
+      sortedHistoryVersions,
     ],
   );
 
@@ -2169,6 +2246,26 @@ export function MapStage() {
       ],
     [currentAccountLocationMarker],
   );
+  const currentLocationLabel = useMemo(
+    () =>
+      currentAccountLocationMarker
+        ? t('map.location.currentAccount', {
+            name:
+              currentAccountLocationMarker.playerLocation?.serverAccountName ??
+              currentAccountLocationMarker.label,
+          })
+        : t('map.route.defaultView'),
+    [currentAccountLocationMarker, t],
+  );
+  /** 3D 视图里的「白边蓝点」当前位置标记（与 2D `.map-guide-marker-dot` 保持一致）。 */
+  const map3dCurrentLocation = useMemo(
+    () => ({
+      x: preferredCurrentLocation[0],
+      z: preferredCurrentLocation[1],
+      label: currentLocationLabel,
+    }),
+    [currentLocationLabel, preferredCurrentLocation],
+  );
   useEffect(() => {
     if (
       !currentAccountLocationMarker ||
@@ -2289,6 +2386,33 @@ export function MapStage() {
     focusedTransitLine && transitLineDirectionSelection?.lineId === focusedTransitLine.id
       ? transitLineDirectionSelection.direction
       : 'forward';
+  /**
+   * 3D 线路聚焦的停站清单：直接取线路详情的 stationStops（含明确停靠 POI 绑定），
+   * 让 3D 沿途车站与详情面板的站序一致，而不是按 24 格距离猜附近站点。
+   */
+  const map3dFocusedTransitLineInfo = useMemo<Map3DFocusedTransitLineInfo | null>(() => {
+    if (!focusedTransitLine) return null;
+    const stationMarkerIds = new Set<string>();
+    for (const stop of focusedTransitLine.stationStops ?? []) {
+      for (const ref of stop.stopLocationRefs ?? []) stationMarkerIds.add(ref.markerId);
+      for (const markerId of stop.stationMarkerIds ?? []) stationMarkerIds.add(markerId);
+    }
+    const stationNames = [
+      ...(focusedTransitLine.stationStops ?? []).map((stop) => stop.stationName),
+      ...focusedTransitLine.stationNames,
+    ].filter(Boolean);
+    return {
+      mode: focusedTransitLine.mode,
+      stationNames,
+      stationMarkerIds: [...stationMarkerIds],
+    };
+  }, [focusedTransitLine]);
+  /** 未开通/已关闭线路不开放导航入口：优先用标记上的线路级状态，详情加载前也能拦住。 */
+  const focusedLineNotNavigable =
+    focusedMarker?.transitOperationStatus === 'planned' ||
+    focusedMarker?.transitOperationStatus === 'closed' ||
+    focusedTransitLine?.operationStatus === 'planned' ||
+    focusedTransitLine?.operationStatus === 'closed';
   const metroTransitLineMarkers = useMemo(
     () =>
       transitLineMarkers.filter(
@@ -2770,9 +2894,11 @@ export function MapStage() {
       : { mode: 'departure', minutes: requested ?? nowMinutes, nowMinutes };
     // 起点变化时刷新“现在”，避免长时间停留后仍按旧时刻规划。
   }, [routePlanNowAnchor, routePlanTimeMode, routePlanTimeValue]);
-  const routePlanCalculationKey = routePlanDraft
-    ? buildRoutePlanCalculationKey(routePlanDraft, routeTransportModes, routePlanTimeContext)
-    : null;
+  const routePlanAwaitingEndpoints = Boolean(routePlanDraft?.awaitingEndpoints);
+  const routePlanCalculationKey =
+    routePlanDraft && !routePlanAwaitingEndpoints
+      ? buildRoutePlanCalculationKey(routePlanDraft, routeTransportModes, routePlanTimeContext)
+      : null;
   const routePlanHasTwoLinearEndpoints =
     Boolean(routePlanDraft?.originId && routePlanDraft?.destinationId) &&
     isLinearDetailMarkerId(routePlanDraft?.originId, centerableMarkerById) &&
@@ -2828,8 +2954,11 @@ export function MapStage() {
   useEffect(() => {
     mapVisibleRectRef.current = effectiveMapVisibleRect;
   }, [effectiveMapVisibleRect]);
-  const currentRoutePlanStatus: RoutePlanStatus =
-    routePlanDraft && routePlanOptionsKey !== routePlanCalculationKey ? 'loading' : routePlanStatus;
+  const currentRoutePlanStatus: RoutePlanStatus = routePlanAwaitingEndpoints
+    ? 'idle'
+    : routePlanDraft && routePlanOptionsKey !== routePlanCalculationKey
+      ? 'loading'
+      : routePlanStatus;
   const selectedRouteOption =
     currentRoutePlanOptions.find((option) => option.id === selectedRouteOptionId) ??
     currentRoutePlanOptions[0];
@@ -2961,21 +3090,198 @@ export function MapStage() {
     [focusedMarkerId, linearOverlaySource, mapView, markerIconBaseUrl, viewportSize],
   );
   const shapePerspectiveActive = extrusionLayerVisible;
-  // 真 3D 深度缓冲叠加层先挂在开发开关后面，验证通过后再切默认。
-  const webgl25DActive =
-    searchParams.get('map25d') === 'webgl' &&
-    perspective2_5dVisible &&
-    browseMode !== 'satellite';
-  // 真 3D 透视视图：默认由图层开关控制，?map3d=1/0 可强制覆盖。
+  // 2.5D 视图已移除：体块统一由 3D 视图渲染。
+  // 支持 WebGL 的设备：2D 视图也由 3D 渲染器绘制（俯仰 90°、体块拍平）；不支持时退回 2D DOM 图层。
+  const [webglRenderAvailable, setWebglRenderAvailable] = useState(false);
+  useEffect(() => {
+    setWebglRenderAvailable(supportsWebglRendering());
+  }, []);
+  // 真 3D 透视视图：右侧操作条 3D 按钮在 3D 透视与平视 2D 之间切换。
   const [map3dSuppressed, setMap3dSuppressed] = useState(false);
   const map3dParam = searchParams.get('map3d');
-  const map3dRequested = map3dParam === '1' || (map3dParam !== '0' && map3dEnabled);
-  const map3dActive =
-    map3dRequested &&
-    perspective2_5dVisible &&
-    browseMode !== 'satellite' &&
-    !webgl25DActive &&
-    !map3dSuppressed;
+  const map3dRequested = map3dEnabled || map3dParam === '1';
+  const map3dActive = map3dRequested && !map3dSuppressed && !historyLocks2D;
+  /** 3D 取景安全区：扣除侧栏/浮层占据的屏幕空间。 */
+  const map3dSafeInset = useMemo(
+    () => ({
+      left: Math.max(0, effectiveMapVisibleRect.left),
+      right: Math.max(0, viewportSize.width - effectiveMapVisibleRect.right),
+      top: Math.max(0, effectiveMapVisibleRect.top),
+      bottom: Math.max(0, viewportSize.height - effectiveMapVisibleRect.bottom),
+    }),
+    [effectiveMapVisibleRect, viewportSize],
+  );
+  /** 3D 渲染器常驻挂载（平视 2D 也由它渲染），因此不再做挂载/退场切换。 */
+  const map3dMounted = webglRenderAvailable;
+  // 测量工具暂只支持俯视 2D（3D 渲染器的平视模式）；切到 3D 透视时自动退出测量。
+  useEffect(() => {
+    if (map3dActive && measureMode) {
+      setMeasureMode(null);
+      setMeasurePoints([]);
+      setMeasureLocked(false);
+      setMeasureNotice('');
+    }
+  }, [map3dActive, measureMode]);
+  // 历史模式未勾选当前数据叠加层时强制退出 3D（按钮同时禁用，避免反复切换）。
+  useEffect(() => {
+    if (!historyLocks2D) return;
+    setMap3dEnabled(false);
+    setMap3dSuppressed(true);
+  }, [historyLocks2D]);
+  const map3dLeaving = false;
+  // 3D 视角控制浮窗：与测量面板一致的面板材质 + 可拖动位置。
+  const [map3dControlsPosition, setMap3dControlsPosition] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+  const map3dControlsRef = useRef<HTMLDivElement | null>(null);
+  /** 3D 相机朝向/俯仰：驱动控制条里的指北针图标。 */
+  const [map3dOrientation, setMap3dOrientation] = useState({ heading: 0, pitch: 62 });
+  /** 视角控制条收起态：隐藏旋转/俯仰四个按钮，只保留指北针复位与展开按钮。 */
+  const [map3dControlsCollapsed, setMap3dControlsCollapsed] = useState(false);
+  const lastControlsInteractionRef = useRef(0);
+  const previousOrientationRef = useRef({ heading: 0, pitch: 62 });
+  useEffect(() => {
+    const previous = previousOrientationRef.current;
+    previousOrientationRef.current = map3dOrientation;
+    const changed =
+      Math.abs(previous.heading - map3dOrientation.heading) > 0.4 ||
+      Math.abs(previous.pitch - map3dOrientation.pitch) > 0.4;
+    if (!changed) return;
+    // 通过手势/快捷键调整视角时自动收起；控制条按钮自身操作不收起。
+    if (Date.now() - lastControlsInteractionRef.current < 900) return;
+    setMap3dControlsCollapsed(true);
+  }, [map3dOrientation]);
+  useEffect(() => {
+    if (!map3dActive || !map3dMounted) return undefined;
+    const timer = window.setInterval(() => {
+      const controller = map3dControllerRef.current;
+      if (!controller) return;
+      const next = controller.getOrientation();
+      setMap3dOrientation((current) =>
+        Math.abs(current.heading - next.heading) < 0.4 && Math.abs(current.pitch - next.pitch) < 0.4
+          ? current
+          : next,
+      );
+    }, 120);
+    return () => window.clearInterval(timer);
+  }, [map3dActive, map3dMounted]);
+  const map3dControlsDragRef = useRef<{
+    offsetX: number;
+    offsetY: number;
+    originX: number;
+    originY: number;
+    pointerId: number;
+  } | null>(null);
+  /** 把控制条位置收进当前舞台可见范围（含顶栏遮挡限制）。 */
+  const clampMap3dControlsPosition = useCallback((position: { left: number; top: number }) => {
+    const bar = map3dControlsRef.current;
+    const parent = bar?.offsetParent;
+    if (!bar || !(parent instanceof HTMLElement)) return position;
+    const maxLeft = Math.max(8, parent.clientWidth - bar.offsetWidth - 8);
+    // 顶栏固定覆盖在视口顶部：控制条不能拖到标题栏下面，否则会被压住且拖不回来。
+    const minTop = resolveMapOverlayTopBoundary(parent, 8);
+    const maxTop = Math.max(minTop, parent.clientHeight - bar.offsetHeight - 8);
+    return {
+      left: Math.min(Math.max(position.left, 8), maxLeft),
+      top: Math.min(Math.max(position.top, minTop), maxTop),
+    };
+  }, []);
+  const handleMap3dControlsDragStart = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    const bar = map3dControlsRef.current;
+    const parent = bar?.offsetParent;
+    if (!bar || !(parent instanceof HTMLElement)) return;
+    const barRect = bar.getBoundingClientRect();
+    map3dControlsDragRef.current = {
+      offsetX: event.clientX - barRect.left,
+      offsetY: event.clientY - barRect.top,
+      originX: event.clientX,
+      originY: event.clientY,
+      pointerId: event.pointerId,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
+  }, []);
+  const handleMap3dControlsDragMove = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      const drag = map3dControlsDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      if (
+        Math.abs(event.clientX - drag.originX) < 3 &&
+        Math.abs(event.clientY - drag.originY) < 3
+      ) {
+        return;
+      }
+      const bar = map3dControlsRef.current;
+      const parent = bar?.offsetParent;
+      if (!bar || !(parent instanceof HTMLElement)) return;
+      const parentRect = parent.getBoundingClientRect();
+      const left = event.clientX - parentRect.left - drag.offsetX;
+      const top = event.clientY - parentRect.top - drag.offsetY;
+      setMap3dControlsPosition(clampMap3dControlsPosition({ left, top }));
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [clampMap3dControlsPosition],
+  );
+  const handleMap3dControlsDragEnd = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    const drag = map3dControlsDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    map3dControlsDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }, []);
+  // 视口缩窄、面板展开/收起或顶栏高度变化时，把已拖走的控制条重新收回可见范围。
+  useEffect(() => {
+    if (!map3dActive || !map3dMounted) return undefined;
+    const bar = map3dControlsRef.current;
+    const parent = bar?.offsetParent;
+    if (!bar || !(parent instanceof HTMLElement)) return undefined;
+    const clamp = () => {
+      setMap3dControlsPosition((current) =>
+        current ? clampMap3dControlsPosition(current) : current,
+      );
+    };
+    const observer = new ResizeObserver(clamp);
+    observer.observe(parent);
+    observer.observe(bar);
+    window.addEventListener('resize', clamp);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', clamp);
+    };
+  }, [clampMap3dControlsPosition, map3dActive, map3dMounted]);
+  const toggleMap3d = useCallback(() => {
+    if (map3dActive) {
+      setMap3dEnabled(false);
+      setMap3dSuppressed(true);
+      return;
+    }
+    setMap3dSuppressed(false);
+    setMap3dEnabled(true);
+  }, [map3dActive]);
+  // 平视 2D ↔ 3D 互相通过俯仰角手势/键盘切换：降低俯仰进 3D，最大俯仰再增大切回 2D。
+  useEffect(() => {
+    const handleEnter3D = () => {
+      // 历史模式未叠加当前数据时，俯仰手势/快捷键也不能把地图拉进 3D。
+      if (historyLocks2D) return;
+      setMap3dSuppressed(false);
+      setMap3dEnabled(true);
+    };
+    const handleExit3D = () => {
+      setMap3dEnabled(false);
+      setMap3dSuppressed(true);
+    };
+    window.addEventListener('yct:map3d-enter-3d', handleEnter3D);
+    window.addEventListener('yct:map3d-exit-3d', handleExit3D);
+    return () => {
+      window.removeEventListener('yct:map3d-enter-3d', handleEnter3D);
+      window.removeEventListener('yct:map3d-exit-3d', handleExit3D);
+    };
+  }, [historyLocks2D]);
   const shapeOverlaySource = useMemo(() => {
     // 规划路线时也保留 2.5D 体块作为城市上下文，不再整片隐藏。
     const focusedShape = focusedMarkerId
@@ -3236,8 +3542,10 @@ export function MapStage() {
         mapSpatialProfile?.verticalTolerance ?? 0,
         mapSpatialProfile?.worldId ?? 'lindong-overworld',
       );
+      // 区域/楼栋等面状 POI 也要参与道路接入索引，否则 /map 的方案预览会把它们
+      // 退回直线估算；点状 POI 与入口子 POI 的既有优先级不变。
       const markerRoadAccessIndex = graph
-        ? buildMarkerRoadAccessIndex(staticPointMarkers, graph)
+        ? buildMarkerRoadAccessIndex([...staticPointMarkers, ...staticShapeMarkers], graph)
         : new Map<string, RoadAccessCandidate[]>();
 
       if (cancelled) {
@@ -3265,6 +3573,7 @@ export function MapStage() {
     mapSpatialProfile?.verticalTolerance,
     roadNetworkSource,
     staticPointMarkers,
+    staticShapeMarkers,
   ]);
   const roadRoutingGraph = roadRoutingSnapshot.graph;
   const markerRoadAccessIndex = roadRoutingSnapshot.markerRoadAccessIndex;
@@ -3406,7 +3715,7 @@ export function MapStage() {
   };
   const routePlanRequest = useMemo(
     () =>
-      routePlanDraft
+      routePlanDraft && !routePlanDraft.awaitingEndpoints
         ? {
             draft: routePlanDraft,
             enabledModes: routeTransportModes,
@@ -3441,7 +3750,7 @@ export function MapStage() {
     ],
   );
   useEffect(() => {
-    if (!routePlanDraft) {
+    if (!routePlanDraft || routePlanDraft.awaitingEndpoints) {
       return;
     }
 
@@ -3543,6 +3852,122 @@ export function MapStage() {
     () => applyRouteRoadLabelCollisionVisibility(selectedRouteTrace, visibleProjectedMarkers),
     [selectedRouteTrace, visibleProjectedMarkers],
   );
+  // 3D 视图的路线规划覆盖层：只传世界坐标与样式，投影交给 3D 相机。
+  const map3dRoutePlan = useMemo<Map3DRoutePlanOverlay | null>(() => {
+    if (!map3dMounted || !routeResultActive || !selectedRouteOption || !routePlanDraft) {
+      return null;
+    }
+    const segments = (selectedRouteOption.traceSegments ?? [])
+      .filter((segment) => segment.coordinates.length >= 2)
+      .map((segment) => ({
+        coordinates: segment.coordinates,
+        color: segment.color,
+        kind: segment.kind,
+      }));
+    if (segments.length === 0 && selectedRouteOption.coordinates.length >= 2) {
+      segments.push({
+        coordinates: selectedRouteOption.coordinates,
+        color: selectedRouteOption.color,
+        kind: 'walk',
+      });
+    }
+    // 沿途各站以路线规划结果本身列出的经过站为准（transit/transfer 步骤的详情列表）。
+    const transitStopLabels = new Set<string>();
+    const directStopMarkerIds: string[] = [];
+    for (const step of selectedRouteOption.steps) {
+      if (step.kind !== 'transit' && step.kind !== 'transfer') continue;
+      for (const detail of step.details ?? []) {
+        const label = detail.label?.trim();
+        if (label) transitStopLabels.add(label);
+        const markerId = detail.markerId?.trim();
+        if (markerId) directStopMarkerIds.push(markerId);
+      }
+    }
+    // 类别兜底：按本方案使用的出行方式限定可匹配的站点分类，
+    // 避免「公交路线沿途同名站」被错误匹配到地铁站等其它类别 POI。
+    const routeStopCategoryIdsByMode: Record<string, readonly string[]> = {
+      bus: ['bus-stop', 'coach-station'],
+      metro: ['metro-station', 'metro-entrance'],
+      tram: ['tram-station'],
+      railway: ['railway-station'],
+      coach: ['coach-station', 'bus-stop'],
+      ferry: ['ferry-port'],
+    };
+    const allowedStopCategories = new Set<string>();
+    for (const mode of selectedRouteOption.modes) {
+      for (const categoryId of routeStopCategoryIdsByMode[mode] ?? []) {
+        allowedStopCategories.add(categoryId);
+      }
+    }
+    const knownMarkerIds = new Set(markerSnapshot.map((marker) => marker.id));
+    const directStopIds = [...new Set(directStopMarkerIds)].filter((id) => knownMarkerIds.has(id));
+    const directStopLabelSet = new Set<string>();
+    for (const step of selectedRouteOption.steps) {
+      if (step.kind !== 'transit' && step.kind !== 'transfer') continue;
+      for (const detail of step.details ?? []) {
+        if (detail.markerId?.trim() && detail.label?.trim()) {
+          directStopLabelSet.add(detail.label.trim());
+        }
+      }
+    }
+    const stopMarkerIds =
+      transitStopLabels.size > 0
+        ? [
+            ...directStopIds,
+            ...markerSnapshot
+              .filter(
+                (marker) =>
+                  !directStopIds.includes(marker.id) &&
+                  transitStopLabels.has(formatMarkerDisplayName(marker.label)) &&
+                  !directStopLabelSet.has(formatMarkerDisplayName(marker.label)) &&
+                  (allowedStopCategories.size === 0 ||
+                    allowedStopCategories.has(marker.categoryId ?? '')),
+              )
+              .map((marker) => marker.id),
+          ]
+        : [];
+    return {
+      segments,
+      origin: {
+        coordinates: routePlanDraft.originRaw ?? routePlanDraft.origin,
+        label: routePlanDraft.originLabel,
+      },
+      destination: {
+        coordinates: routePlanDraft.destinationRaw ?? routePlanDraft.destination,
+        label: routePlanDraft.destinationLabel,
+      },
+      roadLabels: selectedRouteOption.roadLabels?.map((label) => ({
+        coordinates: label.coordinates,
+        label: label.label,
+        color: label.color,
+        segmentId: label.id,
+      })),
+      markerIds: selectedRouteOption.markerIds,
+      stopMarkerIds,
+      // 起终点 + 各段上下车站点：3D 视图强制保留这些 POI 的文字标签。
+      forceLabelMarkerIds: routeOverlayVisibility
+        ? [...routeOverlayVisibility.forceLabelMarkerIds]
+        : [
+            ...(routePlanDraft.originId ? [routePlanDraft.originId] : []),
+            ...(routePlanDraft.destinationId ? [routePlanDraft.destinationId] : []),
+            ...(selectedRouteOption.labelMarkerIds ?? []),
+          ],
+      color: selectedRouteOption.color,
+    };
+  }, [
+    map3dMounted,
+    markerSnapshot,
+    routeOverlayVisibility,
+    routePlanDraft,
+    routeResultActive,
+    selectedRouteOption,
+  ]);
+  // 开发调试：暴露 3D 路线规划覆盖层数据，便于核对沿途站点匹配。
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production') return;
+    (window as unknown as { __yctMap3dRoutePlan?: unknown }).__yctMap3dRoutePlan = map3dRoutePlan;
+    (window as unknown as { __yctRouteOption?: unknown }).__yctRouteOption = selectedRouteOption;
+  }, [map3dRoutePlan, selectedRouteOption]);
   const visibleProjectedLinearPois = routeResultActive ? [] : projectedLinearPois;
   // 视图停稳后碰撞筛选会新增/移除标记，这里用淡入淡出代替瞬时切换；
   // 标记点在视图变化期间也要淡出（按世界坐标跟随移动），线性/形状覆盖物只在停稳后淡出。
@@ -3644,6 +4069,27 @@ export function MapStage() {
       pending: visibleTiles.tiles.length - loaded - missing,
     };
   }, [activeHistoryVersion, historyTileStatuses, visibleTiles]);
+  useEffect(() => {
+    if (!activeHistoryVersion || !historyTileSummary || historyTileSummary.missing <= 0) {
+      historyMissingToastKeyRef.current = '';
+      return undefined;
+    }
+    const key = `${activeHistoryVersion.id}:${activeTileZoom}`;
+    if (historyMissingToastKeyRef.current === key) {
+      return undefined;
+    }
+    // 瓦片会一张张回包，等缺失数量稳定后再提示一次，避免连续弹出。
+    const timer = window.setTimeout(() => {
+      historyMissingToastKeyRef.current = key;
+      publishToastRequested({
+        message: t('map.history.tileMissing', { count: historyTileSummary.missing }),
+        tone: 'warning',
+        durationMs: 6000,
+        dedupeKey: `map-history-tile-missing:${key}`,
+      });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [activeHistoryVersion, activeTileZoom, historyTileSummary, t]);
   useEffect(() => {
     if (!poiCategoryId && publicPoiCategories.length > 0) {
       setPoiCategoryId(publicPoiCategories[0].id);
@@ -3796,20 +4242,28 @@ export function MapStage() {
     };
   }, [activeTileProvider, tileTemplate]);
 
-  const zoomBy = useCallback((delta: number) => {
-    routeManuallyZoomedRef.current = true;
-    setMapView((current) => {
-      const currentSize = viewportSizeRef.current;
-      const safeRect = normalizeMapVisibleRect(mapVisibleRectRef.current, currentSize);
-      return zoomMapViewAroundScreenPoint(
-        current,
-        clampZoom(current.zoom + delta),
-        currentSize,
-        (safeRect.left + safeRect.right) / 2,
-        (safeRect.top + safeRect.bottom) / 2,
-      );
-    });
-  }, []);
+  const zoomBy = useCallback(
+    (delta: number) => {
+      // 3D 渲染器（含平视 2D 模式）接管工具栏/快捷键缩放。
+      if (map3dMounted && map3dControllerRef.current) {
+        map3dControllerRef.current.zoomBy(delta);
+        return;
+      }
+      routeManuallyZoomedRef.current = true;
+      setMapView((current) => {
+        const currentSize = viewportSizeRef.current;
+        const safeRect = normalizeMapVisibleRect(mapVisibleRectRef.current, currentSize);
+        return zoomMapViewAroundScreenPoint(
+          current,
+          clampZoom(current.zoom + delta),
+          currentSize,
+          (safeRect.left + safeRect.right) / 2,
+          (safeRect.top + safeRect.bottom) / 2,
+        );
+      });
+    },
+    [map3dMounted],
+  );
 
   useEffect(() => subscribeMapZoomRequested(({ delta }) => zoomBy(delta)), [zoomBy]);
 
@@ -3821,21 +4275,90 @@ export function MapStage() {
     router.push(appPath(`/map?lucky=${token}`), { scroll: false });
   }, [router]);
 
-  const panByScreenDelta = useCallback((deltaX: number, deltaY: number) => {
-    routeManuallyZoomedRef.current = true;
-    setMapView((current) => {
-      const scale = getScale(current.zoom);
-      return {
-        ...current,
-        centerX: current.centerX - deltaX / scale,
-        centerZ: current.centerZ - deltaY / scale,
-      };
-    });
-  }, []);
+  const panByScreenDelta = useCallback(
+    (deltaX: number, deltaY: number) => {
+      if (map3dMounted && map3dControllerRef.current) {
+        map3dControllerRef.current.panByScreenDelta(deltaX, deltaY);
+        return;
+      }
+      routeManuallyZoomedRef.current = true;
+      setMapView((current) => {
+        const scale = getScale(current.zoom);
+        return {
+          ...current,
+          centerX: current.centerX - deltaX / scale,
+          centerZ: current.centerZ - deltaY / scale,
+        };
+      });
+    },
+    [map3dMounted],
+  );
+
+  // 平移函数随渲染变化；键盘循环只注册一次，用 ref 取最新实现。
+  const panByScreenDeltaRef = useRef(panByScreenDelta);
+  panByScreenDeltaRef.current = panByScreenDelta;
 
   // WASD 与方向键平移地图；输入框、可编辑区域和带修饰键的组合键不拦截。
+  // 与 3D 视角键一致：按住时按时间连续累计，支持多个方向键同时按下，
+  // 既不会出现系统按键重复造成的顿挫，也不需要每帧重新判断按键语义。
   useEffect(() => {
-    const panStepPixels = 64;
+    /** 平移速度（像素/秒）；约 0.1 秒的轻点仍接近旧版一次 64px 步进。 */
+    const panSpeed = 640;
+    const pressedKeys = new Set<string>();
+    let frameId = 0;
+    let lastTimestamp = 0;
+
+    const isPanKey = (key: string) =>
+      key === 'w' ||
+      key === 'a' ||
+      key === 's' ||
+      key === 'd' ||
+      key === 'arrowup' ||
+      key === 'arrowdown' ||
+      key === 'arrowleft' ||
+      key === 'arrowright';
+
+    const applyHeldKeys = (deltaSeconds: number) => {
+      let deltaX = 0;
+      let deltaY = 0;
+      if (pressedKeys.has('w') || pressedKeys.has('arrowup')) deltaY += panSpeed;
+      if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) deltaY -= panSpeed;
+      if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) deltaX += panSpeed;
+      if (pressedKeys.has('d') || pressedKeys.has('arrowright')) deltaX -= panSpeed;
+      if (deltaX !== 0 || deltaY !== 0) {
+        panByScreenDeltaRef.current(deltaX * deltaSeconds, deltaY * deltaSeconds);
+      }
+    };
+
+    const tick = (timestamp: number) => {
+      frameId = 0;
+      if (pressedKeys.size === 0) {
+        lastTimestamp = 0;
+        return;
+      }
+      const deltaSeconds = lastTimestamp
+        ? Math.min(0.1, Math.max(0, (timestamp - lastTimestamp) / 1000))
+        : 0;
+      lastTimestamp = timestamp;
+      applyHeldKeys(deltaSeconds);
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    const ensureLoop = () => {
+      if (frameId !== 0) return;
+      lastTimestamp = 0;
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    const clearPressedKeys = () => {
+      pressedKeys.clear();
+      if (frameId !== 0) {
+        window.cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+      lastTimestamp = 0;
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -3846,6 +4369,7 @@ export function MapStage() {
       ) {
         return;
       }
+      if (event.isComposing) return;
       if (event.target instanceof HTMLElement) {
         if (
           event.target.isContentEditable ||
@@ -3855,27 +4379,51 @@ export function MapStage() {
         }
       }
       const key = event.key.toLowerCase();
-      let deltaX = 0;
-      let deltaY = 0;
-      if (key === 'w' || key === 'arrowup') {
-        deltaY = panStepPixels;
-      } else if (key === 's' || key === 'arrowdown') {
-        deltaY = -panStepPixels;
-      } else if (key === 'a' || key === 'arrowleft') {
-        deltaX = panStepPixels;
-      } else if (key === 'd' || key === 'arrowright') {
-        deltaX = -panStepPixels;
-      } else {
-        return;
-      }
+      if (!isPanKey(key)) return;
       event.preventDefault();
-      panByScreenDelta(deltaX, deltaY);
+      if (event.repeat) return;
+      pressedKeys.add(key);
+      ensureLoop();
     };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!pressedKeys.delete(key)) return;
+      if (pressedKeys.size === 0) {
+        if (frameId !== 0) {
+          window.cancelAnimationFrame(frameId);
+          frameId = 0;
+        }
+        lastTimestamp = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) clearPressedKeys();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [panByScreenDelta]);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearPressedKeys);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearPressedKeys();
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearPressedKeys);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   const resetView = useCallback(() => {
+    if (map3dMounted && map3dControllerRef.current) {
+      // 「回到当前位置」：3D 渲染下跳到当前账号玩家位置（或默认位置），与重置俯仰角区分。
+      map3dControllerRef.current.focusLocation(
+        preferredCurrentLocation[0],
+        preferredCurrentLocation[1],
+      );
+      return;
+    }
     setMapView((current) =>
       fitCoordinatesToMapView(
         [preferredCurrentLocation],
@@ -3885,7 +4433,22 @@ export function MapStage() {
         effectiveMapVisibleRect,
       ),
     );
-  }, [effectiveMapVisibleRect, preferredCurrentLocation, viewportSize]);
+  }, [effectiveMapVisibleRect, map3dMounted, preferredCurrentLocation, viewportSize]);
+
+  /** 2D 平视模式下 3D 相机把中心/缩放同步回 mapView，保证 2D 覆盖层与点击拾取对齐。 */
+  const handleMap3dViewChange = useCallback((view: { x: number; z: number; zoom: number }) => {
+    setMapView((current) => {
+      const zoom = clampZoom(view.zoom);
+      if (
+        Math.abs(current.centerX - view.x) < 0.6 &&
+        Math.abs(current.centerZ - view.z) < 0.6 &&
+        Math.abs(current.zoom - zoom) < 0.004
+      ) {
+        return current;
+      }
+      return { ...current, centerX: view.x, centerZ: view.z, zoom };
+    });
+  }, []);
 
   // 移动端侧边操作栏开启后，地图右侧竖排工具条整体移入侧栏。
   const mobileActionRailItems = useMemo<MobileActionRailItem[]>(
@@ -3919,6 +4482,20 @@ export function MapStage() {
               icon: 'my_location',
               onClick: resetView,
             },
+            ...(webglRenderAvailable
+              ? [
+                  {
+                    id: 'rail-map-3d',
+                    group: 'page' as const,
+                    order: 32,
+                    priority: 73,
+                    label: t('map.toolbar.toggle3d'),
+                    icon: 'view_in_ar',
+                    active: map3dActive,
+                    onClick: toggleMap3d,
+                  },
+                ]
+              : []),
             {
               id: 'rail-map-measure',
               group: 'page',
@@ -3947,7 +4524,17 @@ export function MapStage() {
             },
           ]
         : [],
-    [layerPanelOpen, measureMode, mobileActionRail?.enabled, resetView, t, zoomBy],
+    [
+      layerPanelOpen,
+      map3dActive,
+      measureMode,
+      mobileActionRail?.enabled,
+      resetView,
+      t,
+      toggleMap3d,
+      webglRenderAvailable,
+      zoomBy,
+    ],
   );
 
   useEffect(() => {
@@ -4135,7 +4722,7 @@ export function MapStage() {
       setMapView((current) =>
         fitAreaMarkerToMapView(marker, current, viewportSize, effectiveMapVisibleRect, {
           courtyardAreaIds,
-          perspectiveEnabled: perspective2_5dVisible && browseMode !== 'satellite',
+          perspectiveEnabled: false,
         }),
       );
       setFocusedMarkerId(marker.id);
@@ -4144,13 +4731,7 @@ export function MapStage() {
       setPoiDetailCollapsed(false);
       setNearbySearchCenter(null);
     },
-    [
-      browseMode,
-      courtyardAreaIds,
-      effectiveMapVisibleRect,
-      perspective2_5dVisible,
-      viewportSize,
-    ],
+    [courtyardAreaIds, effectiveMapVisibleRect, viewportSize],
   );
 
   // A query token survives the map chunk loading and also works from other pages.
@@ -4918,6 +5499,16 @@ export function MapStage() {
   };
 
   const createRoutePlanDraft = (marker: CenterableMarker) => {
+    // 未开通/已关闭的线路不开放导航：线路标记上的状态可直接拦截，键盘快捷键也绕不过去。
+    if (marker.transitOperationStatus === 'planned' || marker.transitOperationStatus === 'closed') {
+      return;
+    }
+    if (isTransitLineMarker(marker)) {
+      const line = findTransitLineByMarker(marker, transitLineLookup);
+      if (line && (line.operationStatus === 'planned' || line.operationStatus === 'closed')) {
+        return;
+      }
+    }
     const origin = preferredCurrentLocation;
     const resolvedDestination = isLinearDetailMarker(marker)
       ? resolveLinearRouteEndpoint(marker, 'destination', origin)
@@ -4947,17 +5538,38 @@ export function MapStage() {
     setRouteEndpointQuery('');
   };
 
+  /** 搜索栏的「路线规划」按钮：打开空白起终点面板；已有草稿则直接展开。 */
+  const openRoutePlanPanelFromSearch = () => {
+    if (!routePlanDraft) {
+      const center: [number, number] = [mapView.centerX, mapView.centerZ];
+      setRoutePlanDraft({
+        origin: center,
+        destination: center,
+        originLabel: '',
+        destinationLabel: '',
+        awaitingEndpoints: true,
+      });
+    }
+    setRoutePlanCollapsed(false);
+    setSelectedRouteOptionId(null);
+    setEditingRouteEndpoint(null);
+    setRouteEndpointQuery('');
+  };
+
   const updateRoutePlanOriginToMapCenter = () => {
-    setRoutePlanDraft((current) =>
-      current
-        ? normalizeLinearRoutePlanDraft({
-            ...current,
-            originId: undefined,
-            origin: [mapView.centerX, mapView.centerZ],
-            originLabel: formatPoint([mapView.centerX, mapView.centerZ]),
-          })
-        : current,
-    );
+    setRoutePlanDraft((current) => {
+      if (!current) return current;
+      const normalized = normalizeLinearRoutePlanDraft({
+        ...current,
+        originId: undefined,
+        origin: [mapView.centerX, mapView.centerZ],
+        originLabel: formatPoint([mapView.centerX, mapView.centerZ]),
+      });
+      return {
+        ...normalized,
+        awaitingEndpoints: !(normalized.originLabel && normalized.destinationLabel),
+      };
+    });
     setEditingRouteEndpoint(null);
     setRouteEndpointQuery('');
     setSelectedRouteOptionId(null);
@@ -5075,7 +5687,11 @@ export function MapStage() {
               destinationAccessLabel: undefined,
               destinationRaw: undefined,
             };
-      return normalizeLinearRoutePlanDraft(next);
+      const normalized = normalizeLinearRoutePlanDraft(next);
+      return {
+        ...normalized,
+        awaitingEndpoints: !(normalized.originLabel && normalized.destinationLabel),
+      };
     });
     setFocusedMarkerId(marker.id);
     setPoiDetailCollapsed(true);
@@ -5114,7 +5730,11 @@ export function MapStage() {
               destinationAccessLabel: undefined,
               destinationRaw: undefined,
             };
-      return normalizeLinearRoutePlanDraft(next);
+      const normalized = normalizeLinearRoutePlanDraft(next);
+      return {
+        ...normalized,
+        awaitingEndpoints: !(normalized.originLabel && normalized.destinationLabel),
+      };
     });
     setEditingRouteEndpoint(null);
     setRouteEndpointQuery('');
@@ -5261,7 +5881,7 @@ export function MapStage() {
         'map-stage',
         `is-mode-${browseMode}`,
         focusedMarker || routeResultActive ? 'has-context-overlay' : '',
-        map3dActive ? 'is-map3d-active' : '',
+        map3dMounted ? 'is-map3d-active' : '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -5288,6 +5908,7 @@ export function MapStage() {
             endpointQuery={routeEndpointQuery}
             mapCenterCoordinates={[mapView.centerX, mapView.centerZ]}
             secondaryPoiIndex={secondaryPoiIndex}
+            navigationAvailable={webglRenderAvailable}
             options={currentRoutePlanOptions}
             sortMode={routePlanSortMode}
             status={currentRoutePlanStatus}
@@ -5326,21 +5947,34 @@ export function MapStage() {
               onClear={() => updateMarkerQuery('')}
               trailing={
                 markerQuery ? null : (
-                  <button
-                    className={
-                      explorePending ? 'search-random-button is-loading' : 'search-random-button'
-                    }
-                    type="button"
-                    aria-label={t('map.explore.action')}
-                    title={t('map.explore.action')}
-                    aria-busy={explorePending || undefined}
-                    disabled={explorePending}
-                    onClick={triggerRandomExplore}
-                  >
-                    <span className="material-symbols-outlined" aria-hidden="true">
-                      casino
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      className="search-route-button"
+                      type="button"
+                      aria-label={t('map.route.aria')}
+                      title={t('map.route.aria')}
+                      onClick={openRoutePlanPanelFromSearch}
+                    >
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        directions
+                      </span>
+                    </button>
+                    <button
+                      className={
+                        explorePending ? 'search-random-button is-loading' : 'search-random-button'
+                      }
+                      type="button"
+                      aria-label={t('map.explore.action')}
+                      title={t('map.explore.action')}
+                      aria-busy={explorePending || undefined}
+                      disabled={explorePending}
+                      onClick={triggerRandomExplore}
+                    >
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        casino
+                      </span>
+                    </button>
+                  </>
                 )
               }
             />
@@ -5562,6 +6196,8 @@ export function MapStage() {
                             type="button"
                             key={marker.id}
                             disabled={!center}
+                            onPointerEnter={() => handleMarkerHoverStart(marker.id)}
+                            onPointerLeave={() => handleMarkerHoverEnd(marker.id)}
                             onClick={() => handleMapMarkerActivate(marker)}
                           >
                             {content}
@@ -6096,6 +6732,7 @@ export function MapStage() {
                 {/* 操作底栏固定在滚动区外：线性要素（公交线路/道路端点组）常显，其余仅摘要标签页显示 */}
                 {isLinearDetailMarker(focusedMarker) || poiDetailTab === 'summary' ? (
                   <PoiActionBar
+                    disablePlanRoute={focusedLineNotNavigable}
                     isFavorite={favoriteMarkerIds.has(focusedMarker.id)}
                     marker={focusedMarker}
                     onPlanRoute={() => createRoutePlanDraft(focusedMarker)}
@@ -6117,11 +6754,11 @@ export function MapStage() {
         ref={viewportRef}
         tabIndex={-1}
         aria-live="polite"
-        onPointerDown={map3dActive ? undefined : handlePointerDown}
-        onPointerMove={map3dActive ? undefined : handlePointerMove}
-        onPointerCancel={map3dActive ? undefined : handlePointerCancel}
-        onPointerUp={map3dActive ? undefined : handlePointerUp}
-        onPointerLeave={map3dActive ? undefined : handlePointerLeave}
+        onPointerDown={map3dMounted ? undefined : handlePointerDown}
+        onPointerMove={map3dMounted ? undefined : handlePointerMove}
+        onPointerCancel={map3dMounted ? undefined : handlePointerCancel}
+        onPointerUp={map3dMounted ? undefined : handlePointerUp}
+        onPointerLeave={map3dMounted ? undefined : handlePointerLeave}
       >
         {visibleTiles ? (
           <div className="unmined-tile-stack" aria-hidden="true">
@@ -6132,40 +6769,6 @@ export function MapStage() {
               historyVersionId={activeHistoryVersion?.id}
               onTileStatus={handleHistoryTileStatus}
             />
-          </div>
-        ) : null}
-
-        {activeHistoryVersion && historyTileSummary && historyTileSummary.pending > 0 ? (
-          <div className="map-history-tile-status" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              hourglass_top
-            </span>
-            <span>{t('map.history.tileLoading', { name: activeHistoryVersion.name })}</span>
-          </div>
-        ) : activeHistoryVersion && historyTileSummary && historyTileSummary.missing > 0 ? (
-          <div className="map-history-tile-status is-missing" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              report
-            </span>
-            <span>{t('map.history.tileMissing', { count: historyTileSummary.missing })}</span>
-          </div>
-        ) : null}
-
-        {historyNotice ? (
-          <div className="map-history-notice" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              info
-            </span>
-            <span>{getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}</span>
-          </div>
-        ) : null}
-
-        {loadStatus === 'ready' && roadRoutingStatus === 'loading' ? (
-          <div className="map-routing-status" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              route
-            </span>
-            <span>{t('map.routingStatus.projecting')}</span>
           </div>
         ) : null}
 
@@ -6222,6 +6825,36 @@ export function MapStage() {
                     })
                   : t('map.source.unavailable')}
             </MapHudChip>
+            {activeHistoryVersion && historyTileSummary && historyTileSummary.pending > 0 ? (
+              <MapHudChip
+                variant="source"
+                role="status"
+                icon="hourglass_top"
+                title={t('map.history.tileLoading', { name: activeHistoryVersion.name })}
+              >
+                {t('map.history.tileLoading', { name: activeHistoryVersion.name })}
+              </MapHudChip>
+            ) : null}
+            {historyNotice ? (
+              <MapHudChip
+                variant="source"
+                role="status"
+                icon="info"
+                title={getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
+              >
+                {getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
+              </MapHudChip>
+            ) : null}
+            {loadStatus === 'ready' && roadRoutingStatus === 'loading' ? (
+              <MapHudChip
+                variant="source"
+                role="status"
+                icon="route"
+                title={t('map.routingStatus.projecting')}
+              >
+                {t('map.routingStatus.projecting')}
+              </MapHudChip>
+            ) : null}
             <MapHudChip variant="coordinate" icon={nearbySearchCenter ? 'gps_fixed' : 'near_me'}>
               {nearbySearchCenter
                 ? `X ${formatMapCoordinate(nearbySearchCenter.coordinates[0])} / Z ${formatMapCoordinate(nearbySearchCenter.coordinates[1])}`
@@ -6232,6 +6865,65 @@ export function MapStage() {
           </div>
         </div>
 
+        {map3dMounted ? (
+          <LazyMap3DView
+            areaColorByCategory={areaColorByCategory}
+            browseMode={browseMode}
+            courtyardAreaIds={courtyardAreaIds}
+            currentLocation={
+              activeHistoryVersion && !historyOverlaysFromCurrentData ? null : map3dCurrentLocation
+            }
+            externalControls
+            viewControlsLocked={historyLocks2D}
+            flatView={!map3dActive}
+            focusedMarkerId={focusedMarkerId}
+            focusedTransitLineInfo={map3dFocusedTransitLineInfo}
+            hoveredMarkerId={hoveredMarkerId}
+            // 3D 渲染器接管指针事件后由它回报光标处地面坐标，HUD 的「查看坐标」chip 才能继续工作。
+            onCursorWorldChange={setCursorWorld}
+            initialCenterX={mapView.centerX}
+            initialCenterZ={mapView.centerZ}
+            initialHeading={
+              searchParams.get('map3dheading') ? Number(searchParams.get('map3dheading')) : 0
+            }
+            initialPitch={
+              searchParams.get('map3dpitch') ? Number(searchParams.get('map3dpitch')) : 62
+            }
+            initialZoom={mapView.zoom}
+            leaving={map3dLeaving}
+            markerIconBaseUrl={markerIconBaseUrl}
+            // 历史地图只渲染所选版本的瓦片；当前 POI/玩家/体块都要隐藏，
+            // 除非用户显式勾选「叠加当前数据」。否则 3D 平视层会盖住历史瓦片，
+            // 看起来像历史地图没有加载。
+            markers={activeHistoryVersion && !historyOverlaysFromCurrentData ? [] : markerSnapshot}
+            onClose={() => {
+              setMap3dEnabled(false);
+              setMap3dSuppressed(true);
+            }}
+            onControllerReady={(controller) => {
+              map3dControllerRef.current = controller;
+            }}
+            onSelectMarker={(marker) => {
+              const localized = markerSnapshot.find((item) => item.id === marker.id);
+              // 与 2D 标记共用一个入口：路线端点输入聚焦时点击 POI 直接填入端点。
+              if (localized) handleMapMarkerActivate(localized);
+            }}
+            onViewChange={handleMap3dViewChange}
+            routePlan={
+              activeHistoryVersion && !historyOverlaysFromCurrentData ? null : map3dRoutePlan
+            }
+            safeInset={map3dSafeInset}
+            showLinearFeatures={linearFeaturesVisible}
+            showMarkers={markersVisible}
+            showPlayers={playersVisible}
+            // 3D 渲染器在 2D 平视模式也负责铺地面，必须跟随历史版本模板，
+            // 否则画布会用当前瓦片覆盖下面的历史瓦片层。
+            tileTemplate={tileTemplate ?? ''}
+            tileZoomRange={
+              activeHistoryVersion?.zoomRange ?? activeTileProvider?.zoomRange ?? undefined
+            }
+          />
+        ) : null}
         {hasMapOverlay || Boolean(visibleTiles?.tiles.length) ? (
           <div className="map-marker-layer" aria-label={t('map.overlay.aria')}>
             {projectedAdministrativeAreas.length > 0 ? (
@@ -6453,57 +7145,12 @@ export function MapStage() {
             ) : null}
             {rawProjectedShapePois.length > 0 ? (
               <>
-                {webgl25DActive ? (
-                  <LazyMap25DOverlay
-                    areaColorByCategory={areaColorByCategory}
-                    courtyardAreaIds={courtyardAreaIds}
-                    focusedMarkerId={focusedMarkerId}
-                    hoveredMarkerId={hoveredMarkerId}
-                    markers={shapeMarkers}
-                    mapView={mapView}
-                    viewportSize={viewportSize}
-                    visible={webgl25DActive}
-                  />
-                ) : null}
-                {map3dActive ? (
-                  <LazyMap3DView
-                    areaColorByCategory={areaColorByCategory}
-                    browseMode={browseMode}
-                    courtyardAreaIds={courtyardAreaIds}
-                    focusedMarkerId={focusedMarkerId}
-                    initialCenterX={mapView.centerX}
-                    initialCenterZ={mapView.centerZ}
-                    initialHeading={
-                      searchParams.get('map3dheading')
-                        ? Number(searchParams.get('map3dheading'))
-                        : 0
-                    }
-                    initialPitch={
-                      searchParams.get('map3dpitch') ? Number(searchParams.get('map3dpitch')) : 88
-                    }
-                    initialZoom={mapView.zoom}
-                    markerIconBaseUrl={markerIconBaseUrl}
-                    markers={markerSnapshot}
-                    onClose={() => {
-                      setMap3dEnabled(false);
-                      setMap3dSuppressed(true);
-                    }}
-                    onSelectMarker={(marker) => {
-                      const localized = markerSnapshot.find((item) => item.id === marker.id);
-                      if (localized) focusMapMarker(localized);
-                    }}
-                    showLinearFeatures={linearFeaturesVisible}
-                    showMarkers={markersVisible}
-                    showPlayers={playersVisible}
-                    tileTemplate={currentTileTemplate ?? ''}
-                  />
-                ) : null}
                 <div
                   className={[
                     poiCoordinatePickMode
                       ? 'map-shape-poi-layer is-coordinate-pick-through'
                       : 'map-shape-poi-layer',
-                    webgl25DActive || map3dActive ? 'is-webgl-backdrop' : '',
+                    map3dMounted ? 'is-webgl-backdrop' : '',
                   ]
                     .filter(Boolean)
                     .join(' ')}
@@ -6512,127 +7159,183 @@ export function MapStage() {
                     viewBox={`0 0 ${Math.max(1, viewportSize.width)} ${Math.max(1, viewportSize.height)}`}
                     aria-hidden="true"
                   >
-                  {renderedShapePois
-                    .filter((shape) => !shape.extrusion)
-                    .map((shape, index) => {
-                      const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
-                      const maskId = getShapeHoleMaskId('shape', shape, index);
-                      const selectionColor =
-                        shape.extrusion?.highlightColor ?? shape.strokeColor ?? shape.accentColor;
-                      // 卫星图以瓦片为主，区域填充不应抢走点击；只有路网/交通模式允许点体块。
-                      const areaInteractive = !shape.isArea || browseMode !== 'satellite';
-                      return (
-                        <g
-                          className={shape.dimmed ? 'map-extrusion-dimmed' : undefined}
-                          key={`${shape.id}-shape`}
-                        >
-                          <ShapeHoleMask
-                            height={viewportSize.height}
-                            holePaths={shape.holePaths}
-                            id={maskId}
-                            path={shape.path}
-                            width={viewportSize.width}
-                          />
-                          {shape.id === focusedMarkerId && shape.basePath ? (
-                            <>
-                              <path
-                                className="map-extrusion-selected-outline"
-                                d={shape.basePath}
-                                style={
-                                  {
-                                    '--shape-poi-selected-color': selectionColor,
-                                  } as CSSProperties
-                                }
-                              />
-                              {shape.baseHolePaths.map((hole, holeIndex) => (
+                    {renderedShapePois
+                      .filter((shape) => !shape.extrusion)
+                      .map((shape, index) => {
+                        const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
+                        const maskId = getShapeHoleMaskId('shape', shape, index);
+                        const selectionColor =
+                          shape.extrusion?.highlightColor ?? shape.strokeColor ?? shape.accentColor;
+                        // 卫星图以瓦片为主，区域填充不应抢走点击；只有路网/交通模式允许点体块。
+                        const areaInteractive = !shape.isArea || browseMode !== 'satellite';
+                        return (
+                          <g
+                            className={shape.dimmed ? 'map-extrusion-dimmed' : undefined}
+                            key={`${shape.id}-shape`}
+                          >
+                            <ShapeHoleMask
+                              height={viewportSize.height}
+                              holePaths={shape.holePaths}
+                              id={maskId}
+                              path={shape.path}
+                              width={viewportSize.width}
+                            />
+                            {shape.id === focusedMarkerId && shape.basePath ? (
+                              <>
                                 <path
                                   className="map-extrusion-selected-outline"
-                                  d={hole}
-                                  key={`${shape.id}-base-hole-${holeIndex}`}
+                                  d={shape.basePath}
                                   style={
                                     {
                                       '--shape-poi-selected-color': selectionColor,
                                     } as CSSProperties
                                   }
                                 />
-                              ))}
-                            </>
-                          ) : null}
-                          <path
-                            className={[
-                              'map-shape-poi-path',
-                              shape.isArea ? 'is-area' : 'is-line',
-                              shape.isRegionMarker ? 'is-region-marker' : '',
-                              shape.id === focusedMarkerId ? 'is-selected' : '',
-                              shape.id === hoveredMarkerId ? 'is-hovered' : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' ')}
-                            d={shape.path}
-                            mask={
-                              shape.isArea && shape.holePaths.length > 0
-                                ? `url(#${maskId})`
-                                : undefined
-                            }
-                            data-map-marker-id={areaInteractive ? source?.id : undefined}
-                            onPointerDown={handleMapMarkerPointerDown}
-                            onPointerEnter={() => handleMarkerHoverStart(source?.id)}
-                            onPointerLeave={() => handleMarkerHoverEnd(source?.id)}
-                            onClick={() => {
-                              if (areaInteractive && source) {
-                                handleMapMarkerClick(source);
-                              }
-                            }}
-                            style={
-                              {
-                                '--shape-poi-color': shape.accentColor,
-                                '--shape-poi-stroke-color': shape.strokeColor ?? shape.accentColor,
-                                '--shape-poi-stroke-opacity': shape.strokeOpacity ?? 1,
-                                '--shape-poi-fill-color': shape.fillColor ?? shape.accentColor,
-                                '--shape-poi-fill-opacity': shape.fillOpacity ?? 0,
-                                pointerEvents:
-                                  !areaInteractive || poiCoordinatePickMode ? 'none' : undefined,
-                              } as CSSProperties
-                            }
-                          >
-                            <title>{shape.label}</title>
-                          </path>
-                        </g>
-                      );
-                    })}
-                  {renderedShapePois
-                    .filter((shape) => shape.extrusion)
-                    .map((shape, index) => {
-                      const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
-                      const maskId = getShapeHoleMaskId('shape', shape, index);
-                      const extrusion = shape.extrusion;
-                      if (!extrusion) return null;
-                      const selectionColor =
-                        extrusion.highlightColor ?? shape.strokeColor ?? shape.accentColor;
-                      const areaInteractive = !shape.isArea || browseMode !== 'satellite';
-                      return (
-                        <g
-                          className={shape.dimmed ? 'map-extrusion-dimmed' : undefined}
-                          key={`${shape.id}-extrusion`}
-                        >
-                          <ShapeHoleMask
-                            height={viewportSize.height}
-                            holePaths={shape.holePaths}
-                            id={maskId}
-                            path={shape.path}
-                            width={viewportSize.width}
-                          />
-                          {extrusion.walls.map((wall, wallIndex) => (
+                                {shape.baseHolePaths.map((hole, holeIndex) => (
+                                  <path
+                                    className="map-extrusion-selected-outline"
+                                    d={hole}
+                                    key={`${shape.id}-base-hole-${holeIndex}`}
+                                    style={
+                                      {
+                                        '--shape-poi-selected-color': selectionColor,
+                                      } as CSSProperties
+                                    }
+                                  />
+                                ))}
+                              </>
+                            ) : null}
                             <path
                               className={[
-                                'map-shape-poi-wall',
+                                'map-shape-poi-path',
+                                shape.isArea ? 'is-area' : 'is-line',
+                                shape.isRegionMarker ? 'is-region-marker' : '',
+                                shape.id === focusedMarkerId ? 'is-selected' : '',
                                 shape.id === hoveredMarkerId ? 'is-hovered' : '',
                               ]
                                 .filter(Boolean)
                                 .join(' ')}
-                              d={wall.d}
+                              d={shape.path}
+                              mask={
+                                shape.isArea && shape.holePaths.length > 0
+                                  ? `url(#${maskId})`
+                                  : undefined
+                              }
                               data-map-marker-id={areaInteractive ? source?.id : undefined}
-                              key={`${shape.id}-extrusion-wall-${wallIndex}`}
+                              onPointerDown={handleMapMarkerPointerDown}
+                              onPointerEnter={() => handleMarkerHoverStart(source?.id)}
+                              onPointerLeave={() => handleMarkerHoverEnd(source?.id)}
+                              onClick={() => {
+                                if (areaInteractive && source) {
+                                  handleMapMarkerClick(source);
+                                }
+                              }}
+                              style={
+                                {
+                                  '--shape-poi-color': shape.accentColor,
+                                  '--shape-poi-stroke-color':
+                                    shape.strokeColor ?? shape.accentColor,
+                                  '--shape-poi-stroke-opacity': shape.strokeOpacity ?? 1,
+                                  '--shape-poi-fill-color': shape.fillColor ?? shape.accentColor,
+                                  '--shape-poi-fill-opacity': shape.fillOpacity ?? 0,
+                                  pointerEvents:
+                                    !areaInteractive || poiCoordinatePickMode ? 'none' : undefined,
+                                } as CSSProperties
+                              }
+                            >
+                              <title>{shape.label}</title>
+                            </path>
+                          </g>
+                        );
+                      })}
+                    {renderedShapePois
+                      .filter((shape) => shape.extrusion)
+                      .map((shape, index) => {
+                        const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
+                        const maskId = getShapeHoleMaskId('shape', shape, index);
+                        const extrusion = shape.extrusion;
+                        if (!extrusion) return null;
+                        const selectionColor =
+                          extrusion.highlightColor ?? shape.strokeColor ?? shape.accentColor;
+                        const areaInteractive = !shape.isArea || browseMode !== 'satellite';
+                        return (
+                          <g
+                            className={shape.dimmed ? 'map-extrusion-dimmed' : undefined}
+                            key={`${shape.id}-extrusion`}
+                          >
+                            <ShapeHoleMask
+                              height={viewportSize.height}
+                              holePaths={shape.holePaths}
+                              id={maskId}
+                              path={shape.path}
+                              width={viewportSize.width}
+                            />
+                            {extrusion.walls.map((wall, wallIndex) => (
+                              <path
+                                className={[
+                                  'map-shape-poi-wall',
+                                  shape.id === hoveredMarkerId ? 'is-hovered' : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                                d={wall.d}
+                                data-map-marker-id={areaInteractive ? source?.id : undefined}
+                                key={`${shape.id}-extrusion-wall-${wallIndex}`}
+                                onPointerDown={handleMapMarkerPointerDown}
+                                onPointerEnter={() => handleMarkerHoverStart(shape.id)}
+                                onPointerLeave={() => handleMarkerHoverEnd(shape.id)}
+                                onClick={() => {
+                                  if (areaInteractive && source) {
+                                    handleMapMarkerClick(source);
+                                  }
+                                }}
+                                style={
+                                  {
+                                    '--shape-poi-wall-color': wall.color,
+                                    '--shape-poi-wall-opacity': EXTRUSION_WALL_OPACITY,
+                                    pointerEvents: poiCoordinatePickMode ? 'none' : undefined,
+                                  } as CSSProperties
+                                }
+                              />
+                            ))}
+                            {shape.id === focusedMarkerId && shape.basePath ? (
+                              <>
+                                <path
+                                  className="map-extrusion-selected-outline"
+                                  d={shape.basePath}
+                                  style={
+                                    {
+                                      '--shape-poi-selected-color': selectionColor,
+                                    } as CSSProperties
+                                  }
+                                />
+                                {shape.baseHolePaths.map((hole, holeIndex) => (
+                                  <path
+                                    className="map-extrusion-selected-outline"
+                                    d={hole}
+                                    key={`${shape.id}-base-hole-${holeIndex}`}
+                                    style={
+                                      {
+                                        '--shape-poi-selected-color': selectionColor,
+                                      } as CSSProperties
+                                    }
+                                  />
+                                ))}
+                              </>
+                            ) : null}
+                            <path
+                              className={[
+                                'map-shape-poi-path',
+                                'is-area',
+                                'is-extrusion-top',
+                                shape.id === focusedMarkerId ? 'is-selected' : '',
+                                shape.id === hoveredMarkerId ? 'is-hovered' : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                              d={shape.path}
+                              mask={shape.holePaths.length > 0 ? `url(#${maskId})` : undefined}
+                              data-map-marker-id={areaInteractive ? source?.id : undefined}
                               onPointerDown={handleMapMarkerPointerDown}
                               onPointerEnter={() => handleMarkerHoverStart(shape.id)}
                               onPointerLeave={() => handleMarkerHoverEnd(shape.id)}
@@ -6643,133 +7346,79 @@ export function MapStage() {
                               }}
                               style={
                                 {
-                                  '--shape-poi-wall-color': wall.color,
-                                  '--shape-poi-wall-opacity': EXTRUSION_WALL_OPACITY,
-                                  pointerEvents: poiCoordinatePickMode ? 'none' : undefined,
+                                  '--shape-poi-fill-color': extrusion.roofColor,
+                                  '--shape-poi-fill-opacity': extrusion.roofOpacity,
+                                  '--shape-poi-stroke-color': extrusion.roofStrokeColor,
+                                  '--shape-poi-stroke-opacity': 0.75,
+                                  pointerEvents:
+                                    !areaInteractive || poiCoordinatePickMode ? 'none' : undefined,
                                 } as CSSProperties
                               }
-                            />
-                          ))}
-                          {shape.id === focusedMarkerId && shape.basePath ? (
-                            <>
-                              <path
-                                className="map-extrusion-selected-outline"
-                                d={shape.basePath}
-                                style={
-                                  {
-                                    '--shape-poi-selected-color': selectionColor,
-                                  } as CSSProperties
-                                }
-                              />
-                              {shape.baseHolePaths.map((hole, holeIndex) => (
-                                <path
-                                  className="map-extrusion-selected-outline"
-                                  d={hole}
-                                  key={`${shape.id}-base-hole-${holeIndex}`}
-                                  style={
-                                    {
-                                      '--shape-poi-selected-color': selectionColor,
-                                    } as CSSProperties
-                                  }
-                                />
-                              ))}
-                            </>
-                          ) : null}
-                          <path
-                            className={[
-                              'map-shape-poi-path',
-                              'is-area',
-                              'is-extrusion-top',
-                              shape.id === focusedMarkerId ? 'is-selected' : '',
-                              shape.id === hoveredMarkerId ? 'is-hovered' : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' ')}
-                            d={shape.path}
-                            mask={shape.holePaths.length > 0 ? `url(#${maskId})` : undefined}
-                            data-map-marker-id={areaInteractive ? source?.id : undefined}
-                            onPointerDown={handleMapMarkerPointerDown}
-                            onPointerEnter={() => handleMarkerHoverStart(shape.id)}
-                            onPointerLeave={() => handleMarkerHoverEnd(shape.id)}
-                            onClick={() => {
-                              if (areaInteractive && source) {
-                                handleMapMarkerClick(source);
-                              }
-                            }}
-                            style={
-                              {
-                                '--shape-poi-fill-color': extrusion.roofColor,
-                                '--shape-poi-fill-opacity': extrusion.roofOpacity,
-                                '--shape-poi-stroke-color': extrusion.roofStrokeColor,
-                                '--shape-poi-stroke-opacity': 0.75,
-                                pointerEvents:
-                                  !areaInteractive || poiCoordinatePickMode ? 'none' : undefined,
-                              } as CSSProperties
-                            }
-                          >
-                            <title>{shape.label}</title>
-                          </path>
-                        </g>
-                      );
-                    })}
-                </svg>
-                {fadeShapePois.map(({ item: shape, leaving }) => {
-                  const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
-                  // 体块独立于标记点：标记点隐藏时只保留体块，不显示区域文字标签。
-                  const showCenterLabel = markersVisible || shape.id === focusedMarkerId;
-                  // 标签锚点被更近的体块顶面挡住时不再绘制，避免楼后 POI 浮在楼顶。
-                  const labelOccluded = isLabelOccluded(
-                    shape.centerLeft,
-                    shape.centerTop,
-                    shape.id,
-                  );
-                  return source && showCenterLabel && !labelOccluded ? (
-                    <button
-                      className={[
-                        'map-shape-poi-center',
-                        `is-${shape.labelMode}`,
-                        shape.isArea ? 'is-area-poi' : '',
-                        shape.dimmed ? 'map-extrusion-dimmed-label' : '',
-                        shape.id === focusedMarkerId ? 'is-selected' : '',
-                        shape.id === hoveredMarkerId ? 'is-hovered' : '',
-                        leaving ? 'is-overlay-leaving' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      type="button"
-                      data-map-marker-id={source.id}
-                      key={`${shape.id}-center`}
-                      onPointerDown={handleMapMarkerPointerDown}
-                      onPointerEnter={() => handleMarkerHoverStart(source.id)}
-                      onPointerLeave={() => handleMarkerHoverEnd(source.id)}
-                      onClick={() => {
-                        handleMapMarkerClick(source);
-                      }}
-                      style={
-                        {
-                          '--shape-poi-left': `${shape.centerLeft}px`,
-                          '--shape-poi-top': `${shape.centerTop}px`,
-                          '--shape-poi-color': shape.isArea
-                            ? (shape.fillColor ?? shape.strokeColor ?? shape.accentColor)
-                            : shape.accentColor,
-                          '--map-poi-label-color': resolvePoiSemanticColor(
-                            source.categoryId,
-                            areaColorByCategory,
-                          ),
-                          '--map-poi-label-stroke-color': 'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
-                        } as CSSProperties
-                      }
-                    >
-                      {shape.labelMode === 'representative' ? (
-                        <MarkerListIcon marker={source} iconBaseUrl={markerIconBaseUrl} />
-                      ) : null}
-                      {shape.showLabel ? (
-                        <span className="map-marker-label">{shape.label}</span>
-                      ) : null}
-                    </button>
-                  ) : null;
-                })}
-              </div>
+                            >
+                              <title>{shape.label}</title>
+                            </path>
+                          </g>
+                        );
+                      })}
+                  </svg>
+                  {fadeShapePois.map(({ item: shape, leaving }) => {
+                    const source = shapeOverlaySource.find((marker) => marker.id === shape.id);
+                    // 体块独立于标记点：标记点隐藏时只保留体块，不显示区域文字标签。
+                    const showCenterLabel = markersVisible || shape.id === focusedMarkerId;
+                    // 标签锚点被更近的体块顶面挡住时不再绘制，避免楼后 POI 浮在楼顶。
+                    const labelOccluded = isLabelOccluded(
+                      shape.centerLeft,
+                      shape.centerTop,
+                      shape.id,
+                    );
+                    return source && showCenterLabel && !labelOccluded ? (
+                      <button
+                        className={[
+                          'map-shape-poi-center',
+                          `is-${shape.labelMode}`,
+                          shape.isArea ? 'is-area-poi' : '',
+                          shape.dimmed ? 'map-extrusion-dimmed-label' : '',
+                          shape.id === focusedMarkerId ? 'is-selected' : '',
+                          shape.id === hoveredMarkerId ? 'is-hovered' : '',
+                          leaving ? 'is-overlay-leaving' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        type="button"
+                        data-map-marker-id={source.id}
+                        key={`${shape.id}-center`}
+                        onPointerDown={handleMapMarkerPointerDown}
+                        onPointerEnter={() => handleMarkerHoverStart(source.id)}
+                        onPointerLeave={() => handleMarkerHoverEnd(source.id)}
+                        onClick={() => {
+                          handleMapMarkerClick(source);
+                        }}
+                        style={
+                          {
+                            '--shape-poi-left': `${shape.centerLeft}px`,
+                            '--shape-poi-top': `${shape.centerTop}px`,
+                            '--shape-poi-color': shape.isArea
+                              ? (shape.fillColor ?? shape.strokeColor ?? shape.accentColor)
+                              : shape.accentColor,
+                            '--map-poi-label-color': resolvePoiSemanticColor(
+                              source.categoryId,
+                              areaColorByCategory,
+                            ),
+                            '--map-poi-label-stroke-color':
+                              'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
+                          } as CSSProperties
+                        }
+                      >
+                        {shape.labelMode === 'representative' ? (
+                          <MarkerListIcon marker={source} iconBaseUrl={markerIconBaseUrl} />
+                        ) : null}
+                        {shape.showLabel ? (
+                          <span className="map-marker-label">{shape.label}</span>
+                        ) : null}
+                      </button>
+                    ) : null;
+                  })}
+                </div>
               </>
             ) : null}
             {projectedGuideMarkers.map((marker) => (
@@ -6866,7 +7515,8 @@ export function MapStage() {
                             sourceMarker?.categoryId,
                             areaColorByCategory,
                           ),
-                          '--map-poi-label-stroke-color': 'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
+                          '--map-poi-label-stroke-color':
+                            'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
                         } as CSSProperties
                       }
                       title={t('map.overlay.linearPoiTitle', {
@@ -6896,73 +7546,76 @@ export function MapStage() {
             {renderedFadeMarkers.map(({ item: marker, leaving }) => {
               const labelOccluded = isLabelOccluded(marker.left, marker.top);
               return (
-              <button
-                className={[
-                  'map-marker-dot',
-                  !marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId)
-                    ? 'has-label'
-                    : '',
-                  !marker.iconUrl && !marker.hideIcon ? 'has-fallback-icon' : '',
-                  marker.hideIcon ? 'is-icon-hidden' : '',
-                  marker.id === focusedMarkerId ? 'is-selected' : '',
-                  marker.roadKind ? `is-${marker.roadKind}` : '',
-                  marker.playerPresence === 'offline' ? 'is-offline' : '',
-                  marker.isPlayer ? 'is-player' : '',
-                  marker.isCurrentAccount ? 'is-current-account' : '',
-                  marker.transitOperationStatus === 'planned' ? 'is-transit-planned' : '',
-                  marker.id === hoveredMarkerId ? 'is-hovered' : '',
-                  leaving ? 'is-overlay-leaving' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                type="button"
-                aria-label={t('map.overlay.viewMarker', { name: marker.label })}
-                data-map-marker-id={marker.id}
-                key={marker.id}
-                onPointerDown={handleMapMarkerPointerDown}
-                onPointerEnter={() => handleMarkerHoverStart(marker.id)}
-                onPointerLeave={() => handleMarkerHoverEnd(marker.id)}
-                onClick={() => {
-                  const source = pointMarkers.find((item) => item.id === marker.id);
-                  if (source) {
-                    handleMapMarkerClick(source);
+                <button
+                  className={[
+                    'map-marker-dot',
+                    !marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId)
+                      ? 'has-label'
+                      : '',
+                    !marker.iconUrl && !marker.hideIcon ? 'has-fallback-icon' : '',
+                    marker.hideIcon ? 'is-icon-hidden' : '',
+                    marker.id === focusedMarkerId ? 'is-selected' : '',
+                    marker.roadKind ? `is-${marker.roadKind}` : '',
+                    marker.playerPresence === 'offline' ? 'is-offline' : '',
+                    marker.isPlayer ? 'is-player' : '',
+                    marker.isCurrentAccount ? 'is-current-account' : '',
+                    marker.transitOperationStatus === 'planned' ? 'is-transit-planned' : '',
+                    marker.id === hoveredMarkerId ? 'is-hovered' : '',
+                    leaving ? 'is-overlay-leaving' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  type="button"
+                  aria-label={t('map.overlay.viewMarker', { name: marker.label })}
+                  data-map-marker-id={marker.id}
+                  key={marker.id}
+                  onPointerDown={handleMapMarkerPointerDown}
+                  onPointerEnter={() => handleMarkerHoverStart(marker.id)}
+                  onPointerLeave={() => handleMarkerHoverEnd(marker.id)}
+                  onClick={() => {
+                    const source = pointMarkers.find((item) => item.id === marker.id);
+                    if (source) {
+                      handleMapMarkerClick(source);
+                    }
+                  }}
+                  style={
+                    {
+                      '--marker-left': `${marker.left}px`,
+                      '--marker-top': `${marker.top}px`,
+                      // 选中描边与填充共用分类色，避免和分类图标的主色脱节。
+                      '--map-marker-accent-color': getMapAreaFillColor(
+                        marker.categoryId,
+                        areaColorByCategory,
+                      ),
+                      // 标签文字统一取分类语义色；道路也走 road 的语义色，不再保留白字特例。
+                      '--map-poi-label-color': resolvePoiSemanticColor(
+                        marker.categoryId,
+                        areaColorByCategory,
+                      ),
+                      '--map-poi-label-stroke-color':
+                        'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
+                    } as CSSProperties
                   }
-                }}
-                style={
-                  {
-                    '--marker-left': `${marker.left}px`,
-                    '--marker-top': `${marker.top}px`,
-                    // 选中描边与填充共用分类色，避免和分类图标的主色脱节。
-                    '--map-marker-accent-color': getMapAreaFillColor(
-                      marker.categoryId,
-                      areaColorByCategory,
-                    ),
-                    // 标签文字统一取分类语义色；道路也走 road 的语义色，不再保留白字特例。
-                    '--map-poi-label-color': resolvePoiSemanticColor(
-                      marker.categoryId,
-                      areaColorByCategory,
-                    ),
-                    '--map-poi-label-stroke-color': 'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
-                  } as CSSProperties
-                }
-                title={t('map.overlay.markerTitle', {
-                  name: marker.label,
-                  x: marker.x,
-                  z: marker.z,
-                })}
-              >
-                {marker.transitOperationStatus === 'planned' ? (
-                  <span className="map-transit-planned-station" aria-hidden="true" />
-                ) : marker.dynamicSymbol ? (
-                  <DynamicMapMarkerSymbol symbol={marker.dynamicSymbol} />
-                ) : marker.iconUrl ? (
-                  <img src={marker.iconUrl} alt="" draggable={false} />
-                ) : null}
-                <MaterialSymbol name={marker.symbolIcon ?? 'location_on'} aria-hidden="true" />
-                {!labelOccluded && !marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId) ? (
-                  <span className="map-marker-label">{marker.label}</span>
-                ) : null}
-              </button>
+                  title={t('map.overlay.markerTitle', {
+                    name: marker.label,
+                    x: marker.x,
+                    z: marker.z,
+                  })}
+                >
+                  {marker.transitOperationStatus === 'planned' ? (
+                    <span className="map-transit-planned-station" aria-hidden="true" />
+                  ) : marker.dynamicSymbol ? (
+                    <DynamicMapMarkerSymbol symbol={marker.dynamicSymbol} />
+                  ) : marker.iconUrl ? (
+                    <img src={marker.iconUrl} alt="" draggable={false} />
+                  ) : null}
+                  <MaterialSymbol name={marker.symbolIcon ?? 'location_on'} aria-hidden="true" />
+                  {!labelOccluded &&
+                  !marker.isPlayer &&
+                  (marker.showLabel || marker.id === focusedMarkerId) ? (
+                    <span className="map-marker-label">{marker.label}</span>
+                  ) : null}
+                </button>
               );
             })}
           </div>
@@ -7028,12 +7681,26 @@ export function MapStage() {
           label={t('map.toolbar.reset')}
           onClick={resetView}
         />
+        {webglRenderAvailable ? (
+          <IconButton
+            variant="icon"
+            className={map3dActive ? 'is-active' : undefined}
+            icon="view_in_ar"
+            label={t('map.toolbar.toggle3d')}
+            title={historyLocks2D ? t('map.history.3dNeedsOverlay') : t('map.layer.map3dHint')}
+            aria-pressed={map3dActive}
+            disabled={historyLocks2D}
+            onClick={toggleMap3d}
+          />
+        ) : null}
         <button
           ref={measureButtonRef}
           className={measureMode ? 'icon-button is-active' : 'icon-button'}
           type="button"
           aria-label={t('map.measure.entry')}
           aria-pressed={measureMode !== null}
+          disabled={map3dActive}
+          title={map3dActive ? t('map.measure.unsupported3d') : undefined}
           onClick={() => {
             if (measureMode) {
               exitMeasure();
@@ -7044,39 +7711,195 @@ export function MapStage() {
         >
           <span className="material-symbols-outlined">straighten</span>
         </button>
-        <button
-          className={layerPanelOpen ? 'icon-button is-active' : 'icon-button'}
-          type="button"
-          aria-label={t('map.layer.open')}
+        <IconButton
+          variant="icon"
+          className={layerPanelOpen ? 'is-active' : undefined}
+          icon="layers"
+          label={t('map.layer.open')}
           aria-expanded={layerPanelOpen}
           aria-controls="map-layer-panel"
           onClick={() => setLayerPanelOpen((current) => !current)}
-        >
-          <span className="material-symbols-outlined">layers</span>
-        </button>
+        />
       </div>
+
+      {map3dActive && map3dMounted ? (
+        <div
+          ref={map3dControlsRef}
+          className={
+            map3dControlsPosition ? 'map-3d-control-bar is-positioned' : 'map-3d-control-bar'
+          }
+          role="group"
+          aria-label={t('map.3d.title')}
+          onPointerDown={(event) => event.stopPropagation()}
+          style={
+            map3dControlsPosition
+              ? {
+                  left: `${map3dControlsPosition.left}px`,
+                  top: `${map3dControlsPosition.top}px`,
+                  bottom: 'auto',
+                  transform: 'none',
+                }
+              : undefined
+          }
+        >
+          <span
+            className="map-3d-control-bar-handle"
+            role="button"
+            tabIndex={0}
+            aria-label={t('map.measure.dragHint')}
+            title={t('map.measure.dragHint')}
+            onPointerDown={handleMap3dControlsDragStart}
+            onPointerMove={handleMap3dControlsDragMove}
+            onPointerUp={handleMap3dControlsDragEnd}
+            onPointerCancel={handleMap3dControlsDragEnd}
+          >
+            <span className="material-symbols-outlined is-grip" aria-hidden="true">
+              open_with
+            </span>
+          </span>
+          <span className="map-3d-control-bar-divider" aria-hidden="true" />
+          {!map3dControlsCollapsed ? (
+            <>
+              <button
+                type="button"
+                aria-label={t('map.3d.rotateLeft')}
+                title={t('map.3d.rotateLeft')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  // 与 Q 键的调换保持一致：左转按钮使用与 Q 相同的旋转方向。
+                  map3dControllerRef.current?.rotateBy(15);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  turn_left
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={t('map.3d.pitchDown')}
+                title={t('map.3d.pitchDown')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  map3dControllerRef.current?.pitchBy(-8);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  keyboard_arrow_down
+                </span>
+              </button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            aria-label={t('map.3d.reset')}
+            title={t('map.3d.reset')}
+            onClick={() => {
+              lastControlsInteractionRef.current = Date.now();
+              map3dControllerRef.current?.resetView();
+            }}
+          >
+            <span className="map-3d-compass-stage" aria-hidden="true">
+              <span
+                className="map-3d-compass-3d"
+                style={
+                  {
+                    '--map-3d-compass-rotation': `${map3dOrientation.heading}deg`,
+                    '--map-3d-compass-tilt': `${90 - map3dOrientation.pitch}deg`,
+                  } as CSSProperties
+                }
+              >
+                <span className="map-3d-compass-ring">
+                  <span className="map-3d-compass">
+                    <span className="material-symbols-outlined">navigation</span>
+                  </span>
+                </span>
+              </span>
+            </span>
+          </button>
+          {!map3dControlsCollapsed ? (
+            <>
+              <button
+                type="button"
+                aria-label={t('map.3d.pitchUp')}
+                title={t('map.3d.pitchUp')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  map3dControllerRef.current?.pitchBy(8);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  keyboard_arrow_up
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={t('map.3d.rotateRight')}
+                title={t('map.3d.rotateRight')}
+                onClick={() => {
+                  lastControlsInteractionRef.current = Date.now();
+                  map3dControllerRef.current?.rotateBy(-15);
+                }}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  turn_right
+                </span>
+              </button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            className="map-3d-control-bar-toggle"
+            aria-label={t(
+              map3dControlsCollapsed ? 'map.3d.expandControls' : 'map.3d.collapseControls',
+            )}
+            title={t(map3dControlsCollapsed ? 'map.3d.expandControls' : 'map.3d.collapseControls')}
+            aria-expanded={!map3dControlsCollapsed}
+            onClick={() => {
+              lastControlsInteractionRef.current = Date.now();
+              setMap3dControlsCollapsed((current) => !current);
+            }}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              {map3dControlsCollapsed ? 'unfold_more' : 'unfold_less'}
+            </span>
+          </button>
+        </div>
+      ) : null}
 
       {layerPanelOpen ? (
         <aside className="map-layer-panel" id="map-layer-panel" aria-label={t('map.layer.aria')}>
-          <SegmentedControl
-            className="map-browse-mode-control"
-            role="tablist"
-            ariaLabel={t('map.layer.modeAria')}
-            value={browseMode}
-            onChange={setBrowseMode}
-            options={mapBrowseModes.map((mode) => ({
-              value: mode.value,
-              label: (
-                <>
-                  <span className="material-symbols-outlined" aria-hidden="true">
-                    {mode.icon}
-                  </span>
-                  <span>{t(mode.labelKey)}</span>
-                </>
-              ),
-            }))}
-          />
-          {browseMode === 'satellite' && tileProviders.length > 1 ? (
+          <div
+            ref={browseModeControlWrapRef}
+            className={
+              compactMapModeLabels
+                ? 'map-browse-mode-control-wrap is-label-compact'
+                : 'map-browse-mode-control-wrap'
+            }
+            data-mode-count={mapModeOptions.length}
+          >
+            <SegmentedControl
+              className="map-browse-mode-control"
+              role="tablist"
+              ariaLabel={t('map.layer.modeAria')}
+              value={activeMapMode}
+              onChange={selectMapMode}
+              options={mapModeOptions.map((mode) => ({
+                value: mode.value,
+                // 紧凑模式会隐藏非选中项文字，这里保留可访问名称与悬停提示。
+                ariaLabel: t(mode.labelKey),
+                title: t(mode.labelKey),
+                label: (
+                  <>
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      {mode.icon}
+                    </span>
+                    <span>{t(mode.labelKey)}</span>
+                  </>
+                ),
+              }))}
+            />
+          </div>
+          {activeMapMode === 'satellite' && tileProviders.length > 1 ? (
             <label className="map-tile-provider-select">
               <span className="material-symbols-outlined" aria-hidden="true">
                 map
@@ -7097,182 +7920,177 @@ export function MapStage() {
               </span>
             </label>
           ) : null}
-          <section className="map-history-panel" aria-label={t('map.history.title')}>
-            <div className="map-history-header">
-              <span className="material-symbols-outlined" aria-hidden="true">
-                history
-              </span>
-              <strong>{t('map.history.title')}</strong>
-              {activeHistoryVersion ? (
-                <span className="map-history-badge">
-                  {historyPosition >= 0
-                    ? t('map.history.position', {
-                        index: historyPosition + 1,
-                        total: navigableHistoryVersions.length,
-                      })
-                    : t('map.history.unknownPosition')}
-                </span>
-              ) : null}
-            </div>
+          {activeMapMode === 'history' ? (
+            <section className="map-history-panel" aria-label={t('map.history.title')}>
+              {sortedHistoryVersions.length === 0 ? (
+                <p className="map-history-note">{t('map.history.empty')}</p>
+              ) : (
+                <>
+                  <label className="map-tile-provider-select map-history-version-field">
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      history
+                    </span>
+                    <span>
+                      <strong>{t('map.history.versionLabel')}</strong>
+                      <select
+                        className="map-history-select"
+                        value={historyVersionId ?? ''}
+                        aria-label={t('map.history.selectAria')}
+                        onChange={(event) =>
+                          selectHistoryVersion(event.currentTarget.value || null)
+                        }
+                      >
+                        <option value="">{t('map.history.optionCurrent')}</option>
+                        {sortedHistoryVersions.map((version) => (
+                          <option value={version.id} key={version.id}>
+                            {formatHistoryVersionOption(version, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </span>
+                  </label>
 
-            {sortedHistoryVersions.length === 0 ? (
-              <p className="map-history-note">{t('map.history.empty')}</p>
-            ) : (
-              <>
-                <select
-                  className="map-history-select"
-                  value={historyVersionId ?? ''}
-                  aria-label={t('map.history.selectAria')}
-                  onChange={(event) => selectHistoryVersion(event.currentTarget.value || null)}
-                >
-                  <option value="">{t('map.history.optionCurrent')}</option>
-                  {sortedHistoryVersions.map((version) => (
-                    <option value={version.id} key={version.id}>
-                      {formatHistoryVersionOption(version, t)}
-                    </option>
-                  ))}
-                </select>
+                  <div className="map-history-switch">
+                    <Button
+                      variant="secondary"
+                      disabled={!previousHistoryVersion}
+                      aria-keyshortcuts="Alt+ArrowLeft"
+                      onClick={() =>
+                        previousHistoryVersion && selectHistoryVersion(previousHistoryVersion.id)
+                      }
+                    >
+                      {t('map.history.previous')}
+                    </Button>
+                    <span className="map-history-position">
+                      {activeHistoryVersion
+                        ? historyPosition >= 0
+                          ? t('map.history.position', {
+                              index: historyPosition + 1,
+                              total: navigableHistoryVersions.length,
+                            })
+                          : t('map.history.unknownPosition')
+                        : t('map.history.currentCaption')}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      disabled={!nextHistoryVersion}
+                      aria-keyshortcuts="Alt+ArrowRight"
+                      onClick={() =>
+                        nextHistoryVersion && selectHistoryVersion(nextHistoryVersion.id)
+                      }
+                    >
+                      {t('map.history.next')}
+                    </Button>
+                  </div>
 
-                <div className="map-history-switch">
-                  <Button
-                    variant="secondary"
-                    disabled={!previousHistoryVersion}
-                    aria-keyshortcuts="Alt+ArrowLeft"
-                    onClick={() =>
-                      previousHistoryVersion && selectHistoryVersion(previousHistoryVersion.id)
-                    }
-                  >
-                    {t('map.history.previous')}
-                  </Button>
-                  <span className="map-history-position">
-                    {activeHistoryVersion
-                      ? historyPosition >= 0
-                        ? t('map.history.position', {
-                            index: historyPosition + 1,
-                            total: navigableHistoryVersions.length,
-                          })
-                        : t('map.history.unknownPosition')
-                      : t('map.history.currentCaption')}
-                  </span>
-                  <Button
-                    variant="secondary"
-                    disabled={!nextHistoryVersion}
-                    aria-keyshortcuts="Alt+ArrowRight"
-                    onClick={() =>
-                      nextHistoryVersion && selectHistoryVersion(nextHistoryVersion.id)
-                    }
-                  >
-                    {t('map.history.next')}
-                  </Button>
-                </div>
-
-                {activeHistoryVersion ? (
-                  <>
-                    <p className="map-history-note">
-                      {formatHistoryVersionMeta(activeHistoryVersion, t)}
-                    </p>
-                    <label className="map-history-current-data">
-                      <input
-                        type="checkbox"
-                        checked={historyOverlaysFromCurrentData}
-                        onChange={(event) => {
-                          const checked = event.currentTarget.checked;
-                          setHistoryOverlaysFromCurrentData(checked);
-                          setMarkersVisible(checked);
-                          setPlayersVisible(checked);
-                          setLinearFeaturesVisible(checked);
-                        }}
-                      />
-                      <span>{t('map.history.showCurrentData')}</span>
-                    </label>
-                    {historyOverlaysFromCurrentData ? (
-                      <p className="map-history-warning">{t('map.history.currentDataBadge')}</p>
-                    ) : null}
-                    <div className="map-history-actions">
-                      <Button variant="secondary" onClick={() => void shareHistoryView()}>
-                        {t('map.history.share')}
-                      </Button>
-                      <Button variant="secondary" onClick={returnToCurrentMap}>
-                        {t('map.history.returnCurrent')}
-                      </Button>
-                    </div>
-                    {historyShareStatus ? (
-                      <p className="map-history-note" role="status">
-                        {historyShareStatus}
+                  {activeHistoryVersion ? (
+                    <>
+                      <p className="map-history-note">
+                        {formatHistoryVersionMeta(activeHistoryVersion, t)}
                       </p>
-                    ) : null}
-                  </>
-                ) : null}
-              </>
-            )}
+                      <label className="map-history-current-data">
+                        <input
+                          type="checkbox"
+                          checked={historyOverlaysFromCurrentData}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            setHistoryOverlaysFromCurrentData(checked);
+                            setMarkersVisible(checked);
+                            setPlayersVisible(checked);
+                            setLinearFeaturesVisible(checked);
+                          }}
+                        />
+                        <span>{t('map.history.showCurrentData')}</span>
+                      </label>
+                      {historyOverlaysFromCurrentData ? (
+                        <p className="map-history-warning">{t('map.history.currentDataBadge')}</p>
+                      ) : null}
+                      <div className="map-history-actions">
+                        <Button
+                          variant="secondary"
+                          icon="share"
+                          onClick={() => void shareHistoryView()}
+                        >
+                          {t('map.history.share')}
+                        </Button>
+                      </div>
+                      {historyShareStatus ? (
+                        <p className="map-history-note" role="status">
+                          {historyShareStatus}
+                        </p>
+                      ) : null}
+                    </>
+                  ) : null}
+                </>
+              )}
 
-            {historyNotice ? (
-              <p className="map-history-warning" role="status">
-                {getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
-              </p>
-            ) : null}
-          </section>
+              {historyNotice ? (
+                <p className="map-history-warning" role="status">
+                  {getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
           <p className="map-layer-note">
-            {browseMode === 'satellite'
-              ? t('map.layer.noteSatellite', {
-                  name:
-                    activeTileProviderName ??
-                    activeTileProvider?.name ??
-                    t('map.source.tileFallback'),
-                })
-              : browseMode === 'road-network'
-                ? t('map.layer.noteRoadNetwork')
-                : t('map.layer.noteTraffic')}
+            {activeMapMode === 'history'
+              ? t('map.layer.noteHistory')
+              : activeMapMode === 'satellite'
+                ? t('map.layer.noteSatellite', {
+                    name:
+                      activeTileProviderName ??
+                      activeTileProvider?.name ??
+                      t('map.source.tileFallback'),
+                  })
+                : activeMapMode === 'road-network'
+                  ? t('map.layer.noteRoadNetwork')
+                  : t('map.layer.noteTraffic')}
           </p>
-          <div className="map-layer-option-list">
-            <MapLayerToggle
-              icon="location_on"
-              title={t('map.layer.markers')}
-              detail={markersVisible ? t('map.layer.markersVisible') : t('map.layer.markersHidden')}
-              checked={markersVisible}
-              onChange={setMarkersVisible}
-            />
-            {browseMode !== 'satellite' ? (
+          {activeMapMode !== 'history' || historyOverlaysFromCurrentData ? (
+            <div className="map-layer-option-list">
               <MapLayerToggle
-                icon="view_in_ar"
-                title={t('map.layer.perspective')}
+                icon="location_on"
+                title={t('map.layer.markers')}
                 detail={
-                  perspective2_5dVisible
-                    ? t('map.layer.perspectiveVisible')
-                    : t('map.layer.perspectiveHidden')
+                  markersVisible ? t('map.layer.markersVisible') : t('map.layer.markersHidden')
                 }
-                checked={perspective2_5dVisible}
-                onChange={setPerspective2_5dVisible}
+                checked={markersVisible}
+                onChange={setMarkersVisible}
               />
-            ) : null}
-            <MapLayerToggle
-              icon="person_pin_circle"
-              title={t('map.layer.players')}
-              detail={playersVisible ? t('map.layer.playersVisible') : t('map.layer.playersHidden')}
-              checked={playersVisible}
-              onChange={setPlayersVisible}
-            />
-            <MapLayerToggle
-              icon="route"
-              title={t('map.layer.linearFeatures')}
-              detail={
-                linearFeaturesVisible
-                  ? t('map.layer.linearFeaturesVisible')
-                  : t('map.layer.linearFeaturesHidden')
-              }
-              checked={linearFeaturesVisible}
-              onChange={setLinearFeaturesVisible}
-            />
-          </div>
-          <Button
-            variant="primary"
-            icon="add_location_alt"
-            disabled={publicPoiCategories.length === 0}
-            onClick={() => setPoiSubmitDialogOpen(true)}
-          >
-            {t('map.layer.submitPoi')}
-          </Button>
-          {poiSubmitStatus ? <p className="map-source-note">{poiSubmitStatus}</p> : null}
+              <MapLayerToggle
+                icon="person_pin_circle"
+                title={t('map.layer.players')}
+                detail={
+                  playersVisible ? t('map.layer.playersVisible') : t('map.layer.playersHidden')
+                }
+                checked={playersVisible}
+                onChange={setPlayersVisible}
+              />
+              <MapLayerToggle
+                icon="route"
+                title={t('map.layer.linearFeatures')}
+                detail={
+                  linearFeaturesVisible
+                    ? t('map.layer.linearFeaturesVisible')
+                    : t('map.layer.linearFeaturesHidden')
+                }
+                checked={linearFeaturesVisible}
+                onChange={setLinearFeaturesVisible}
+              />
+            </div>
+          ) : null}
+          {activeMapMode !== 'history' ? (
+            <>
+              <Button
+                variant="primary"
+                icon="add_location_alt"
+                disabled={publicPoiCategories.length === 0}
+                onClick={() => setPoiSubmitDialogOpen(true)}
+              >
+                {t('map.layer.submitPoi')}
+              </Button>
+              {poiSubmitStatus ? <p className="map-source-note">{poiSubmitStatus}</p> : null}
+            </>
+          ) : null}
         </aside>
       ) : null}
       {lineInfoDialogOpen && focusedTransitLine ? (
@@ -8357,19 +9175,25 @@ function TransitLineMapDetail({
             ),
           }))}
         />
-        <TransitLineRealtimeSection
-          accentColor={detailColor}
-          dayBoard={stationDayBoard}
-          now={now}
-          selectedStationIndex={selectedStationIndex}
-          selectedStationLabel={selectedStationLabel}
-          snapshot={realtimeSnapshot}
-          stationBoard={stationBoard}
-          t={t}
-          tripCount={realtimeSchedules.length}
-          tripLabels={tripLabels}
-          vehicleIcon={vehicleIcon}
-        />
+        {line.operationStatus === 'planned' ? (
+          <p className="map-line-planned-notice" role="status">
+            {t('lineDetail.plannedNotice')}
+          </p>
+        ) : (
+          <TransitLineRealtimeSection
+            accentColor={detailColor}
+            dayBoard={stationDayBoard}
+            now={now}
+            selectedStationIndex={selectedStationIndex}
+            selectedStationLabel={selectedStationLabel}
+            snapshot={realtimeSnapshot}
+            stationBoard={stationBoard}
+            t={t}
+            tripCount={realtimeSchedules.length}
+            tripLabels={tripLabels}
+            vehicleIcon={vehicleIcon}
+          />
+        )}
       </div>
       {stationStops.length > 0 ? (
         <ol className="map-line-station-list">
@@ -8927,6 +9751,7 @@ function RoutePlanDraftCard({
   endpointQuery,
   mapCenterCoordinates,
   secondaryPoiIndex,
+  navigationAvailable,
   options,
   sortMode,
   status,
@@ -8956,6 +9781,7 @@ function RoutePlanDraftCard({
   endpointQuery: string;
   mapCenterCoordinates: [number, number];
   secondaryPoiIndex: ReadonlyMap<string, SecondaryPoiLink[]>;
+  navigationAvailable: boolean;
   options: RoutePlanOption[];
   sortMode: RoutePlanSortMode;
   status: RoutePlanStatus;
@@ -8979,6 +9805,26 @@ function RoutePlanDraftCard({
   const selectedOptionBadges = selectedOption
     ? getRouteOptionBadges(selectedOption, options, t)
     : [];
+  const selectedNavigationMode = selectedOption
+    ? getNavigationModeForRouteOption(selectedOption)
+    : null;
+  const navigationHref =
+    navigationAvailable && selectedOption && selectedNavigationMode
+      ? appPath(
+          buildMapNavigationPath({
+            destination: draft.destination,
+            destinationId: isPlayerLocationMarkerId(draft.destinationId)
+              ? undefined
+              : draft.destinationId,
+            destinationLabel: draft.destinationLabel,
+            mode: selectedNavigationMode,
+            optionId: selectedOption.id,
+            origin: draft.origin,
+            originId: isPlayerLocationMarkerId(draft.originId) ? undefined : draft.originId,
+            originLabel: draft.originLabel,
+          }),
+        )
+      : null;
   const hasEnabledModes = routeTransportModeOptions.some((mode) => enabledModes[mode.mode]);
   const allModesEnabled = routeTransportModeOptions.every((mode) => enabledModes[mode.mode]);
   const enabledModeLabels = routeTransportModeOptions
@@ -9100,7 +9946,7 @@ function RoutePlanDraftCard({
                 autoFocus
                 value={endpointQuery}
                 onChange={(event) => onEndpointQueryChange(event.currentTarget.value)}
-                placeholder={draft.originLabel}
+                placeholder={draft.originLabel || t('map.route.input.origin')}
                 aria-label={t('map.route.input.origin')}
               />
             ) : (
@@ -9109,7 +9955,7 @@ function RoutePlanDraftCard({
                 type="button"
                 onClick={() => onBeginEndpointEdit('origin')}
               >
-                {draft.originLabel}
+                {draft.originLabel || t('map.route.input.origin')}
               </button>
             )}
             <button type="button" onClick={() => onBeginEndpointEdit('origin')}>
@@ -9128,7 +9974,7 @@ function RoutePlanDraftCard({
                 autoFocus
                 value={endpointQuery}
                 onChange={(event) => onEndpointQueryChange(event.currentTarget.value)}
-                placeholder={draft.destinationLabel}
+                placeholder={draft.destinationLabel || t('map.route.input.destination')}
                 aria-label={t('map.route.input.destination')}
               />
             ) : (
@@ -9137,7 +9983,7 @@ function RoutePlanDraftCard({
                 type="button"
                 onClick={() => onBeginEndpointEdit('destination')}
               >
-                {draft.destinationLabel}
+                {draft.destinationLabel || t('map.route.input.destination')}
               </button>
             )}
             <button type="button" onClick={() => onBeginEndpointEdit('destination')}>
@@ -9529,16 +10375,26 @@ function RoutePlanDraftCard({
                         ) : null}
                         {isSelected ? (
                           <div className="map-route-reminder">
-                            <button
-                              type="button"
-                              className="map-route-reminder-button"
-                              onClick={() => void createOptionReminder()}
-                            >
-                              <span className="material-symbols-outlined" aria-hidden="true">
-                                notifications_active
-                              </span>
-                              {t('map.route.reminder.create')}
-                            </button>
+                            <div className="map-route-reminder-actions">
+                              <button
+                                type="button"
+                                className="map-route-reminder-button"
+                                onClick={() => void createOptionReminder()}
+                              >
+                                <span className="material-symbols-outlined" aria-hidden="true">
+                                  notifications_active
+                                </span>
+                                {t('map.route.reminder.create')}
+                              </button>
+                              {navigationHref ? (
+                                <a className="map-route-navigation-link" href={navigationHref}>
+                                  <span className="material-symbols-outlined" aria-hidden="true">
+                                    navigation
+                                  </span>
+                                  {t('map.navigation.start')}
+                                </a>
+                              ) : null}
+                            </div>
                             {reminderMessage ? (
                               <p className="map-route-reminder-note">{reminderMessage}</p>
                             ) : null}
@@ -10533,6 +11389,7 @@ function getMapMarkerListEmptyText(input: {
 }
 
 function PoiActionBar({
+  disablePlanRoute = false,
   isFavorite,
   marker,
   onPlanRoute,
@@ -10542,6 +11399,8 @@ function PoiActionBar({
   status,
   t,
 }: Readonly<{
+  /** 未开通/已关闭线路保留按钮位置，但禁用导航。 */
+  disablePlanRoute?: boolean;
   isFavorite: boolean;
   marker: CenterableMarker;
   onPlanRoute: () => void;
@@ -10554,7 +11413,12 @@ function PoiActionBar({
   return (
     <>
       <div className="map-poi-action-bar" aria-label={t('map.poi.actions')}>
-        <Button variant="primary" icon="directions" onClick={onPlanRoute}>
+        <Button
+          variant="primary"
+          icon="directions"
+          disabled={disablePlanRoute}
+          onClick={onPlanRoute}
+        >
           {t('map.poi.route')}
         </Button>
         <IconButton
@@ -11813,47 +12677,6 @@ function DynamicMapMarkerSymbol({
       <span className="map-dynamic-symbol-text">{symbol.ref}</span>
     </span>
   );
-}
-
-function resolveMarkerDynamicSymbol(
-  marker: Pick<
-    MapMarkerSnapshot['markers'][number],
-    'categoryId' | 'iconFileName' | 'label' | 'spatial'
-  >,
-):
-  | NonNullable<NonNullable<MapMarkerSnapshot['markers'][number]['spatial']>['dynamicSymbol']>
-  | undefined {
-  if (marker.spatial?.dynamicSymbol) {
-    return marker.spatial.dynamicSymbol;
-  }
-  const baseName = getMarkerIconBaseName(marker.iconFileName);
-  const metroExit = /^exit-([a-z0-9-]+)$/i.exec(baseName);
-  if (metroExit?.[1]) {
-    return { kind: 'metro_exit', ref: metroExit[1].toUpperCase() };
-  }
-  const highwayRef = /^highway-([a-z0-9-]+)$/i.exec(baseName);
-  if (highwayRef?.[1]) {
-    return { kind: 'highway_ref', ref: highwayRef[1].toUpperCase() };
-  }
-
-  const roadKind = getRoadMarkerKind(marker);
-  const roadReference = parseRoadReference(marker.label);
-  if (roadKind && roadReference) {
-    return {
-      kind: roadKind === 'highway' ? 'highway_ref' : 'road_ref',
-      ref: roadReference,
-    };
-  }
-  return undefined;
-}
-
-function parseRoadReference(label: string): string | undefined {
-  const normalized = label.replace(/[\s\u3000]+/g, '').toUpperCase();
-  const match =
-    /(?:^|[^A-Z0-9])(?:国道|省道|县道|乡道)?([GSXY])[-:]?(\d+[A-Z]?)(?=$|[^A-Z0-9])/.exec(
-      normalized,
-    );
-  return match?.[1] && match[2] ? `${match[1]}${match[2]}` : undefined;
 }
 
 function MapPoiImageGallery({
@@ -13155,38 +13978,6 @@ function normalizeLegacyMapSourceText(value: string): string {
   return value.replace(/[\s\u3000|｜]+/g, '').trim() || value.trim();
 }
 
-function getMarkerIconBaseName(fileName?: string): string {
-  return (
-    fileName
-      ?.trim()
-      .split(/[\\/]/)
-      .pop()
-      ?.replace(/\.[^.]+$/, '')
-      .toLowerCase() ?? ''
-  );
-}
-
-function isExitMarkerIcon(fileName?: string): boolean {
-  return getMarkerIconBaseName(fileName).startsWith('exit');
-}
-
-function isWayAccessMarkerIcon(fileName?: string): boolean {
-  const baseName = getMarkerIconBaseName(fileName);
-  return baseName === 'way-in' || baseName === 'way-out';
-}
-
-function isTransparentRoadIcon(fileName: string): boolean {
-  const baseName = getMarkerIconBaseName(fileName);
-
-  return ['road', 'roadpoint', 'highway-s1', 'toll-gate'].includes(baseName);
-}
-
-function isHighwayIconFileName(fileName: string): boolean {
-  const baseName = getMarkerIconBaseName(fileName);
-
-  return /^highway-[a-z0-9-]+$/i.test(baseName);
-}
-
 function normalizeMapVisibleRect(rect: MapVisibleRect, size: ViewportSize): MapVisibleRect {
   if (size.width <= 0 || size.height <= 0) {
     return { left: 0, top: 0, right: 0, bottom: 0 };
@@ -13555,37 +14346,6 @@ function getMarkerCollisionBox(marker: OverlayCollisionItem): MarkerCollisionBox
   };
 }
 
-function getMarkerPriorityForBrowseMode(marker: PointMarker, browseMode: MapBrowseMode): number {
-  const categoryId = marker.categoryId ?? '';
-  const roadKind = getRoadMarkerKind(marker);
-
-  if (roadKind === 'highway') {
-    return 40;
-  }
-
-  if (roadKind === 'road') {
-    return browseMode === 'traffic' ? 8 : 28;
-  }
-
-  if (browseMode === 'traffic' && highPriorityTransitCategoryIds.has(categoryId)) {
-    return 34;
-  }
-
-  if (categoryId === 'bus-stop') {
-    return browseMode === 'traffic' ? 12 : 5;
-  }
-
-  if (browseMode === 'traffic' && lowPriorityTrafficCategoryIds.has(categoryId)) {
-    return 2;
-  }
-
-  if (highPriorityTransitCategoryIds.has(categoryId)) {
-    return 24;
-  }
-
-  return marker.iconFileName && !isTransparentRoadIcon(marker.iconFileName) ? 16 : 8;
-}
-
 function getLinearPoiPriority(marker: ProjectedLinearPoi): number {
   if (marker.roadKind === 'highway') {
     return 32;
@@ -13600,37 +14360,6 @@ function getLinearPoiPriority(marker: ProjectedLinearPoi): number {
   }
 
   return 10;
-}
-
-/** 带编号的出入口（地铁 A/B/C 口等）只显示编号图标，不再额外显示名称文字。 */
-function isNumberedEntranceMarker(marker: PointMarker): boolean {
-  if (marker.categoryId !== 'metro-entrance' && marker.categoryId !== 'ordinary-entrance') {
-    return false;
-  }
-  const symbol = resolveMarkerDynamicSymbol(marker);
-  return symbol?.kind === 'metro_exit' && Boolean(symbol.ref);
-}
-
-function shouldShowMarkerLabelForBrowseMode(
-  marker: PointMarker,
-  browseMode: MapBrowseMode,
-  priority: number,
-): boolean {
-  const categoryId = marker.categoryId ?? '';
-
-  if (categoryId === 'bus-stop' || isNumberedEntranceMarker(marker)) {
-    return false;
-  }
-
-  if (browseMode === 'traffic') {
-    return priority >= 16 && !lowPriorityTrafficCategoryIds.has(categoryId);
-  }
-
-  if (browseMode === 'road-network') {
-    return priority >= 12;
-  }
-
-  return priority >= 10;
 }
 
 function boxesOverlap(left: MarkerCollisionBox, right: MarkerCollisionBox): boolean {
@@ -13667,10 +14396,11 @@ function projectShapePoiMarkers(
   return markers.flatMap((marker) => {
     const coordinateSets = getShapeGeometryCoordinateSets(marker.geometry);
     const isArea = coordinateSets.some((set) => set.closed);
-    // 区域 POI 暂按语言无关的结构启发式区分院落/楼栋；院落保留语义色，楼栋用半透明白色。
+    // 区域 POI 按显式 areaKind 或语言无关的结构启发式区分院落/楼栋；院落保留语义色，楼栋用半透明白色。
     const isCourtyard = isArea && courtyardAreaIds.has(marker.id);
     // 没有显式体块时，楼栋按「类目基准 × 占地规模」估一个默认高度；院落与场地保持平面。
     const hasExplicitVolume = Boolean(marker.spatial?.volume);
+    const forceBuilding = marker.spatial?.areaKind === 'building';
     const explicitHeightBlocks = (set: ShapeGeometryCoordinateSet) =>
       getShapePerspectiveHeight(marker, set.shapeIndex);
     const defaultHeightBlocks = (set: ShapeGeometryCoordinateSet) => {
@@ -13679,11 +14409,9 @@ function projectShapePoiMarkers(
       }
       // 同一类目下按「占地越小越高」估算；长宽比参与修正，避免细长条被拔高。
       const footprint = getRingFootprintMetrics(set.coordinates);
-      return getDefaultBuildingHeightBlocks(
-        marker.categoryId,
-        footprint.area,
-        footprint.aspect,
-      );
+      return getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect, {
+        forceBuilding,
+      });
     };
     const positiveHeightBlocks = Math.max(
       0,
@@ -13693,6 +14421,7 @@ function projectShapePoiMarkers(
     );
     // 负向图形与内环本身没有独立高度，跟随它所切穿的楼体高度。
     const heightBlocksForSet = (set: ShapeGeometryCoordinateSet) => {
+      if (isCourtyard) return 0;
       const explicit = explicitHeightBlocks(set);
       if (explicit > 0) return explicit;
       if (set.role === 'subtract') return positiveHeightBlocks;
@@ -13700,7 +14429,7 @@ function projectShapePoiMarkers(
     };
     const canUsePerspective =
       perspectiveEnabled &&
-      marker.categoryId !== 'metro-station' &&
+      (marker.spatial?.areaKind === 'building' || marker.categoryId !== 'metro-station') &&
       isArea &&
       coordinateSets.some((set) => set.closed && heightBlocksForSet(set) > 0);
     const heightPxByShape = new Map<number, number>();
@@ -14400,7 +15129,9 @@ function projectLinearPoiMarkers(
 
     const [centerX, centerZ] = labelAnchor;
     const roadKind = getRoadMarkerKind(marker);
-    const label = formatMarkerDisplayName(marker.label);
+    const label = isTransitLineMarker(marker)
+      ? formatTransitLineShortLabel(formatMarkerDisplayName(marker.label))
+      : formatMarkerDisplayName(marker.label);
     const hideMarkerIcon = Boolean(marker.spatial?.hideMarkerIcon);
     const dynamicSymbol = hideMarkerIcon ? undefined : resolveMarkerDynamicSymbol(marker);
     const highwayIconUrl =
@@ -14572,7 +15303,9 @@ function fitAreaMarkerToMapView(
     const footprint = getRingFootprintMetrics(set.coordinates);
     maxHeightBlocks = Math.max(
       maxHeightBlocks,
-      getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect),
+      getDefaultBuildingHeightBlocks(marker.categoryId, footprint.area, footprint.aspect, {
+        forceBuilding: marker.spatial?.areaKind === 'building',
+      }),
     );
   }
   const heightPx = resolveExtrusionHeightPx(maxHeightBlocks, getScale(fitted.zoom));
@@ -15474,5 +16207,3 @@ function dedupeMarkersById<T extends { id: string }>(markers: T[]): T[] {
 
   return deduped;
 }
-
-

@@ -84,6 +84,8 @@ export interface RuntimeConfig {
   tileSafeHttpsStaticTemplate?: string;
   tileHistoryVersions?: string;
   unminedMapBaseUrl: string;
+  /** uNmINeD 瓦片格式覆盖（jpeg/png/webp）；为空时跟随站点 `imageFormat`。 */
+  unminedTileFormat?: string;
   markerBdslmBaseUrl?: string;
   markerBdslmTimeoutMs: number;
   bedrockServerAddress: string;
@@ -389,6 +391,7 @@ export function readRuntimeConfig(): RuntimeConfig {
     tileHistoryVersions: emptyToUndefined(process.env.YCT_TILE_HISTORY_VERSIONS),
     unminedMapBaseUrl:
       emptyToUndefined(process.env.YCT_UNMINED_MAP_BASE_URL) ?? 'https://map.shangxiaoguan.top/',
+    unminedTileFormat: emptyToUndefined(process.env.YCT_UNMINED_TILE_FORMAT),
     markerBdslmBaseUrl:
       emptyToUndefined(process.env.YCT_MARKER_BDSLM_BASE_URL) ?? 'http://ld.cmsy.xyz:19136',
     markerBdslmTimeoutMs: Number(process.env.YCT_MARKER_BDSLM_TIMEOUT_MS ?? 6000),

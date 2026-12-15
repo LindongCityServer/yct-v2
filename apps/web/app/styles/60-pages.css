@@ -1384,7 +1384,17 @@
   display: grid;
   gap: var(--yct-space-2);
   width: min(260px, calc(100% - var(--yct-map-control-inset) * 2 - 52px));
+  /* 面板高度受地图舞台限制，超出部分内部滚动，避免在矮视口里溢出页面。 */
+  max-height: calc(
+    100% - var(--yct-map-top-controls-offset) - var(--yct-map-bottom-controls-offset) -
+      var(--yct-space-3)
+  );
+  min-height: 0;
   padding: var(--yct-space-3);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   border: 1px solid var(--yct-color-border);
   border-radius: var(--yct-radius-lg);
   background: color-mix(in srgb, var(--yct-color-surface-panel) 94%, transparent);
@@ -1401,6 +1411,34 @@
   border: 1px solid var(--yct-color-border-subtle);
   border-radius: var(--yct-radius-pill);
   background: color-mix(in srgb, var(--yct-color-surface-muted) 72%, transparent);
+}
+
+/* 有历史版本时第四种模式「历史」加入同一组选项卡。 */
+.map-browse-mode-control-wrap[data-mode-count='4'] .map-browse-mode-control {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* 选中项图标+文字超框时：隐藏非选中项文字、只留图标，把宽度让给选中项。 */
+.map-browse-mode-control-wrap.is-label-compact .map-browse-mode-control {
+  display: flex;
+  align-items: stretch;
+}
+
+.map-browse-mode-control-wrap.is-label-compact
+  .map-browse-mode-control
+  button:not(.is-active)
+  > span:not(.material-symbols-outlined) {
+  display: none;
+}
+
+.map-browse-mode-control-wrap.is-label-compact .map-browse-mode-control button {
+  flex: 0 0 auto;
+  gap: 0;
+}
+
+.map-browse-mode-control-wrap.is-label-compact .map-browse-mode-control button.is-active {
+  flex: 1 1 auto;
+  gap: 3px;
 }
 
 .map-browse-mode-control button {
@@ -1476,39 +1514,7 @@
 .map-history-panel {
   display: grid;
   gap: var(--yct-space-2);
-  padding: var(--yct-space-2);
-  border: 1px solid var(--yct-color-border-subtle);
-  border-radius: var(--yct-radius-md);
-  background: color-mix(in srgb, var(--yct-color-surface-muted) 55%, transparent);
-}
-
-.map-history-header {
-  display: flex;
-  align-items: center;
-  gap: var(--yct-space-2);
   min-width: 0;
-}
-
-.map-history-header > .material-symbols-outlined {
-  color: var(--yct-color-primary);
-  font-size: var(--yct-font-size-20);
-}
-
-.map-history-header strong {
-  flex: 1;
-  min-width: 0;
-  color: var(--yct-color-text);
-  font-size: var(--yct-font-size-13);
-}
-
-.map-history-badge {
-  padding: 1px 6px;
-  border-radius: var(--yct-radius-pill);
-  background: var(--yct-color-surface-selected);
-  color: var(--yct-color-primary);
-  font-size: var(--yct-font-size-11);
-  font-weight: 700;
-  white-space: nowrap;
 }
 
 .map-history-select {
@@ -1573,7 +1579,7 @@
 
 .map-history-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--yct-space-1);
 }
 

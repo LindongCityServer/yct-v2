@@ -62,6 +62,18 @@ import {
   normalizeAssistantCapabilities,
   scopeForIntent,
 } from '../../apps/web/lib/assistant/scope';
+import {
+  buildLineTimetableReference,
+  getTransitLineOperationStatusLabel,
+} from '../../apps/web/lib/assistant/extra-retrieval';
+import { buildMapNavigationOptionPath } from '../../apps/web/lib/map-navigation/route-intent';
+import {
+  formatMapRoutePlanSummary,
+  type MapNavigationPlanResult,
+  type MapRoutePlanResult,
+} from '../../apps/web/lib/map-route-plan/service';
+import type { RoutePlanOption } from '../../apps/web/lib/map-route-plan/types';
+import { formatNavigationPlanSummary } from '../../apps/web/lib/assistant/tools/routes';
 
 let passed = 0;
 let failed = 0;
@@ -636,6 +648,344 @@ console.log('── 10. 工具注册表与 MCP 一致性 ───────�
     'MCP 工具全部标记为只读',
     mcpTools.every((tool) => tool.annotations.readOnlyHint && !tool.annotations.destructiveHint),
   );
+}
+
+{
+  check(
+    '线路运营状态标签可区分未开通与正常线路',
+    getTransitLineOperationStatusLabel('planned') === '未开通' &&
+      getTransitLineOperationStatusLabel('closed') === '已关闭' &&
+      getTransitLineOperationStatusLabel('operating') === undefined,
+  );
+
+  const plannedReference = buildLineTimetableReference({
+    id: 'planned-line',
+    name: '测试规划线',
+    operationStatus: 'planned',
+    firstLastBus: { first: '06:00', last: '22:00' },
+    departureTimes: ['07:00', '08:00'],
+  });
+  check(
+    '未开通线路不输出首末班和发车时刻',
+    plannedReference.title.includes('未开通') &&
+      plannedReference.snippet.includes('尚未开通') &&
+      !plannedReference.snippet.includes('06:00') &&
+      !plannedReference.snippet.includes('07:00'),
+    plannedReference.snippet,
+  );
+
+  const navigationOption: Pick<RoutePlanOption, 'id' | 'modes' | 'navigation'> = {
+    id: 'walk-option-1',
+    modes: ['walk'],
+    navigation: {
+      distance: 800,
+      durationSeconds: 600,
+      legs: [
+        {
+          id: 'leg-1',
+          mode: 'walk',
+          quality: 'road',
+          label: '步行',
+          startLabel: '起点',
+          endLabel: '终点',
+          points: [],
+          distance: 800,
+          durationSeconds: 600,
+          actions: [],
+        },
+      ],
+    },
+  };
+  const navigationPath = buildMapNavigationOptionPath({
+    origin: { id: 'poi-a', label: '地点 A', coordinate: [10, 20] },
+    destination: { id: 'player-location-1', label: '地点 B', coordinate: [30, 40] },
+    option: navigationOption,
+  });
+  check(
+    '可导航步行方案生成模拟导航链接且省略玩家位置标记 id',
+    Boolean(
+      navigationPath?.startsWith('/map/navigate?') &&
+      navigationPath.includes('tm=walk') &&
+      navigationPath.includes('op=walk-option-1') &&
+      navigationPath.includes('oi=poi-a') &&
+      !navigationPath.includes('player-location-1'),
+    ),
+    navigationPath,
+  );
+
+  const multiModePath = buildMapNavigationOptionPath({
+    origin: { label: '地点 A', coordinate: [10, 20] },
+    destination: { label: '地点 B', coordinate: [30, 40] },
+    option: { ...navigationOption, id: 'walk-bus-1', modes: ['walk', 'bus'] },
+  });
+  const directPath = buildMapNavigationOptionPath({
+    origin: { label: '地点 A', coordinate: [10, 20] },
+    destination: { label: '地点 B', coordinate: [30, 40] },
+    option: {
+      ...navigationOption,
+      id: 'walk-direct-1',
+      navigation: {
+        ...navigationOption.navigation!,
+        legs: [{ ...navigationOption.navigation!.legs[0]!, quality: 'direct' }],
+      },
+    },
+  });
+  check(
+    '多方式和直线估算方案不生成导航链接',
+    multiModePath === undefined && directPath === undefined,
+  );
+
+  const routeResult: MapRoutePlanResult = {
+    origin: { label: '地点 A', coordinate: [10, 20] },
+    destination: { label: '地点 B', coordinate: [30, 40] },
+    timeMode: 'departure',
+    requestedTime: '12:00',
+    options: [
+      {
+        id: 'walk-option-1',
+        title: '步行',
+        summary: '沿道路步行',
+        modes: ['walk'],
+        estimatedMinutes: 10,
+        estimatedDistance: 800,
+        walkingDistance: 800,
+        transferCount: 0,
+        note: '',
+        steps: [],
+        mapUrl: '/map?r=1&op=walk-option-1',
+        navigationUrl: '/map/navigate?r=1&op=walk-option-1',
+      },
+      {
+        id: 'bus-option-1',
+        title: '公交',
+        summary: '公交直达',
+        modes: ['bus'],
+        estimatedMinutes: 12,
+        estimatedDistance: 1500,
+        walkingDistance: 200,
+        transferCount: 0,
+        note: '',
+        steps: [],
+        mapUrl: '/map?r=1&op=bus-option-1',
+      },
+    ],
+    searchedMarkerCount: 2,
+    sourceStatus: 'ready',
+    mapUrl: '/map?r=1',
+  };
+  const routeSummary = formatMapRoutePlanSummary(routeResult);
+  check(
+    '路线摘要只对可导航方案标注模拟导航',
+    routeSummary.includes('可在网页打开模拟导航') &&
+      (routeSummary.match(/可在网页打开模拟导航/g) ?? []).length === 1,
+    routeSummary,
+  );
+  check(
+    '路线工具描述说明模拟导航不跟随实时位置',
+    Boolean(
+      assistantTools
+        .find((tool) => tool.name === 'plan_route')
+        ?.description.includes('不读取或跟随玩家实时位置') &&
+      assistantTools.find((tool) => tool.name === 'search_transit')?.description.includes('未开通'),
+    ),
+  );
+
+  const navigationTool = assistantTools.find((tool) => tool.name === 'plan_navigation');
+  check(
+    '逐向导航工具已注册并归属公交范围',
+    navigationTool?.scope === 'transit' &&
+      navigationTool.description.includes('不读取或跟随玩家实时位置'),
+  );
+  const navigationResult: MapNavigationPlanResult = {
+    origin: { label: '地点 A', coordinate: [10, 20] },
+    destination: { label: '地点 B', coordinate: [30, 40] },
+    mode: 'walk',
+    optionId: 'walk-option-1',
+    title: '步行',
+    summary: '沿道路步行',
+    estimatedDistance: 120,
+    estimatedMinutes: 3,
+    navigation: {
+      distance: 120,
+      durationSeconds: 180,
+      legs: [
+        {
+          id: 'leg-1',
+          mode: 'walk',
+          quality: 'road',
+          label: '步行',
+          startLabel: '地点 A',
+          endLabel: '地点 B',
+          initialRoadLabel: '测试路',
+          points: [],
+          distance: 120,
+          durationSeconds: 180,
+          actions: [
+            {
+              id: 'action-1',
+              kind: 'left',
+              icon: 'turn_left',
+              label: '左转进入测试路',
+              point: { x: 50, y: 64, z: 0 },
+              distanceFromLegStart: 50,
+              durationFromLegStartSeconds: 60,
+            },
+          ],
+        },
+      ],
+    },
+    sourceStatus: 'ready',
+  };
+  const navigationSummaryText = formatNavigationPlanSummary(navigationResult);
+  check(
+    '逐向导航摘要包含子段、动作点与模拟说明',
+    navigationSummaryText.includes('步行：地点 A → 地点 B') &&
+      navigationSummaryText.includes('左转进入测试路') &&
+      navigationSummaryText.includes('120 格') &&
+      navigationSummaryText.includes('模拟导航') &&
+      navigationSummaryText.includes('不读取或跟随玩家实时位置'),
+    navigationSummaryText,
+  );
+
+  const walkIntent = classifyAssistantIntent({
+    query: '从临东站步行到市政府怎么走',
+    channel: 'qq-group',
+    hasAccountContext: false,
+  });
+  check(
+    '步行路线问法提示逐向导航工具',
+    walkIntent.toolHints.includes('plan_route') && walkIntent.toolHints.includes('plan_navigation'),
+    walkIntent.toolHints.join('、'),
+  );
+}
+
+{
+  const previousManifest = process.env.YCT_RELEASE_MANIFEST;
+  process.env.YCT_RELEASE_MANIFEST = JSON.stringify({
+    currentVersion: '9.0.0',
+    buildId: 'test',
+    headSha: 'test',
+    generatedAt: '2026-12-15T00:00:00.000Z',
+    releaseWindowMinutes: 60,
+    releases: [
+      {
+        version: '9.0.0',
+        bump: 'minor',
+        releasedAt: '2026-12-14T03:54:58.569Z',
+        changeCount: 2,
+        themes: ['map'],
+        changes: [
+          {
+            category: 'feat',
+            breaking: false,
+            scope: 'map',
+            summary: '新增路线导航模拟',
+            changeId: 'a1',
+          },
+          {
+            category: 'fix',
+            breaking: false,
+            scope: 'web',
+            summary: '修复导航按钮',
+            changeId: 'a2',
+          },
+        ],
+      },
+      {
+        version: '8.0.0',
+        bump: 'major',
+        releasedAt: '2026-12-01T00:00:00.000Z',
+        changeCount: 1,
+        themes: ['api'],
+        changes: [
+          {
+            category: 'feat',
+            breaking: true,
+            scope: 'api',
+            summary: '新增 MCP 工具',
+            changeId: 'b1',
+          },
+        ],
+      },
+    ],
+  });
+  try {
+    const matched = await runAssistantTool(
+      'search_release_notes',
+      { query: '导航' },
+      {
+        locale: 'zh-CN',
+        authenticated: true,
+      },
+    );
+    check(
+      '版本更新工具按关键词筛选到对应版本和条目',
+      !matched.isError &&
+        matched.result.summary.includes('9.0.0') &&
+        matched.result.summary.includes('新增路线导航模拟') &&
+        matched.result.summary.includes('修复导航按钮') &&
+        !matched.result.summary.includes('8.0.0'),
+      matched.result.summary,
+    );
+    check(
+      '版本更新工具返回版本更新页引用',
+      matched.result.references.length === 1 &&
+        matched.result.references[0]?.href === '/services/changelog' &&
+        matched.result.references[0]?.title === '版本 9.0.0',
+    );
+
+    const byVersion = await runAssistantTool(
+      'search_release_notes',
+      { version: '8' },
+      {
+        locale: 'zh-CN',
+        authenticated: true,
+      },
+    );
+    check(
+      '版本更新工具支持前缀版本筛选并标出不兼容变更',
+      byVersion.result.summary.includes('8.0.0') &&
+        byVersion.result.summary.includes('MCP 工具') &&
+        byVersion.result.summary.includes('不兼容变更') &&
+        !byVersion.result.summary.includes('新增路线导航模拟') &&
+        !byVersion.result.summary.includes('修复导航按钮'),
+      byVersion.result.summary,
+    );
+
+    const latest = await runAssistantTool(
+      'search_release_notes',
+      {},
+      {
+        locale: 'zh-CN',
+        authenticated: true,
+      },
+    );
+    check(
+      '版本更新工具无关键词时返回最新版本',
+      latest.result.summary.includes('9.0.0') &&
+        latest.result.summary.includes('8.0.0') &&
+        latest.result.references.length === 2,
+      latest.result.summary,
+    );
+
+    const releaseIntent = classifyAssistantIntent({
+      query: '最近更新了什么',
+      channel: 'qq-group',
+      hasAccountContext: false,
+    });
+    check(
+      '更新日志问法归到基础范围并提示版本更新工具',
+      releaseIntent.toolHints.includes('search_release_notes') &&
+        scopeForIntent(releaseIntent) === 'basics',
+      JSON.stringify(releaseIntent),
+    );
+  } finally {
+    if (previousManifest === undefined) {
+      delete process.env.YCT_RELEASE_MANIFEST;
+    } else {
+      process.env.YCT_RELEASE_MANIFEST = previousManifest;
+    }
+  }
 }
 
 {

@@ -9,12 +9,14 @@ import {
   type MetroTimetableInfo,
 } from '../../openmap-metro-query';
 import type { AssistantTool, AssistantToolReference, AssistantToolResult } from './types';
+import type { MetroStationTransferInfo } from '../../openmap-metro-transfer-policy';
 
 /**
  * 问一问「现实查询」范围的城市地铁查询工具。
  *
  * 数据与 `/api/metro/query` 同一份 CGo OpenMap 城市数据（AGPL-3.0 / ODbL）：
- * - 车站：所属线路/颜色、换乘线路、出入口、无障碍电梯、运营单位、开通状态、首末班；
+ * - 车站：所属线路/颜色、换乘线路、站内/站外换乘的免费与付费规则、对端站与国铁接驳、
+ *   出入口、无障碍电梯、运营单位、开通状态、首末班；
  * - 线路：交路站序（支持多交路支线）、换乘站、首末站、运营单位、未开通区段、首末班；
  * - 首末班只在部分城市收录（大连 / 长春 / 呼和浩特 / 沈阳等）；沈阳来自车站卡片
  *   `stacard/data.js`，按夏季/冬季分别给出首末班；哈尔滨等城市如实返回
@@ -115,8 +117,31 @@ function timetableUnavailableText(note: string | undefined): string {
   return `首末班：${note ?? '该城市暂未收录首末班数据。'}`;
 }
 
+/** 站内/站外换乘方式：免费/付费规则、具名对端站与国铁接驳；与 QQ 车站卡共用同一份数据。 */
+function formatStationTransferInfo(transferInfo: MetroStationTransferInfo[] | undefined): string {
+  if (!transferInfo?.length) return '';
+  return transferInfo
+    .map((info) => {
+      const parts = [info.summary || '换乘方式待核实'];
+      const counterpartText = (info.counterparts ?? [])
+        .map(
+          (counterpart) =>
+            `${counterpart.railway ? '国铁' : ''}${counterpart.name}${
+              counterpart.lines.length ? `（${counterpart.lines.join('/')}）` : ''
+            }`,
+        )
+        .join('、');
+      if (counterpartText) parts.push(`对端站：${counterpartText}`);
+      if (info.lineNames.length > 0) parts.push(`涉及线路：${info.lineNames.join(' / ')}`);
+      if (info.conditions.length > 0) parts.push(`条件：${info.conditions.join('；')}`);
+      return parts.join('；');
+    })
+    .join('；');
+}
+
 function formatStationSummary(response: MetroStationResponse): string {
   const { city, station } = response;
+  const transferInfoText = formatStationTransferInfo(station.transferInfo);
   const lineText = station.lines
     .map((line) => {
       const tags = [
@@ -157,6 +182,7 @@ function formatStationSummary(response: MetroStationResponse): string {
     `${city.name}·${station.name}站（${station.opened ? '已开通' : 'OpenMap 标记为未开通'}）。`,
     `所属线路：${lineText || 'OpenMap 没有收录所属线路'}。`,
     station.isTransfer ? `换乘站：${station.transfer.join('、')}。` : '不是换乘站。',
+    transferInfoText ? `换乘方式：${transferInfoText}` : '',
     exitsText,
     accessibleText,
     station.operators.length ? `运营单位：${station.operators.join('；')}。` : '',
@@ -208,6 +234,7 @@ function formatLineSummary(response: MetroLineResponse): string {
 
 function buildStationReferences(response: MetroStationResponse): AssistantToolReference[] {
   const { city, station } = response;
+  const transferInfoText = formatStationTransferInfo(station.transferInfo);
   const references: AssistantToolReference[] = [
     {
       title: `${city.name}·${station.name}`,
@@ -226,6 +253,7 @@ function buildStationReferences(response: MetroStationResponse): AssistantToolRe
         `车站：${city.name} ${station.name}`,
         `所属线路：${station.lines.map((line) => line.name).join('、')}`,
         station.isTransfer ? `换乘线路：${station.transfer.join('、')}` : '',
+        transferInfoText ? `换乘方式：${transferInfoText}` : '',
         station.exitsAvailable
           ? `出入口：${station.exits
               .map((exit) => `${exit.code}${exit.description ? ` ${exit.description}` : ''}`)
@@ -336,7 +364,7 @@ export const metroStationTool: AssistantTool<MetroStationToolInput> = {
   title: '城市地铁车站',
   scope: 'reality',
   description:
-    '查询真实城市的地铁车站：所属线路与线路色、换乘线路、出入口与无障碍电梯、运营单位、开通状态、首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班在大连/长春/呼和浩特/沈阳等城市收录（沈阳按夏季/冬季分列），哈尔滨等城市会明确返回暂未收录。城市可传中文名或 OpenMap 城市 id（如“沈阳”“shenyang”）。',
+    '查询真实城市的地铁车站：所属线路与线路色、换乘线路、站内/站外换乘的免费/付费规则、具名对端站与国铁接驳、出入口与无障碍电梯、运营单位、开通状态、首末班（部分城市）。数据来自 CGo OpenMap（AGPL-3.0 / ODbL），不含班次与票价；首末班在大连/长春/呼和浩特/沈阳等城市收录（沈阳按夏季/冬季分列），哈尔滨等城市会明确返回暂未收录。城市可传中文名或 OpenMap 城市 id（如“沈阳”“shenyang”）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -416,5 +444,6 @@ function toUnexpectedResponse(): MetroQueryErrorResponse {
 export const metroToolFormattingForTests = {
   formatStationSummary,
   formatLineSummary,
+  formatStationTransferInfo,
   formatMetroQueryError,
 };

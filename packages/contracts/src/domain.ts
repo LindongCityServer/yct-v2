@@ -151,6 +151,12 @@ export type ReviewDecision = 'approved' | 'rejected';
  */
 export type MapShapeRole = 'add' | 'subtract';
 
+/**
+ * 区域 POI 的显式渲染类型：院落保持平面与语义色，楼栋参与 2.5D/3D 挤出。
+ * 缺省时按类目、子区域数量和 spatial.volume 启发式判断。
+ */
+export type MapAreaKind = 'courtyard' | 'building';
+
 export type MapGeometry =
   | { type: 'Point'; coordinates: [number, number] }
   | { type: 'MultiPoint'; coordinates: Array<[number, number]> }
@@ -237,6 +243,8 @@ export interface MapMarkerSpatialMetadata {
   accessible?: boolean;
   traversalBarrier?: MapTraversalBarrier;
   style?: MapStyleBinding;
+  /** 显式区域类型；覆盖“场地类目 / 嵌套子区域 / volume”启发式。 */
+  areaKind?: MapAreaKind;
   volume?: MapVolumeGeometry;
   dynamicSymbol?: MapDynamicSymbol;
   /** 为 true 时地图只渲染居中的名称标签，不绘制图标或标记符号。 */

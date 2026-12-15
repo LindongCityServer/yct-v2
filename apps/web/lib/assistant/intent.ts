@@ -122,6 +122,10 @@ const feedbackPattern =
 const siteHelpPattern =
   /怎么绑定|如何绑定|绑定(?:码|账号|临东通|qq)|解绑|账号设置|账号(?:在哪|怎么|设置|登录)|登录(?:在哪|入口|不了|失败)|注册账号|问一问(?:怎么用|在哪|怎么开启|是什么)|怎么用|如何使用|使用说明|帮助中心|模型\s*key|api\s*key|设置(?:在哪|怎么设置)/iu;
 
+/** 版本更新问法：归到常开的站内帮助范围，避免在关闭通用问答的群里被拦截。 */
+const releaseNotesPattern =
+  /更新日志|版本更新|版本说明|更新了什么|更新了哪些|最近(?:有)?什么更新|最近更新|新版本|新功能|改了什么|发布说明/u;
+
 const smalltalkPattern =
   /^(?:你好|您好|hi|hello|嗨|哈喽|哈啰|在吗|在不在|谢谢(?:你|啦|了)?|多谢|感谢|辛苦了|再见|拜拜|晚安|早安|早上好|中午好|下午好|晚上好|好的|好吧|ok|okay|嗯|嗯嗯|哈哈|嘿嘿|你是谁|你叫什么(?:名字)?|你是什么|你能做什么|你会什么|介绍一下你自己)(?:呀|啊|呢|吧|啦|了|哦|喔|嘛|哈)*$/iu;
 
@@ -223,6 +227,8 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
   if (routeAction || selfRouteReference || explicitRouteEndpoint) {
     const needsLocation = selfRouteReference;
     const transitRoute = /班次|换乘|客运|船班|航班|火车|车次/u.test(query);
+    const walkingNavigation =
+      !transitRoute && /步行|走路|走到|打车|出租车|路口|转弯|逐向|导航/u.test(query);
     return createResult(
       'route',
       selfRouteReference ? 'high' : 'medium',
@@ -235,7 +241,11 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
         needsAccount: needsLocation,
         needsLocation,
         privateOnly: needsLocation,
-        toolHints: transitRoute ? ['plan_route', 'plan_journey'] : ['plan_route'],
+        toolHints: transitRoute
+          ? ['plan_route', 'plan_journey']
+          : walkingNavigation
+            ? ['plan_route', 'plan_navigation']
+            : ['plan_route'],
       },
     );
   }
@@ -304,6 +314,12 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
   if (feedbackPattern.test(query)) {
     return createResult('feedback', 'medium', 'feedback.issue', {
       toolHints: [],
+    });
+  }
+
+  if (releaseNotesPattern.test(query)) {
+    return createResult('site_help', 'medium', 'site_help.release_notes', {
+      toolHints: ['search_release_notes', 'search_site_content'],
     });
   }
 

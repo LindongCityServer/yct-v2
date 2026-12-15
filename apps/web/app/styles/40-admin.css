@@ -321,6 +321,43 @@
   gap: var(--yct-space-2);
 }
 
+.admin-poi-volume-shape-list .admin-poi-volume-shape-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.admin-poi-volume-uniform-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--yct-space-2);
+}
+
+/* 输入框与按钮由标准控件（Field / Input / Button）自带尺寸与配色，这里只负责排列。 */
+.admin-poi-volume-uniform-row label {
+  display: grid;
+  flex: 1 1 180px;
+  gap: var(--yct-space-1);
+  min-width: 0;
+}
+
+.poi-visual-volume-section {
+  display: grid;
+  gap: var(--yct-space-2);
+  margin-top: var(--yct-space-2);
+  padding-top: var(--yct-space-2);
+  border-top: 1px solid var(--yct-color-border);
+}
+
+.poi-visual-volume-section .admin-poi-volume-shape-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 640px) {
+  .admin-poi-volume-shape-list .admin-poi-volume-shape-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .admin-poi-coordinate-table {
   display: grid;
   gap: var(--yct-space-2);
@@ -923,6 +960,14 @@
   min-width: 0;
 }
 
+.poi-editor-section-heading > .poi-editor-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--yct-space-2);
+}
+
 .poi-editor-section-heading strong {
   color: var(--yct-color-text);
   font-size: var(--yct-font-size-13);
@@ -1075,22 +1120,54 @@
   font-size: var(--yct-font-size-16);
 }
 
-.poi-editor-subsection {
+/* POI 编辑弹窗的子地点列表：复用编辑分区外壳，行内提供解除父子关系操作。 */
+.poi-child-location-list {
   display: grid;
-  gap: var(--yct-space-2);
-  min-width: 0;
+  gap: var(--yct-space-1);
   margin: 0;
-  padding: var(--yct-space-2);
-  border: 1px solid var(--yct-color-border);
-  border-radius: var(--yct-radius-sm);
-  background: var(--yct-color-surface-muted);
+  padding: 0;
+  list-style: none;
 }
 
-.poi-editor-subsection > legend {
-  padding: 0 var(--yct-space-1);
-  color: var(--yct-color-text-secondary);
+.poi-child-location-item {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--yct-space-2);
+  min-height: 44px;
+  padding: var(--yct-space-2);
+  border: 1px solid var(--yct-color-border-subtle);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+}
+
+.poi-child-location-item > span:first-child,
+.poi-child-location-item .admin-poi-category-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.poi-child-location-item > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.poi-child-location-item strong,
+.poi-child-location-item small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.poi-child-location-item strong {
+  font-size: var(--yct-font-size-13);
+}
+
+.poi-child-location-item small {
+  color: var(--yct-color-text-muted);
   font-size: var(--yct-font-size-12);
-  font-weight: 700;
 }
 
 .admin-entity-translations,

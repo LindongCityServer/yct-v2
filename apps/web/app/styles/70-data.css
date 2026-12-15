@@ -1484,7 +1484,11 @@ input[type='range']:focus-visible {
 /* 内部按钮不独立叠加玻璃；清除旧样式留下的模糊、内描边和内阴影。 */
 :root[data-material-mode='advanced']
   [data-liquid-material]
-  :is(button, a, summary, [role='button']):not([data-liquid-material]) {
+  :is(button, a, summary, [role='button']):not(
+    [data-liquid-material],
+    /* 导航播放/暂停是带主色光环的强调操作，不参与内部按钮的阴影清零。 */
+    .map-navigation-play-toggle
+  ) {
   --yct-material-resting-shadow: 0 0 0 transparent;
   border-color: transparent;
   -webkit-backdrop-filter: none;
@@ -1511,7 +1515,15 @@ input[type='range']:focus-visible {
     .icon-action-button,
     .map-route-plan-header-actions button,
     select
-  ):not(.is-active, .is-selected, [aria-selected='true'], [aria-pressed='true'], [aria-current]) {
+  ):not(
+    .is-active,
+    .is-selected,
+    [aria-selected='true'],
+    [aria-pressed='true'],
+    [aria-current],
+    /* 导航底栏播放/暂停是唯一主操作，需保留主色填充，不套用材质内普通控件的浅底。 */
+    .map-navigation-play-toggle
+  ) {
   background: var(--yct-material-control-surface);
 }
 
@@ -2157,4 +2169,3 @@ dialog.client-dialog.is-page {
 :root[data-material-mode='advanced'] dialog.client-dialog[data-liquid-material] {
   background: var(--yct-material-neutral-surface);
 }
-

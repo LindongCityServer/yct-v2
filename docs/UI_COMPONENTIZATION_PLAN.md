@@ -204,6 +204,8 @@
 - 2026-11-16：Phase 0 完成。新增计划文档、`scripts/ui-plan.mjs`（看板/棘轮/registry 校验）、`scripts/ui-plan.baseline.json`、`.github/workflows/ci.yml`；修复未定义 token、24 处陈旧 fallback、registry 9 个幻影类与 4 个别名冲突；标准类名直写基线锁定 393（60 文件），共享预览 8，有预览分区 7。下一步：Phase 1 原语层（Button / Field / SegmentedControl 优先）。
 - 2026-11-17：设计原则符合性复核（静态 + 运行时，Edge/Chromium + 临时 playwright-core 测量 `/dev/controls` 亮/暗桌面与粗指针移动端）：核心尺寸/圆角/焦点/禁用/字段/分段/开关/弹窗/可访问名称均符合 DESIGN.md；发现并修复 6 项偏差——减少动效下按压缩放未归零、移动端分段轨道未用 44px token、字段标签 650→600、字段禁用透明度 0.55→`--yct-disabled-opacity`、分类 chip 未定义字号（改 13px/600）、窄屏弹窗遮罩 8px→16px；分段未选中字重 500→600。复验：`reducedMotion.scalePress=1`、粗指针分段轨道 44px、字段字重 600、分类 chip 13px/600、门禁全绿。**对比度低于 WCAG AA 的问题经确认暂不调整主题色，留作设计决策。**
 - 2026-11-17：展示板（/dev/controls）按设计原则修正：卡片去掉灰色描边（标准卡片 = surface-panel + lg 圆角）；开关改用 `SwitchControl` 原语，禁用开关的原生 checkbox 不再透出、光标改为 not-allowed、轨道统一 .58 淡化；加载按钮 `aria-busy` 改为 `cursor: progress` 且不再整体变灰；标题栏直接渲染真实 `SecondaryPageHeader` 组件（取消虚线演示框与吸顶）；选路控件改为「多选 Chip + 单选 SegmentedControl」标准组合（地图紧凑类降级为历史别名）；输入类型与状态卡片的表单控件改用 `Field`/`Input`/`SegmentedTabs`/`RadioRow` 原语；分类 chip/文本字段/状态文本/空态等示例改用标准原语；补颜色选择器正方形色板与文件选择按钮样式。看板 raw 26 → 24（route-mode 自研类降为 alias）。
+- 2026-12-13：POI 几何工作台的体块编辑区块改由标准控件组合：`PoiVolumeHeightEditor` / `PoiVolumeEnableControl` 的字段、错误与按钮换成 `Field` / `Input` / `Button` / `FormErrorText`，`PoiAreaKindSelect` 换成 `FieldGroup` + `SegmentedControl` 轨道（不再自绘 `.admin-segmented-field`）；删除 `fieldset.poi-editor-subsection` 外壳与 `.poi-editor-subsection` / `.admin-poi-volume-*` 里对原生输入和按钮的样式复制，区块内的长篇说明按「移入 FAQ 或删去」处理。`map-stage` 的 3D 视图与图层入口改用 `IconButton`。看板 raw 24 → 22。
+- 2026-12-13：`lib/map-3d.ts` 抽出 `getMap3DShapeHeights`（与 3D 渲染共用显式高度 / 院落 / 估算 + 10 格下限），POI 几何工作台与「高级」弹窗的“体块高度”输入改为预填 `/map` 当前估算值，不再写死 4。
 
 ## 7. 决策记录
 

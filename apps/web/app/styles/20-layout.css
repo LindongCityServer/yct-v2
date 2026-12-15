@@ -1164,6 +1164,18 @@
   padding-bottom: var(--yct-space-2);
 }
 
+/* 未开通线路：用说明文字替代实时公交模块。 */
+.map-line-planned-notice {
+  margin: 0;
+  padding: var(--yct-space-3) var(--yct-space-4);
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-13);
+  line-height: 1.6;
+}
+
 .map-line-station-copy {
   display: grid;
   gap: 4px;

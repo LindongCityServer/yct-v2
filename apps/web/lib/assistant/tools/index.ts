@@ -2,7 +2,7 @@ import { materialTemplatesTool, wikiSearchTool } from './content';
 import { metroLineTool, metroStationTool } from './metro';
 import { poiNoticesTool, serviceNoticesTool } from './notices';
 import { alongLinePlacesTool, nearbyPlacesTool, searchPlacesTool } from './places';
-import { planRouteTool } from './routes';
+import { planNavigationTool, planRouteTool } from './routes';
 import {
   railwayBigscreenTool,
   railwayEmuTool,
@@ -11,6 +11,7 @@ import {
   railwayTrainTool,
 } from './railway';
 import { operationDetailTool, queryTravelSchedulesTool, searchSiteContentTool } from './site';
+import { searchReleaseNotesTool } from './release-notes';
 import { serverStatusTool } from './server-status';
 import {
   journeyPlanTool,
@@ -51,12 +52,14 @@ export const assistantTools: AssistantTool<never>[] = [
   lineTimetableTool,
   journeyPlanTool,
   planRouteTool,
+  planNavigationTool,
   poiNoticesTool,
   serviceNoticesTool,
   networkHealthTool,
   wikiSearchTool,
   materialTemplatesTool,
   searchSiteContentTool,
+  searchReleaseNotesTool,
   operationDetailTool,
   queryTravelSchedulesTool,
   serverStatusTool,

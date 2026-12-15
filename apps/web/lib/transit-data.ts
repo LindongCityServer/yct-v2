@@ -9,6 +9,7 @@ import {
 import { readPublishedTravelScheduleEntitySnapshot } from './published-travel-schedule-read-model';
 import { createTimedCache } from './server-cache';
 import {
+  filterMapVisibleTransitSnapshot,
   filterPublicOperatingTransitSnapshot,
   readPublishedTransitEntitySnapshot,
 } from './published-transit-read-model';
@@ -26,6 +27,10 @@ import type { TransitTripInstance, TransitTripStopTime } from './transit-realtim
 
 const transitOverviewCache = createTimedCache<TransitOverview>(30 * 1000);
 const transitRealtimeOverviewCache = createTimedCache<TransitOverview>(30 * 1000);
+/** 地图专用：包含未开通线路（灰色虚线展示），不包含已关闭线路。 */
+const mapTransitOverviewCache = createTimedCache<TransitOverview>(30 * 1000);
+/** 问一问 / MCP 检索专用：公开运营线路 + 地图可见的未开通线路，不含已关闭线路。 */
+const assistantTransitOverviewCache = createTimedCache<TransitOverview>(30 * 1000);
 /**
  * 物料目录也用同一份已发布线网快照，但读的是「含规划及关闭对象」的版本。
  * 这个读法没有公共接口的 30 秒缓存，而一次物料渲染会读它三四次；
@@ -52,7 +57,71 @@ export async function readTransitRealtimeOverview(): Promise<TransitOverview> {
 export function clearTransitOverviewCache(): void {
   transitOverviewCache.clear();
   transitRealtimeOverviewCache.clear();
+  mapTransitOverviewCache.clear();
+  assistantTransitOverviewCache.clear();
   materialTransitOverviewCache.clear();
+}
+
+/**
+ * 问一问 / MCP 的线路检索口径：在公开运营线路上补充地图可见的未开通（planned）线路，
+ * 让“这条线开通了吗”能回答“未开通”，同时已关闭线路仍不对外出现。
+ * 比地图专用读法少附加实时班次实例，避免为一次问答额外加载实时数据。
+ */
+export async function readAssistantTransitOverview(): Promise<TransitOverview> {
+  return assistantTransitOverviewCache.read('assistant-transit-overview', async () => {
+    const modeProfiles = await readTransitModeProfiles();
+    const publishedSnapshot = await readPublishedTransitEntitySnapshot();
+    if (!publishedSnapshot) {
+      return { ...(await readLegacyTransitOverview()), modeProfiles };
+    }
+    const visibleSnapshot = filterMapVisibleTransitSnapshot(publishedSnapshot);
+    return attachTransitTripLabels({
+      ...buildTransitOverview(
+        {
+          summary: visibleSnapshot.summary,
+          lines: visibleSnapshot.lines,
+          stations: visibleSnapshot.stations,
+          stationDetails: visibleSnapshot.stationDetails,
+        },
+        createApiMeta(
+          'ready',
+          `问一问可见 ${visibleSnapshot.lines.length} 条线路（含未开通，不含已关闭）。`,
+        ),
+      ),
+      modeProfiles,
+    });
+  });
+}
+
+/**
+ * 地图专用线路总览：包含未开通（planned）线路，供 3D/2D 以灰色虚线展示；
+ * 已关闭线路不进入地图，导航仍由路线引擎过滤 planned/closed。
+ */
+export async function readMapTransitRealtimeOverview(): Promise<TransitOverview> {
+  return mapTransitOverviewCache.read('map-transit-overview', async () => {
+    const modeProfiles = await readTransitModeProfiles();
+    const publishedSnapshot = await readPublishedTransitEntitySnapshot();
+    if (!publishedSnapshot) {
+      return { ...(await readLegacyTransitOverview()), modeProfiles };
+    }
+    const mapSnapshot = filterMapVisibleTransitSnapshot(publishedSnapshot);
+    const base: TransitOverview = {
+      ...buildTransitOverview(
+        {
+          summary: mapSnapshot.summary,
+          lines: mapSnapshot.lines,
+          stations: mapSnapshot.stations,
+          stationDetails: mapSnapshot.stationDetails,
+        },
+        createApiMeta(
+          'ready',
+          `地图可见 ${mapSnapshot.lines.length} 条线路（含未开通，不含已关闭）。`,
+        ),
+      ),
+      modeProfiles,
+    };
+    return attachTransitTripLabels(await attachTransitTripInstances(base));
+  });
 }
 
 export async function readMaterialTransitOverview(): Promise<TransitOverview> {

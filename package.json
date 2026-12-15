@@ -20,6 +20,7 @@
     "transfers:check": "tsx scripts/checks/verify-line-map-transfers.ts",
     "route:visual:check": "tsx scripts/checks/verify-visual-route-road-access.ts",
     "map:route-access:check": "tsx scripts/checks/verify-map-route-road-access.ts",
+    "map:navigation:check": "tsx --test scripts/checks/verify-map-navigation.ts",
     "material:bus-detail:check": "tsx scripts/checks/verify-bus-detail-text-fit.ts",
     "material:bus-horizontal:check": "tsx scripts/checks/verify-bus-horizontal-detail.ts",
     "operator:wordmarks:check": "tsx scripts/checks/verify-operator-wordmarks.ts",
@@ -28,6 +29,7 @@
     "poi:images:check": "tsx --test scripts/checks/verify-poi-image-source.mjs",
     "map:measure:check": "tsx --test scripts/checks/verify-map-measure.mjs",
     "map:history:check": "tsx --test scripts/checks/verify-map-history.ts",
+    "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
     "release:freeze-history": "node scripts/freeze-release-history.mjs",
@@ -76,6 +78,8 @@
     "map:pois:check": "tsx scripts/checks/verify-map-poi-translations.ts",
     "map:poi-categories:sync": "tsx scripts/sync-production-poi-categories.ts",
     "map:extrusion:check": "tsx scripts/checks/verify-map-extrusion.ts",
+    "transit:area-stations:check": "tsx scripts/checks/verify-transit-line-area-stations.ts",
+    "production:data:pull": "node scripts/pull-production-data.mjs",
     "images:placeholders": "tsx scripts/warm-image-placeholders.ts",
     "admin:init": "tsx scripts/init-admin.ts",
     "admin:remote:check": "tsx scripts/checks/verify-admin-remote-api.ts",
@@ -92,7 +96,9 @@
     "web:artifact": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/web-build-artifact.ps1",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs"
+    "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs",
+    "poi:volume:check": "tsx --test scripts/checks/verify-poi-volume.ts",
+    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts"
   },
   "devDependencies": {
     "@yct/legacy-import": "workspace:*",

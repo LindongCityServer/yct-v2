@@ -17,6 +17,8 @@ apps/web/public/content-assets/
 apps/web/runtime-assets/
 *.tsbuildinfo
 packages/schemas/src/*.js
+__pycache__/
+*.pyc
 *.log
 .env
 .env.*

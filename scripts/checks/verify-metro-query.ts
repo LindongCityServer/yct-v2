@@ -68,6 +68,7 @@ import {
   runAssistantTool,
 } from '../../apps/web/lib/assistant/tools/index';
 import { metroToolFormattingForTests } from '../../apps/web/lib/assistant/tools/metro';
+import type { MetroStationTransferInfo } from '../../apps/web/lib/openmap-metro-transfer-policy';
 import {
   changchunFixture,
   dalianFixture,
@@ -1625,6 +1626,33 @@ console.log('\n── 10. 问一问工具注册 / scope / 格式化 ────
     check('线路 summary 含交路/站序', summary.includes('花桥') && summary.includes('迪士尼'));
     check('线路 summary 含来源许可', summary.includes('AGPL-3.0 / ODbL'));
   }
+
+  // 站外换乘/国铁接驳：复用 QQ 车站卡已有的 transferInfo，不让问一问和 MCP 只剩线路名。
+  const transferInfo: MetroStationTransferInfo[] = [
+    {
+      kind: 'out-of-station',
+      farePolicy: 'conditional',
+      lineNames: ['1号线', '3号线'],
+      counterparts: [
+        { name: '大连站', lines: ['3号线'] },
+        { name: '大连火车站', lines: [], railway: true },
+      ],
+      summary: '免费出站换乘',
+      conditions: ['限同一卡码 30 分钟内换线；单程票或超时需重新购票。'],
+    },
+  ];
+  const transferText = metroToolFormattingForTests.formatStationTransferInfo(transferInfo);
+  check(
+    '换乘方式含免费/付费规则、具名对端站与国铁接驳',
+    transferText.includes('免费出站换乘') &&
+      transferText.includes('对端站') &&
+      transferText.includes('大连站（3号线）') &&
+      transferText.includes('国铁大连火车站') &&
+      transferText.includes('限同一卡码 30 分钟内换线'),
+    transferText,
+  );
+  const plainStation = metroToolFormattingForTests.formatStationTransferInfo(undefined);
+  check('无换乘方式时不输出空标签', plainStation === '');
 
   // 首末班格式化：有数据时 summary 带方向/首末班/来源；无数据时给稳定说明。
   const timetabledStation = queryMetroStation(dalianTimetable, '九里');
