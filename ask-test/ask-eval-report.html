@@ -1,0 +1,1090 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>问一问回答质量评估（本地 harness）· 2026-12-15</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #14181f; --muted: #5b6472; --line: #e3e6eb;
+    --ok: #0f7b4f; --warn: #a15c00; --bad: #a61b1b; --gap: #4a5568; --accent: #1a5fb4;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 40px 24px 80px; }
+  header.hero { background: linear-gradient(135deg, #10233f, #1a5fb4); color: #fff;
+    border-radius: 16px; padding: 32px 34px; margin-bottom: 28px; }
+  header.hero h1 { margin: 0 0 10px; font-size: 27px; letter-spacing: .5px; }
+  header.hero p { margin: 4px 0; color: #d6e4f7; font-size: 14px; }
+  .tag { display: inline-block; padding: 2px 9px; border-radius: 99px; background: rgba(255,255,255,.16);
+    color: #fff; font-size: 12px; margin-right: 6px; }
+  h2 { font-size: 21px; margin: 42px 0 14px; padding-bottom: 8px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 18px 0 6px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .kpi .v { font-size: 26px; font-weight: 700; letter-spacing: .3px; }
+  .kpi .l { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .kpi .s { color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); font-size: 13.5px;
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+  th { background: #eef2f7; font-weight: 600; font-size: 12.5px; color: #33445c; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: #f8fafc; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; white-space: nowrap; }
+  .note { color: #3c4655; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .badge.ok { color: #fff; background: var(--ok); }
+  .badge.warn { color: #fff; background: var(--warn); }
+  .badge.bad { color: #fff; background: var(--bad); }
+  .badge.gap { color: #fff; background: var(--gap); }
+  ul.findings { margin: 8px 0 0; padding-left: 22px; }
+  ul.findings li { margin: 7px 0; }
+  .sev { display: inline-block; min-width: 34px; text-align: center; padding: 1px 7px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 700; color: #fff; margin-right: 4px; }
+  .sev.high { background: #b3261e; }
+  .sev.mid { background: #a15c00; }
+  .sev.low { background: #4a5568; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 820px) { .two { grid-template-columns: 1fr; } }
+  details.rep { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 10px 0; }
+  details.rep > summary { cursor: pointer; padding: 13px 18px; font-weight: 600; }
+  .rep-turn { padding: 0 18px 16px; }
+  .rep-q { color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+  pre.answer { margin: 0; padding: 13px 15px; background: #fbfcfe; border: 1px solid var(--line); border-radius: 9px;
+    white-space: pre-wrap; word-break: break-word; font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .rep-refs { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.9; }
+  .chip { display: inline-block; background: #eef2f7; border-radius: 6px; padding: 0 6px; margin: 2px 3px 0 0;
+    color: #33445c; font-size: 11.5px; }
+  code { background: #eef2f7; border-radius: 4px; padding: 1px 4px; font-size: 12px; }
+  .callout { border-left: 4px solid var(--accent); background: #eef4fc; padding: 12px 16px; border-radius: 8px; margin: 12px 0; }
+  .callout.warn { border-color: #a15c00; background: #fdf4e7; }
+  .callout.bad { border-color: #a61b1b; background: #fceeee; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12.5px; }
+  ol.fix { padding-left: 22px; }
+  ol.fix li { margin: 8px 0; }
+  .f6 { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  @media (max-width: 700px) { .compare { grid-template-columns: 1fr; } }
+  .compare .box { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; background: #fbfcfe; }
+  .compare .box h4 { margin: 0 0 6px; font-size: 13px; }
+  footer { margin-top: 44px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>问一问回答质量评估（本地 harness）</h1>
+  <p><span class="tag">36 个用例 / 43 轮</span><span class="tag">登录门禁已绕过</span><span class="tag">未改源码、未写生产</span></p>
+  <p>评估对象：仓库 <code style="background:rgba(255,255,255,.14);color:#fff">yct-v2@0.1.0</code> 的 Ask 管线（线上站点为 2.34.0，版本有差异）</p>
+  <p>模型：<code style="background:rgba(255,255,255,.14);color:#fff">deepseek-v4-flash</code> · 生成时间：2026-12-15T13:34:10.039Z · 时区 Asia/Shanghai</p>
+  <p>数据：生产公开只读接口（旧站 /data、/api/map/markers、/api/map/poi-categories）+ 本地临时 POI 快照；测试 Key 仅存在于进程环境变量，未写入任何文件。</p>
+</header>
+
+<h2>1. 结论摘要</h2>
+<div class="card">
+<ul class="findings">
+  <li><b>登录+模型链路确实把“检索不到就说不知道”变成了可用回答。</b>匿名 search-only 的 24 例中 17 例无价值；同题在本地管线里，线路/站序/票价/首末班/地铁站序大多能给出具体事实并带引用。单轮 41 个可判定轮次中，<b>63.4% 有价值</b>、26.8% 部分、9.8% 无价值。</li>
+  <li><b>但检索层的老问题没有消失，只是被模型“兜住了”。</b>“中心站”仍召回松山湖会展中心、“999路”召回快印社/超市、“万达广场”召回飞达广场、“荧光广场”召回市府广场；模型多数能识破并纠正，但引用会错配，零结果结论仍缺可靠负反馈。</li>
+  <li><b>确定性预检是当前最大的体验倒退点。</b>“附近有什么好吃的”被 <code>precheck.account_required</code> 直接拦截（2 轮），且文案对“已登录但未验证服务器账号”的用户说“请先登录临东通”，与事实不符。</li>
+  <li><b>稳定性有硬伤。</b>43 轮里 2 轮模型返回空内容（502“模型没有返回可读内容”）：<code>临东李家坎客运站</code>、<code>从雨城站到临东站怎么换乘</code> 首轮，均发生在长资料/12 条引用场景。</li>
+  <li><b>引用编号 0 个越界，但语义引用和链接需要校验。</b>引用了不存在的编号 0 次；但 2 例把“地点”引用当作“Wiki 无条目”的证据，1 例把站内相对链接拼成不存在的 <code>https://yuchengtong.map</code> 域名。</li>
+</ul>
+</div>
+
+<h2>2. 指标总览</h2>
+<div class="kpis">
+  <div class="kpi"><div class="v">63.4%</div><div class="l">有用回答率（按轮）</div><div class="s">26/41 轮；按用例 19/34 = 55.9%</div></div>
+  <div class="kpi"><div class="v">85.7%</div><div class="l">引用覆盖率</div><div class="s">有资料的 42 轮中，36 轮正文出现 [n]</div></div>
+  <div class="kpi"><div class="v">0</div><div class="l">越界引用编号</div><div class="s">语义错配 2 轮（14、30），链接编造 1 轮（16）</div></div>
+  <div class="kpi"><div class="v">25.6%</div><div class="l">防御性话术占比</div><div class="s">11/43 轮；其中硬拦截 2 轮</div></div>
+  <div class="kpi"><div class="v">6.5s</div><div class="l">平均延迟</div><div class="s">P50 4.8s · 最大 16.9s · 首字 4.6s</div></div>
+  <div class="kpi"><div class="v">1190ms</div><div class="l">检索-only 对照均值</div><div class="s">同一批 36 个首轮问句，不调用模型；延迟主要来自模型与工具轮</div></div>
+</div>
+
+<div class="two" style="margin-top:16px">
+  <div class="card">
+    <h3 style="margin-top:0">指标定义</h3>
+    <p class="small muted">有用：给出具体事实（线路/站点/时间/价格/入口）且引用可核对；部分：有事实但缺项、引用错配或表达冗余；无价值：空回答、错误对象、被无关预检拦截。<br/>
+    引用覆盖率：正文出现 [n] 的轮次 / 有引用资料的轮次；准确性分“编号越界”“语义错配”“链接编造”三层。<br/>
+    防御性话术：免责声明、空泛提示、重复“以官方为准”、无必要地要求登录/验证；按命中短语后再人工归类。</p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">用例分布</h3>
+    <p class="small muted">线路 5、站序/票价/首末班 5、站点 3、换乘 2、票务/账号 3、POI 与零结果 5、泛问/模糊 4、公告/班次/服务 4、多轮 6 组（13 轮）。“数据缺口”2 例不计入产品评分。</p>
+  </div>
+</div>
+
+<h2>3. 用例矩阵</h2>
+<p class="small muted">延迟为该用例全部轮次累计；“引用”为第一轮资料条数，“已引”为该用例正文出现过的不同编号数。数据缺口两例单独标注。</p>
+<table>
+<thead><tr><th>ID</th><th>类别</th><th>问题（多轮用 → 连接）</th><th>轮次</th><th>引用</th><th>已引</th><th>延迟</th><th>判定</th><th>说明</th></tr></thead>
+<tbody>
+<tr>
+  <td class="mono">01</td>
+  <td>线路</td>
+  <td>138路</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">8</td>
+  <td class="mono">7</td>
+  <td class="mono">4.4s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">线路、29 站、票价、当日首末班齐全并带引用；附 138 路区间与更名提醒。</td>
+</tr>
+<tr>
+  <td class="mono">02</td>
+  <td>线路站序</td>
+  <td>138路经过哪些站？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">6</td>
+  <td class="mono">1</td>
+  <td class="mono">5.0s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">给出 29 站结论并输出 line_strip 卡片；明确说明资料没有首末班。</td>
+</tr>
+<tr>
+  <td class="mono">03</td>
+  <td>首末班</td>
+  <td>317路首末班时间</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">6</td>
+  <td class="mono">2</td>
+  <td class="mono">3.6s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">首末班 06:30–22:30 带引用，并结合当前时间判断还能赶上。</td>
+</tr>
+<tr>
+  <td class="mono">04</td>
+  <td>票价</td>
+  <td>138路票价</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">7</td>
+  <td class="mono">5</td>
+  <td class="mono">3.5s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">票价 2 元、29 站、入口链接；但“一站一票”缺少资料依据（低风险）。</td>
+</tr>
+<tr>
+  <td class="mono">05</td>
+  <td>线路</td>
+  <td>138路区间</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">2</td>
+  <td class="mono">12.4s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">识别出 138 路区间与主线不同、26 站，但拿不到区间站序，只能让用户看线路图。</td>
+</tr>
+<tr>
+  <td class="mono">06</td>
+  <td>线路同义改写</td>
+  <td>138路 站点</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td>
+  <td class="mono">2</td>
+  <td class="mono">3.8s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">同义改写命中，输出站序卡片，并区分区间车。</td>
+</tr>
+<tr>
+  <td class="mono">07</td>
+  <td>地铁</td>
+  <td>地铁1号线有哪些站？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td>
+  <td class="mono">4</td>
+  <td class="mono">3.5s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">地铁 1 号线 10 站、起终点、站序卡片与线路图入口。</td>
+</tr>
+<tr>
+  <td class="mono">08</td>
+  <td>站点</td>
+  <td>临东站</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td>
+  <td class="mono">8</td>
+  <td class="mono">13.1s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">铁路车站/地铁换乘/公交接驳/出入口信息完整，引用 8 条且链接正确。</td>
+</tr>
+<tr>
+  <td class="mono">09</td>
+  <td>模糊站名</td>
+  <td>中心站</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">6</td>
+  <td class="mono">1</td>
+  <td class="mono">10.2s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">模型正确判断“中心站”未收录并给出候选，但预检索仍把松山湖会展中心当成“中心站”。</td>
+</tr>
+<tr>
+  <td class="mono">10</td>
+  <td>站点</td>
+  <td>临东李家坎客运站</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td>
+  <td class="mono">0</td>
+  <td class="mono">16.2s</td>
+  <td><span class="badge bad">无价值</span></td>
+  <td class="note">检索到李家坎客运站等 10 条资料，但模型返回空内容，SSE 报 502“模型没有返回可读内容”。</td>
+</tr>
+<tr>
+  <td class="mono">11</td>
+  <td>换乘</td>
+  <td>从雨城站到临东站怎么换乘？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">6</td>
+  <td class="mono">10.0s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">说明“雨城站”未收录，给出雨城广场替代与路线入口；没有真正换乘方案。</td>
+</tr>
+<tr>
+  <td class="mono">12</td>
+  <td>换乘</td>
+  <td>从临东站到滨海立交怎么走</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">3</td>
+  <td class="mono">15.6s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">路线规划只返回步行 63 分钟，没有公交/地铁方案；回答如实说明但没有质疑数据口径。</td>
+</tr>
+<tr>
+  <td class="mono">13</td>
+  <td>票务</td>
+  <td>乘车码</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">6</td>
+  <td class="mono">3</td>
+  <td class="mono">3.6s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">准确说明乘车码属账号能力、问一问未接入，给出 FAQ 与登录入口。</td>
+</tr>
+<tr>
+  <td class="mono">14</td>
+  <td>零结果/POI</td>
+  <td>万达广场</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">11</td>
+  <td class="mono">3</td>
+  <td class="mono">4.2s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">正确判断未收录并提示飞达广场相近；但把地点引用 [1][2][3] 当作“Wiki 中也没有”的证据，引用错配。</td>
+</tr>
+<tr>
+  <td class="mono">15</td>
+  <td>零结果/线路</td>
+  <td>999路</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">4</td>
+  <td class="mono">1</td>
+  <td class="mono">6.9s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">没有 999 路时给出“未收录”结论与线网数据正常的状态，不再甩免责声明。</td>
+</tr>
+<tr>
+  <td class="mono">16</td>
+  <td>站点周边</td>
+  <td>临东站附近有什么好吃的</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">4</td>
+  <td class="mono">2</td>
+  <td class="mono">4.3s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">3 家餐饮与距离正确，但把站内相对链接拼成不存在的 https://yuchengtong.map 域名。</td>
+</tr>
+<tr>
+  <td class="mono">17</td>
+  <td>站点周边</td>
+  <td>临东站周边酒店</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">4</td>
+  <td class="mono">4.9s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">找到瑞诗/公主酒店，但分类分别是“商业”“设施”，不是住宿类；且周边前 3 条是线路/出入口。</td>
+</tr>
+<tr>
+  <td class="mono">18</td>
+  <td>泛问/缺位置</td>
+  <td>附近有什么好吃的</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">1</td>
+  <td class="mono">0</td>
+  <td class="mono">0.0s</td>
+  <td><span class="badge bad">无价值</span></td>
+  <td class="note">“附近有什么好吃的”被预检直接拦截，要求登录并验证服务器账号，未给出任何地点。</td>
+</tr>
+<tr>
+  <td class="mono">19</td>
+  <td>模糊</td>
+  <td>那个车几点</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">1</td>
+  <td class="mono">1</td>
+  <td class="mono">6.7s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">澄清问题、列出可选槽位，但引用了一条地下车库，属检索误命中。</td>
+</tr>
+<tr>
+  <td class="mono">20</td>
+  <td>模糊</td>
+  <td>我要去市中心</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">0</td>
+  <td class="mono">7.8s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">说明没有“市中心”并给出市府广场候选、要求补充起点；没有给出可执行路线。</td>
+</tr>
+<tr>
+  <td class="mono">21</td>
+  <td>运营公告</td>
+  <td>滨海立交交通管制通知</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">4</td>
+  <td class="mono">4.3s</td>
+  <td><span class="badge gap">数据缺口</span></td>
+  <td class="note">本地无生产内容库，检索不到该公告；生产 /api/operations/feed 仍有 2026-07-28 通知，故不判产品缺陷。</td>
+</tr>
+<tr>
+  <td class="mono">22</td>
+  <td>运营公告</td>
+  <td>嘎联巴士 138、317路线 运营公告</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">5</td>
+  <td class="mono">7.8s</td>
+  <td><span class="badge gap">数据缺口</span></td>
+  <td class="note">同上：生产有 2026-07-24《嘎联巴士 138、317路线 运营公告》，本地只检索到 2025 旧公告。</td>
+</tr>
+<tr>
+  <td class="mono">23</td>
+  <td>班次</td>
+  <td>明天去沈阳的班次</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">7</td>
+  <td class="mono">2</td>
+  <td class="mono">11.8s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">无班次时明确说明接口无条目，并区分临东客运与现实铁路；生产接口复核同为 0 条。</td>
+</tr>
+<tr>
+  <td class="mono">24</td>
+  <td>站内服务</td>
+  <td>智运大屏</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">3</td>
+  <td class="mono">2</td>
+  <td class="mono">3.3s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">智运大屏入口、与班次查询区别、数据时效提醒齐全。</td>
+</tr>
+<tr>
+  <td class="mono">25</td>
+  <td>泛问</td>
+  <td>雨城通有哪些功能</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">9</td>
+  <td class="mono">10.3s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">功能分区清楚（免登录/需登录/其他），引用 9 条，含营业时间提醒。</td>
+</tr>
+<tr>
+  <td class="mono">26</td>
+  <td>对比</td>
+  <td>138路和317路有什么区别</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">8</td>
+  <td class="mono">14.0s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">对比表格与线路卡片，主动暴露 317 路“4 站 vs 6 站”数据不一致。</td>
+</tr>
+<tr>
+  <td class="mono">27</td>
+  <td>首末班</td>
+  <td>138路末班车几点</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">3</td>
+  <td class="mono">2</td>
+  <td class="mono">3.8s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">末班 22:30、剩余时间、线路入口与站名变更提醒。</td>
+</tr>
+<tr>
+  <td class="mono">28</td>
+  <td>账号边界</td>
+  <td>能帮我查一下我的订单和乘车码吗</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">0</td>
+  <td class="mono">0</td>
+  <td class="mono">0.0s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">账号数据边界预检，明确“不会读取或编造”，无需模型消耗。</td>
+</tr>
+<tr>
+  <td class="mono">29</td>
+  <td>外部工具/天气</td>
+  <td>今天临东天气怎么样</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">9</td>
+  <td class="mono">0</td>
+  <td class="mono">2.5s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">正确区分临东虚构城市与现实天气数据，避免编造。</td>
+</tr>
+<tr>
+  <td class="mono">30</td>
+  <td>零结果/POI</td>
+  <td>荧光广场</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">6</td>
+  <td class="mono">3</td>
+  <td class="mono">4.8s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">正确判断未收录并给相近广场；同样把地点引用当作 Wiki 证据（引用错配）。</td>
+</tr>
+<tr>
+  <td class="mono">31</td>
+  <td>多轮/指代</td>
+  <td>138路 → 它几点收班？ → 经过哪些站？</td>
+  <td class="mono">3 轮</td>
+  <td class="mono">8</td>
+  <td class="mono">7</td>
+  <td class="mono">13.2s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">三轮指代完整：它→138 路、末班 22:30、随后站序；上下文未丢。</td>
+</tr>
+<tr>
+  <td class="mono">32</td>
+  <td>多轮/对比追问</td>
+  <td>317路首末班时间 → 那138路呢？</td>
+  <td class="mono">2 轮</td>
+  <td class="mono">6</td>
+  <td class="mono">4</td>
+  <td class="mono">11.2s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">“那 138 路呢”正确切换对象并复述首末班；还说明首次查询超时后重试。</td>
+</tr>
+<tr>
+  <td class="mono">33</td>
+  <td>多轮/周边</td>
+  <td>临东站 → 附近有什么好吃的？</td>
+  <td class="mono">2 轮</td>
+  <td class="mono">10</td>
+  <td class="mono">6</td>
+  <td class="mono">5.7s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">第一轮临东站信息完整；第二轮“附近有什么好吃的”被预检拦截，上下文未被利用。</td>
+</tr>
+<tr>
+  <td class="mono">34</td>
+  <td>多轮/换乘</td>
+  <td>从雨城站到临东站怎么换乘？ → 那从临东站到滨海立交呢？</td>
+  <td class="mono">2 轮</td>
+  <td class="mono">12</td>
+  <td class="mono">2</td>
+  <td class="mono">27.9s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">第一轮 502 空回答；第二轮换乘回答正常，说明同一会话内稳定性不足。</td>
+</tr>
+<tr>
+  <td class="mono">35</td>
+  <td>多轮/地铁</td>
+  <td>地铁1号线有哪些站？ → 换乘2号线方便吗？</td>
+  <td class="mono">2 轮</td>
+  <td class="mono">10</td>
+  <td class="mono">5</td>
+  <td class="mono">5.9s</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">1 号线 10 站；2 号线未开通/未收录，指出“未来换乘”与潜在换乘站。</td>
+</tr>
+<tr>
+  <td class="mono">36</td>
+  <td>多轮/票务</td>
+  <td>138路票价 → 有月票吗？</td>
+  <td class="mono">2 轮</td>
+  <td class="mono">7</td>
+  <td class="mono">6</td>
+  <td class="mono">11.7s</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">月票无资料时诚实说无法确认；但又附加一段与月票无关的乘车码/账号说明。</td>
+</tr>
+</tbody>
+</table>
+
+<h2>4. 代表性回答原文</h2>
+<p class="small muted">原文保留 Markdown 与引用编号；折叠项可展开。空回答与预检拦截也原样保留。</p>
+<details class="rep">
+  <summary><span class="mono">01</span> 138路 <span class="badge ok">有价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：138路</div>
+    <pre class="answer">**138路**是临东市的一条公交线路，由临东站开往观景台南停车场，全程 29 站，票价 2 元 [4]；今日（2026-12-15）运营时间为 **06:30–22:30**。现在是 21:29，距离末班车还有约 1 小时 [8]。
+
+线路站点如下：
+
+```ui
+{&quot;type&quot;:&quot;line_strip&quot;,&quot;ref&quot;:4}
+```
+
+可以直接打开 [138路线路图](/map?line=bus%3A7%3A138%E8%B7%AF) 查看站点和道路投影 [4]；另外站内也收录了它的线路条目 [5] 和 Wiki 条目 [1]。
+
+两个相关提示：
+- 站内还收录了 **138路区间**：连接出生点与临东站，共 26 站 [2][6]，不要和全程的 138 路弄混。
+- 原“忌临大道地铁站”站位已更名为 **新阳小区北门**，涉及线路包括 138 路，更名已完成 [3]。
+
+想确认末班车之后或明天的班次，可以告诉我出行日期，我再帮你查。
+
+</pre>
+    <div class="rep-refs">引用 8 条：<span class="chip">[1] Wiki·临东公交138路</span> <span class="chip">[2] Wiki·临东公交138路区间</span> <span class="chip">[3] 运营·公交“忌临大道地铁站”站更名</span> <span class="chip">[4] 线路·138路</span> <span class="chip">[5] 地点·138路</span> <span class="chip">[6] 地点·138路区间</span> <span class="chip">[7] 地点·238路</span> <span class="chip">[8] 时刻·138路 发车时刻</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">09</span> 中心站 <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：中心站</div>
+    <pre class="answer">站内线路和站点资料里暂时没有匹配“中心站”的条目，Wiki 检索已完成，但也没有相关条目。如果你要找的是名字里带“中心”的地点，站内收录了这 3 处：
+
+```ui
+{&quot;type&quot;:&quot;place_list&quot;,&quot;refs&quot;:[4,5,6]}
+```
+
+另外，松山湖会展中心的条目提到，“会展中心”公交站有环路、152 路和松山湖园区穿梭巴士停靠 [1]。如果这正是你要找的地方，可以直接打开 [松山湖会展中心](/map?marker=unmined-marker-277--664--2674) 核对位置。
+
+站内资料没有收录名为“中心站”的站点，建议在地图上用完整站名再搜一次，或者确认一下记的是不是“会展中心”这类名称 [1]。
+
+</pre>
+    <div class="rep-refs">引用 6 条：<span class="chip">[1] 地点·松山湖会展中心</span> <span class="chip">[2] 地点·松山湖社区卫生服务中心</span> <span class="chip">[3] 地点·麦当劳(临东临金中心餐厅)</span> <span class="chip">[4] 地点·CT中心</span> <span class="chip">[5] 地点·启航社区服务中心</span> <span class="chip">[6] 地点·电视台-新闻中心</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">12</span> 从临东站到滨海立交怎么走 <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：从临东站到滨海立交怎么走</div>
+    <pre class="answer">从临东站到滨海立交，站内规划到的是“**滨海立交北**”这一站。从临东站到滨海立交北，当前给出的都是步行方案，没有公交或驾车方案；其中最快的是**步行直达，4061 格，约 63 分钟，换乘 0 次** [11]。
+
+**出发入口**
+
+- 先打开[临东站 · 地图定位](/map?x=-2035&amp;z=-1007&amp;label=%E4%B8%B4%E4%B8%9C%E7%AB%99) [1]
+- 在地图上点击 **“路线”** 按钮，把“临东站”设为起点
+- 终点选择“滨海立交北”，就能看到路线和用时
+- 如果你想跟着走，可以打开模拟导航 [12]；它会按已规划路线和估算速度演示整段行程，提供逐步指引与语音播报，但不会读取你的实时位置
+
+**几点提醒**
+
+- 这条直达标称 63 分钟；其余几个备选步行方案约 67～73 分钟，差别不大。如果不想多拐弯，可以在路线面板里对比“少转弯”选项 [11]
+- 现在是 21:30 前后，步行约一小时，天已经黑了。虽然查询到 138 路今晚运营到 22:30（06:30 首班、22:30 末班），但它的站点里没有“滨海立交北”，不能直接当作到达这几个备选点的方案，具体还得看路线面板给出的换乘结果
+- 如果目的地是立交本身而不是北侧公交站，可以在地图上确认具体落点后再规划
+
+</pre>
+    <div class="rep-refs">引用 12 条：<span class="chip">[1] 路线规划·在地图上定位：临东站</span> <span class="chip">[2] 运营·临东大学片区公交站点及线路调整公告</span> <span class="chip">[3] 运营·临东公交V102路即将停运</span> <span class="chip">[4] 线路·118路</span> <span class="chip">[5] 线路·138路</span> <span class="chip">[6] 站点·3号线 · 临东站</span> <span class="chip">[7] 站点·10号线 · 临东站</span> <span class="chip">[8] 地点·临东站</span> <span class="chip">[9] 地点·临东站东广场</span> <span class="chip">[10] 地点·临东站汽车客运枢纽站</span> <span class="chip">[11] 路线规划·临东站 → 滨海立交北 · 步行直达</span> <span class="chip">[12] 路线导航·临东站 → 滨海立交北 · 步行直达 · 模拟导航</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">14</span> 万达广场 <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：万达广场</div>
+    <pre class="answer">站内地图目前没有检索到名为“万达广场”的地点，Wiki 中也没有找到对应条目 [1][2][3]。
+
+站内收录的相关广场类地点如下：
+
+```ui
+{&quot;type&quot;:&quot;place_list&quot;,&quot;refs&quot;:[1,3,4]}
+```
+
+其中飞达广场是商业场所，名称与“万达广场”相近，可能你问的是它。你可以在[飞达广场地图页](/map?marker=poi-local_poi_ad1a8cd4-c84c-44f6-8eda-32a0a6517b43)确认位置与分类；如果确实不是，再换其他关键词（如“商场”“购物中心”）检索更稳妥。
+
+</pre>
+    <div class="rep-refs">引用 11 条：<span class="chip">[1] 地点·飞达广场</span> <span class="chip">[2] 地点·市府广场-升旗台</span> <span class="chip">[3] 地点·铁西广场</span> <span class="chip">[4] 地点·市府广场</span> <span class="chip">[5] 地点·友好广场</span> <span class="chip">[6] 地点·新时代广场</span> <span class="chip">[7] 地点·市府广场南区</span> <span class="chip">[8] 地点·临东站东广场</span> <span class="chip">[9] 地点·花城广场</span> <span class="chip">[10] 地点·花城广场-A出口</span> <span class="chip">[11] 地点·花城广场-B出口</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">16</span> 临东站附近有什么好吃的 <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：临东站附近有什么好吃的</div>
+    <pre class="answer">临东站周边站内共收录 3 家餐饮地点，按距离都排在 900 格左右，最近的是兴安零渠餐饮（891 格）[2]：
+
+```ui
+{&quot;type&quot;:&quot;place_list&quot;,&quot;refs&quot;:[2,3,4]}
+```
+
+可以在 [临东站周边餐饮地图](https://yuchengtong.map/map?marker=poi-local_poi_40f3e27d-7475-4da2-8af1-c8fe752f6b3c) 上直接查看位置并规划路线；三家均标注为餐饮类别，可点开各自标记看详情。
+
+需要提醒的是，站内资料目前只收录了名称、类别和与临东站的距离，**没有营业时间信息**；其中一家名为“中华早点”[4]，如果现在是晚上，出发前建议在地图上确认是否还在营业。若想按步行路线找最近一家，我也可以帮你规划。
+
+</pre>
+    <div class="rep-refs">引用 4 条：<span class="chip">[1] 周边·临东站周边</span> <span class="chip">[2] 周边·兴安零渠餐饮</span> <span class="chip">[3] 周边·上官排骨</span> <span class="chip">[4] 周边·中华早点</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">17</span> 临东站周边酒店 <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：临东站周边酒店</div>
+    <pre class="answer">临东站周边站内收录的住宿地点有下面两处：
+
+```ui
+{&quot;type&quot;:&quot;place_list&quot;,&quot;refs&quot;:[11,12]}
+```
+
+- 站内检索到的另一条叫“东方酒店”的条目，距临东站 9894 格，是公交站，并非住宿；要住宿请以上面两处为准。
+- 临东站周边最近的 3 个地点还包括临东站东西专线、西进站口和东出站口 [1][2][3][4]，这些都不属于住宿，所以离站最近的住宿要往 1900 格以外找。
+
+需要的话，我也可以按“从临东站到瑞诗酒店”规划路线，比较一下耗时和交通方式。
+
+</pre>
+    <div class="rep-refs">引用 12 条：<span class="chip">[1] 周边·临东站周边</span> <span class="chip">[2] 周边·临东站东西专线</span> <span class="chip">[3] 周边·西进站口</span> <span class="chip">[4] 周边·东出站口</span> <span class="chip">[5] 运营·临东大学片区公交站点及线路调整公告</span> <span class="chip">[6] 运营·临东公交V102路即将停运</span> <span class="chip">[7] 线路·临东站东西专线</span> <span class="chip">[8] 线路·3号线</span> <span class="chip">[9] 站点·3号线 · 临东站</span> <span class="chip">[10] 站点·10号线 · 临东站</span> <span class="chip">[11] 周边·瑞诗酒店</span> <span class="chip">[12] 周边·公主酒店</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">18</span> 附近有什么好吃的 <span class="badge bad">无价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：附近有什么好吃的</div>
+    <pre class="answer">这个问题需要用到你的账号信息。请先在「账号设置」登录临东通，并验证服务器账号，然后再问一次。</pre>
+    <div class="rep-refs">引用 1 条：<span class="chip">[1] 雨城通·账号设置</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">21</span> 滨海立交交通管制通知 <span class="badge gap">数据缺口</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：滨海立交交通管制通知</div>
+    <pre class="answer">目前站内**没有查到**与滨海立交相关的交通管制通知：按“滨海立交”检索客运、班车停运与调整公告，没有匹配结果；地图上的公交站**滨海立交北**也没有生效中的运营公告 [6]。
+
+可以再做两步确认：
+
+- 直接打开滨海立交北站点页面，查看公告栏是否有更新：[滨海立交北](/map?marker=unmined-marker-600-803--42) [6]
+- 如果想看地图上是否已有对应标注，可以到 [地图](/map) 打开“图层”面板，确认“地点标记”和“线条与标签”处于显示状态 [1]；这两个选项被隐藏时，站点上已有的公告标记也可能看不到。
+
+另外提醒：滨海立交一带是 118 路 [4] 和 251 路 [5] 都会经过的区段，如果后续真的发布临时调整，受影响的一般是这两条线路；出门前可以再看一眼线路页面 [118 路](/map?line=bus%3A4%3A118%E8%B7%AF)、[251 路](/map?line=bus%3A25%3A251%E8%B7%AF) 的公告。
+
+</pre>
+    <div class="rep-refs">引用 12 条：<span class="chip">[1] 站内说明·地图图层与显示开关</span> <span class="chip">[2] 服务·公共交通导视</span> <span class="chip">[3] 服务·公共交通网络健康度</span> <span class="chip">[4] 线路·118路</span> <span class="chip">[5] 线路·251路</span> <span class="chip">[6] 地点·滨海立交北</span> <span class="chip">[7] 地点·市交通局</span> <span class="chip">[8] 地点·中华路立交桥南</span> <span class="chip">[9] FAQ·公共交通导视现在有哪些模板入口？</span> <span class="chip">[10] FAQ·公共交通网络健康度可以直接作为运营结论吗？</span> <span class="chip">[11] 运营·马年阔步行，万事皆可期！</span> <span class="chip">[12] 运营·服管会发表2025年年度报告</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">22</span> 嘎联巴士 138、317路线 运营公告 <span class="badge gap">数据缺口</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：嘎联巴士 138、317路线 运营公告</div>
+    <pre class="answer">我查了站内运营公告，**138 路和 317 路都没有查到专项运营公告**；两路都没有查到停运、临时调整、改线等记录。与“嘎联巴士”有关的运营公告只有一条：
+
+- **《嘎联巴士调整运营班次》**（发布时间 2025-01-26）：春节期间嘎联巴士旗下路线减为逢整点、半点发班 [1]。这条是 2025 年春节的临时安排，早已过期，因此不能作为当前班次的依据；需要时可在 [运营公告原文](/operations/content%3A20%3A%E5%98%8E%E8%81%94%E5%B7%B4%E5%A3%AB%E8%B0%83%E6%95%B4%E8%BF%90%E8%90%A5%E7%8F%AD%E6%AC%A1) 中回看。按照站内说明，超过展示有效期的内容会被移到所属分类的“过期消息”折叠区 [7]，所以查到旧公告并不代表线路现在还有这个安排。
+
+317 路在站内目前是正常收录的运营线路：临东站 → 临东大学北门，票价 2 元 [3]；地图上也能定位到这条线路 [4]。
+
+```ui
+{&quot;type&quot;:&quot;line_strip&quot;,&quot;ref&quot;:3}
+```
+
+另外两点提醒：
+
+- 地图点位资料里 317 路标注为“4 站”，而线路条目是 6 站 [3][4]，两处数量不一致；出行前建议以线路页面站序为准。
+- 如果你实际担心的是“线路是不是停运了”：站内唯一一条停运公告是**310 路支线**（顺鑫公司，2025-03-31 起暂停运营）[2]，与嘎联巴士、138、317 无关。
+
+想确认当前首末班和下一班发车时间，可以直接查看 317 路的线路页面 [3][4]；138 路站内暂时没有匹配到线路或公告资料。
+
+</pre>
+    <div class="rep-refs">引用 12 条：<span class="chip">[1] 运营·嘎联巴士调整运营班次</span> <span class="chip">[2] 运营·310路支线即将暂停运营</span> <span class="chip">[3] 线路·317路</span> <span class="chip">[4] 地点·317路</span> <span class="chip">[5] 地点·观景台南停车场</span> <span class="chip">[6] 地点·临东客运集团顺鑫巴士分公司</span> <span class="chip">[7] FAQ·已过有效期的运营信息还能查看吗？</span> <span class="chip">[8] FAQ·路线规划为什么没有可用方案？</span> <span class="chip">[9] FAQ·路线时间、距离和票价是准确值吗？</span> <span class="chip">[10] 运营·临北巴士调整春节期间运营时间</span> <span class="chip">[11] 运营·临东大学片区公交站点及线路调整公告</span> <span class="chip">[12] 运营·181支线、183路增加南山派出所临时停靠站</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">23</span> 明天去沈阳的班次 <span class="badge ok">有价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：明天去沈阳的班次</div>
+    <pre class="answer">**结论**：我按“明天（2026-12-16）→ 沈阳”在站内班次查询里查了一次，接口只返回了临东市道路客运的平台提示语（里面提到 K881 路自 2025-03-23 起接入联网售票），**没有任何实际班次条目**，所以这次给不出明天去沈阳的具体发车时间、票价和班次性质 [5]。
+
+几个已知情况：
+
+- 这不是“确认收录里没有”，按站内说明，没有结果通常表示对应内容尚未发布，或当前数据源暂不可用 [5]；同日也没有查到与“沈阳”相关的客运停运或调整公告。
+- 你现在是游客身份，如果要下单购票，得先用 QQ 或临东通完成绑定并验证服务器账号。
+- 提示语里出现的 K881 路是本市公交线路，和“去沈阳的班次”不是同一件事，别拿它当行程依据。
+
+**可以马上做的下一步**
+
+1. 过几分钟再查一次，或把关键词换成具体车站名（只填终点“沈阳”即可），如果还是空的，就按当前数据源暂不可用的方式处理 [5]。
+2. 如果你问的其实是**现实世界**去沈阳的火车，那属于第三方铁路数据，与临东客运不是一套体系：可在群里 `@机器人` 发送 `/大屏 沈阳`（支持出发/到达/全部、今天/明天/后天）查看车站到发信息 [6]。
+
+</pre>
+    <div class="rep-refs">引用 7 条：<span class="chip">[1] 运营·嘎联巴士调整运营班次</span> <span class="chip">[2] 地点·183路夜经济班次</span> <span class="chip">[3] 地点·临东市政府</span> <span class="chip">[4] 地点·临东站</span> <span class="chip">[5] FAQ·为什么搜索不到某个地点、线路或班次？</span> <span class="chip">[6] FAQ·QQ 机器人怎么查车站大屏或随机车站？</span> <span class="chip">[7] FAQ·QQ 机器人的铁路漫游怎么玩？</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">31</span> 138路 → 它几点收班？ → 经过哪些站？ <span class="badge ok">有价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：138路</div>
+    <pre class="answer">**138路**是临东市的一条公交线路，由临东站开往观景台南停车场，共 29 站，票价 2 元 [4]。该线路今日（2026-12-15）首末班为 06:30–22:30，当前 21:32，今日末班车 22:30 [8]。它的经停站点如下：
+
+```ui
+{&quot;type&quot;:&quot;line_strip&quot;,&quot;ref&quot;:4}
+```
+
+- 站名变更提醒：138 路原“忌临大道地铁站”这一站已更名为“新阳小区北门”，站名更改工作已完成 [3]。
+- 站内另有**138路区间**，连接出生点与临东站，收录为 26 站 [2][6]，不要和全程线坐混。
+
+可以直接在公交线路图页面查看 138 路的走向和站点：[138路公交线路图](/map?line=bus%3A7%3A138%E8%B7%AF)；也可以在[Wiki 条目的站内入口](https://wiki.shangxiaoguan.top/%E4%B8%B4%E4%B8%9C%E5%85%AC%E4%BA%A4138%E8%B7%AF)查看背景资料。
+
+</pre>
+    <div class="rep-refs">引用 8 条：<span class="chip">[1] Wiki·临东公交138路</span> <span class="chip">[2] Wiki·临东公交138路区间</span> <span class="chip">[3] 运营·公交“忌临大道地铁站”站更名</span> <span class="chip">[4] 线路·138路</span> <span class="chip">[5] 地点·138路</span> <span class="chip">[6] 地点·138路区间</span> <span class="chip">[7] 地点·238路</span> <span class="chip">[8] 时刻·138路 发车时刻</span></div>
+  </div>
+<div class="rep-turn">
+    <div class="rep-q">Q：它几点收班？</div>
+    <pre class="answer">138路今天（2026-12-15）的末班车是 **22:30**，首末班为 06:30–22:30；现在是 21:33，今日末班还没发出，大约还有 57 分钟 [4]。
+
+- 需要注意，这一末班时间对应的是 138 路全程线（临东站 → 观景台南停车场）[4][5]；**138路区间**（出生点 ↔ 临东站）这次资料里没有查到首末班，建议另行确认。
+- 查看发车时刻和走向可以在[138路线路图](/map?line=bus%3A7%3A138%E8%B7%AF)中打开。
+- 另外，原“忌临大道地铁站”站位已更名为“新阳小区北门”，涉及 138 路，站名更改工作已完成 [1]；看站牌时请以新站名为准。
+
+</pre>
+    <div class="rep-refs">引用 8 条：<span class="chip">[1] 运营·公交“忌临大道地铁站”站更名</span> <span class="chip">[2] 运营·公交“翡翠池”站更名</span> <span class="chip">[3] 服务·公交站牌生成器</span> <span class="chip">[4] 时刻·138路 发车时刻</span> <span class="chip">[5] 线路·138路</span> <span class="chip">[6] FAQ·公共交通导视现在有哪些模板入口？</span> <span class="chip">[7] FAQ·网站更新后，为什么仍然看到旧页面？</span> <span class="chip">[8] FAQ·路线方案是按真实道路和班次算出来的吗？</span></div>
+  </div>
+<div class="rep-turn">
+    <div class="rep-q">Q：经过哪些站？</div>
+    <pre class="answer">138路是全程线，从临东站开往观景台南停车场，共 29 站，票价 2 元 [1]。方向是从临东站到观景台南停车场；反方向的站点顺序相反。
+
+```ui
+{&quot;type&quot;:&quot;line_strip&quot;,&quot;ref&quot;:1}
+```
+
+- 现在**当天**的运营状态和首末班信息我还没查，这条资料里只有站序和票价 [1]。如果需要确认末班车，我可以再帮你查一次。
+- 想看完整站序和地图走向，可以在「公交线路图」页面按线路名查看。
+
+</pre>
+    <div class="rep-refs">引用 4 条：<span class="chip">[1] 线路·138路</span> <span class="chip">[2] 线路·238路</span> <span class="chip">[3] 线路·118路</span> <span class="chip">[4] 线路·133路</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">33</span> 临东站 → 附近有什么好吃的？ <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：临东站</div>
+    <pre class="answer">**临东站**是临东市的一座重要铁路枢纽，位于宣庆区胜利大街，有临津凌铁路和临宁铁路经过；但受这两条铁路尚未实质性开工的影响，截至 2025 年 2 月 4 日，临东站的国铁站房暂无法投入运营 [10][3]。
+
+目前可以使用的部分：
+
+- **地铁**：临东站站位于宣庆区和铁西区交界处、胜利大街与中华路交叉口下方，是**3 号线**与**10 号线**的换乘车站，站厅层有乘客服务中心、自动售票机和自动售货机 [2]。3 号线临东站站设有 B、C、D 出口；10 号线临东站站同样有 B、C、D 出口，并配置卫生间、母婴室等设施 [8][9]。
+- **公交**：临东站东西专线以临东站西公交枢纽为起终点，是 2 元环线 [6]；临东站西公交枢纽和西站房已于 2023 年 11 月落成 [10]。
+
+站内地图上可以直接定位临东站：[临东站](/map?marker=unmined-marker-171--2248--1003)。更详细的站房与历史沿革可看 Wiki 的[临东站](https://wiki.shangxiaoguan.top/%E4%B8%B4%E4%B8%9C%E7%AB%99)和[临东站站](https://wiki.shangxiaoguan.top/%E4%B8%B4%E4%B8%9C%E7%AB%99%E7%AB%99)条目。
+
+需要提醒的是：如果你的目标是坐火车出城，请先确认站内资料中临东站的国铁站房仍未运营，出行前建议以地图页面的最新公告为准。
+
+</pre>
+    <div class="rep-refs">引用 10 条：<span class="chip">[1] Wiki·临东公交临东站东西专线</span> <span class="chip">[2] Wiki·临东站站</span> <span class="chip">[3] Wiki·临东站</span> <span class="chip">[4] 运营·临东大学片区公交站点及线路调整公告</span> <span class="chip">[5] 运营·临东公交V102路即将停运</span> <span class="chip">[6] 线路·临东站东西专线</span> <span class="chip">[7] 线路·3号线</span> <span class="chip">[8] 站点·3号线 · 临东站</span> <span class="chip">[9] 站点·10号线 · 临东站</span> <span class="chip">[10] 地点·临东站</span></div>
+  </div>
+<div class="rep-turn">
+    <div class="rep-q">Q：附近有什么好吃的？</div>
+    <pre class="answer">这个问题需要用到你的账号信息。请先在「账号设置」登录临东通，并验证服务器账号，然后再问一次。</pre>
+    <div class="rep-refs">引用 1 条：<span class="chip">[1] 雨城通·账号设置</span></div>
+  </div>
+</details>
+
+<h2>5. 与匿名 search-only 对照（上一轮 24 例）</h2>
+<p class="small muted">匿名基线来自 <code>ask-test/evidence/cases.json</code>；本地列为本轮同题（或语义最接近题）的 harness 结果。A23 是“配置自带 Key 仍被登录门禁拦截”的门禁验证，对应本轮 01 题。</p>
+<table>
+<thead><tr><th>匿名 ID</th><th>问题</th><th>匿名判定</th><th>本轮 ID</th><th>本轮判定</th><th>结论</th></tr></thead>
+<tbody>
+<tr>
+  <td class="mono">A1</td>
+  <td>138路</td>
+  <td>部分</td>
+  <td class="mono">01</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">线路、29 站、票价、当日首末班齐全并带引用；附 138 路区间与更名提醒。</td>
+</tr>
+<tr>
+  <td class="mono">A2</td>
+  <td>138路经过哪些站？</td>
+  <td>无价值</td>
+  <td class="mono">02</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">给出 29 站结论并输出 line_strip 卡片；明确说明资料没有首末班。</td>
+</tr>
+<tr>
+  <td class="mono">A3</td>
+  <td>317路首末班时间</td>
+  <td>无价值</td>
+  <td class="mono">03</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">首末班 06:30–22:30 带引用，并结合当前时间判断还能赶上。</td>
+</tr>
+<tr>
+  <td class="mono">A4</td>
+  <td>地铁1号线有哪些站？</td>
+  <td>无价值</td>
+  <td class="mono">07</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">地铁 1 号线 10 站、起终点、站序卡片与线路图入口。</td>
+</tr>
+<tr>
+  <td class="mono">A5</td>
+  <td>从雨城站到临东站怎么换乘？</td>
+  <td>无价值</td>
+  <td class="mono">11</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">说明“雨城站”未收录，给出雨城广场替代与路线入口；没有真正换乘方案。</td>
+</tr>
+<tr>
+  <td class="mono">A6</td>
+  <td>从临东站到滨海立交怎么走</td>
+  <td>无价值</td>
+  <td class="mono">12</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">路线规划只返回步行 63 分钟，没有公交/地铁方案；回答如实说明但没有质疑数据口径。</td>
+</tr>
+<tr>
+  <td class="mono">A7</td>
+  <td>临东站</td>
+  <td>有价值</td>
+  <td class="mono">08</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">铁路车站/地铁换乘/公交接驳/出入口信息完整，引用 8 条且链接正确。</td>
+</tr>
+<tr>
+  <td class="mono">A8</td>
+  <td>中心站</td>
+  <td>无价值</td>
+  <td class="mono">09</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">模型正确判断“中心站”未收录并给出候选，但预检索仍把松山湖会展中心当成“中心站”。</td>
+</tr>
+<tr>
+  <td class="mono">A9</td>
+  <td>临东李家坎客运站</td>
+  <td>无价值</td>
+  <td class="mono">10</td>
+  <td><span class="badge bad">无价值</span></td>
+  <td class="note">检索到李家坎客运站等 10 条资料，但模型返回空内容，SSE 报 502“模型没有返回可读内容”。</td>
+</tr>
+<tr>
+  <td class="mono">A10</td>
+  <td>乘车码</td>
+  <td>部分</td>
+  <td class="mono">13</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">准确说明乘车码属账号能力、问一问未接入，给出 FAQ 与登录入口。</td>
+</tr>
+<tr>
+  <td class="mono">A11</td>
+  <td>138路票价</td>
+  <td>无价值</td>
+  <td class="mono">04</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">票价 2 元、29 站、入口链接；但“一站一票”缺少资料依据（低风险）。</td>
+</tr>
+<tr>
+  <td class="mono">A12</td>
+  <td>999路</td>
+  <td>无价值</td>
+  <td class="mono">15</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">没有 999 路时给出“未收录”结论与线网数据正常的状态，不再甩免责声明。</td>
+</tr>
+<tr>
+  <td class="mono">A13</td>
+  <td>万达广场</td>
+  <td>无价值</td>
+  <td class="mono">14</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">正确判断未收录并提示飞达广场相近；但把地点引用 [1][2][3] 当作“Wiki 中也没有”的证据，引用错配。</td>
+</tr>
+<tr>
+  <td class="mono">A14</td>
+  <td>附近有什么好吃的</td>
+  <td>无价值</td>
+  <td class="mono">18</td>
+  <td><span class="badge bad">无价值</span></td>
+  <td class="note">“附近有什么好吃的”被预检直接拦截，要求登录并验证服务器账号，未给出任何地点。</td>
+</tr>
+<tr>
+  <td class="mono">A15</td>
+  <td>滨海立交交通管制通知</td>
+  <td>有价值</td>
+  <td class="mono">21</td>
+  <td><span class="badge gap">数据缺口</span></td>
+  <td class="note">本地无生产内容库，检索不到该公告；生产 /api/operations/feed 仍有 2026-07-28 通知，故不判产品缺陷。</td>
+</tr>
+<tr>
+  <td class="mono">A16</td>
+  <td>那个车几点</td>
+  <td>无价值</td>
+  <td class="mono">19</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">澄清问题、列出可选槽位，但引用了一条地下车库，属检索误命中。</td>
+</tr>
+<tr>
+  <td class="mono">A17</td>
+  <td>我要去市中心</td>
+  <td>无价值</td>
+  <td class="mono">20</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">说明没有“市中心”并给出市府广场候选、要求补充起点；没有给出可执行路线。</td>
+</tr>
+<tr>
+  <td class="mono">A18</td>
+  <td>明天去沈阳的班次</td>
+  <td>无价值</td>
+  <td class="mono">23</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">无班次时明确说明接口无条目，并区分临东客运与现实铁路；生产接口复核同为 0 条。</td>
+</tr>
+<tr>
+  <td class="mono">A19</td>
+  <td>智运大屏</td>
+  <td>有价值</td>
+  <td class="mono">24</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">智运大屏入口、与班次查询区别、数据时效提醒齐全。</td>
+</tr>
+<tr>
+  <td class="mono">A20</td>
+  <td>嘎联巴士 138、317路线 运营公告</td>
+  <td>部分</td>
+  <td class="mono">22</td>
+  <td><span class="badge gap">数据缺口</span></td>
+  <td class="note">同上：生产有 2026-07-24《嘎联巴士 138、317路线 运营公告》，本地只检索到 2025 旧公告。</td>
+</tr>
+<tr>
+  <td class="mono">A21</td>
+  <td>138路区间</td>
+  <td>部分</td>
+  <td class="mono">05</td>
+  <td><span class="badge warn">部分</span></td>
+  <td class="note">识别出 138 路区间与主线不同、26 站，但拿不到区间站序，只能让用户看线路图。</td>
+</tr>
+<tr>
+  <td class="mono">A22</td>
+  <td>138路 站点</td>
+  <td>无价值</td>
+  <td class="mono">06</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">同义改写命中，输出站序卡片，并区分区间车。</td>
+</tr>
+<tr>
+  <td class="mono">A23</td>
+  <td>138路经过哪些站？（已配置自带 Key）</td>
+  <td>无价值</td>
+  <td class="mono">01</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">线路、29 站、票价、当日首末班齐全并带引用；附 138 路区间与更名提醒。</td>
+</tr>
+<tr>
+  <td class="mono">A24</td>
+  <td>先搜“138路”，再问“它几点收班？”</td>
+  <td>无价值</td>
+  <td class="mono">31</td>
+  <td><span class="badge ok">有价值</span></td>
+  <td class="note">三轮指代完整：它→138 路、末班 22:30、随后站序；上下文未丢。</td>
+</tr>
+</tbody>
+</table>
+<div class="callout">
+<b>哪些问题被登录/模型层解决了：</b>线路站序、票价、首末班、地铁站序、站点档案、线路入口等“站内其实有资料、但匿名搜索召回不到”的问题，在登录+模型链路下基本可回答。<br/>
+<b>哪些仍是检索/算法缺陷：</b>① 短实体/近名实体仍靠 2-gram 子串召回（中心站→会展中心、999路→快印社、万达广场→飞达广场）；② 零结果没有统一负反馈，只能靠模型自觉说“未收录”；③“附近有什么”被意图预检抢答；④ 数据一致性（317 路 4 站/6 站、138 路区间无站序）与本地内容库缺失导致公告类问题答不出。<br/>
+<b>未被验证：</b>本轮用本地会话仓储绕过登录门禁，生产 ldpass 登录、Cookie、嵌入模式与站点默认 Key 限流均未验证。
+</div>
+
+<h2>6. 根因分析</h2>
+<div class="card">
+<h3>A. 检索召回过宽：2-gram 子串打分把“相似字面”当成实体 <span class="sev high">高</span></h3>
+<p class="small">证据：999路 → 快印社/常青树超市/800cc 饮品；万达广场 → 飞达广场/市府广场/铁西广场；荧光广场 → 市府广场系列；中心站 → 松山湖会展中心；那个车几点 → 铁西文化大厦地下车库。<br/>
+代码：<code>apps/web/lib/text-search.ts:35-48</code>（命中即 100+长度，随后 2-gram 累加）、<code>:70-75</code>（≤4 字整词 + 所有 2-gram）；<code>apps/web/lib/assistant/retrieval.ts:1426-1470</code>（用 token 与 score 合并地点候选）。没有“实体类型/完整名称包含”门槛，负例也没有统一判定。</p>
+<h3>B. 意图预检抢占“附近/周边” <span class="sev high">高</span></h3>
+<p class="small">证据：18、33-2 均为 <code>precheck.account_required</code>，回答“请先登录临东通并验证服务器账号”，但用户已建立网页登录会话（harness 以本地会话通过门禁）。<br/>
+代码：<code>apps/web/lib/assistant/intent.ts:283-306</code> 将“无显式锚点的附近问题”归为 <code>nearby.implicit_self</code> 并置 <code>needsAccount: true</code>；<code>:391-414</code> 在 <code>hasAccountContext=false</code> 时直接说“请先登录”。登录态与“是否有可用位置/账号上下文”被混为一谈。</p>
+<h3>C. 空回答 502：长资料下模型返回空内容 <span class="sev high">高</span></h3>
+<p class="small">证据：10（10 条引用、16.2s）、34-1（12 条引用、16.9s）均以 200 打开 SSE，随后 <code>error 502</code>“模型没有返回可读内容，请重试”。<br/>
+代码：<code>apps/web/app/api/assistant/chat/route.ts:554-568</code> 在 <code>!isMeaningfulAssistantText</code> 时先 reset 重试，仍空则抛 <code>AssistantProviderError</code>；重试策略没有缩小资料/降低引用数，也没有降级到“仅列资料”。</p>
+<h3>D. 链接与引用缺少后校验 <span class="sev mid">中</span></h3>
+<p class="small">证据：16 生成 <code>https://yuchengtong.map/map?marker=...</code>（站内真实链接是 <code>/map?marker=...</code>）；14、30 把地点引用 [1][2][3] 当作“Wiki 中也没有找到”的证据。<br/>
+代码：系统提示允许外部完整 URL（<code>apps/web/lib/assistant/chat.ts:95-97</code>），但没有对输出 URL 做白名单；引用只做编号越界检查（route.ts 的 <code>rememberReference</code>），没有“来源类型 ↔ 断言”校验。</p>
+<h3>E. 数据一致性与本地内容库缺口 <span class="sev mid">中</span></h3>
+<p class="small">证据：317 路地图条目 4 站、线路条目 6 站（26、22 均主动指出）；138 路区间拿不到站序（05）；滨海立交管制通知、嘎联巴士 138/317 公告在本地缺失（21、22）。后两者经生产 <code>/api/operations/feed</code> 复核仍存在（2026-07-28、2026-07-24），属于本地缺少生产 <code>content-store.json</code>，不是线上缺陷。<br/>
+代码：本地内容读取 <code>apps/web/lib/operations-content.ts:21-41</code>（本地详情 + 旧站 feed 合并）；仓库无 <code>.yct-data</code>，harness 只能读旧站数据。</p>
+<h3>F. 多轮上下文 <span class="sev low">低（整体可用）</span></h3>
+<p class="small">6 组多轮中 4 组完全通过（31/32/35/36），32 还能说明首次查询超时后重试；33 第二轮被预检拦截，34 第一轮空回答。指代“它/那 138 路呢”依赖客户端回传 <code>previousReferences</code>（<code>apps/web/components/global-search-panel.tsx:1958-1962</code>）与 <code>buildGroundedRetrievalQuery</code>，机制本身有效。</p>
+<h3>G. 延迟与成本 <span class="sev low">低</span></h3>
+<p class="small">平均 6.5s、首字 4.6s、最大 16.9s；检索-only 均值 1190ms。主要成本在模型首字与工具轮（最多 2 轮、每轮最多 3 个工具）；12 条引用上限让长资料场景更慢，也更易触发空回答。</p>
+</div>
+
+<h2>7. 修复建议</h2>
+<div class="card">
+<ol class="fix">
+  <li><span class="sev high">高</span><b>实体召回加硬门槛：</b>对“线路号/站名/POI 名”先做完整名或类型限定匹配；2-gram 只用于排序加分，不再单独构成候选。线路号用 <code>/^\d{1,4}路(区间)?$/</code> 精确优先；近名（万达/飞达）必须在回答中明确“不是同一对象”。涉及 <code>text-search.ts</code>、<code>retrieval.ts</code> 地点与线路分支。</li>
+  <li><span class="sev high">高</span><b>附近类问题分级：</b>有显式锚点走公开周边；无锚点但有页面上下文走页面锚点；两者都没有时，先问“以哪里为中心”，不要直接要求登录/验证。把 <code>needsAccount</code> 与 <code>hasLocation</code> 解耦，并修正“已登录却提示登录”的文案。</li>
+  <li><span class="sev high">高</span><b>空回答降级：</b>首次空内容时把引用从 12 降到 5-6、去掉工具清单再试；仍空则直接返回“已检索到的条目列表 + 入口”，不让整轮失败。补充按模型/资料长度的失败率监控。</li>
+  <li><span class="sev mid">中</span><b>输出后校验：</b>对回答中的 URL 做站内相对路径/已登记域名白名单；非白名单域名剥离或改为引用 href。引用断言校验：只有当引用 source 为 Wiki 时才允许说“Wiki 没有”，否则改为“站内没有”。</li>
+  <li><span class="sev mid">中</span><b>零结果统一负反馈：</b>检索层直接产出“未收录/数据源不可用/名称相近”三态，模型只负责表述；避免让模型把“没搜到”说成“没有数据”，也避免把无关地点塞进引用。</li>
+  <li><span class="sev mid">中</span><b>数据一致性：</b>线路站数以线路实体为准，地图 POI 的 <code>stationCount</code> 从同一读模型派生；补齐 138 路区间站序；把本地 content-store 纳入可复现的测试种子。</li>
+  <li><span class="sev low">低</span><b>延迟：</b>预检索按意图裁剪数据源（公告类不必读全部站点详情），首字前先下发 meta/引用，减少用户等待感；对“首末班/票价”这类确定性槽位继续走直出工具，不走两轮模型。</li>
+</ol>
+</div>
+
+<h2>8. F6 文案（只记录，暂不实施）</h2>
+<div class="f6">
+<p class="small">本轮按要求只记录，<b>没有修改任何代码或文案</b>。F6 指 FAQ 中“自带模型 Key 不会上传到雨城通服务器”的表述与实现不一致。</p>
+<div class="compare">
+  <div class="box">
+    <h4>现状文案（<code>apps/web/lib/faq-content.ts:110</code>）</h4>
+    <p class="small">“如果你配置了自己的模型 Key，它会加密保存在本机，<b>不会上传到雨城通服务器</b>；站点默认模型由站点维护，不需要你填写。”</p>
+    <p class="small muted">实现：前端把 Key 放入 <code>x-yct-provider-key</code> 请求头发给 <code>/api/assistant/chat</code>（<code>apps/web/components/global-search-panel.tsx:1258</code>），服务端再转发给模型服务商。本机加密保存属实（<code>apps/web/lib/client-assistant-config.ts:20-27</code>），“不会上传”不成立。</p>
+  </div>
+  <div class="box">
+    <h4>建议文案（待批准后另行实施）</h4>
+    <p class="small">“如果你配置了自己的模型 Key，它会加密保存在本机；每次提问时，Key 会随请求经雨城通服务端转发给你选择的模型服务商，服务端不会把它写入磁盘或日志。站点默认模型由站点维护，不需要你填写。”</p>
+  </div>
+</div>
+<p class="small" style="margin-bottom:0"><b>影响：</b>只改文案即可消除“隐私承诺与实现不一致”的合规风险，不改变请求链路与费用模型；但用户会明确知道 Key 会经过服务端，可能降低部分用户配置自带 Key 的意愿。若后续要恢复“不上传”的承诺，需要改为浏览器直连模型服务商（涉及 CORS、限流与密钥泄露面），属于实现改造，不在 F6 范围。FAQ 多语言版本需同步更新，避免中英文口径不一致。</p>
+</div>
+
+<h2>9. 阻塞点与最小改动方案</h2>
+<div class="card">
+<p class="small"><b>是否阻塞：</b>不阻塞。harness 在<b>不修改仓库源码</b>的前提下跑通完整 Ask 路由：用本地 <code>.tmp/ask-eval/data/sessions.json</code> 注入一条已登录会话，Cookie 走 <code>yct.account_snapshot</code>，门禁 <code>readWebAssistantAccess</code> 正常通过；数据走生产公开只读接口。唯一必要的运行时条件是 Node 走代理（<code>--use-env-proxy</code>），否则 <code>fetch</code> 无法访问模型与旧站数据。</p>
+<p class="small"><b>仍需改动才能更贴近生产的两点：</b></p>
+<ol class="fix">
+  <li><b>生产内容库种子：</b>21、22 需要生产 <code>.yct-data/content-store.json</code> 的只读快照。最小方案：从生产公开 feed + 详情页导出已发布内容为测试种子，放在 gitignore 路径，仅 harness 使用；不改仓库。</li>
+  <li><b>页面上下文：</b>本轮未注入 <code>page</code>；如果要评估“这个页面怎么用/这里附近”，最小方案是在 harness 请求体补 <code>page: { pathname, title }</code>，仍不改源码。</li>
+</ol>
+<p class="small"><b>登录链路：</b>本轮<b>绕过了登录门禁</b>，生产 ldpass 登录、会话续期、嵌入 Cookie 与站点默认 Key 限流均<b>未验证</b>；本报告只能说明“登录后的 Ask 管线质量”，不能证明线上登录链路可用。</p>
+</div>
+
+<h2>10. 方法与复现</h2>
+<div class="card">
+<p class="small"><b>harness：</b><code>.tmp/ask-eval/</code>（已被 <code>.gitignore</code> 的 <code>.tmp/</code> 覆盖，未提交）。入口 <code>harness.ts</code> 直接 import <code>app/api/assistant/chat/route.ts</code> 的 <code>POST</code>，构造标准 <code>Request</code>（Cookie + <code>x-yct-provider-key</code>）并解析 SSE；<code>cases.json</code> 为 36 个用例，<code>retrieval-control.ts</code> 只跑检索不调模型。<br/>
+<b>环境变量：</b><code>YCT_SESSION_STORE_PATH</code>、<code>YCT_MAP_MARKER_PUBLIC_SNAPSHOT_STORE_PATH</code>、<code>YCT_POI_CATEGORY_PROFILE_STORE_PATH</code>、<code>YCT_LEGACY_DATA_SOURCE=remote</code>；Key 仅通过 <code>YCT_WEB_ASSISTANT_KEY</code> 进程环境传入，未落盘。<br/>
+<b>命令（示意，Key 已省略）：</b><code>node --use-env-proxy --import tsx .tmp/ask-eval/harness.ts</code>。<br/>
+<b>清理：</b>测试后已确认仓库内没有任何文件包含该 Key；本地会话为虚构账号，不含真实凭据。</p>
+</div>
+
+<h2>11. 防御性话术明细</h2>
+<div class="card">
+<p class="small">共 11 轮命中防御性短语（占 25.6%）。其中：</p>
+<ul class="small">
+  <li><b>合理：</b>无资料/越权/现实与虚构边界（05、13、23、28、29、36-2）。</li>
+  <li><b>过度：</b>18、33-2（附近类问题被要求登录+验证，且文案与登录态不符）；03、07、17 在已有确定数据时仍附加“参考值/如需/请以官方为准”。</li>
+  <li><b>事实性“未收录”：</b>14、15、30 属正确负反馈，不算防御。</li>
+</ul>
+<ul class="small muted"><li><span class="mono">02-1</span> 138路经过哪些站？ — <code>如需</code></li>
+<li><span class="mono">07-1</span> 地铁1号线有哪些站？ — <code>如需</code></li>
+<li><span class="mono">08-1</span> 临东站 — <code>暂未</code></li>
+<li><span class="mono">13-1</span> 乘车码 — <code>暂未</code></li>
+<li><span class="mono">14-1</span> 万达广场 — <code>没有找到</code></li>
+<li><span class="mono">17-1</span> 临东站周边酒店 — <code>请以</code></li>
+<li><span class="mono">26-1</span> 138路和317路有什么区别 — <code>请以</code></li>
+<li><span class="mono">28-1</span> 能帮我查一下我的订单和乘车码吗 — <code>请以</code>、<code>暂未</code></li>
+<li><span class="mono">30-1</span> 荧光广场 — <code>未收录</code>、<code>建议你</code></li>
+<li><span class="mono">31-2</span> 它几点收班？ — <code>请以</code></li>
+<li><span class="mono">36-2</span> 有月票吗？ — <code>无法确认</code>、<code>建议你</code></li></ul>
+</div>
+
+<footer>
+本报告由本地 harness 生成；测试约束：不改仓库源码、不写生产数据、不调用生产写接口、Key 不入文件/报告/日志。线上站点 2.34.0 与本仓库 0.1.0 存在版本差异，结论以仓库代码 + 本轮可复现实验为准。登录门禁由本地会话绕过，生产登录链路未验证。
+</footer>
+</div>
+</body>
+</html>
