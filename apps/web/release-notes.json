@@ -3,6 +3,95 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.34.0",
+      "releasedAt": "2026-12-15T09:26:49.545Z",
+      "sourceFingerprint": "dc2fdb1fb52085a0c6ede18c06497ba9b4ec6445031dc4b7bf2a224aa35db6f3",
+      "themes": ["map", "admin", "assistant", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图路线规划的单一步行或打车方案可开始导航，进入模拟导航页查看逐步指引、语音播报、进度与到达信息"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "路线导航支持 2D 北向、2D 沿路与 3D 跟随视角，并可切换地图底图、语音语言、音色和播报密度"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "路线导航提供准备页与说明：当前为按估算速度演示的模拟导航，不读取或跟随玩家实时位置"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "区域、楼栋等面状地点可以直接作为路线起终点，路线与导航的道路接入更完整"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图模式新增「历史」，可查看历史瓦片版本、切换相邻版本、分享历史视图并叠加当前数据"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "历史地图未叠加当前数据时保持 2D 平视，避免 3D 视角与历史底图混淆"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "后台 POI 编辑支持维护父子地点关系，可指定父地点并管理子地点列表"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "后台 POI 保存后改为整页返回并刷新资料，避免复用旧几何覆盖刚保存的体块"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图支持按住方向键连续平移，浮层面板与控制条会避开顶部导航并限制在可视范围内"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "地图瓦片缺失提示合并展示，避免多张瓦片连续弹窗"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问与 MCP 的路线规划会附带模拟导航入口，并新增逐向导航工具，可查询转弯、上下车与到达指引"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问与 MCP 的线路检索和时刻查询能标明未开通线路状态，未开通线路不再返回首末班与乘车方案"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问与 MCP 的地铁车站补充免费/付费站外换乘、具名对端站与国铁接驳"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问与 MCP 新增版本更新日志检索，可按版本或关键词查看最近更新"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问补充 3D 地图、历史地图与模拟导航的使用说明"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "3D 地图控制条的旋转按钮改为左转、右转方向"
+        }
+      ],
+      "bump": "minor"
+    },
+    {
       "version": "2.33.3",
       "releasedAt": "2026-12-14T03:54:58.569Z",
       "sourceFingerprint": "1eb24ce5784fcaaa889243ff79d0e605b710819c1b9ddb57b4eb9dc99f341e87",
