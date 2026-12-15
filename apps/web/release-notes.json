@@ -3,6 +3,40 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.33.3",
+      "releasedAt": "2026-12-14T03:54:58.569Z",
+      "sourceFingerprint": "1eb24ce5784fcaaa889243ff79d0e605b710819c1b9ddb57b4eb9dc99f341e87",
+      "themes": ["map", "web"],
+      "changes": [
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "3D 地图线路站点按交通方式匹配，修复公交线误连到地铁站/火车站"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "3D 地图支持未开通线路灰色虚线、轮渡长虚线，以及公交/客运选中态走向与停站"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复触屏长按进入详情、POI 悬停框对齐与图标/文字锚点抬升"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "调整视角构图联动阈值、锚点曲线与标签重算时机"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "1 号线忌城路—冰岭西路途径点同步到发布数据"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.33.2",
       "releasedAt": "2026-12-14T03:08:32.272Z",
       "sourceFingerprint": "f78eebdf92319c244431515954020762c3c47a9b3b14b774f4a6c0deb69766ca",
