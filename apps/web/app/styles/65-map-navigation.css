@@ -1,0 +1,1477 @@
+/* /map 路线方案卡里的导航入口：与「加入行程提醒」并排，尺寸参照提醒按钮。 */
+.map-route-reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--yct-space-2);
+}
+
+.map-route-navigation-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--yct-space-1);
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-primary);
+  color: #ffffff;
+  font-size: var(--yct-font-size-12);
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.map-route-navigation-link:hover {
+  background: var(--yct-color-primary-hover);
+}
+
+.map-route-navigation-link:focus-visible {
+  outline: var(--yct-focus-ring-width) solid var(--yct-focus-ring-color);
+  outline-offset: var(--yct-focus-ring-offset);
+}
+
+.map-route-navigation-link .material-symbols-outlined {
+  font-size: var(--yct-font-size-16);
+}
+
+/* 路线导航子页：全屏地图 + 指令卡 / 概览胶囊 / 竖向进度条 / 底栏操作。 */
+
+.map-navigation-stage {
+  --map-navigation-blue: #1a73e8;
+  /* 交通方式语义色与路线规划一致：步行=文本灰，打车=出租车黄。 */
+  --map-navigation-mode-color: var(--yct-color-text-secondary);
+  --map-navigation-mode-ink: color-mix(
+    in srgb,
+    var(--map-navigation-mode-color) 76%,
+    var(--yct-color-text)
+  );
+  --map-navigation-safe-top: max(12px, var(--yct-safe-area-top));
+  --map-navigation-safe-right: max(12px, var(--yct-safe-area-right));
+  --map-navigation-safe-bottom: max(12px, var(--yct-safe-area-bottom));
+  --map-navigation-safe-left: max(12px, var(--yct-safe-area-left));
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--yct-color-surface);
+  color: var(--yct-color-text);
+  isolation: isolate;
+}
+
+/* 交通方式语义色：步行使用强调色，打车使用路线规划里同一套出租车黄。 */
+.map-navigation-stage[data-mode='taxi'] {
+  --map-navigation-mode-color: #ffd400;
+}
+
+.map-navigation-map {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--yct-color-surface-muted);
+}
+
+.map-navigation-map-loading {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      circle at 50% 40%,
+      color-mix(in srgb, var(--yct-color-surface-panel) 82%, transparent),
+      transparent 62%
+    ),
+    var(--yct-color-surface-muted);
+}
+
+/* 浮动表面共用基础材质；准备面板使用普通半透明面板，但不参与液态材质滤镜。 */
+:is(
+  .map-navigation-instruction,
+  .map-navigation-overview,
+  .map-navigation-prepare-panel,
+  .map-navigation-bottom-group,
+  .map-navigation-road-chip,
+  .map-navigation-speed-estimate,
+  .map-navigation-recenter,
+  .map-navigation-progress-rail,
+  .map-navigation-arrival-panel,
+  .map-navigation-state-panel,
+  .map-navigation-loading-panel
+) {
+  border: 1px solid color-mix(in srgb, var(--yct-color-border) 88%, transparent);
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 95%, transparent);
+  box-shadow: var(--yct-shadow-floating);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 指令卡与概览胶囊                                                           */
+/* -------------------------------------------------------------------------- */
+
+.map-navigation-guidance {
+  position: absolute;
+  top: calc(var(--map-navigation-safe-top) + 8px);
+  left: calc(var(--map-navigation-safe-left) + 8px);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--yct-space-2);
+  width: min(460px, calc(100% - 320px));
+  pointer-events: none;
+}
+
+.map-navigation-guidance > * {
+  pointer-events: auto;
+}
+
+/*
+ * 导航指令卡强制作为一块深色材质：与 toast / 首页轮播翻页指示器一样，
+ * 无论浅色、深色主题或三种材质模式都保持深色底、浅色字与白色转向图标，
+ * 并且悬停、聚焦时也不会被全局按钮高亮改写为浅色表面。
+ */
+.map-navigation-instruction {
+  position: relative;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: var(--yct-space-3);
+  width: 100%;
+  padding: 14px 16px;
+  color-scheme: dark;
+  --yct-material-content-background: var(--yct-material-dark-surface);
+  --yct-material-surface-base-background: var(--yct-material-dark-surface);
+  --yct-color-text: var(--yct-material-dark-text);
+  --yct-color-text-secondary: color-mix(in srgb, var(--yct-material-dark-text) 82%, transparent);
+  --yct-color-text-muted: color-mix(in srgb, var(--yct-material-dark-text) 66%, transparent);
+  --yct-color-border: color-mix(in srgb, #ffffff 14%, transparent);
+  border: 1px solid color-mix(in srgb, #ffffff 12%, transparent);
+  border-radius: var(--yct-radius-xl);
+  background: color-mix(in srgb, var(--yct-material-dark-surface) 96%, transparent);
+  color: var(--yct-material-dark-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--yct-motion-duration-fast) var(--yct-motion-easing-standard),
+    transform var(--yct-motion-duration-fast) var(--yct-motion-easing-standard);
+}
+
+.map-navigation-instruction:hover,
+.map-navigation-instruction:focus-visible {
+  background: color-mix(in srgb, var(--yct-material-dark-surface) 94%, #ffffff);
+  color: var(--yct-material-dark-text);
+}
+
+.map-navigation-instruction:active {
+  transform: scale(var(--yct-motion-scale-press));
+}
+
+.map-navigation-instruction:focus-visible,
+.map-navigation-progress-rail:focus-visible {
+  outline: var(--yct-focus-ring-width) solid var(--yct-focus-ring-color);
+  outline-offset: var(--yct-focus-ring-offset);
+}
+
+.map-navigation-instruction-icon.material-symbols-outlined {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  font-size: 56px;
+  font-variation-settings:
+    'FILL' 1,
+    'wght' 500,
+    'GRAD' 0,
+    'opsz' 48;
+  line-height: 1;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.38));
+}
+
+.map-navigation-instruction-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.map-navigation-instruction-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  color: var(--yct-material-dark-text);
+  font-size: var(--yct-font-size-24);
+  line-height: 1.25;
+}
+
+.map-navigation-instruction-distance {
+  color: color-mix(in srgb, var(--yct-material-dark-text) 88%, transparent);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 760;
+  white-space: nowrap;
+}
+
+.map-navigation-instruction-label {
+  font-weight: 760;
+  overflow-wrap: anywhere;
+}
+
+.map-navigation-instruction-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+  color: color-mix(in srgb, var(--yct-material-dark-text) 78%, transparent);
+  font-size: var(--yct-font-size-14);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.map-navigation-instruction-next-distance {
+  color: color-mix(in srgb, var(--yct-material-dark-text) 92%, transparent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.map-navigation-instruction-next-icon.material-symbols-outlined {
+  color: color-mix(in srgb, var(--yct-material-dark-text) 94%, transparent);
+  font-size: var(--yct-font-size-18);
+  font-variation-settings:
+    'FILL' 1,
+    'wght' 500,
+    'GRAD' 0,
+    'opsz' 40;
+  line-height: 1;
+}
+
+.map-navigation-instruction-more {
+  align-self: start;
+  margin-top: 2px;
+  color: color-mix(in srgb, var(--yct-material-dark-text) 68%, transparent);
+  font-size: var(--yct-font-size-28);
+}
+
+.map-navigation-overview {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--yct-radius-pill);
+}
+
+.map-navigation-speed-estimate {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 0;
+  width: 64px;
+  height: 64px;
+  margin: 2px 0 0 2px;
+  border-radius: 50%;
+  color: var(--yct-color-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.map-navigation-speed-value {
+  font-size: var(--yct-font-size-20);
+  font-weight: 780;
+  letter-spacing: -0.02em;
+}
+
+.map-navigation-speed-unit {
+  margin-top: 2px;
+  color: var(--yct-color-text-secondary);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+/* 交通方式标识使用对应语义色：步行=强调色，打车=出租车黄。 */
+.map-navigation-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--yct-radius-pill);
+  background: color-mix(in srgb, var(--map-navigation-mode-color) 14%, transparent);
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-12);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.map-navigation-mode-chip .material-symbols-outlined {
+  color: var(--map-navigation-mode-ink);
+  font-size: var(--yct-font-size-16);
+  font-variation-settings:
+    'FILL' 1,
+    'wght' 500,
+    'GRAD' 0,
+    'opsz' 40;
+}
+
+.map-navigation-remaining {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.35;
+}
+
+.map-navigation-remaining strong {
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-17);
+  font-variant-numeric: tabular-nums;
+  font-weight: 760;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 竖向进度条：蓝色 = 尚未走过的路段与当前位置（轨迹语义），左右更窄、上下留白略多 */
+/* -------------------------------------------------------------------------- */
+
+.map-navigation-progress-rail {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--map-navigation-safe-right) + 4px);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: min(48vh, 420px);
+  padding: 14px 0;
+  border-radius: var(--yct-radius-pill);
+  touch-action: none;
+  cursor: pointer;
+  transform: translateY(-50%);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.map-navigation-progress-track {
+  position: relative;
+  width: 8px;
+  height: 100%;
+  border-radius: var(--yct-radius-pill);
+  background: color-mix(in srgb, var(--yct-color-text-muted) 28%, transparent);
+}
+
+.map-navigation-progress-fill {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border-radius: inherit;
+  background: var(--map-navigation-blue);
+}
+
+.map-navigation-progress-tick {
+  position: absolute;
+  left: 50%;
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 92%, transparent);
+  pointer-events: none;
+  transform: translate(-50%, 50%);
+}
+
+.map-navigation-progress-thumb {
+  position: absolute;
+  left: 50%;
+  width: 20px;
+  height: 20px;
+  border: 3px solid var(--map-navigation-blue);
+  border-radius: 50%;
+  background: var(--yct-color-surface-panel);
+  box-shadow: var(--yct-shadow-soft);
+  pointer-events: none;
+  transform: translate(-50%, 50%);
+  transition: transform var(--yct-motion-duration-fast) var(--yct-motion-easing-standard);
+}
+
+.map-navigation-progress-rail:active .map-navigation-progress-thumb {
+  transform: translate(-50%, 50%) scale(1.14);
+}
+
+/* 指北针复用 3D 地图视角控制条的重置视角按钮样式，放在进度条正下方。 */
+.map-navigation-compass-button {
+  position: absolute;
+  top: calc(50% + min(24vh, 210px) + 10px);
+  right: calc(var(--map-navigation-safe-right) - 4px);
+  z-index: 10;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--yct-color-border) 82%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 88%, transparent);
+  color: var(--yct-color-text);
+  box-shadow: var(--yct-shadow-floating);
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.map-navigation-compass-button:hover,
+.map-navigation-compass-button:focus-visible {
+  background: var(--yct-color-interaction-hover);
+}
+
+.map-navigation-compass-button:focus-visible {
+  outline: var(--yct-focus-ring-width) solid var(--yct-focus-ring-color);
+  outline-offset: var(--yct-focus-ring-offset);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 准备态：普通半透明面板，不接液态材质滤镜                                     */
+/* -------------------------------------------------------------------------- */
+
+.map-navigation-prepare-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--map-navigation-safe-bottom) + 16px);
+  left: 0;
+  z-index: 10;
+  display: grid;
+  gap: var(--yct-space-2);
+  width: min(
+    520px,
+    calc(100% - var(--map-navigation-safe-left) - var(--map-navigation-safe-right) - 24px)
+  );
+  margin-inline: auto;
+  padding: var(--yct-space-5);
+  border-radius: var(--yct-radius-xl);
+}
+
+.map-navigation-prepare-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  font-weight: 700;
+}
+
+.map-navigation-prepare-kicker .material-symbols-outlined {
+  color: var(--yct-color-primary);
+  font-size: var(--yct-font-size-18);
+}
+
+.map-navigation-prepare-heading h2 {
+  margin: 2px 0 0;
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-24);
+  font-weight: 760;
+  line-height: 1.25;
+}
+
+.map-navigation-prepare-endpoints {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-14);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.map-navigation-prepare-endpoints
+  > span:not(.material-symbols-outlined, .map-navigation-endpoint-dot) {
+  overflow-wrap: anywhere;
+}
+
+.map-navigation-prepare-endpoints .material-symbols-outlined {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-18);
+}
+
+.map-navigation-endpoint-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--map-navigation-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--map-navigation-blue) 16%, transparent);
+}
+
+.map-navigation-endpoint-dot.is-destination {
+  background: var(--yct-color-surface-panel);
+  box-shadow: 0 0 0 2px var(--map-navigation-blue);
+}
+
+.map-navigation-prepare-total {
+  margin: 2px 0 0;
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-16);
+  font-weight: 700;
+}
+
+.map-navigation-prepare-note {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.55;
+}
+
+.map-navigation-prepare-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--yct-space-2);
+  margin-top: var(--yct-space-2);
+}
+
+.map-navigation-prepare-actions .primary-action-button {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: var(--yct-control-height-lg);
+  font-size: var(--yct-font-size-16);
+}
+
+.map-navigation-prepare-actions .map-navigation-prepare-icon-button {
+  flex: 0 0 auto;
+  width: var(--yct-control-height-lg);
+  height: var(--yct-control-height-lg);
+  min-height: var(--yct-control-height-lg);
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text-secondary);
+}
+
+.map-navigation-prepare-actions .map-navigation-prepare-icon-button:hover,
+.map-navigation-prepare-actions .map-navigation-prepare-icon-button:focus-visible {
+  background: var(--yct-color-interaction-hover);
+  color: var(--yct-color-text);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 到达态                                                                     */
+/* -------------------------------------------------------------------------- */
+
+.map-navigation-arrival-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--map-navigation-safe-bottom) + 16px);
+  left: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--yct-space-3) var(--yct-space-4);
+  width: min(
+    560px,
+    calc(100% - var(--map-navigation-safe-left) - var(--map-navigation-safe-right) - 24px)
+  );
+  margin-inline: auto;
+  padding: var(--yct-space-5);
+  border-radius: var(--yct-radius-xl);
+}
+
+.map-navigation-arrival-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--yct-color-primary) 14%, transparent);
+  color: var(--yct-color-primary);
+  font-size: 28px;
+}
+
+.map-navigation-arrival-copy h2 {
+  margin: 0;
+  font-size: var(--yct-font-size-20);
+  font-weight: 760;
+  line-height: 1.25;
+}
+
+.map-navigation-arrival-copy p {
+  margin: 4px 0 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-13);
+  line-height: 1.45;
+}
+
+.map-navigation-arrival-actions {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  gap: var(--yct-space-2);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 底栏：退出在开头，暂停/更多在末尾（不再显示当前道路 chip）                    */
+/* -------------------------------------------------------------------------- */
+
+/* 底栏本身只铺两端材质组；返回、播放/更多各自是独立材质组。 */
+.map-navigation-bottom-bar {
+  position: absolute;
+  right: var(--map-navigation-safe-right);
+  bottom: calc(var(--map-navigation-safe-bottom) + 12px);
+  left: var(--map-navigation-safe-left);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--yct-space-2);
+  width: auto;
+  max-width: none;
+  margin-inline: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+.map-navigation-bottom-bar > * {
+  pointer-events: auto;
+}
+
+.map-navigation-bottom-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: var(--yct-radius-pill);
+}
+
+.map-navigation-bottom-group.is-start {
+  justify-self: start;
+}
+
+.map-navigation-bottom-group.is-end {
+  justify-self: end;
+}
+
+.map-navigation-road-chip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  max-width: min(
+    360px,
+    calc(100vw - var(--map-navigation-safe-left) - var(--map-navigation-safe-right) - 220px)
+  );
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--yct-radius-pill);
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-13);
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.map-navigation-road-chip-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.map-navigation-bottom-bar .icon-action-button {
+  width: var(--yct-tap-target-min);
+  height: var(--yct-tap-target-min);
+  background: transparent;
+  box-shadow: none;
+  color: var(--yct-color-text);
+}
+
+.map-navigation-bottom-bar .icon-action-button:hover,
+.map-navigation-bottom-bar .icon-action-button:focus-visible {
+  background: var(--yct-color-interaction-hover);
+}
+
+/* 播放/暂停是底栏唯一的主操作：更大、主色填充，并带一圈主色光环明确强调。 */
+.map-navigation-bottom-bar .icon-action-button.map-navigation-play-toggle {
+  width: 48px;
+  height: 48px;
+  background: var(--yct-color-primary);
+  color: #ffffff;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--yct-color-primary) 22%, transparent),
+    var(--yct-shadow-floating);
+}
+
+.map-navigation-bottom-bar .icon-action-button.map-navigation-play-toggle:hover,
+.map-navigation-bottom-bar .icon-action-button.map-navigation-play-toggle:focus-visible {
+  background: var(--yct-color-primary-hover);
+  color: #ffffff;
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--yct-color-primary) 28%, transparent),
+    var(--yct-shadow-floating);
+}
+
+.map-navigation-bottom-bar .map-navigation-play-toggle .material-symbols-outlined {
+  font-variation-settings:
+    'FILL' 1,
+    'wght' 500,
+    'GRAD' 0,
+    'opsz' 40;
+  font-size: var(--yct-font-size-26);
+}
+
+.map-navigation-recenter {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--map-navigation-safe-bottom) + 78px);
+  left: 0;
+  z-index: 11;
+  width: fit-content;
+  min-height: var(--yct-control-height-tall);
+  margin-inline: auto;
+  color: var(--yct-color-primary);
+  box-shadow: var(--yct-shadow-floating);
+}
+
+.map-navigation-recenter:hover,
+.map-navigation-recenter:focus-visible {
+  color: var(--yct-color-primary-hover);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 加载 / 不可用                                                              */
+/* -------------------------------------------------------------------------- */
+
+.map-navigation-stage-state,
+.map-navigation-stage-loading {
+  display: grid;
+  place-items: center;
+  padding: max(var(--yct-space-6), var(--yct-safe-area-top))
+    max(var(--yct-space-4), var(--yct-safe-area-right))
+    max(var(--yct-space-6), var(--yct-safe-area-bottom))
+    max(var(--yct-space-4), var(--yct-safe-area-left));
+  background:
+    radial-gradient(
+      circle at 24% 18%,
+      color-mix(in srgb, var(--yct-color-primary) 10%, transparent),
+      transparent 42%
+    ),
+    radial-gradient(
+      circle at 82% 86%,
+      color-mix(in srgb, var(--yct-color-primary) 8%, transparent),
+      transparent 44%
+    ),
+    var(--yct-color-surface);
+}
+
+.map-navigation-loading-panel,
+.map-navigation-state-panel {
+  display: grid;
+  justify-items: center;
+  width: min(460px, 100%);
+  gap: var(--yct-space-2);
+  padding: var(--yct-space-6) var(--yct-space-5);
+  border-radius: var(--yct-radius-xl);
+  text-align: center;
+}
+
+.map-navigation-loading-panel .material-symbols-outlined,
+.map-navigation-state-icon {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--yct-color-primary) 12%, transparent);
+  color: var(--yct-color-primary);
+  font-size: 30px;
+}
+
+.map-navigation-loading-panel p {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-14);
+}
+
+.map-navigation-state-panel h1 {
+  margin: var(--yct-space-2) 0 0;
+  font-size: var(--yct-font-size-22);
+  font-weight: 760;
+  line-height: 1.3;
+}
+
+.map-navigation-state-panel p {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-14);
+  line-height: 1.6;
+}
+
+.map-navigation-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--yct-space-2);
+  margin-top: var(--yct-space-3);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 弹窗：完整步骤 / 更多                                                       */
+/* -------------------------------------------------------------------------- */
+
+.map-navigation-modal {
+  width: min(560px, 100%);
+}
+
+.map-navigation-steps-modal {
+  width: min(640px, 100%);
+}
+
+.map-navigation-modal-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.map-navigation-steps-body {
+  display: grid;
+  gap: var(--yct-space-4);
+  min-height: 0;
+}
+
+.map-navigation-steps-leg {
+  display: grid;
+  gap: var(--yct-space-2);
+}
+
+.map-navigation-steps-leg-header {
+  --map-navigation-leg-color: var(--yct-color-text-secondary);
+  --map-navigation-leg-ink: color-mix(
+    in srgb,
+    var(--map-navigation-leg-color) 76%,
+    var(--yct-color-text)
+  );
+  display: flex;
+  align-items: center;
+  gap: var(--yct-space-2);
+  color: var(--yct-color-text);
+}
+
+.map-navigation-steps-leg-header[data-mode='taxi'] {
+  --map-navigation-leg-color: #ffd400;
+}
+
+.map-navigation-steps-leg-header > .material-symbols-outlined {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--map-navigation-leg-color) 14%, transparent);
+  color: var(--map-navigation-leg-ink);
+  font-size: 20px;
+}
+
+.map-navigation-steps-leg-header strong {
+  display: block;
+  font-size: var(--yct-font-size-14);
+  line-height: 1.3;
+}
+
+.map-navigation-steps-leg-header p {
+  margin: 2px 0 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.map-navigation-steps-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.map-navigation-step {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--yct-space-2);
+  padding: 9px 10px;
+  border-radius: var(--yct-radius-md);
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-14);
+  line-height: 1.45;
+}
+
+.map-navigation-step-icon {
+  color: var(--yct-color-text-secondary);
+  font-size: 20px;
+}
+
+.map-navigation-step-body {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.map-navigation-step-label {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.map-navigation-step-meta {
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-12);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.map-navigation-step.is-current {
+  background: color-mix(in srgb, var(--yct-color-primary) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--yct-color-primary) 28%, transparent);
+}
+
+.map-navigation-step.is-current .map-navigation-step-icon {
+  color: var(--yct-color-text);
+}
+
+.map-navigation-step-current {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-primary);
+  color: #ffffff;
+  font-size: var(--yct-font-size-11);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.map-navigation-more-section {
+  display: grid;
+  gap: var(--yct-space-2);
+}
+
+.map-navigation-more-section-label {
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-13);
+  font-weight: 600;
+}
+
+.map-navigation-more-hint {
+  margin: -4px 0 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.4;
+}
+
+.map-navigation-more-section .segmented-control > div {
+  min-height: 44px;
+}
+
+.map-navigation-more-section .segmented-control button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+}
+
+.map-navigation-more-section .map-navigation-speed-control > div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* 更多弹窗里的选项：图标在上、文字在下，窄屏也能放下四项。 */
+.map-navigation-segment-option {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--yct-font-size-12);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.map-navigation-segment-option .material-symbols-outlined {
+  font-size: var(--yct-font-size-18);
+  line-height: 1;
+}
+
+.map-navigation-more-links {
+  display: grid;
+  gap: var(--yct-space-2);
+  margin-top: var(--yct-space-4);
+}
+
+.map-navigation-more-links > * {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.map-navigation-legal {
+  display: grid;
+  gap: var(--yct-space-1);
+  padding-top: var(--yct-space-3);
+  border-top: 1px solid var(--yct-color-border);
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.6;
+}
+
+.map-navigation-legal h3 {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-13);
+}
+
+.map-navigation-legal p {
+  margin: 0;
+}
+
+.map-navigation-legal p:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.map-navigation-legal a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 材质模式：简约保持不透明；透光模式接入 LiquidMaterialBridge 的滤镜变量。      */
+/* -------------------------------------------------------------------------- */
+
+:root[data-material-mode='performance']
+  :is(
+    .map-navigation-overview,
+    .map-navigation-prepare-panel,
+    .map-navigation-bottom-group,
+    .map-navigation-road-chip,
+    .map-navigation-speed-estimate,
+    .map-navigation-recenter,
+    .map-navigation-progress-rail,
+    .map-navigation-arrival-panel,
+    .map-navigation-state-panel,
+    .map-navigation-loading-panel
+  ) {
+  background: var(--yct-color-surface-panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--yct-shadow-soft);
+}
+
+:root[data-material-mode='performance'] .map-navigation-instruction {
+  background: var(--yct-material-dark-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--yct-shadow-soft);
+}
+
+:root[data-material-mode='advanced']
+  :is(
+    .map-navigation-overview,
+    .map-navigation-bottom-group,
+    .map-navigation-road-chip,
+    .map-navigation-speed-estimate,
+    .map-navigation-recenter,
+    .map-navigation-progress-rail,
+    .map-navigation-arrival-panel,
+    .map-navigation-state-panel,
+    .map-navigation-loading-panel
+  ) {
+  border: 0;
+  background: color-mix(
+    in srgb,
+    var(--yct-color-surface-panel) var(--yct-material-floating-surface),
+    transparent
+  );
+  -webkit-backdrop-filter: var(--yct-material-distortion-filter, blur(0px))
+    contrast(var(--yct-material-contrast)) brightness(var(--yct-material-brightness))
+    saturate(var(--yct-material-saturation)) blur(var(--yct-material-blur));
+  backdrop-filter: var(--yct-material-distortion-filter, blur(0px))
+    contrast(var(--yct-material-contrast)) brightness(var(--yct-material-brightness))
+    saturate(var(--yct-material-saturation)) blur(var(--yct-material-blur));
+  text-shadow: var(--yct-material-text-shadow);
+  box-shadow: var(--yct-material-surface-shadow);
+}
+
+/*
+ * 指令卡强制深色材质（与 60-pages.css 中 toast / 首页轮播翻页指示器同款配方）：
+ * 暗色内容底色变量 + 暗色遮罩 + brightness-dark，保证在浅色透光模式下仍是深色玻璃。
+ */
+:root[data-material-mode='advanced'] .map-navigation-instruction {
+  --yct-material-content-background: var(--yct-material-dark-surface);
+  --yct-material-surface-base-background: var(--yct-material-dark-surface);
+  border: 1px solid var(--yct-material-dark-border);
+  background: color-mix(
+    in srgb,
+    var(--yct-material-dark-surface) var(--yct-material-action-surface),
+    transparent
+  );
+  color: var(--yct-material-dark-text);
+  -webkit-backdrop-filter: var(--yct-material-distortion-filter, blur(0px))
+    contrast(var(--yct-material-contrast)) brightness(var(--yct-material-brightness-dark))
+    saturate(var(--yct-material-saturation)) blur(var(--yct-material-blur));
+  backdrop-filter: var(--yct-material-distortion-filter, blur(0px))
+    contrast(var(--yct-material-contrast)) brightness(var(--yct-material-brightness-dark))
+    saturate(var(--yct-material-saturation)) blur(var(--yct-material-blur));
+  box-shadow: var(--yct-material-surface-shadow);
+  text-shadow: var(--yct-material-text-shadow);
+}
+
+/*
+ * 指令卡本身是 button 且注册为液态表面；透光模式下全局按钮 hover/focus 规则会把
+ * 背景改成浅色表面（浅色主题下会变成白底白字）。这里强制保留深色底和深色高光。
+ */
+:root[data-material-mode='advanced']
+  .map-navigation-instruction[data-liquid-material]:is(:hover, :focus-visible) {
+  background-color: color-mix(
+    in srgb,
+    var(--yct-material-dark-surface) var(--yct-material-action-surface),
+    transparent
+  ) !important;
+  background-image: linear-gradient(rgb(255 255 255 / 7%), rgb(255 255 255 / 7%)) !important;
+  color: var(--yct-material-dark-text) !important;
+}
+
+:root[data-material-mode='advanced']
+  .map-navigation-bottom-bar
+  .icon-action-button:not(.map-navigation-play-toggle):not(:hover):not(:focus-visible) {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 高级材质下底栏内部按钮会被全局的“控件表面”规则接管，播放键必须保留主色。 */
+:root[data-material-mode='advanced']
+  .map-navigation-stage
+  .map-navigation-bottom-bar
+  .map-navigation-play-toggle,
+:root[data-material-mode='advanced']
+  .map-navigation-stage
+  .map-navigation-bottom-bar
+  .map-navigation-play-toggle:is(:hover, :focus-visible) {
+  background: var(--yct-color-primary);
+  color: #ffffff;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--yct-color-primary) 22%, transparent),
+    var(--yct-shadow-floating);
+}
+
+:root[data-material-mode='advanced']
+  .map-navigation-stage
+  .map-navigation-bottom-bar
+  .map-navigation-play-toggle:is(:hover, :focus-visible) {
+  background: var(--yct-color-primary-hover);
+}
+
+:root[data-material-mode='advanced']
+  .map-navigation-stage
+  .map-navigation-bottom-bar
+  .map-navigation-recenter {
+  color: var(--yct-color-primary);
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  :is(
+    .map-navigation-overview,
+    .map-navigation-prepare-panel,
+    .map-navigation-bottom-group,
+    .map-navigation-road-chip,
+    .map-navigation-speed-estimate,
+    .map-navigation-recenter,
+    .map-navigation-progress-rail,
+    .map-navigation-arrival-panel,
+    .map-navigation-state-panel,
+    .map-navigation-loading-panel
+  ) {
+    background: var(--yct-color-surface-panel) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .map-navigation-instruction {
+    background: var(--yct-material-dark-surface) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 大窗口：提高行驶中可读性                                                     */
+/* -------------------------------------------------------------------------- */
+
+@media (min-width: 1200px) {
+  .map-navigation-guidance {
+    width: min(500px, calc(100% - 340px));
+  }
+
+  .map-navigation-instruction {
+    grid-template-columns: 60px minmax(0, 1fr) 28px;
+    padding: 16px 18px;
+  }
+
+  .map-navigation-instruction-icon.material-symbols-outlined {
+    width: 60px;
+    height: 60px;
+    font-size: 60px;
+  }
+
+  .map-navigation-instruction-primary {
+    font-size: var(--yct-font-size-28);
+  }
+
+  .map-navigation-instruction-next {
+    font-size: var(--yct-font-size-15);
+  }
+
+  .map-navigation-instruction-next-icon.material-symbols-outlined {
+    font-size: var(--yct-font-size-20);
+  }
+
+  .map-navigation-instruction-more {
+    font-size: var(--yct-font-size-30);
+  }
+
+  .map-navigation-overview {
+    padding: 9px 14px;
+  }
+
+  .map-navigation-remaining strong {
+    font-size: var(--yct-font-size-18);
+  }
+}
+
+@media (min-width: 1280px) {
+  .map-navigation-guidance {
+    width: min(560px, calc(100% - 380px));
+  }
+
+  .map-navigation-instruction {
+    grid-template-columns: 64px minmax(0, 1fr) 30px;
+    padding: 18px 20px;
+  }
+
+  .map-navigation-instruction-icon.material-symbols-outlined {
+    width: 64px;
+    height: 64px;
+    font-size: 64px;
+  }
+
+  .map-navigation-instruction-primary {
+    font-size: var(--yct-font-size-32);
+  }
+
+  .map-navigation-instruction-next {
+    font-size: var(--yct-font-size-16);
+  }
+
+  .map-navigation-instruction-next-icon.material-symbols-outlined {
+    font-size: var(--yct-font-size-22);
+  }
+
+  .map-navigation-instruction-more {
+    font-size: var(--yct-font-size-32);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 响应式                                                                     */
+/* -------------------------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .map-navigation-guidance {
+    right: var(--map-navigation-safe-right);
+    left: var(--map-navigation-safe-left);
+    width: auto;
+  }
+
+  .map-navigation-instruction {
+    grid-template-columns: 52px minmax(0, 1fr) 24px;
+    gap: var(--yct-space-2);
+    padding: 12px;
+  }
+
+  .map-navigation-instruction-icon.material-symbols-outlined {
+    width: 52px;
+    height: 52px;
+    font-size: 52px;
+  }
+
+  .map-navigation-instruction-primary {
+    font-size: var(--yct-font-size-24);
+  }
+
+  .map-navigation-instruction-next {
+    font-size: var(--yct-font-size-14);
+  }
+
+  .map-navigation-instruction-more {
+    margin-top: 0;
+    font-size: var(--yct-font-size-26);
+  }
+
+  .map-navigation-overview {
+    align-self: flex-start;
+    padding: 7px 10px;
+  }
+
+  .map-navigation-progress-rail {
+    top: 58%;
+    right: calc(var(--map-navigation-safe-right) + 2px);
+    width: 28px;
+    height: min(34vh, 260px);
+    padding: 12px 0;
+  }
+
+  .map-navigation-compass-button {
+    top: calc(58% + min(17vh, 130px) + 8px);
+    right: calc(var(--map-navigation-safe-right) - 4px);
+  }
+
+  .map-navigation-prepare-panel,
+  .map-navigation-arrival-panel {
+    right: var(--map-navigation-safe-right);
+    left: var(--map-navigation-safe-left);
+    width: auto;
+    margin-inline: 0;
+  }
+
+  .map-navigation-prepare-panel {
+    bottom: calc(var(--map-navigation-safe-bottom) + 16px);
+    padding: var(--yct-space-4);
+  }
+
+  .map-navigation-arrival-panel {
+    padding: var(--yct-space-4);
+  }
+
+  .map-navigation-arrival-actions {
+    justify-content: stretch;
+  }
+
+  .map-navigation-arrival-actions > * {
+    flex: 1 1 140px;
+  }
+
+  .map-navigation-recenter {
+    bottom: calc(var(--map-navigation-safe-bottom) + 78px);
+  }
+
+  .map-navigation-steps-modal,
+  .map-navigation-modal {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* 完整步骤头部有两个操作钮，包在组里；小屏仍保持标题与操作同一行。 */
+  .map-navigation-modal > .section-heading {
+    align-items: center;
+    flex-direction: row;
+  }
+
+  .map-navigation-modal-heading-actions {
+    flex: 0 0 auto;
+  }
+
+  .map-navigation-step {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .map-navigation-step-current {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 460px) {
+  .map-navigation-road-chip {
+    /* 为两侧按钮组预留对称空间；道路名过长时换行，而不是压到按钮上。 */
+    max-width: calc(
+      100vw - var(--map-navigation-safe-left) - var(--map-navigation-safe-right) - 220px
+    );
+    padding: 0 10px;
+    font-size: var(--yct-font-size-12);
+  }
+
+  .map-navigation-instruction {
+    grid-template-columns: 46px minmax(0, 1fr) 22px;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .map-navigation-instruction-icon.material-symbols-outlined {
+    width: 46px;
+    height: 46px;
+    font-size: 46px;
+  }
+
+  .map-navigation-instruction-primary {
+    font-size: var(--yct-font-size-21);
+  }
+
+  .map-navigation-instruction-next {
+    font-size: var(--yct-font-size-13);
+  }
+
+  .map-navigation-instruction-more {
+    font-size: var(--yct-font-size-24);
+  }
+
+  .map-navigation-prepare-heading h2 {
+    font-size: var(--yct-font-size-22);
+  }
+}
+
+@media (pointer: coarse) {
+  .map-navigation-bottom-bar .icon-action-button {
+    width: var(--yct-tap-target-min);
+    height: var(--yct-tap-target-min);
+  }
+
+  .map-navigation-bottom-bar .icon-action-button.map-navigation-play-toggle {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-navigation-instruction,
+  .map-navigation-progress-thumb {
+    transition: none;
+  }
+}

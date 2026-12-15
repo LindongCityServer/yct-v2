@@ -142,6 +142,15 @@ export const pageMetadata = {
       'Explore the Lindong City server map, find places, roads, transit lines, and stations, and plan routes in Yuchengtong.',
     ),
   },
+  navigate: {
+    title: localized('路线导航', '路線導航', 'Route Navigation'),
+    description: localized(
+      '按已规划的步行或打车路线查看逐步指引，并以模拟行进方式查看沿途位置与转向。',
+      '依已規劃的步行或乘車路線查看逐步指引，並以模擬行進方式查看沿途位置與轉向。',
+      'Follow a planned walking or taxi route with step-by-step guidance and a simulated journey.',
+    ),
+    noIndex: true,
+  },
   offline: {
     title: localized('离线', '離線', 'Offline'),
     description: localized(

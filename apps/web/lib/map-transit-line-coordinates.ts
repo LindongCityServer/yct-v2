@@ -141,23 +141,30 @@ export function findTransitStationCoordinate(input: {
       return marker ? [marker] : [];
     })
     .filter(hasCoordinate);
-  // 显式绑定优先同方式标记，其次允许同类别车站（旧数据里 railway 可能绑定 bus-stop 等）。
-  const boundMarker =
-    boundMarkers.find(isCompatibleStationMarker) ??
-    boundMarkers.find((marker) => isStationLikeMarker(marker));
-  if (boundMarker) {
-    return getTransitStationMarkerCoordinate(boundMarker);
+  // 先看显式绑定里是否有「同交通方式」的站点；旧数据的绑定经常指向换乘站（如公交站绑到地铁站），
+  // 这种跨方式绑定不能压过同名且同方式的车站坐标。
+  const compatibleBound = boundMarkers.find(isCompatibleStationMarker);
+  if (compatibleBound) {
+    return getTransitStationMarkerCoordinate(compatibleBound);
   }
 
   // 按站名兜底：用「去临东前缀 / 站后缀 / 客运站后缀 / 区县前缀」等键多路匹配。
+  // 同方式同名站优先于任何跨方式显式绑定。
   const nameKeys = getTransitStationNameMatchKeys(stop.stationName);
   const candidates = [...new Set(nameKeys.flatMap((key) => index.byLabel.get(key) ?? []))].filter(
     hasCoordinate,
   );
-  const compatible = candidates
+  const compatibleName = candidates
     .filter(isCompatibleStationMarker)
     .sort(compareStationMarkerPreference)[0];
-  return compatible ? getTransitStationMarkerCoordinate(compatible) : undefined;
+  if (compatibleName) {
+    return getTransitStationMarkerCoordinate(compatibleName);
+  }
+
+  // 同方式同名站不存在时，才回退到跨方式的显式绑定（如地方铁路借用公交站）；
+  // 不做跨方式的「同名猜测」，避免把公交线连到旁边的地铁站/火车站。
+  const relaxedBound = boundMarkers.find((marker) => isStationLikeMarker(marker));
+  return relaxedBound ? getTransitStationMarkerCoordinate(relaxedBound) : undefined;
 }
 
 /**

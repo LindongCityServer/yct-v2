@@ -20,6 +20,7 @@
     "transfers:check": "tsx scripts/checks/verify-line-map-transfers.ts",
     "route:visual:check": "tsx scripts/checks/verify-visual-route-road-access.ts",
     "map:route-access:check": "tsx scripts/checks/verify-map-route-road-access.ts",
+    "map:navigation:check": "tsx --test scripts/checks/verify-map-navigation.ts",
     "material:bus-detail:check": "tsx scripts/checks/verify-bus-detail-text-fit.ts",
     "material:bus-horizontal:check": "tsx scripts/checks/verify-bus-horizontal-detail.ts",
     "operator:wordmarks:check": "tsx scripts/checks/verify-operator-wordmarks.ts",

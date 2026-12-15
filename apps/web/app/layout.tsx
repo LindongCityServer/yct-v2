@@ -27,6 +27,7 @@ import './styles/30-components.css';
 import './styles/40-admin.css';
 import './styles/50-materials.css';
 import './styles/60-pages.css';
+import './styles/65-map-navigation.css';
 import './styles/70-data.css';
 import './styles/80-controls-board.css';
 import './styles/90-compat-standard.css';

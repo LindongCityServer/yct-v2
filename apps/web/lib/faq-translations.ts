@@ -370,6 +370,12 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               '玩家位置來自伺服器閘道的週期性觀測，不是瀏覽器 GPS 即時定位。網路、伺服器狀態和輪詢間隔都會帶來延遲，請結合「最近觀測」和「最後上線」時間判斷位置是否仍然有效。',
             keywords: ['即時位置', '玩家離線', '定位不準', '位置輪詢'],
           },
+          'route-navigation-position': {
+            question: '路線導航會跟隨我的即時位置嗎？',
+            answer:
+              '目前的「開始導航」是模擬導航：它依已規劃的路線與估算速度演示整段行程，不會讀取或跟隨玩家即時位置，準備頁也會標明這一點。之後若接入即時位置，會另行處理更新間隔與觀測延遲。',
+            keywords: ['路線導航', '模擬導航', '即時位置', '跟隨', '定位', '延遲'],
+          },
           'directional-stop-location': {
             question: '為什麼同一車站在不同線路或方向上顯示的停靠位置不同？',
             answer:
@@ -1355,6 +1361,12 @@ const faqCatalogs: Record<FaqTranslatedLocale, FaqCatalog> = {
               'inaccurate location',
               'location polling',
             ],
+          },
+          'route-navigation-position': {
+            question: 'Does route navigation follow my real-time location?',
+            answer:
+              'Route navigation currently plays back the planned route at an estimated pace. It is a simulation and does not read or follow your live player position; the preparation screen also states this. If live position is added later, it will account for update intervals and observation delay separately.',
+            keywords: ['route navigation', 'simulation', 'live location', 'follow', 'GPS', 'delay'],
           },
           'directional-stop-location': {
             question: 'Why does one station use different stop locations by line or direction?',

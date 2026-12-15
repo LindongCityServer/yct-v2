@@ -94,13 +94,18 @@ export interface MapHudChipProps {
   variant: 'source' | 'coordinate';
   icon: string;
   title?: string;
+  role?: string;
   children: ReactNode;
 }
 
-/** 地图 HUD 数据源/坐标芯片。 */
-export function MapHudChip({ variant, icon, title, children }: MapHudChipProps) {
+/** 地图 HUD 数据源/坐标/状态芯片。 */
+export function MapHudChip({ variant, icon, title, role, children }: MapHudChipProps) {
   return (
-    <div className={variant === 'source' ? 'map-source-chip' : 'map-coordinate-chip'} title={title}>
+    <div
+      className={variant === 'source' ? 'map-source-chip' : 'map-coordinate-chip'}
+      title={title}
+      role={role}
+    >
       <span className="material-symbols-outlined" aria-hidden="true">
         {icon}
       </span>

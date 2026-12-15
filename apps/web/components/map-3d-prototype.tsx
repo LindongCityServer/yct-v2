@@ -214,13 +214,9 @@ export function Map3DPrototype() {
         tileZoomRange={tileZoomRange}
       />
       <div className="map-3d-control-bar" role="group" aria-label="3D 地图">
-        <button
-          type="button"
-          aria-label="逆时针旋转"
-          onClick={() => controllerRef.current?.rotateBy(-15)}
-        >
+        <button type="button" aria-label="左转" onClick={() => controllerRef.current?.rotateBy(15)}>
           <span className="material-symbols-outlined" aria-hidden="true">
-            rotate_left
+            turn_left
           </span>
         </button>
         <button
@@ -252,11 +248,11 @@ export function Map3DPrototype() {
         </button>
         <button
           type="button"
-          aria-label="顺时针旋转"
-          onClick={() => controllerRef.current?.rotateBy(15)}
+          aria-label="右转"
+          onClick={() => controllerRef.current?.rotateBy(-15)}
         >
           <span className="material-symbols-outlined" aria-hidden="true">
-            rotate_right
+            turn_right
           </span>
         </button>
       </div>

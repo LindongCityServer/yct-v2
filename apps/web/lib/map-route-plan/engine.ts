@@ -69,6 +69,12 @@ import type {
   RoutePlanStep,
   RoutePlanStepDetail,
   RoutePlanTimeContext,
+  RouteNavigationAction,
+  RouteNavigationActionKind,
+  RouteNavigationLeg,
+  RouteNavigationLegMode,
+  RouteNavigationPlan,
+  RouteNavigationPoint,
   RoutePlanTraceSegment,
   RoutePlanningCache,
   RouteTransportMode,
@@ -213,6 +219,12 @@ export function buildRoutePlanOptions(input: {
         note: directWalkRoute.usesRoadGraph
           ? input.t('map.route.walkNote.road')
           : input.t('map.route.walkNote.direct'),
+        navigation: buildWalkNavigationPlan({
+          draft,
+          roadGraph,
+          route: directWalkRoute,
+          t: input.t,
+        }),
       });
     }
 
@@ -274,6 +286,12 @@ export function buildRoutePlanOptions(input: {
           ),
         ],
         note: input.t('map.route.walkNote.road'),
+        navigation: buildWalkNavigationPlan({
+          draft,
+          roadGraph,
+          route: fewerTurnWalkRoute,
+          t: input.t,
+        }),
       });
     }
 
@@ -335,6 +353,12 @@ export function buildRoutePlanOptions(input: {
           ),
         ],
         note: input.t('map.route.walkNote.road'),
+        navigation: buildWalkNavigationPlan({
+          draft,
+          roadGraph,
+          route: fewestSegmentWalkRoute,
+          t: input.t,
+        }),
       });
     }
 
@@ -402,6 +426,12 @@ export function buildRoutePlanOptions(input: {
           ),
         ],
         note: input.t('map.route.walkNote.road'),
+        navigation: buildWalkNavigationPlan({
+          draft,
+          roadGraph,
+          route: alternativeRoute,
+          t: input.t,
+        }),
       });
     }
   }
@@ -454,12 +484,15 @@ export function buildRoutePlanOptions(input: {
       taxiOptionKeys.add(taxiOptionKey);
       acceptedTaxiSegments.push(taxiRoute.taxiSegments);
 
-      const drivingSpeedBlocksPerMinute = Math.max(1, (input.defaultDrivingSpeedKmh * 1000) / 60);
+      // 车辆巡航速度为最高限速的 90%，规划用时按这个速度计算移动时间。
+      const taxiCruiseSpeedKmh = input.defaultDrivingSpeedKmh * 0.9;
+      const drivingSpeedBlocksPerMinute = Math.max(1, (taxiCruiseSpeedKmh * 1000) / 60);
       const taxiMinutes = estimateVehicleRouteMinutes(
         taxiRoute.taxiDistance,
-        input.defaultDrivingSpeedKmh,
+        taxiCruiseSpeedKmh,
         drivingRoute.junctionCount,
         input.roadTiming?.taxiJunctionDelaySeconds ?? 8,
+        estimateTaxiTurnSlowdownSeconds(taxiRoute.taxiSegments),
       );
       const taxiAccessMinutes = estimateRouteMinutes(taxiRoute.walkingDistance, 72);
       options.push({
@@ -516,6 +549,20 @@ export function buildRoutePlanOptions(input: {
         ],
         note: input.t('map.route.taxiNote', {
           speed: Math.round(input.defaultDrivingSpeedKmh),
+        }),
+        navigation: buildTaxiNavigationPlan({
+          defaultDrivingSpeedKmh: input.defaultDrivingSpeedKmh,
+          destinationWalkDistance: taxiRoute.destinationWalkDistance,
+          destinationWalkSegments: taxiRoute.destinationWalkSegments,
+          draft,
+          junctionCount: drivingRoute.junctionCount,
+          originWalkDistance: taxiRoute.originWalkDistance,
+          originWalkSegments: taxiRoute.originWalkSegments,
+          roadGraph,
+          t: input.t,
+          taxiDistance: taxiRoute.taxiDistance,
+          taxiJunctionDelaySeconds: input.roadTiming?.taxiJunctionDelaySeconds ?? 8,
+          taxiSegments: taxiRoute.taxiSegments,
         }),
       });
     }
@@ -959,7 +1006,9 @@ function splitTaxiRoadRoute(
 ): {
   coordinates: Array<[number, number]>;
   destinationWalkDistance: number;
+  destinationWalkSegments: RoadRouteInstructionSegment[];
   originWalkDistance: number;
+  originWalkSegments: RoadRouteInstructionSegment[];
   taxiCoordinates: Array<[number, number]>;
   taxiDistance: number;
   taxiSegments: RoadRouteInstructionSegment[];
@@ -1010,7 +1059,9 @@ function splitTaxiRoadRoute(
       traceSegments.flatMap((segment) => segment.coordinates),
     ),
     destinationWalkDistance,
+    destinationWalkSegments,
     originWalkDistance,
+    originWalkSegments,
     taxiCoordinates,
     taxiDistance,
     taxiSegments,
@@ -2517,16 +2568,19 @@ function buildRoadRouteStepDetails(
   );
 }
 
-function compactShortRoadInstructionGroups(
-  groups: Array<{
+function compactShortRoadInstructionGroups<
+  T extends {
+    coordinates?: Array<[number, number]>;
     distance: number;
     end: [number, number];
     label: string;
     kind: RoadRouteInstructionSegment['kind'];
     start: [number, number];
     vector: [number, number];
-  }>,
-): typeof groups {
+    startDistance?: number;
+    endDistance?: number;
+  },
+>(groups: T[]): T[] {
   const compacted = groups.map((group) => ({ ...group }));
   const shortSegmentDistance = 24;
   for (let index = 1; index < compacted.length - 1; index += 1) {
@@ -2546,10 +2600,1044 @@ function compactShortRoadInstructionGroups(
     next.distance += current.distance;
     next.start = current.start;
     next.vector = [next.end[0] - next.start[0], next.end[1] - next.start[1]];
+    if (current.coordinates && next.coordinates) {
+      const merged = [...current.coordinates];
+      for (const coordinate of next.coordinates) {
+        const previous = merged.at(-1);
+        if (!previous || previous[0] !== coordinate[0] || previous[1] !== coordinate[1]) {
+          merged.push(coordinate);
+        }
+      }
+      next.coordinates = merged;
+    }
     compacted.splice(index, 1);
     index -= 1;
   }
   return compacted;
+}
+
+interface NavigationInstructionGroup {
+  /** 该指令组沿路网的完整折线，用于计算经过的路口数量；不参与渲染。 */
+  coordinates: Array<[number, number]>;
+  distance: number;
+  end: [number, number];
+  endDistance: number;
+  kind: RoadRouteInstructionSegment['kind'];
+  label: string;
+  roadId?: string;
+  start: [number, number];
+  startDistance: number;
+  vector: [number, number];
+}
+
+interface NavigationGeometryPiece {
+  coordinates: Array<[number, number]>;
+  roadId?: string;
+}
+
+function buildNavigationInstructionGroups(
+  segments: readonly RoadRouteInstructionSegment[],
+): NavigationInstructionGroup[] {
+  const groups: NavigationInstructionGroup[] = [];
+  let cumulativeDistance = 0;
+
+  for (const segment of segments) {
+    if (segment.coordinates.length < 2) {
+      continue;
+    }
+    const distance = getCoordinateChainDistance(segment.coordinates);
+    if (distance <= 0) {
+      continue;
+    }
+    const start = segment.coordinates[0];
+    const end = segment.coordinates[segment.coordinates.length - 1];
+    if (!start || !end) {
+      continue;
+    }
+    const vector: [number, number] = [end[0] - start[0], end[1] - start[1]];
+    const startDistance = cumulativeDistance;
+    cumulativeDistance += distance;
+    const lastGroup = groups.at(-1);
+    if (
+      lastGroup &&
+      lastGroup.label === segment.label &&
+      ((lastGroup.kind === 'road' && segment.kind === 'road') ||
+        (lastGroup.kind === 'connection' && segment.kind === 'road'))
+    ) {
+      lastGroup.distance += distance;
+      for (const coordinate of segment.coordinates) {
+        const previous = lastGroup.coordinates.at(-1);
+        if (!previous || previous[0] !== coordinate[0] || previous[1] !== coordinate[1]) {
+          lastGroup.coordinates.push(coordinate);
+        }
+      }
+      lastGroup.end = end;
+      lastGroup.endDistance = cumulativeDistance;
+      lastGroup.kind = 'road';
+      lastGroup.roadId = segment.roadId ?? lastGroup.roadId;
+      lastGroup.vector = vector;
+    } else {
+      groups.push({
+        coordinates: segment.coordinates.map((coordinate) => [coordinate[0], coordinate[1]]),
+        distance,
+        end,
+        endDistance: cumulativeDistance,
+        kind: segment.kind,
+        label: segment.label,
+        roadId: segment.roadId,
+        start,
+        startDistance,
+        vector,
+      });
+    }
+  }
+
+  return compactShortRoadInstructionGroups(groups);
+}
+
+function getNavigationTurnKind(
+  previous: [number, number] | undefined,
+  current: [number, number],
+): 'straight' | 'slight_left' | 'left' | 'slight_right' | 'right' {
+  if (!previous) {
+    return 'straight';
+  }
+  const previousLength = Math.hypot(previous[0], previous[1]);
+  const currentLength = Math.hypot(current[0], current[1]);
+  if (previousLength === 0 || currentLength === 0) {
+    return 'straight';
+  }
+  const cross = previous[0] * current[1] - previous[1] * current[0];
+  const dot = previous[0] * current[0] + previous[1] * current[1];
+  const angle = Math.atan2(cross, dot);
+  const absoluteAngle = Math.abs(angle);
+  if (absoluteAngle < 0.35) {
+    return 'straight';
+  }
+  if (absoluteAngle < 1.05) {
+    return angle > 0 ? 'slight_right' : 'slight_left';
+  }
+  return angle > 0 ? 'right' : 'left';
+}
+
+/**
+ * 打车路线在路口/转弯处减速带来的额外时间（秒）：
+ * 左右转额外 8 秒、缓转额外 4 秒；直行通过路口的轻微减速已包含在路口延误里。
+ */
+function estimateTaxiTurnSlowdownSeconds(segments: readonly RoadRouteInstructionSegment[]): number {
+  const groups = buildNavigationInstructionGroups(segments).filter(
+    (group) => group.kind === 'road',
+  );
+  let seconds = 0;
+  for (let index = 1; index < groups.length; index += 1) {
+    const previous = groups[index - 1]!;
+    const current = groups[index]!;
+    const previousCoordinates = previous.coordinates;
+    const currentCoordinates = current.coordinates;
+    const previousFrom = previousCoordinates.at(-2) ?? previous.start;
+    const previousTo = previousCoordinates.at(-1) ?? previous.end;
+    const currentFrom = currentCoordinates[0] ?? current.start;
+    const currentTo = currentCoordinates[1] ?? current.end;
+    const kind = getNavigationTurnKind(
+      [previousTo[0] - previousFrom[0], previousTo[1] - previousFrom[1]],
+      [currentTo[0] - currentFrom[0], currentTo[1] - currentFrom[1]],
+    );
+    if (kind === 'left' || kind === 'right') {
+      seconds += 8;
+    } else if (kind === 'slight_left' || kind === 'slight_right') {
+      seconds += 4;
+    }
+  }
+  return seconds;
+}
+
+function getNavigationTurnKindAtDistance(
+  points: readonly RouteNavigationPoint[],
+  actionDistance: number,
+  totalDistance: number,
+  beforeWindow = 45,
+  afterWindow = 45,
+): 'straight' | 'slight_left' | 'left' | 'slight_right' | 'right' {
+  const before = sampleNavigationPointAtDistance(
+    points,
+    Math.max(0, actionDistance - beforeWindow),
+  );
+  const at = sampleNavigationPointAtDistance(points, actionDistance);
+  const after = sampleNavigationPointAtDistance(
+    points,
+    Math.min(totalDistance, actionDistance + afterWindow),
+  );
+  return getNavigationTurnKind(
+    [at[0] - before[0], at[1] - before[1]],
+    [after[0] - at[0], after[1] - at[1]],
+  );
+}
+
+function sampleNavigationPointAtDistance(
+  points: readonly RouteNavigationPoint[],
+  distance: number,
+): [number, number] {
+  if (points.length === 0) {
+    return [0, 0];
+  }
+  if (points.length === 1) {
+    const only = points[0]!;
+    return [only.x, only.z];
+  }
+  let remaining = Math.max(0, distance);
+  for (let pointIndex = 1; pointIndex < points.length; pointIndex += 1) {
+    const previous = points[pointIndex - 1]!;
+    const current = points[pointIndex]!;
+    const segmentDistance = Math.hypot(current.x - previous.x, current.z - previous.z);
+    if (remaining <= segmentDistance || pointIndex === points.length - 1) {
+      const ratio = segmentDistance > 0 ? clampNumber(remaining / segmentDistance, 0, 1) : 1;
+      return [
+        previous.x + (current.x - previous.x) * ratio,
+        previous.z + (current.z - previous.z) * ratio,
+      ];
+    }
+    remaining -= segmentDistance;
+  }
+  const last = points[points.length - 1]!;
+  return [last.x, last.z];
+}
+
+function getNavigationActionIcon(kind: RouteNavigationActionKind): string {
+  switch (kind) {
+    case 'left':
+      return 'turn_left';
+    case 'right':
+      return 'turn_right';
+    case 'slight_left':
+      return 'turn_slight_left';
+    case 'slight_right':
+      return 'turn_slight_right';
+    case 'straight':
+      return 'straight';
+    case 'pickup':
+      return 'local_taxi';
+    case 'dropoff':
+      return 'flag';
+    case 'arrive':
+      return 'flag';
+    default:
+      return 'straight';
+  }
+}
+
+/** 静态展示（步骤列表等）使用句首大写；中文首字不受影响。 */
+function capitalizeInstruction(value: string): string {
+  return value ? `${value.charAt(0).toUpperCase()}${value.slice(1)}` : value;
+}
+
+/**
+ * 转向动作的基础分句：“左转，进入 XX 路” / “turn left onto XX”。
+ * 句首前缀与“前方/随后”的距离由调用方拼接，语音里可按当前位置动态改写路口数。
+ */
+function formatNavigationTurnClause(
+  kind: 'straight' | 'slight_left' | 'left' | 'slight_right' | 'right',
+  roadLabel: string | undefined,
+  t: Translate,
+): string {
+  const turn = t(
+    kind === 'left'
+      ? 'map.navigation.action.verb.left'
+      : kind === 'right'
+        ? 'map.navigation.action.verb.right'
+        : kind === 'slight_left'
+          ? 'map.navigation.action.verb.slightLeft'
+          : kind === 'slight_right'
+            ? 'map.navigation.action.verb.slightRight'
+            : 'map.navigation.action.verb.straight',
+  );
+  const road = roadLabel?.trim();
+  return road ? t('map.navigation.action.ontoRoad', { turn, road }) : turn;
+}
+
+function formatNavigationTerminalActionLabel(
+  kind: 'pickup' | 'dropoff' | 'arrive',
+  t: Translate,
+): string {
+  switch (kind) {
+    case 'pickup':
+      return t('map.navigation.action.pickup');
+    case 'dropoff':
+      return t('map.navigation.action.dropoff');
+    case 'arrive':
+    default:
+      return t('map.navigation.action.arrive');
+  }
+}
+
+/** 道路高度优先取所在道路的节点高度；没有可用道路时回落到地图默认高度。 */
+function resolveNavigationPointY(
+  coordinate: [number, number],
+  mode: RouteNavigationLegMode,
+  roadGraph: RoadRouteGraph | undefined,
+  preferredRoadId?: string,
+): number {
+  const defaultY = roadGraph?.defaultY ?? 64;
+  if (!roadGraph) {
+    return defaultY;
+  }
+
+  const findBestY = (requirePreferredRoad: boolean): number | undefined => {
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    let nearestY: number | undefined;
+    for (const segment of roadGraph.roadSegments) {
+      if (requirePreferredRoad && segment.roadId !== preferredRoadId) {
+        continue;
+      }
+      if (!segment.allowedModes.includes(mode)) {
+        continue;
+      }
+      const ratio = getRoadSegmentRatio(segment, coordinate);
+      const projected = interpolateCoordinate(segment.start, segment.end, ratio);
+      const distance = getCoordinateDistance(projected, coordinate);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestY = interpolateNumber(segment.startY, segment.endY, ratio);
+      }
+    }
+    return nearestY;
+  };
+
+  return (preferredRoadId ? findBestY(true) : undefined) ?? findBestY(false) ?? defaultY;
+}
+
+function buildNavigationPoints(
+  pieces: readonly NavigationGeometryPiece[],
+  mode: RouteNavigationLegMode,
+  roadGraph: RoadRouteGraph | undefined,
+): RouteNavigationPoint[] {
+  const points: RouteNavigationPoint[] = [];
+  for (const piece of pieces) {
+    for (const coordinate of piece.coordinates) {
+      const previous = points.at(-1);
+      if (previous && previous.x === coordinate[0] && previous.z === coordinate[1]) {
+        continue;
+      }
+      points.push({
+        x: coordinate[0],
+        y: resolveNavigationPointY(coordinate, mode, roadGraph, piece.roadId),
+        z: coordinate[1],
+      });
+    }
+  }
+  return points;
+}
+
+function getNavigationPointsDistance(points: readonly RouteNavigationPoint[]): number {
+  let distance = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1];
+    const current = points[index];
+    if (previous && current) {
+      distance += getCoordinateDistance([previous.x, previous.z], [current.x, current.z]);
+    }
+  }
+  return distance;
+}
+
+interface NavigationTurnInstructionInfo {
+  intersectionDistancesToAction: number[];
+  kind?: 'intersection' | 'roadEnd';
+  prefix: string;
+}
+
+/**
+ * 计算转向指令的位置信息：
+ * - 只有当前道路真正在动作点终止、且路口没有直行续路（同路或换名都算）时才算“道路尽头”，
+ *   优先级高于路口数；当前路只是拐弯、或直行换路名都不算道路尽头；
+ * - 否则统计当前道路从驶入点到动作点经过的图节点路口，并记录各路口到动作点的距离，
+ *   供语音按当前位置动态计算“还需要几个路口”。
+ * 无道路图、或当前道路与动作点接不上时宁可不加前缀，避免误报。
+ */
+function getNavigationTurnInstructionInfo(input: {
+  actionPoint: [number, number];
+  currentGroup: NavigationInstructionGroup | undefined;
+  junctionNodes: readonly RoadRouteNode[];
+  roadGraph: RoadRouteGraph | undefined;
+  segmentsByRoadId: ReadonlyMap<string, RoadRouteSegment[]>;
+  t: Translate;
+  targetRoadId?: string;
+  turnKind: 'straight' | 'slight_left' | 'left' | 'slight_right' | 'right';
+}): NavigationTurnInstructionInfo {
+  const empty: NavigationTurnInstructionInfo = { intersectionDistancesToAction: [], prefix: '' };
+  const { actionPoint, currentGroup, junctionNodes, roadGraph, segmentsByRoadId, t } = input;
+  if (!roadGraph || !currentGroup?.roadId) return empty;
+  const segments = segmentsByRoadId.get(currentGroup.roadId) ?? [];
+  if (segments.length === 0) return empty;
+  const near = (left: [number, number], right: [number, number], tolerance = 2.5) =>
+    Math.hypot(left[0] - right[0], left[1] - right[1]) <= tolerance;
+  const touchesAction = segments.some(
+    (segment) => near(segment.end, actionPoint) || near(segment.start, actionPoint),
+  );
+  if (!touchesAction) return empty;
+
+  const coordinates = currentGroup.coordinates;
+  const start = coordinates[0] ?? currentGroup.start;
+  const lastCoordinate = coordinates.at(-1) ?? actionPoint;
+  let travelDirection: [number, number] | undefined;
+  if (coordinates.length >= 2) {
+    const previous = coordinates[coordinates.length - 2]!;
+    const dx = lastCoordinate[0] - previous[0];
+    const dz = lastCoordinate[1] - previous[1];
+    const length = Math.hypot(dx, dz);
+    if (length > 0.01) travelDirection = [dx / length, dz / length];
+  }
+  if (!travelDirection) {
+    const [vx, vz] = currentGroup.vector;
+    const length = Math.hypot(vx, vz);
+    if (length > 0.01) travelDirection = [vx / length, vz / length];
+  }
+
+  /*
+   * 道路图里的道路段可能以动作点为起点，也可能以动作点为终点（路线反向进入/驶出），
+   * 因此“从路口能驶出的方向”要同时检查两端，并遵守单行方向。
+   */
+  const outgoingVectors = (segment: RoadRouteSegment): Array<[number, number]> => {
+    const vectors: Array<[number, number]> = [];
+    if (near(segment.start, actionPoint) && segment.direction !== 'reverse') {
+      vectors.push([segment.end[0] - segment.start[0], segment.end[1] - segment.start[1]]);
+    }
+    if (near(segment.end, actionPoint) && segment.direction !== 'forward') {
+      vectors.push([segment.start[0] - segment.end[0], segment.start[1] - segment.end[1]]);
+    }
+    return vectors;
+  };
+  const dotWithTravel = (vector: [number, number]): number | undefined => {
+    if (!travelDirection) return undefined;
+    const length = Math.hypot(vector[0], vector[1]);
+    if (length < 0.01) return undefined;
+    return (vector[0] / length) * travelDirection[0] + (vector[1] / length) * travelDirection[1];
+  };
+  // 当前道路只是拐弯（非掉头）仍算继续延伸；转入其他道路且当前路还在，就不是道路尽头。
+  const currentRoadContinues = segments.some((segment) =>
+    outgoingVectors(segment).some((vector) => {
+      const dot = dotWithTravel(vector);
+      return dot === undefined || dot > -0.35;
+    }),
+  );
+  // 路口处若还有一条朝行驶方向直行的路（同路或换名），只是路名变更，不是道路尽头。
+  const continuesStraight =
+    !travelDirection ||
+    roadGraph.roadSegments.some((segment) =>
+      outgoingVectors(segment).some((vector) => {
+        const dot = dotWithTravel(vector);
+        return dot === undefined || dot > 0.35;
+      }),
+    );
+  /*
+   * 转入目标道路“一端”时也不说“在道路尽头”：这类路口只是接入一条路的起点/终点，
+   * 并不是当前道路走到实际尽头（常见于短连接路、桥、出入口道路）。
+   */
+  const targetSegments = input.targetRoadId ? (segmentsByRoadId.get(input.targetRoadId) ?? []) : [];
+  // 目标道路端点与动作点之间可能隔着一小段图连接线，容差比普通节点匹配放宽。
+  const targetEnteredAtEnd = targetSegments.some(
+    (segment) =>
+      (near(segment.start, actionPoint, 12) && segment.startIsRoadTerminus) ||
+      (near(segment.end, actionPoint, 12) && segment.endIsRoadTerminus),
+  );
+  const atRoadEnd =
+    input.turnKind !== 'straight' &&
+    !currentRoadContinues &&
+    !continuesStraight &&
+    !targetEnteredAtEnd;
+  if (atRoadEnd) {
+    return {
+      intersectionDistancesToAction: [],
+      kind: 'roadEnd',
+      prefix: t('map.navigation.action.prefix.roadEnd'),
+    };
+  }
+
+  const cumulative = [0];
+  for (let index = 1; index < coordinates.length; index += 1) {
+    cumulative.push(
+      (cumulative[index - 1] ?? 0) +
+        getCoordinateDistance(coordinates[index - 1]!, coordinates[index]!),
+    );
+  }
+  const totalArc =
+    (cumulative[cumulative.length - 1] ?? 0) + getCoordinateDistance(lastCoordinate, actionPoint);
+  const junctionDistances: number[] = [];
+  for (const node of junctionNodes) {
+    if (getCoordinateDistance(start, node.coordinate) <= 2.5) continue;
+    let nearestIndex = -1;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < coordinates.length; index += 1) {
+      const distance = getCoordinateDistance(coordinates[index]!, node.coordinate);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestIndex = index;
+      }
+    }
+    if (nearestIndex < 0 || nearestDistance > 2.5) continue;
+    const junctionArc = cumulative[nearestIndex] ?? 0;
+    if (junctionArc <= 2.5) continue;
+    junctionDistances.push(Math.max(0, totalArc - junctionArc));
+  }
+  if (junctionDistances.length === 0) return empty;
+  junctionDistances.sort((left, right) => left - right);
+  // 道路图里同一物理路口可能落成多个相邻节点，按位置去重后再计数。
+  const distinctDistances = junctionDistances.filter(
+    (distance, index) => index === 0 || distance - junctionDistances[index - 1]! > 2.5,
+  );
+  return {
+    intersectionDistancesToAction: distinctDistances,
+    kind: 'intersection',
+    // 只经过转弯点这一个路口时省略“在第 1 个路口”，直接说“左转，进入 XX 路”。
+    prefix:
+      distinctDistances.length > 1
+        ? t('map.navigation.action.prefix.intersection', {
+            count: distinctDistances.length,
+          })
+        : '',
+  };
+}
+
+function buildNavigationLeg(input: {
+  actionDistanceOffset?: number;
+  durationSeconds: number;
+  endLabel: string;
+  id: string;
+  label: string;
+  mode: RouteNavigationLegMode;
+  pieces: NavigationGeometryPiece[];
+  quality: RouteNavigationLeg['quality'];
+  roadGraph?: RoadRouteGraph;
+  segments: readonly RoadRouteInstructionSegment[];
+  speedLimitKmh?: number;
+  startLabel: string;
+  t: Translate;
+  terminalKind: 'pickup' | 'dropoff' | 'arrive';
+}): RouteNavigationLeg | undefined {
+  const points = buildNavigationPoints(input.pieces, input.mode, input.roadGraph);
+  if (points.length < 2) {
+    return undefined;
+  }
+  const distance = getNavigationPointsDistance(points);
+  const durationSeconds = Math.max(0, input.durationSeconds);
+  const groups = buildNavigationInstructionGroups(input.segments);
+  const roadGroups = groups
+    .map((group, groupIndex) => ({ group, groupIndex }))
+    .filter(({ group }) => group.kind === 'road');
+  const firstRoad = roadGroups[0]?.group;
+  const initialRoadLabel = firstRoad
+    ? formatMarkerDisplayName(firstRoad.label).trim() || undefined
+    : undefined;
+  const actionEntries = roadGroups
+    .slice(1)
+    .map(({ group, groupIndex }) => ({
+      actionDistance: clampNumber(
+        (input.actionDistanceOffset ?? 0) + group.startDistance,
+        0,
+        distance,
+      ),
+      group,
+      groupIndex,
+      roadLabel: formatMarkerDisplayName(group.label).trim() || undefined,
+    }))
+    .filter((entry) => entry.actionDistance > 0.01);
+  const actionDistances = actionEntries.map((entry) => entry.actionDistance);
+  const segmentsByRoadId = new Map<string, RoadRouteSegment[]>();
+  if (input.roadGraph) {
+    for (const segment of input.roadGraph.roadSegments) {
+      const list = segmentsByRoadId.get(segment.roadId);
+      if (list) list.push(segment);
+      else segmentsByRoadId.set(segment.roadId, [segment]);
+    }
+  }
+  const junctionNodes = input.roadGraph
+    ? input.roadGraph.nodes.filter(
+        (node) => (input.roadGraph?.adjacency.get(node.id)?.length ?? 0) >= 3,
+      )
+    : [];
+
+  // 以动作点前后各一小段真实轨迹判断转向：道路名可能在一段路的中途切换，
+  // 只比较道路分段的起终点向量会把直行段或短连接段误判成转弯。
+  // 采样窗口再被相邻动作距离的一半夹住，避免急转连发时把下一个路口的方向混进来。
+  const actions: RouteNavigationAction[] = actionEntries.map((entry, entryIndex) => {
+    const previousActionDistance = entryIndex > 0 ? (actionDistances[entryIndex - 1] ?? 0) : 0;
+    const nextActionDistance =
+      entryIndex + 1 < actionDistances.length
+        ? (actionDistances[entryIndex + 1] ?? distance)
+        : distance;
+    const beforeWindow = Math.min(
+      45,
+      Math.max(12, (entry.actionDistance - previousActionDistance) * 0.5),
+    );
+    const afterWindow = Math.min(
+      45,
+      Math.max(12, (nextActionDistance - entry.actionDistance) * 0.5),
+    );
+    const kind = getNavigationTurnKindAtDistance(
+      points,
+      entry.actionDistance,
+      distance,
+      beforeWindow,
+      afterWindow,
+    );
+    const instructionInfo = getNavigationTurnInstructionInfo({
+      actionPoint: entry.group.start,
+      currentGroup: roadGroups[entryIndex]?.group,
+      junctionNodes,
+      roadGraph: input.roadGraph,
+      segmentsByRoadId,
+      t: input.t,
+      targetRoadId: entry.group.roadId,
+      turnKind: kind,
+    });
+    const baseLabel = formatNavigationTurnClause(kind, entry.roadLabel, input.t);
+    const composedLabel = instructionInfo.prefix
+      ? `${instructionInfo.prefix}${baseLabel}`
+      : baseLabel;
+    return {
+      id: `${input.id}-turn-${entry.groupIndex}`,
+      kind,
+      icon: getNavigationActionIcon(kind),
+      label: capitalizeInstruction(composedLabel),
+      ...(instructionInfo.prefix ? { instructionPrefix: instructionInfo.prefix } : {}),
+      ...(instructionInfo.kind ? { instructionPrefixKind: instructionInfo.kind } : {}),
+      ...(instructionInfo.intersectionDistancesToAction.length > 0
+        ? { intersectionDistancesToAction: instructionInfo.intersectionDistancesToAction }
+        : {}),
+      baseLabel,
+      point: {
+        x: entry.group.start[0],
+        y: resolveNavigationPointY(
+          entry.group.start,
+          input.mode,
+          input.roadGraph,
+          entry.group.roadId,
+        ),
+        z: entry.group.start[1],
+      },
+      distanceFromLegStart: entry.actionDistance,
+      durationFromLegStartSeconds:
+        distance > 0 ? (entry.actionDistance / distance) * durationSeconds : 0,
+      roadLabel: entry.roadLabel,
+    };
+  });
+
+  const terminalPoint = points[points.length - 1]!;
+  actions.push({
+    id: `${input.id}-${input.terminalKind}`,
+    kind: input.terminalKind,
+    icon: getNavigationActionIcon(input.terminalKind),
+    label: formatNavigationTerminalActionLabel(input.terminalKind, input.t),
+    point: terminalPoint,
+    distanceFromLegStart: distance,
+    durationFromLegStartSeconds: durationSeconds,
+  });
+
+  const offRoadRanges = computeOffRoadRanges(input.pieces);
+  return {
+    actions,
+    distance,
+    durationSeconds,
+    endLabel: input.endLabel,
+    id: input.id,
+    initialRoadLabel,
+    label: input.label,
+    mode: input.mode,
+    ...(input.mode === 'taxi'
+      ? {
+          bendDistances: computeNavigationBendDistances(points, actionDistances),
+          junctionDistances: computeNavigationJunctionDistances(points, junctionNodes),
+        }
+      : {}),
+    ...(offRoadRanges.length > 0 ? { offRoadRanges } : {}),
+    points,
+    quality: input.quality,
+    ...(typeof input.speedLimitKmh === 'number' ? { speedLimitKmh: input.speedLimitKmh } : {}),
+    startLabel: input.startLabel,
+  };
+}
+
+/**
+ * 找出非转弯点的弯道位置：沿路线按小窗口比较前后行驶方向，
+ * 转角达到阈值且不贴近任何转向动作点，就标记为需要中等减速的弯道。
+ */
+function computeNavigationBendDistances(
+  points: readonly RouteNavigationPoint[],
+  actionDistances: readonly number[],
+): number[] {
+  if (points.length < 3) return [];
+  const cumulative: number[] = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]!;
+    const current = points[index]!;
+    cumulative.push(
+      (cumulative[index - 1] ?? 0) + Math.hypot(current.x - previous.x, current.z - previous.z),
+    );
+  }
+  const totalDistance = cumulative.at(-1) ?? 0;
+  if (totalDistance < 80) return [];
+  const pointAt = (distance: number): RouteNavigationPoint => {
+    const target = clampNumber(distance, 0, totalDistance);
+    for (let index = 1; index < points.length; index += 1) {
+      const previous = points[index - 1]!;
+      const current = points[index]!;
+      const segmentStart = cumulative[index - 1] ?? 0;
+      const segmentEnd = cumulative[index] ?? segmentStart;
+      if (target <= segmentEnd || index === points.length - 1) {
+        const length = segmentEnd - segmentStart;
+        const ratio = length > 0 ? clampNumber((target - segmentStart) / length, 0, 1) : 0;
+        return {
+          x: previous.x + (current.x - previous.x) * ratio,
+          y: previous.y + (current.y - previous.y) * ratio,
+          z: previous.z + (current.z - previous.z) * ratio,
+        };
+      }
+    }
+    return points[points.length - 1]!;
+  };
+  const bends: number[] = [];
+  const window = 18;
+  for (let sample = window; sample <= totalDistance - window; sample += 16) {
+    if (actionDistances.some((actionDistance) => Math.abs(actionDistance - sample) < 55)) {
+      continue;
+    }
+    const before = pointAt(sample - window);
+    const at = pointAt(sample);
+    const after = pointAt(sample + window);
+    const incomingX = at.x - before.x;
+    const incomingZ = at.z - before.z;
+    const outgoingX = after.x - at.x;
+    const outgoingZ = after.z - at.z;
+    const incomingLength = Math.hypot(incomingX, incomingZ);
+    const outgoingLength = Math.hypot(outgoingX, outgoingZ);
+    if (incomingLength < 0.01 || outgoingLength < 0.01) continue;
+    const cosine = clampNumber(
+      (incomingX * outgoingX + incomingZ * outgoingZ) / (incomingLength * outgoingLength),
+      -1,
+      1,
+    );
+    const angle = (Math.acos(cosine) * 180) / Math.PI;
+    if (angle < 22) continue;
+    const previous = bends.at(-1);
+    if (previous !== undefined && sample - previous < 40) continue;
+    bends.push(sample);
+  }
+  return bends;
+}
+
+/** 把图上的路口节点投影到路线折线上，得到相对本段起点的距离；供普通路口轻微减速。 */
+function computeNavigationJunctionDistances(
+  points: readonly RouteNavigationPoint[],
+  junctionNodes: readonly RoadRouteNode[],
+): number[] {
+  if (points.length < 2 || junctionNodes.length === 0) return [];
+  const cumulative: number[] = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]!;
+    const current = points[index]!;
+    cumulative.push(
+      (cumulative[index - 1] ?? 0) + Math.hypot(current.x - previous.x, current.z - previous.z),
+    );
+  }
+  const distances: number[] = [];
+  for (const node of junctionNodes) {
+    let nearest = Number.POSITIVE_INFINITY;
+    let nearestDistance = 0;
+    for (let index = 1; index < points.length; index += 1) {
+      const previous = points[index - 1]!;
+      const current = points[index]!;
+      const deltaX = current.x - previous.x;
+      const deltaZ = current.z - previous.z;
+      const lengthSquared = deltaX * deltaX + deltaZ * deltaZ;
+      const ratio =
+        lengthSquared > 0
+          ? clampNumber(
+              ((node.coordinate[0] - previous.x) * deltaX +
+                (node.coordinate[1] - previous.z) * deltaZ) /
+                lengthSquared,
+              0,
+              1,
+            )
+          : 0;
+      const projectedX = previous.x + deltaX * ratio;
+      const projectedZ = previous.z + deltaZ * ratio;
+      const distance = Math.hypot(node.coordinate[0] - projectedX, node.coordinate[1] - projectedZ);
+      if (distance < nearest) {
+        nearest = distance;
+        nearestDistance = (cumulative[index - 1] ?? 0) + Math.sqrt(lengthSquared) * ratio;
+      }
+    }
+    if (nearest <= 2.5) {
+      distances.push(nearestDistance);
+    }
+  }
+  distances.sort((left, right) => left - right);
+  const deduped: number[] = [];
+  for (const distance of distances) {
+    const previous = deduped.at(-1);
+    if (previous === undefined || distance - previous > 1.5) {
+      deduped.push(distance);
+    }
+  }
+  return deduped;
+}
+
+/** 计算一条导航段内不沿道路（无 roadId）的连续距离区间。 */
+function computeOffRoadRanges(
+  pieces: readonly NavigationGeometryPiece[],
+): Array<{ startDistance: number; endDistance: number }> {
+  const ranges: Array<{ startDistance: number; endDistance: number }> = [];
+  let cumulative = 0;
+  for (const piece of pieces) {
+    let length = 0;
+    for (let index = 1; index < piece.coordinates.length; index += 1) {
+      length += getCoordinateDistance(piece.coordinates[index - 1]!, piece.coordinates[index]!);
+    }
+    if (!piece.roadId && length > 0.01) {
+      const last = ranges[ranges.length - 1];
+      if (last && Math.abs(last.endDistance - cumulative) < 0.01) {
+        last.endDistance = cumulative + length;
+      } else {
+        ranges.push({ startDistance: cumulative, endDistance: cumulative + length });
+      }
+    }
+    cumulative += length;
+  }
+  return ranges;
+}
+
+/**
+ * 找出终点前连续的无路段步行片段（没有 roadId 的 access/direct 片段），
+ * 记录尾段起点与目的地左右侧，供语音提前播报导航结束。
+ */
+function attachTrailingOffRoadWalk(
+  leg: RouteNavigationLeg,
+  pieces: readonly NavigationGeometryPiece[],
+): RouteNavigationLeg {
+  let pieceCount = 0;
+  let distance = 0;
+  let tailStartIndex = pieces.length;
+  for (let index = pieces.length - 1; index >= 0; index -= 1) {
+    const piece = pieces[index]!;
+    if (piece.roadId) break;
+    pieceCount += 1;
+    tailStartIndex = index;
+    const coordinates = piece.coordinates;
+    for (let pointIndex = 1; pointIndex < coordinates.length; pointIndex += 1) {
+      distance += getCoordinateDistance(coordinates[pointIndex - 1]!, coordinates[pointIndex]!);
+    }
+  }
+  if (pieceCount === 0 || distance < 0.01) return leg;
+
+  let side: 'left' | 'right' | undefined;
+  const firstTailPiece = pieces[tailStartIndex];
+  const tailStart = firstTailPiece?.coordinates[0];
+  const destination = pieces[pieces.length - 1]?.coordinates.at(-1);
+  if (tailStartIndex > 0 && tailStart && destination) {
+    const previousCoordinates = pieces[tailStartIndex - 1]?.coordinates ?? [];
+    const previousLast = previousCoordinates.at(-1);
+    let travel: [number, number] | undefined;
+    if (previousCoordinates.length >= 2) {
+      const before = previousCoordinates[previousCoordinates.length - 2]!;
+      travel = [previousLast![0] - before[0], previousLast![1] - before[1]];
+    }
+    if ((!travel || Math.hypot(travel[0], travel[1]) < 0.01) && previousLast) {
+      travel = [tailStart[0] - previousLast[0], tailStart[1] - previousLast[1]];
+    }
+    if (travel && Math.hypot(travel[0], travel[1]) >= 0.01) {
+      const targetX = destination[0] - tailStart[0];
+      const targetZ = destination[1] - tailStart[1];
+      // 与转向分类相同的叉积约定：cross > 0 为右。
+      const cross = travel[0] * targetZ - travel[1] * targetX;
+      side = cross < 0 ? 'left' : 'right';
+    }
+  }
+  return {
+    ...leg,
+    trailingOffRoadWalk: {
+      distance,
+      pieceCount,
+      side,
+      startDistance: Math.max(0, leg.distance - distance),
+      startElapsedSeconds: Math.max(0, leg.durationSeconds - (distance / 72) * 60),
+    },
+  };
+}
+
+function buildWalkNavigationPlan(input: {
+  draft: RoutePlanDraft;
+  roadGraph?: RoadRouteGraph;
+  route: ResolvedWalkRoute;
+  t: Translate;
+}): RouteNavigationPlan | undefined {
+  const originAccessDistance = input.draft.originRaw
+    ? getCoordinateDistance(input.draft.originRaw, input.draft.origin)
+    : 0;
+  const destinationAccessDistance = input.draft.destinationRaw
+    ? getCoordinateDistance(input.draft.destination, input.draft.destinationRaw)
+    : 0;
+  const routeSegments = input.route.roadSegments ?? [];
+  const pieces: NavigationGeometryPiece[] = [];
+  if (input.draft.originRaw) {
+    pieces.push({ coordinates: [input.draft.originRaw, input.draft.origin] });
+  }
+  if (routeSegments.length > 0) {
+    for (const segment of routeSegments) {
+      pieces.push({ coordinates: segment.coordinates, roadId: segment.roadId });
+    }
+  } else {
+    pieces.push({ coordinates: input.route.coordinates });
+  }
+  if (input.draft.destinationRaw) {
+    pieces.push({
+      coordinates: [input.draft.destination, input.draft.destinationRaw],
+    });
+  }
+
+  const routeSpeed = input.route.usesRoadGraph ? 64 : 72;
+  const durationSeconds =
+    ((originAccessDistance + destinationAccessDistance) / 72) * 60 +
+    (input.route.distance / routeSpeed) * 60;
+  const leg = buildNavigationLeg({
+    actionDistanceOffset: originAccessDistance,
+    durationSeconds,
+    endLabel: input.draft.destinationLabel,
+    id: 'leg-0',
+    label: input.t('map.route.mode.walk'),
+    mode: 'walk',
+    pieces,
+    quality: input.route.usesRoadGraph && routeSegments.length > 0 ? 'road' : 'direct',
+    roadGraph: input.roadGraph,
+    segments: routeSegments,
+    startLabel: input.draft.originLabel,
+    t: input.t,
+    terminalKind: 'arrive',
+  });
+  if (!leg) {
+    return undefined;
+  }
+  const navLeg = attachTrailingOffRoadWalk(leg, pieces);
+  return {
+    distance: navLeg.distance,
+    durationSeconds: navLeg.durationSeconds,
+    legs: [navLeg],
+    referenceY: input.roadGraph?.defaultY ?? 64,
+  };
+}
+
+function buildTaxiNavigationPlan(input: {
+  defaultDrivingSpeedKmh: number;
+  destinationWalkDistance: number;
+  destinationWalkSegments: RoadRouteInstructionSegment[];
+  draft: RoutePlanDraft;
+  junctionCount: number;
+  originWalkDistance: number;
+  originWalkSegments: RoadRouteInstructionSegment[];
+  roadGraph?: RoadRouteGraph;
+  t: Translate;
+  taxiDistance: number;
+  taxiJunctionDelaySeconds: number;
+  taxiSegments: RoadRouteInstructionSegment[];
+}): RouteNavigationPlan | undefined {
+  const legs: RouteNavigationLeg[] = [];
+  const pickupLabel = input.t('map.navigation.action.pickup');
+  const dropoffLabel = input.t('map.navigation.action.dropoff');
+
+  if (input.originWalkDistance > 0.01) {
+    const originPieces: NavigationGeometryPiece[] = [];
+    if (input.draft.originRaw) {
+      originPieces.push({ coordinates: [input.draft.originRaw, input.draft.origin] });
+    }
+    for (const segment of input.originWalkSegments) {
+      originPieces.push({ coordinates: segment.coordinates, roadId: segment.roadId });
+    }
+    const leg = buildNavigationLeg({
+      durationSeconds: (input.originWalkDistance / 72) * 60,
+      endLabel: pickupLabel,
+      id: 'leg-origin-walk',
+      label: input.t('map.route.mode.walk'),
+      mode: 'walk',
+      pieces: originPieces,
+      quality: 'access',
+      roadGraph: input.roadGraph,
+      segments: [],
+      startLabel: input.draft.originLabel,
+      t: input.t,
+      terminalKind: 'pickup',
+    });
+    if (leg) {
+      legs.push(attachTrailingOffRoadWalk(leg, originPieces));
+    }
+  }
+
+  const hasOriginWalk = legs.length > 0;
+  const hasDestinationWalk = input.destinationWalkDistance > 0.01;
+  const taxiPieces: NavigationGeometryPiece[] = input.taxiSegments.map((segment) => ({
+    coordinates: segment.coordinates,
+    roadId: segment.roadId,
+  }));
+  const speedBlocksPerMinute = Math.max(1, (input.defaultDrivingSpeedKmh * 1000) / 60);
+  const taxiDurationSeconds =
+    (Math.max(0, input.taxiDistance) / speedBlocksPerMinute) * 60 +
+    Math.max(0, input.junctionCount) * Math.max(0, input.taxiJunctionDelaySeconds);
+  const taxiLeg = buildNavigationLeg({
+    durationSeconds: taxiDurationSeconds,
+    endLabel: hasDestinationWalk ? dropoffLabel : input.draft.destinationLabel,
+    id: 'leg-taxi',
+    label: input.t('map.route.mode.taxi'),
+    mode: 'taxi',
+    pieces: taxiPieces,
+    quality: 'road',
+    roadGraph: input.roadGraph,
+    segments: input.taxiSegments,
+    speedLimitKmh: input.defaultDrivingSpeedKmh,
+    startLabel: hasOriginWalk ? pickupLabel : input.draft.originLabel,
+    t: input.t,
+    terminalKind: hasDestinationWalk ? 'dropoff' : 'arrive',
+  });
+  if (taxiLeg) {
+    legs.push(attachTrailingOffRoadWalk(taxiLeg, taxiPieces));
+  }
+
+  if (hasDestinationWalk) {
+    const destinationPieces: NavigationGeometryPiece[] = input.destinationWalkSegments.map(
+      (segment) => ({
+        coordinates: segment.coordinates,
+        roadId: segment.roadId,
+      }),
+    );
+    if (input.draft.destinationRaw) {
+      destinationPieces.push({
+        coordinates: [input.draft.destination, input.draft.destinationRaw],
+      });
+    }
+    const leg = buildNavigationLeg({
+      durationSeconds: (input.destinationWalkDistance / 72) * 60,
+      endLabel: input.draft.destinationLabel,
+      id: 'leg-destination-walk',
+      label: input.t('map.route.mode.walk'),
+      mode: 'walk',
+      pieces: destinationPieces,
+      quality: 'access',
+      roadGraph: input.roadGraph,
+      segments: [],
+      startLabel: dropoffLabel,
+      t: input.t,
+      terminalKind: 'arrive',
+    });
+    if (leg) {
+      legs.push(attachTrailingOffRoadWalk(leg, destinationPieces));
+    }
+  }
+
+  if (legs.length === 0) {
+    return undefined;
+  }
+  return {
+    distance: legs.reduce((total, leg) => total + leg.distance, 0),
+    durationSeconds: legs.reduce((total, leg) => total + leg.durationSeconds, 0),
+    referenceY: input.roadGraph?.defaultY ?? 64,
+    legs,
+  };
 }
 
 function formatRoadRouteStepLabel(
@@ -4607,7 +5695,8 @@ export function buildTransitSegmentRoute(
       coordinates: stops.map((stop) => stop.center),
       distance: getTransitSegmentDistance(stops),
       measurements: buildStraightTransitSegmentMeasurements(stops),
-      resolved: true,
+      // 公交/客运必须先接通路网；路网缺失时标记为未解析，避免把站间直线当成沿路结果。
+      resolved: !shouldUseRoadGraphForTransitMode(mode),
       usesRoadGraph: false,
     };
   }
@@ -4617,6 +5706,8 @@ export function buildTransitSegmentRoute(
   const measurements: TransitSegmentRouteMeasurement[] = [];
   let usesRoadGraph = false;
   let resolved = true;
+  /** 上一段到达上一站时的行驶方向，用于避免在经停站处原地倒车。 */
+  let arrivalDirectionAtPreviousStop: [number, number] | undefined;
 
   for (let index = 1; index < stops.length; index += 1) {
     const previous = stops[index - 1];
@@ -4639,6 +5730,7 @@ export function buildTransitSegmentRoute(
       ? resolveTransitRoadControlPoints({
           controlCoordinates,
           current,
+          incomingDirection: arrivalDirectionAtPreviousStop,
           markerRoadAccessIndex,
           previous,
           roadGraph,
@@ -4677,6 +5769,11 @@ export function buildTransitSegmentRoute(
       travelMinutes: configuredSegment?.travelMinutes,
     });
     usesRoadGraph ||= Boolean(roadResolution?.resolved);
+    // 只有真正沿路解析出的段才提供可靠的来车方向；直线段不能用来约束下一段。
+    arrivalDirectionAtPreviousStop =
+      shouldFollowRoad && roadResolution?.resolved
+        ? getCoordinateChainEndDirection(roadResolution.coordinates)
+        : undefined;
   }
 
   return {
@@ -4691,6 +5788,8 @@ export function buildTransitSegmentRoute(
 function resolveTransitRoadControlPoints(input: {
   controlCoordinates: Array<[number, number]>;
   current: TransitRouteStop;
+  /** 到达上一个控制点（上一站/途经点）时的行驶方向；缺省时不限制起点方向。 */
+  incomingDirection?: [number, number];
   markerRoadAccessIndex?: ReadonlyMap<string, RoadAccessCandidate[]>;
   previous: TransitRouteStop;
   roadGraph?: RoadRouteGraph;
@@ -4709,6 +5808,7 @@ function resolveTransitRoadControlPoints(input: {
   const coordinates: Array<[number, number]> = [];
   let distance = 0;
   let junctionCount = 0;
+  let incomingDirection = input.incomingDirection;
   for (let index = 1; index < input.controlCoordinates.length; index += 1) {
     const origin = input.controlCoordinates[index - 1];
     const destination = input.controlCoordinates[index];
@@ -4727,6 +5827,10 @@ function resolveTransitRoadControlPoints(input: {
         input.markerRoadAccessIndex,
         input.current.marker.id,
       );
+    }
+    // 上一小段到达这里时的方向；交给路径选择器优先找“继续往前”的走法。
+    if (incomingDirection) {
+      accessOptions.incomingDirection = incomingDirection;
     }
     const route = findRoadRouteBetweenCoordinates(
       origin,
@@ -4753,6 +5857,7 @@ function resolveTransitRoadControlPoints(input: {
     appendRouteSegmentCoordinates(coordinates, roadCoordinates);
     distance += roadDistance;
     junctionCount += route.junctionCount;
+    incomingDirection = getCoordinateChainEndDirection(roadCoordinates);
   }
 
   return {
@@ -4959,8 +6064,26 @@ function findRoadRouteBetweenCoordinates(
   }
 
   const pathCache = routeCache?.pathByNodePair ?? new Map<string, RoadRoutePath | undefined>();
+  const incomingDirection = accessOptions?.incomingDirection;
   let bestRoute: ResolvedRoadRoute | undefined;
   let bestRouteScore = Number.POSITIVE_INFINITY;
+  let bestForwardRoute: ResolvedRoadRoute | undefined;
+  let bestForwardRouteScore = Number.POSITIVE_INFINITY;
+  const considerRoute = (route: ResolvedRoadRoute | undefined) => {
+    if (!route) return;
+    const score = getRoadRouteStrategyScore(route, strategy);
+    if (score < bestRouteScore) {
+      bestRoute = route;
+      bestRouteScore = score;
+    }
+    if (
+      score < bestForwardRouteScore &&
+      !isReverseRoadRouteStart(getRoadRouteInitialDirection(route), incomingDirection)
+    ) {
+      bestForwardRoute = route;
+      bestForwardRouteScore = score;
+    }
+  };
 
   for (const originAccess of originAccessCandidates) {
     for (const destinationAccess of destinationAccessCandidates) {
@@ -4972,46 +6095,88 @@ function findRoadRouteBetweenCoordinates(
         t,
         travelMode,
       );
-      const sameSegmentScore = sameSegmentRoute
-        ? getRoadRouteStrategyScore(sameSegmentRoute, strategy)
-        : Number.POSITIVE_INFINITY;
-      if (sameSegmentRoute && sameSegmentScore < bestRouteScore) {
-        bestRoute = sameSegmentRoute;
-        bestRouteScore = sameSegmentScore;
-      }
+      considerRoute(sameSegmentRoute);
 
       for (const originNodeId of [originAccess.startNodeId, originAccess.endNodeId]) {
         for (const destinationNodeId of [
           destinationAccess.startNodeId,
           destinationAccess.endNodeId,
         ]) {
-          const route = buildGraphRoadRouteCandidate({
-            destination,
-            destinationAccess,
-            destinationNodeId,
-            graph,
-            origin,
-            originAccess,
-            originNodeId,
-            pathCache,
-            strategy,
-            t,
-            travelMode,
-          });
-          const routeScore = route
-            ? getRoadRouteStrategyScore(route, strategy)
-            : Number.POSITIVE_INFINITY;
-          if (route && routeScore < bestRouteScore) {
-            bestRoute = route;
-            bestRouteScore = routeScore;
-          }
+          considerRoute(
+            buildGraphRoadRouteCandidate({
+              destination,
+              destinationAccess,
+              destinationNodeId,
+              graph,
+              origin,
+              originAccess,
+              originNodeId,
+              pathCache,
+              strategy,
+              t,
+              travelMode,
+            }),
+          );
         }
       }
     }
   }
 
-  routeCache?.roadRouteByPair.set(routeCacheKey, bestRoute ?? null);
-  return bestRoute;
+  const selectedRoute = bestForwardRoute ?? bestRoute;
+  routeCache?.roadRouteByPair.set(routeCacheKey, selectedRoute ?? null);
+  return selectedRoute;
+}
+
+/** 路线的第一条道路段方向，用来判断它是否从原点立刻倒车。 */
+function getRoadRouteInitialDirection(
+  route: Pick<ResolvedRoadRoute, 'roadSegments'>,
+): [number, number] | undefined {
+  for (const segment of route.roadSegments) {
+    if (segment.kind === 'approach' || segment.kind === 'depart') {
+      continue;
+    }
+    const vector = getCoordinateChainVector(segment.coordinates);
+    const length = Math.hypot(vector[0], vector[1]);
+    if (length > 0.01) {
+      return [vector[0] / length, vector[1] / length];
+    }
+  }
+  return undefined;
+}
+
+function isReverseRoadRouteStart(
+  initialDirection: [number, number] | undefined,
+  incomingDirection: [number, number] | undefined,
+): boolean {
+  if (!initialDirection || !incomingDirection) {
+    return false;
+  }
+  const incomingLength = Math.hypot(incomingDirection[0], incomingDirection[1]);
+  if (incomingLength <= 0.01) {
+    return false;
+  }
+  const cosine =
+    (initialDirection[0] * incomingDirection[0] + initialDirection[1] * incomingDirection[1]) /
+    incomingLength;
+  return cosine < -0.5;
+}
+
+function getCoordinateChainEndDirection(
+  coordinates: Array<[number, number]>,
+): [number, number] | undefined {
+  for (let index = coordinates.length - 1; index > 0; index -= 1) {
+    const current = coordinates[index];
+    const previous = coordinates[index - 1];
+    if (!current || !previous) {
+      continue;
+    }
+    const vector: [number, number] = [current[0] - previous[0], current[1] - previous[1]];
+    const length = Math.hypot(vector[0], vector[1]);
+    if (length > 0.01) {
+      return [vector[0] / length, vector[1] / length];
+    }
+  }
+  return undefined;
 }
 
 function getRoadRouteStrategyScore(
@@ -5154,7 +6319,12 @@ export function getRoadRouteCacheKey(
     `${formatCoordinateCacheKey(origin)}->${formatCoordinateCacheKey(destination)}`,
     formatRoadAccessCandidatesCacheKey(accessOptions?.originAccessCandidates),
     formatRoadAccessCandidatesCacheKey(accessOptions?.destinationAccessCandidates),
+    formatDirectionCacheKey(accessOptions?.incomingDirection),
   ].join('|');
+}
+
+function formatDirectionCacheKey(direction: [number, number] | undefined): string {
+  return direction ? `${direction[0].toFixed(2)},${direction[1].toFixed(2)}` : '*';
 }
 
 function formatRoadAccessCandidatesCacheKey(candidates: RoadAccessCandidate[] | undefined): string {
@@ -5211,8 +6381,16 @@ function projectPointToRoadSegment(
   };
 }
 
+/**
+ * 为所有可作为路线端点的地点建立道路接入候选。
+ *
+ * 之前只索引 Point 标记，区域/楼栋（Rectangle / Polygon 等）端点不在索引里，路线端点
+ * 拿到的是空接入数组，结果整条路线退回直线估算、导航入口也消失。这里统一按
+ * `getMarkerCenter` 取中心点，让区域/楼栋至少能接入最近道路；显式地址道路与入口子 POI
+ * 仍分别通过 `addressRoadMarkerId` 和次级 POI 接入流程优先处理。
+ */
 export function buildMarkerRoadAccessIndex(
-  markers: PointMarker[],
+  markers: CenterableMarker[],
   graph: RoadRouteGraph,
 ): Map<string, RoadAccessCandidate[]> {
   const index = new Map<string, RoadAccessCandidate[]>();
@@ -5276,7 +6454,19 @@ function buildMarkerRoadAccessCandidates(
   // 表现为“本来能沿路规划的地点退化成直线估算、打车方案直接消失”。
   // 因此严格同层匹配为空时，回退为只按二维距离选择最近道路；同层道路存在时仍优先使用它，
   // 不会把不同高度的桥梁/高架道路误当成同层道路。
-  return collectMarkerRoadAccessCandidates(point, graph, requiredRoadId, pointY, undefined);
+  const relaxedCandidates = collectMarkerRoadAccessCandidates(
+    point,
+    graph,
+    requiredRoadId,
+    pointY,
+    undefined,
+  );
+  if (relaxedCandidates.length > 0 || !requiredRoadId) {
+    return relaxedCandidates;
+  }
+  // 显式绑定的道路可能已删除、改名或不再是可路由道路；此时退回最近可路由道路，
+  // 避免一个失效绑定把整条路线打回直线估算。
+  return collectMarkerRoadAccessCandidates(point, graph, undefined, pointY, undefined);
 }
 
 function collectMarkerRoadAccessCandidates(
@@ -5716,11 +6906,13 @@ export function estimateVehicleRouteMinutes(
   speedKmh: number,
   junctionCount: number,
   junctionDelaySeconds: number,
+  extraSlowdownSeconds = 0,
 ): number {
   const speedBlocksPerMinute = Math.max(1, (speedKmh * 1000) / 60);
   const movingMinutes = Math.max(0, distance) / speedBlocksPerMinute;
   const junctionMinutes = (Math.max(0, junctionCount) * Math.max(0, junctionDelaySeconds)) / 60;
-  return Math.max(1, Math.round(movingMinutes + junctionMinutes));
+  const slowdownMinutes = Math.max(0, extraSlowdownSeconds) / 60;
+  return Math.max(1, Math.round(movingMinutes + junctionMinutes + slowdownMinutes));
 }
 
 function estimateResolvedWalkRouteMinutes(route: ResolvedWalkRoute): number {

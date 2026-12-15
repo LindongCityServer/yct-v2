@@ -28,6 +28,7 @@ import {
 } from '../lib/map-marker-presentation';
 import { resolveMapMarkerIconUrl } from '../lib/map-marker-icon-url';
 import { resolvePoiSemanticColor } from '../lib/map-poi-semantic-colors';
+import { formatTransitLineShortLabel } from '../lib/transit-line-label';
 import { getTransitPoiMarkerModes } from '../lib/transit-station-mode';
 import { getTransitStationNameMatchKeys } from '../lib/transit-station-detail-match';
 
@@ -653,6 +654,57 @@ function getRouteSymbolTexture(kind: 'pin' | 'flag', color: string): CanvasTextu
 }
 
 const currentLocationDotTextureCache = new Map<string, CanvasTextureAsset>();
+const navigationCursorArrowTextureCache = new Map<string, CanvasTextureAsset>();
+
+/** 把 Canvas 烘焙成地图精灵纹理：统一 sRGB 与线性采样，尺寸由调用方按屏幕像素换算。 */
+function createMapSpriteTexture(
+  canvas: HTMLCanvasElement,
+  screenHeight: number,
+): CanvasTextureAsset {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return { texture, aspect: canvas.width / Math.max(1, canvas.height), screenHeight };
+}
+
+/**
+ * 导航模拟位置：蓝色白边燕尾箭头，朝向由导航页传入的路线方向与相机朝向共同决定。
+ * 与普通地图上的「白边蓝点」区分开，避免把模拟位置误认成真实玩家位置。
+ */
+function getNavigationCursorArrowTexture(): CanvasTextureAsset {
+  const cacheKey = 'navigation-arrow';
+  const cached = navigationCursorArrowTextureCache.get(cacheKey);
+  if (cached) return cached;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (context) {
+    const arrow = new Path2D();
+    arrow.moveTo(64, 8);
+    arrow.lineTo(113, 112);
+    arrow.lineTo(64, 86);
+    arrow.lineTo(15, 112);
+    arrow.closePath();
+    // 先画一层柔和阴影，浅色地图上白边也能与底图分开。
+    context.save();
+    context.shadowColor = 'rgba(15, 23, 42, 0.38)';
+    context.shadowBlur = 10;
+    context.shadowOffsetY = 2;
+    context.fillStyle = '#1a73e8';
+    context.fill(arrow);
+    context.restore();
+    context.lineJoin = 'round';
+    context.lineWidth = 12;
+    context.strokeStyle = '#ffffff';
+    context.stroke(arrow);
+  }
+  const asset = createMapSpriteTexture(canvas, 40);
+  navigationCursorArrowTextureCache.set(cacheKey, asset);
+  return asset;
+}
 
 type SkyPhase = 'dawn' | 'day' | 'dusk' | 'night';
 
@@ -957,6 +1009,14 @@ function collectRoadLabelCandidates(
   return candidates;
 }
 
+/**
+ * 英语/拉丁文字路名、线路名：整段作为一个标签沿轨迹方向摆放，而不是拆词逐字。
+ * 名称中只要有拉丁字母且不含中日韩文字就按整词处理；中文（含中英混排）继续逐字沿路摆放。
+ */
+function isLatinTrajectoryLabel(label: string): boolean {
+  return /[A-Za-z]/.test(label) && !/[\u3400-\u9fff\uf900-\ufaff]/.test(label);
+}
+
 /** 道路名按“每个汉字 / 每段数字或字母”切分，逐字做锚点。 */
 function splitRoadLabelTokens(label: string): string[] {
   const tokens: string[] = [];
@@ -1061,6 +1121,34 @@ interface Map3DLabelEntry {
 
   /** 淡化文字（路线规划时插空显示其它 POI 标签）。 */
   dimText?: boolean;
+
+  /**
+   * 同名路名归属：同一路段拆出的多个锚点共用同一值。
+   * 用于「同一个路段除非两个路名标签之间隔着其它标签，否则只留一个」的规则。
+   */
+  roadNameGroupKey?: string;
+
+  /** 整词沿轨迹排列（英语路名/线路名）：单一精灵水平居中，按切线方向旋转。 */
+  centerText?: boolean;
+  /** 世界 XZ 单位切向量；每帧按相机投影换算成屏幕旋转角，并翻转以避免上下颠倒。 */
+  trajectoryDirection?: [number, number];
+}
+
+export type Map3DRouteTurnMarkerKind =
+  'straight' | 'slight_left' | 'left' | 'slight_right' | 'right';
+
+export interface Map3DRouteTurnMarker {
+  coordinates: [number, number];
+  kind: Map3DRouteTurnMarkerKind;
+  /** 驶离转弯点后的路线方向（0=正北，顺时针为负，单位：度）。 */
+  heading: number;
+  /** 驶入转弯点前的路线方向；无 path 时用于回退生成两段式转弯箭头。 */
+  incomingHeading: number;
+  /**
+   * 动作点前后的真实路线中心线（世界 XZ）。箭柄沿该折线生成，普通路口为两段，
+   * 路口附近路线有折点时会自动生成三段或更多段；缺省时回退到入弯/出弯两段。
+   */
+  path?: Array<[number, number]>;
 }
 
 /** 路线规划结果覆盖层：由 /map 主页面传入，3D 视图只负责渲染。 */
@@ -1069,10 +1157,22 @@ export interface Map3DRoutePlanOverlay {
     coordinates: Array<[number, number]>;
     color: string;
     kind: 'walk' | 'taxi' | 'transit' | 'transfer';
+    /** 显式指定该段是否虚线（导航不沿路段）；不传时沿用默认步行/换乘虚线规则。 */
+    dashed?: boolean;
   }>;
   origin: { coordinates: [number, number]; label: string } | null;
   destination: { coordinates: [number, number]; label: string } | null;
-  roadLabels?: Array<{ coordinates: Array<[number, number]>; label: string; color?: string }>;
+  roadLabels?: Array<{
+    coordinates: Array<[number, number]>;
+    label: string;
+    color?: string;
+    /** 同一连续路段标识；用于路名标签去重。 */
+    segmentId?: string;
+  }>;
+  /** 导航路径的转弯点：以贴合路线的白色黑边挤出箭头柱标注。 */
+  turnMarkers?: Map3DRouteTurnMarker[];
+  /** 步行段也使用实线（导航页）；默认保持与其他地图一致的虚线步行段。 */
+  solidWalk?: boolean;
   /** 路线涉及的地图标记 id；有值时只显示这些标记的文字标签。 */
   markerIds?: string[];
   /** 路线规划结果本身列出的沿途经停站 POI id（按顺序），用于保留这些站的图标。 */
@@ -1102,6 +1202,19 @@ export interface Map3DViewController {
   focusLocation(x: number, z: number): void;
   /** 当前期望朝向/俯仰角，供页面渲染指北针等指示器。 */
   getOrientation(): { heading: number; pitch: number };
+  /** 导航相机：按路线进度持续写入中心、朝向与距离，2D 平视也允许朝向跟随路线。 */
+  setNavigationView(view: {
+    distance?: number;
+    heading?: number;
+    overview?: boolean;
+    pitch?: number;
+    x: number;
+    z: number;
+  }): void;
+  /** 直接移动地图上的导航位置箭头，导航页用它逐帧驱动模拟位置，避免靠 React 状态掉帧。 */
+  setNavigationCursor(
+    location: { heading?: number; label: string; x: number; y?: number; z: number } | null,
+  ): void;
 }
 
 interface Map3DViewProps {
@@ -1124,7 +1237,7 @@ interface Map3DViewProps {
   /** 支持 3D 的设备在 2D 模式下也由 3D 相机渲染：俯仰 90°、体块拍平。 */
   flatView?: boolean;
   /** 2D 视图里的「白边蓝点」当前位置（当前账号玩家位置或默认位置）。 */
-  currentLocation?: { x: number; z: number; label: string } | null;
+  currentLocation?: { x: number; y?: number; z: number; label: string } | null;
   /** 俯视 2D 模式下把相机中心/缩放同步回页面，供 2D 覆盖层与点击拾取对齐。 */
   onViewChange?: (view: { x: number; z: number; zoom: number }) => void;
   /** 图标 URL 前缀，与 2D 地图 markerIconBaseUrl 一致。 */
@@ -1139,16 +1252,35 @@ interface Map3DViewProps {
   showLinearFeatures?: boolean;
   /** 路线规划结果（/map 通过侧栏规划时传入）。 */
   routePlan?: Map3DRoutePlanOverlay | null;
+  /**
+   * 路线规划标签模式：focus 仅突出路线相关标签（/map 规划结果）；
+   * navigation 允许沿途无关 POI 插空显示，但路线自身标签仍优先。
+   */
+  routePlanLabelMode?: 'focus' | 'navigation';
   /** /map 主页面侧栏等浮层占据的屏幕安全区内边距（CSS 像素）。 */
   safeInset?: { left: number; right: number; top: number; bottom: number };
+  /**
+   * 手动缩放时的相机距离范围（世界单位）；不传时沿用地图默认的 60–30000。
+   * 导航页需要更大的放大/缩小范围。
+   */
+  cameraDistanceBounds?: { min: number; max: number };
+  /**
+   * 路线取景时把路线包围盒中心放进安全区中心（而非仅水平居中）。
+   * 导航准备态底部有较高的面板，需要让整条路线落在面板上方。
+   */
+  routePlanVerticalSafeCenter?: boolean;
   /** 由 /map 主页面工具栏/快捷键接管相机时置 true：组件不再自行处理平移/缩放键。 */
   externalControls?: boolean;
+  /** 历史地图未叠加当前数据等场景：锁定俯仰/环绕，仅保留平移与缩放。 */
+  viewControlsLocked?: boolean;
   /** 3D/2D 切换退场：保持挂载播放淡出动画。 */
   leaving?: boolean;
   onClose: () => void;
   onSelectMarker: (marker: MapMarkerSnapshot['markers'][number]) => void;
   /** 相机控制器就绪/销毁回调；/map 主页面用它把工具栏接进 3D 视图。 */
   onControllerReady?: (controller: Map3DViewController | null) => void;
+  /** 用户拖拽/缩放相机时回调，导航页据此暂停自动跟随。 */
+  onUserCameraInteraction?: () => void;
 }
 
 interface LabelSpriteSet {
@@ -1355,8 +1487,12 @@ export function Map3DView({
   showPlayers = true,
   showLinearFeatures = true,
   routePlan = null,
+  routePlanLabelMode = 'focus',
+  routePlanVerticalSafeCenter = false,
   safeInset,
+  cameraDistanceBounds,
   externalControls = false,
+  viewControlsLocked = false,
   leaving = false,
   flatView = false,
   currentLocation = null,
@@ -1364,6 +1500,7 @@ export function Map3DView({
   onClose,
   onSelectMarker,
   onControllerReady,
+  onUserCameraInteraction,
 }: Map3DViewProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1371,8 +1508,18 @@ export function Map3DView({
   const [ready, setReady] = useState(false);
   const flatViewRef = useRef(flatView);
   flatViewRef.current = flatView;
+  const routePlanLabelModeRef = useRef(routePlanLabelMode);
+  routePlanLabelModeRef.current = routePlanLabelMode;
+  const routePlanVerticalSafeCenterRef = useRef(routePlanVerticalSafeCenter);
+  routePlanVerticalSafeCenterRef.current = routePlanVerticalSafeCenter;
   const currentLocationRef = useRef(currentLocation);
-  currentLocationRef.current = currentLocation;
+  const currentLocationPropRef = useRef(currentLocation);
+  if (currentLocationPropRef.current !== currentLocation) {
+    currentLocationPropRef.current = currentLocation;
+    currentLocationRef.current = currentLocation;
+  }
+  const viewControlsLockedRef = useRef(viewControlsLocked);
+  viewControlsLockedRef.current = viewControlsLocked;
   const onViewChangeRef = useRef(onViewChange);
   const hoveredMarkerIdRef = useRef<string | null>(hoveredMarkerId);
   hoveredMarkerIdRef.current = hoveredMarkerId;
@@ -1460,6 +1607,7 @@ export function Map3DView({
   const tileZoomRangeRef = useRef(tileZoomRange);
   const onSelectMarkerRef = useRef(onSelectMarker);
   const onControllerReadyRef = useRef(onControllerReady);
+  const onUserCameraInteractionRef = useRef(onUserCameraInteraction);
   /** 场景初始化后写入的相机控制器；键盘旋转/俯仰直接复用。 */
   const viewControllerRef = useRef<Map3DViewController | null>(null);
   markerRef.current = markers;
@@ -1484,6 +1632,7 @@ export function Map3DView({
   tileZoomRangeRef.current = tileZoomRange;
   onSelectMarkerRef.current = onSelectMarker;
   onControllerReadyRef.current = onControllerReady;
+  onUserCameraInteractionRef.current = onUserCameraInteraction;
 
   // 字体就绪后清空纹理缓存：避免首帧用回退字体烘焙标签/编号。
   useEffect(() => {
@@ -1530,11 +1679,23 @@ export function Map3DView({
     const groundGroup = new THREE.Group();
     const lineGroup = new THREE.Group();
     const routeGroup = new THREE.Group();
+    /** 导航转弯点：白色黑边箭头 + 矮柱底座，独立于线层与标签层。 */
+    const routeTurnGroup = new THREE.Group();
+    /** 每个转弯点是一个独立组，便于按相机距离做慢于场景缩放的尺寸补偿。 */
+    const routeTurnArrowNodes: THREE.Group[] = [];
     const volumeGroup = new THREE.Group();
     const labelGroup = new THREE.Group();
     /** 悬停线性要素（道路/地铁线）时的路径高亮层，与常规线层分离便于整体重建。 */
     const hoverLineGroup = new THREE.Group();
-    scene.add(groundGroup, lineGroup, routeGroup, volumeGroup, labelGroup, hoverLineGroup);
+    scene.add(
+      groundGroup,
+      lineGroup,
+      routeGroup,
+      routeTurnGroup,
+      volumeGroup,
+      labelGroup,
+      hoverLineGroup,
+    );
 
     // ------------------------- 天空穹顶 -------------------------
     // 用 shader 按「视线方向仰角」逐像素插值的穹顶代替静态天空贴图：
@@ -1674,13 +1835,20 @@ export function Map3DView({
       window.dispatchEvent(new CustomEvent('yct:map3d-enter-3d'));
     };
     const startupPitch = flatMode ? flatCameraPitch : initialPitch;
+    const cameraMinDistance = Math.max(12, cameraDistanceBounds?.min ?? 60);
+    const cameraMaxDistance = Math.max(cameraMinDistance + 100, cameraDistanceBounds?.max ?? 30000);
     const distanceRef = { current: 900 };
     const targetRef = { current: { x: initialCenterX, z: initialCenterZ } };
+    /** 到达取景：线路段整体居中，不再把取景锚点压到屏幕下方。 */
+    let navigationOverview = false;
     const pitchRef = { current: startupPitch };
     const headingRef = { current: initialHeading };
     const initialDistance = Math.max(
-      60,
-      Math.min(30000, height / (2 * Math.tan((cameraFov * Math.PI) / 360) * 2 ** initialZoom)),
+      cameraMinDistance,
+      Math.min(
+        cameraMaxDistance,
+        height / (2 * Math.tan((cameraFov * Math.PI) / 360) * 2 ** initialZoom),
+      ),
     );
     distanceRef.current = initialDistance;
     /**
@@ -1699,8 +1867,8 @@ export function Map3DView({
         Math.min(maxPitch, basePitchRef.current + framingPitchAssist),
       );
       distanceRef.current = Math.max(
-        60,
-        Math.min(30000, baseDistanceRef.current * Math.exp(-framingZoomAssist)),
+        cameraMinDistance,
+        Math.min(cameraMaxDistance, baseDistanceRef.current * Math.exp(-framingZoomAssist)),
       );
     };
     /** 取景/复位等直接改写相机后调用：把当前视角当作新的用户基准并清空补偿。 */
@@ -1708,7 +1876,10 @@ export function Map3DView({
       framingPitchAssist = 0;
       framingZoomAssist = 0;
       basePitchRef.current = Math.max(minPitch, Math.min(maxPitch, pitchRef.current));
-      baseDistanceRef.current = Math.max(60, Math.min(30000, distanceRef.current));
+      baseDistanceRef.current = Math.max(
+        cameraMinDistance,
+        Math.min(cameraMaxDistance, distanceRef.current),
+      );
     };
     const initialView = {
       distance: initialDistance,
@@ -1796,6 +1967,9 @@ export function Map3DView({
       }
       if (flatMode) {
         camera.lookAt(currentView.x, 0, currentView.z);
+      } else if (navigationOverview) {
+        // 到达画面：完整尾段居中取景，避免尾段被压到到达面板下方。
+        camera.lookAt(currentView.x, 0, currentView.z);
       } else {
         // 3D 透视：把视线从锚点向上抬一点（抬升角随俯仰角动态变化），让「当前位置锚点」
         // 落在画面底部 1/4~1/5（近俯视时回到居中）处，把更多屏幕留给前方视野。
@@ -1823,7 +1997,8 @@ export function Map3DView({
     };
     updateCamera();
 
-    // 2D 视图里的白边蓝点：当前位置标记（当前账号玩家位置/默认位置），只画圆点、不带文字。
+    // 普通地图用「白边蓝点」表示当前账号玩家；导航页通过 setNavigationCursor 改为
+    // 蓝色白边燕尾箭头（模拟位置），并随路线/相机朝向旋转。
     const guideGroup = new THREE.Group();
     scene.add(guideGroup);
     const locationDot = new THREE.Sprite(
@@ -1835,15 +2010,45 @@ export function Map3DView({
     );
     locationDot.renderOrder = 12;
     guideGroup.add(locationDot);
+    const navigationArrow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getNavigationCursorArrowTexture().texture,
+        depthTest: false,
+        transparent: true,
+      }),
+    );
+    navigationArrow.renderOrder = 13;
+    guideGroup.add(navigationArrow);
+    let navigationCursor: {
+      heading?: number;
+      label: string;
+      x: number;
+      y?: number;
+      z: number;
+    } | null = null;
     const updateGuideMarker = () => {
+      const navigation = navigationCursor;
       const location = currentLocationRef.current;
-      const visible = Boolean(location);
-      locationDot.visible = visible;
+      locationDot.visible = Boolean(location) && !navigation;
+      navigationArrow.visible = Boolean(navigation);
+      if (navigation) {
+        const cursorY = navigation.y ?? 8;
+        const depth = Math.max(60, viewDepth(navigation.x, cursorY, navigation.z));
+        const arrowWorld = worldHeightForPixels(depth, 40);
+        navigationArrow.scale.set(arrowWorld, arrowWorld, 1);
+        navigationArrow.position.set(navigation.x, cursorY, navigation.z);
+        // 路线方向与相机朝向都用「0=正北、顺时针为负」的同一套角度，差值即屏幕内旋转。
+        (navigationArrow.material as THREE.SpriteMaterial).rotation = THREE.MathUtils.degToRad(
+          (navigation.heading ?? 0) - currentView.heading,
+        );
+        return;
+      }
       if (!location) return;
-      const depth = Math.max(60, viewDepth(location.x, 8, location.z));
+      const cursorY = location.y ?? 8;
+      const depth = Math.max(60, viewDepth(location.x, cursorY, location.z));
       const dotWorld = worldHeightForPixels(depth, 20);
       locationDot.scale.set(dotWorld, dotWorld, 1);
-      locationDot.position.set(location.x, 8, location.z);
+      locationDot.position.set(location.x, cursorY, location.z);
     };
 
     const resize = () => {
@@ -2574,8 +2779,8 @@ export function Map3DView({
       if (!Number.isFinite(zoomLog) || Math.abs(zoomLog) < 1e-6) return;
       if (flatMode) {
         baseDistanceRef.current = Math.max(
-          60,
-          Math.min(30000, baseDistanceRef.current * Math.exp(zoomLog)),
+          cameraMinDistance,
+          Math.min(cameraMaxDistance, baseDistanceRef.current * Math.exp(zoomLog)),
         );
         // 平视 2D 由页面覆盖层负责缩放，俯仰保持 89.5°，不要走 3D 的有效视角钳制。
         distanceRef.current = baseDistanceRef.current;
@@ -2609,8 +2814,8 @@ export function Map3DView({
           }
         }
         baseDistanceRef.current = Math.max(
-          60,
-          Math.min(30000, baseDistanceRef.current * Math.exp(remaining)),
+          cameraMinDistance,
+          Math.min(cameraMaxDistance, baseDistanceRef.current * Math.exp(remaining)),
         );
         applyEffectiveCamera();
         return;
@@ -2630,8 +2835,8 @@ export function Map3DView({
         applyEffectiveCamera();
       }
       baseDistanceRef.current = Math.max(
-        60,
-        Math.min(30000, baseDistanceRef.current * Math.exp(remaining)),
+        cameraMinDistance,
+        Math.min(cameraMaxDistance, baseDistanceRef.current * Math.exp(remaining)),
       );
       applyEffectiveCamera();
     };
@@ -2730,9 +2935,389 @@ export function Map3DView({
     };
     /** 高亮线路的白色描边衬底宽度（比主线略宽即可，避免盖住线路本色）。 */
     const routeCasingExtra = 5;
+    /**
+     * 转弯点箭头柱：箭柄沿真实路线中心线生成。普通路口为两段式，路口附近路线有折点
+     * 时自动保留三段或更多段；白色箭体按轮廓挤出，外层黑色壳体略大且更矮，形成完整
+     * 黑色描边和黑色侧面。整体已在上一版基础上放大 50%。
+     *
+     * 尺寸补偿：箭头世界尺寸随相机距离按 0.45 次幂缓慢放大，屏幕上的收缩速度约为
+     * 场景自身的一半，缩放拉远后仍能看清转弯方向。
+     */
+    const routeTurnArrow = {
+      border: 1.5,
+      headLength: 8.7,
+      headWidth: 14.7,
+      height: 12.75,
+      innerLift: 0.42,
+      outgoingLength: 16.5,
+      shaftWidth: 6.3,
+      tailLength: 9.75,
+    } as const;
+    const routeTurnArrowBaseY = 0.35;
+    const routeTurnArrowReferenceDistance = 340;
+    const routeTurnArrowScaleExponent = 0.45;
+    const routeTurnArrowScaleMin = 0.55;
+    const routeTurnArrowScaleMax = 6;
+    const getRouteTurnArrowScale = (distance: number) =>
+      Math.min(
+        routeTurnArrowScaleMax,
+        Math.max(
+          routeTurnArrowScaleMin,
+          Math.pow(
+            Math.max(1, distance) / routeTurnArrowReferenceDistance,
+            routeTurnArrowScaleExponent,
+          ),
+        ),
+      );
+    const applyRouteTurnArrowScale = () => {
+      if (routeTurnArrowNodes.length === 0) return;
+      const scale = getRouteTurnArrowScale(currentView.distance);
+      for (const node of routeTurnArrowNodes) node.scale.setScalar(scale);
+    };
+    const headingToRouteVector = (heading: number) => {
+      const radians = (heading * Math.PI) / 180;
+      return { x: -Math.sin(radians), z: -Math.cos(radians) };
+    };
+    /** 缺省路径回退：按入弯/出弯方向拼出两段式箭头。 */
+    const getRouteTurnArrowPoints = (
+      incomingHeading: number,
+      outgoingHeading: number,
+      border: number,
+    ): Array<[number, number]> => {
+      const incoming = headingToRouteVector(incomingHeading);
+      const outgoing = headingToRouteVector(outgoingHeading);
+      const tail = routeTurnArrow.tailLength + border;
+      const outgoingLength = routeTurnArrow.outgoingLength + border;
+      const headLength = routeTurnArrow.headLength + border;
+      const headBaseDistance = outgoingLength - headLength;
+      const halfShaft = routeTurnArrow.shaftWidth / 2 + border;
+      const halfHead = routeTurnArrow.headWidth / 2 + border;
+      // 两侧法线：入弯段和出弯段在弯点处各取偏移点，用短斜边拼成一条连续轮廓。
+      const incomingNormal = { x: -incoming.z, z: incoming.x };
+      const outgoingNormal = { x: -outgoing.z, z: outgoing.x };
+      const offsetPoint = (
+        x: number,
+        z: number,
+        normal: { x: number; z: number },
+        offset: number,
+      ): [number, number] => [x + normal.x * offset, z + normal.z * offset];
+      // 轨迹中心线：弯点沿入弯方向后退 tail，沿出弯方向前进 outgoingLength。
+      const tailX = -incoming.x * tail;
+      const tailZ = -incoming.z * tail;
+      const headBaseX = outgoing.x * headBaseDistance;
+      const headBaseZ = outgoing.z * headBaseDistance;
+      const tipX = outgoing.x * outgoingLength;
+      const tipZ = outgoing.z * outgoingLength;
+      return [
+        offsetPoint(tailX, tailZ, incomingNormal, halfShaft),
+        offsetPoint(0, 0, incomingNormal, halfShaft),
+        offsetPoint(0, 0, outgoingNormal, halfShaft),
+        offsetPoint(headBaseX, headBaseZ, outgoingNormal, halfShaft),
+        offsetPoint(headBaseX, headBaseZ, outgoingNormal, halfHead),
+        [tipX, tipZ],
+        offsetPoint(headBaseX, headBaseZ, outgoingNormal, -halfHead),
+        offsetPoint(headBaseX, headBaseZ, outgoingNormal, -halfShaft),
+        offsetPoint(0, 0, outgoingNormal, -halfShaft),
+        offsetPoint(0, 0, incomingNormal, -halfShaft),
+        offsetPoint(tailX, tailZ, incomingNormal, -halfShaft),
+      ];
+    };
+    const simplifyTurnArrowCenterline = (
+      points: Array<{ x: number; z: number }>,
+    ): Array<{ x: number; z: number }> => {
+      if (points.length <= 2) return points;
+      const result = [points[0]!];
+      for (let index = 1; index < points.length - 1; index += 1) {
+        const previous = result[result.length - 1]!;
+        const current = points[index]!;
+        const next = points[index + 1]!;
+        const ax = current.x - previous.x;
+        const az = current.z - previous.z;
+        const bx = next.x - current.x;
+        const bz = next.z - current.z;
+        const aLength = Math.hypot(ax, az);
+        const bLength = Math.hypot(bx, bz);
+        if (aLength < 0.01 || bLength < 0.01) continue;
+        const sin = Math.abs(ax * bz - az * bx) / (aLength * bLength);
+        const cos = (ax * bx + az * bz) / (aLength * bLength);
+        if (sin < 0.035 && cos > 0.9) continue;
+        result.push(current);
+      }
+      result.push(points[points.length - 1]!);
+      return result;
+    };
+    const sampleTurnArrowCenterline = (
+      points: Array<{ x: number; z: number }>,
+      cumulative: number[],
+      target: number,
+    ): { x: number; z: number } => {
+      if (points.length === 0) return { x: 0, z: 0 };
+      if (target <= 0) return points[0]!;
+      const total = cumulative[cumulative.length - 1] ?? 0;
+      if (target >= total) return points[points.length - 1]!;
+      let low = 0;
+      let high = cumulative.length - 1;
+      while (low + 1 < high) {
+        const middle = (low + high) >> 1;
+        if ((cumulative[middle] ?? 0) <= target) low = middle;
+        else high = middle;
+      }
+      const segmentLength = (cumulative[high] ?? 0) - (cumulative[low] ?? 0);
+      const ratio = segmentLength > 0 ? (target - (cumulative[low] ?? 0)) / segmentLength : 0;
+      const from = points[low]!;
+      const to = points[high]!;
+      return {
+        x: from.x + (to.x - from.x) * ratio,
+        z: from.z + (to.z - from.z) * ratio,
+      };
+    };
+    /**
+     * 以动作点为原点，按边界（0 或描边宽度）截取路线中心线并生成箭柄 + 箭头轮廓。
+     * 返回 polygon 与箭柄实际段数，供调试和验证多段路径是否生效。
+     */
+    const buildRouteTurnArrowFromPath = (
+      rawPath: Array<[number, number]>,
+      origin: [number, number],
+      border: number,
+    ): { points: Array<[number, number]>; shaftSegments: number } | null => {
+      const localPoints: Array<{ x: number; z: number }> = [];
+      for (const [worldX, worldZ] of rawPath) {
+        const point = { x: worldX - origin[0], z: worldZ - origin[1] };
+        const previous = localPoints[localPoints.length - 1];
+        if (!previous || Math.hypot(point.x - previous.x, point.z - previous.z) > 0.1) {
+          localPoints.push(point);
+        }
+      }
+      if (localPoints.length < 2) return null;
+      const cumulative = [0];
+      for (let index = 1; index < localPoints.length; index += 1) {
+        const previous = localPoints[index - 1]!;
+        const current = localPoints[index]!;
+        cumulative.push(
+          (cumulative[index - 1] ?? 0) + Math.hypot(current.x - previous.x, current.z - previous.z),
+        );
+      }
+      const total = cumulative[cumulative.length - 1] ?? 0;
+      if (total < 4) return null;
+
+      // 动作点在路线中心线上的弧长：取离原点最近的位置，避免 action.point 与采样点有细微偏差。
+      let actionArc = 0;
+      let nearest = Number.POSITIVE_INFINITY;
+      for (let index = 0; index < localPoints.length - 1; index += 1) {
+        const from = localPoints[index]!;
+        const to = localPoints[index + 1]!;
+        const dx = to.x - from.x;
+        const dz = to.z - from.z;
+        const lengthSquared = dx * dx + dz * dz;
+        const ratio =
+          lengthSquared > 0
+            ? Math.min(1, Math.max(0, -(from.x * dx + from.z * dz) / lengthSquared))
+            : 0;
+        const projectedX = from.x + dx * ratio;
+        const projectedZ = from.z + dz * ratio;
+        const distance = Math.hypot(projectedX, projectedZ);
+        if (distance < nearest) {
+          nearest = distance;
+          actionArc = (cumulative[index] ?? 0) + Math.sqrt(lengthSquared) * ratio;
+        }
+      }
+
+      /*
+       * 动作点（路名切换点）和几何路口可能相差十几格。如果直接把动作点当转折中心，
+       * 实际折角可能落在箭头头部甚至箭头之外，箭柄只剩一段直线。
+       * 在动作点前后一小段窗口内找折角最大的采样点作为箭头中心，保证箭柄至少包含
+       * 入弯与出弯两段；窗口内折角很小（接近直行）时才退回动作点。
+       */
+      const bendWindowStart = Math.max(0, actionArc - (routeTurnArrow.tailLength + border + 6));
+      const bendWindowEnd = Math.min(total, actionArc + routeTurnArrow.outgoingLength + border + 6);
+      let turnArc = actionArc;
+      let bestBend = 0.008;
+      for (let index = 1; index < localPoints.length - 1; index += 1) {
+        const arc = cumulative[index] ?? 0;
+        if (arc < bendWindowStart || arc > bendWindowEnd) continue;
+        const previous = localPoints[index - 1]!;
+        const current = localPoints[index]!;
+        const next = localPoints[index + 1]!;
+        const inX = current.x - previous.x;
+        const inZ = current.z - previous.z;
+        const outX = next.x - current.x;
+        const outZ = next.z - current.z;
+        const inLength = Math.hypot(inX, inZ);
+        const outLength = Math.hypot(outX, outZ);
+        if (inLength < 0.01 || outLength < 0.01) continue;
+        const cosine = Math.min(
+          1,
+          Math.max(-1, (inX * outX + inZ * outZ) / (inLength * outLength)),
+        );
+        const angle = Math.acos(cosine);
+        if (angle > bestBend) {
+          bestBend = angle;
+          turnArc = arc;
+        }
+      }
+
+      const startArc = Math.max(0, turnArc - (routeTurnArrow.tailLength + border));
+      const headBaseArc = Math.min(
+        total,
+        turnArc + routeTurnArrow.outgoingLength - routeTurnArrow.headLength,
+      );
+      const tipArc = Math.min(total, turnArc + routeTurnArrow.outgoingLength + border);
+      if (headBaseArc - startArc < 0.5) return null;
+
+      const shaftArcs = new Set<number>([startArc, headBaseArc]);
+      for (const arc of cumulative) {
+        if (arc > startArc + 0.15 && arc < headBaseArc - 0.15) shaftArcs.add(arc);
+      }
+      const centerline = simplifyTurnArrowCenterline(
+        [...shaftArcs]
+          .sort((a, b) => a - b)
+          .map((arc) => sampleTurnArrowCenterline(localPoints, cumulative, arc)),
+      );
+      if (centerline.length < 2) return null;
+
+      const headBase = sampleTurnArrowCenterline(localPoints, cumulative, headBaseArc);
+      const tip = sampleTurnArrowCenterline(localPoints, cumulative, tipArc);
+      let headDx = tip.x - headBase.x;
+      let headDz = tip.z - headBase.z;
+      let headLength = Math.hypot(headDx, headDz);
+      if (headLength < 0.05) {
+        const previous = centerline[centerline.length - 2]!;
+        headDx = headBase.x - previous.x;
+        headDz = headBase.z - previous.z;
+        headLength = Math.hypot(headDx, headDz) || 1;
+      }
+      const headDirection = { x: headDx / headLength, z: headDz / headLength };
+      const headNormal = { x: -headDirection.z, z: headDirection.x };
+      const halfShaft = routeTurnArrow.shaftWidth / 2 + border;
+      const halfHead = routeTurnArrow.headWidth / 2 + border;
+
+      const leftPoints: Array<{ x: number; z: number }> = [];
+      const rightPoints: Array<{ x: number; z: number }> = [];
+      for (let index = 0; index < centerline.length; index += 1) {
+        const point = centerline[index]!;
+        let normal = headNormal;
+        let miter = 1;
+        if (index === 0) {
+          const next = centerline[1]!;
+          const dx = next.x - point.x;
+          const dz = next.z - point.z;
+          const length = Math.hypot(dx, dz) || 1;
+          normal = { x: -dz / length, z: dx / length };
+        } else if (index < centerline.length - 1) {
+          const previous = centerline[index - 1]!;
+          const next = centerline[index + 1]!;
+          const inX = point.x - previous.x;
+          const inZ = point.z - previous.z;
+          const outX = next.x - point.x;
+          const outZ = next.z - point.z;
+          const inLength = Math.hypot(inX, inZ) || 1;
+          const outLength = Math.hypot(outX, outZ) || 1;
+          const inNormal = { x: -inZ / inLength, z: inX / inLength };
+          const outNormal = { x: -outZ / outLength, z: outX / outLength };
+          let miterX = inNormal.x + outNormal.x;
+          let miterZ = inNormal.z + outNormal.z;
+          const miterLength = Math.hypot(miterX, miterZ);
+          if (miterLength < 0.05) {
+            normal = outNormal;
+          } else {
+            miterX /= miterLength;
+            miterZ /= miterLength;
+            normal = { x: miterX, z: miterZ };
+            const dot = Math.max(0.35, miterX * inNormal.x + miterZ * inNormal.z);
+            miter = Math.min(2.2, 1 / dot);
+          }
+        }
+        // 末点使用箭头方向法线，让箭柄两侧与箭头底边严丝合缝。
+        leftPoints.push({
+          x: point.x + normal.x * halfShaft * miter,
+          z: point.z + normal.z * halfShaft * miter,
+        });
+        rightPoints.push({
+          x: point.x - normal.x * halfShaft * miter,
+          z: point.z - normal.z * halfShaft * miter,
+        });
+      }
+
+      const headBaseCenter = centerline[centerline.length - 1]!;
+      const wingLeft = {
+        x: headBaseCenter.x + headNormal.x * halfHead,
+        z: headBaseCenter.z + headNormal.z * halfHead,
+      };
+      const wingRight = {
+        x: headBaseCenter.x - headNormal.x * halfHead,
+        z: headBaseCenter.z - headNormal.z * halfHead,
+      };
+      const polygon = [...leftPoints, wingLeft, tip, wingRight, ...rightPoints.reverse()];
+      return {
+        points: polygon.map((point) => [point.x, point.z] as [number, number]),
+        shaftSegments: centerline.length - 1,
+      };
+    };
+    const createRouteTurnArrowGeometry = (points: Array<[number, number]>, height: number) => {
+      const shape = new THREE.Shape();
+      points.forEach(([x, z], index) => {
+        // 形状平面 X = 世界 X，形状 Y = -世界 Z；挤出后绕 X 轴转 -90° 即贴地朝上。
+        if (index === 0) shape.moveTo(x, -z);
+        else shape.lineTo(x, -z);
+      });
+      shape.closePath();
+      const geometry = new THREE.ExtrudeGeometry(shape, {
+        bevelEnabled: false,
+        depth: height,
+        steps: 1,
+      });
+      geometry.rotateX(-Math.PI / 2);
+      geometry.computeVertexNormals();
+      return geometry;
+    };
+    const buildRouteTurnMarkers = () => {
+      disposeGroup(routeTurnGroup);
+      routeTurnArrowNodes.length = 0;
+      const markers = routePlanRef.current?.turnMarkers ?? [];
+      if (markers.length === 0) return;
+      const outlineMaterial = new THREE.MeshBasicMaterial({ color: 0x0b1220 });
+      const fillMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      for (const marker of markers) {
+        const [x, z] = marker.coordinates;
+        const outerFromPath = marker.path
+          ? buildRouteTurnArrowFromPath(marker.path, marker.coordinates, routeTurnArrow.border)
+          : null;
+        const innerFromPath = marker.path
+          ? buildRouteTurnArrowFromPath(marker.path, marker.coordinates, 0)
+          : null;
+        const outerPoints =
+          outerFromPath?.points ??
+          getRouteTurnArrowPoints(marker.incomingHeading, marker.heading, routeTurnArrow.border);
+        const innerPoints =
+          innerFromPath?.points ??
+          getRouteTurnArrowPoints(marker.incomingHeading, marker.heading, 0);
+        const arrowGroup = new THREE.Group();
+        arrowGroup.position.set(x, routeTurnArrowBaseY, z);
+        arrowGroup.userData = {
+          shaftSegments: outerFromPath?.shaftSegments ?? 2,
+          pathPointCount: marker.path?.length ?? 0,
+        };
+        const outline = new THREE.Mesh(
+          createRouteTurnArrowGeometry(outerPoints, routeTurnArrow.height),
+          outlineMaterial,
+        );
+        const fill = new THREE.Mesh(
+          createRouteTurnArrowGeometry(
+            innerPoints,
+            routeTurnArrow.height + routeTurnArrow.innerLift,
+          ),
+          fillMaterial,
+        );
+        arrowGroup.add(outline, fill);
+        routeTurnGroup.add(arrowGroup);
+        routeTurnArrowNodes.push(arrowGroup);
+      }
+      applyRouteTurnArrowScale();
+    };
 
     const buildRoute = () => {
       disposeGroup(routeGroup);
+      buildRouteTurnMarkers();
       const plan = routePlanRef.current;
       if (!plan) return;
       const casingPositions: number[] = [];
@@ -2748,8 +3333,9 @@ export function Map3DView({
           routeSegmentWidths[kind] ?? 11,
           (routeMinScreenWidths[kind] ?? 8) * worldPerPixelAtDepth(distanceRef.current),
         );
-        // 打车路径用实线；步行/换乘段保留虚线，公交/轨道段用实线。
-        const dashed = kind === 'walk' || kind === 'transfer';
+        // 显式 dashed 优先（导航页只把不沿路段画虚线）；否则保留默认步行/换乘虚线规则。
+        const dashed =
+          segment.dashed ?? (kind === 'transfer' || (kind === 'walk' && !plan.solidWalk));
         // 白色描边衬底：让高亮线路在深色底图/瓦片上都能看清。
         const casingColor = new THREE.Color(isDarkTheme() ? 0xf8fafc : 0xffffff);
         pushRibbon(
@@ -2942,7 +3528,7 @@ export function Map3DView({
             const ghost = createSprite(null, 9, {
               depthTest: false,
               opacity: 0.34,
-              centerX: 0,
+              centerX: entry.centerText ? 0.5 : 0,
               centerY: 0.5,
             });
             ghost.userData.markerId = entry.markerId;
@@ -2950,7 +3536,7 @@ export function Map3DView({
             labelGroup.add(ghost);
             const main = createSprite(null, 10, {
               depthTest: true,
-              centerX: 0,
+              centerX: entry.centerText ? 0.5 : 0,
               centerY: 0.5,
             });
             main.userData.markerId = entry.markerId;
@@ -3078,6 +3664,10 @@ export function Map3DView({
 
     interface LabelEmphasisContext {
       plan: Map3DRoutePlanOverlay | null;
+      /** 是否处于路线标签聚焦模式（/map 规划结果）：隐藏无关 POI 标签。 */
+      routeFocus: boolean;
+      /** 导航页允许沿途无关 POI 与院落标签插空显示。 */
+      allowUnrelatedPois: boolean;
       /** 路线规划必须保留文字标签的 POI。 */
       forcedIds: ReadonlySet<string>;
       /** 当前聚焦的线路（聚焦线路时进入「线路高亮」模式）。 */
@@ -3190,8 +3780,11 @@ export function Map3DView({
           }
         }
       }
+      const navigationPoiMode = routePlanLabelModeRef.current === 'navigation';
       return {
         plan,
+        routeFocus: Boolean(plan) && !navigationPoiMode,
+        allowUnrelatedPois: navigationPoiMode,
         forcedIds: new Set(plan?.forceLabelMarkerIds ?? []),
         focusedTransitLine,
         lineStationIds,
@@ -3208,6 +3801,37 @@ export function Map3DView({
         x: (projected.x * 0.5 + 0.5) * width,
         y: (-projected.y * 0.5 + 0.5) * height,
       };
+    };
+
+    /**
+     * 整词标签沿轨迹方向的屏幕旋转角：
+     * 取锚点前后两小段轨迹投影成屏幕方向，旋转到与该方向重合；若文字会上下颠倒则翻转 180°。
+     * 返回值为 SpriteMaterial.rotation（正值为屏幕逆时针）。
+     */
+    const getTrajectorySpriteRotation = (entry: Map3DLabelEntry): number => {
+      const direction = entry.trajectoryDirection;
+      if (!direction || Math.hypot(direction[0], direction[1]) < 0.01) return 0;
+      const span = 38;
+      const start = projectWorldToScreen(
+        entry.world[0] - direction[0] * span,
+        entry.world[1],
+        entry.world[2] - direction[1] * span,
+      );
+      const end = projectWorldToScreen(
+        entry.world[0] + direction[0] * span,
+        entry.world[1],
+        entry.world[2] + direction[1] * span,
+      );
+      let dx = end.x - start.x;
+      let dy = end.y - start.y;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < 0.5) {
+        return 0;
+      }
+      // 只保留“从左到右”或“从下到上”的可读朝向；越过 ±90° 就翻转 180°。
+      let angle = Math.atan2(dy, dx);
+      if (angle > Math.PI / 2) angle -= Math.PI;
+      else if (angle < -Math.PI / 2) angle += Math.PI;
+      return -angle;
     };
 
     /**
@@ -3281,18 +3905,20 @@ export function Map3DView({
         if (!forceInclude && Math.hypot(x - centerX, z - centerZ) > radius) continue;
         // 路线规划/线状要素聚焦时：无关 POI 隐藏文字并淡化图标。
         const isRouteAdjacent = emphasis.routeAdjacentIds.has(marker.id);
-        // 路线规划：①起终/上下车点、②沿途站点/出入口之外的 POI 直接隐藏，避免干扰视觉。
-        if (emphasis.plan && !isRouteForced && !isRouteAdjacent && !isPlayer) continue;
+        const routeFocus = emphasis.routeFocus;
+        // /map 规划结果：①起终/上下车点、②沿途站点/出入口之外的 POI 直接隐藏，避免干扰视觉。
+        // 导航页则允许沿途无关 POI 插空显示（仍排在路线强制标签之后）。
+        if (routeFocus && !isRouteForced && !isRouteAdjacent && !isPlayer) continue;
         const dimmed =
           !isPlayer &&
           !isFocused &&
-          (Boolean(emphasis.plan) || emphasis.linearFocus) &&
+          (routeFocus || emphasis.linearFocus) &&
           !isRouteForced &&
           !isLineStation &&
           !isRouteAdjacent;
         // 路线上被经过的出入口/经停站只保留图标；强制保留的 POI 图标+文字都保留。
-        const planDimText = Boolean(emphasis.plan) && !isRouteForced && !isRouteAdjacent;
-        const suppressText = dimmed || (Boolean(emphasis.plan) && !isRouteForced);
+        const planDimText = routeFocus && !isRouteForced && !isRouteAdjacent;
+        const suppressText = dimmed || (routeFocus && !isRouteForced);
         const forceText = isRouteForced || isLineStation || isFocused;
         const semanticColor = resolvePoiSemanticColor(marker.categoryId, areaColorRef.current);
         const basePriority = getMarkerPriorityForBrowseMode(marker, mode);
@@ -3304,7 +3930,10 @@ export function Map3DView({
         let priority = basePriority + localizedBoost + (isFocused ? 1000 : 0);
         if (emphasis.plan) {
           // 路线规划优先级：起终/上下车点 > 沿途站点/出入口 > 其它 POI 插空。
-          priority = isRouteForced ? 3000 : isRouteAdjacent ? 2200 : 240;
+          if (isRouteForced) priority = 3000;
+          else if (isRouteAdjacent) priority = 2200;
+          else if (routeFocus) priority = 240;
+          else priority = Math.max(priority, 420) + 120;
         }
         // 模式偏好：交通模式优先保留火车站/地铁站/公交站的文字标签（部分数据分类不准，按名称兜底）。
         if (
@@ -3412,9 +4041,11 @@ export function Map3DView({
         const isForced = isFocused || emphasis.forcedIds.has(markerId) || isLineStation;
         const distance = Math.hypot(shape.center[0] - centerX, shape.center[1] - centerZ);
         if (!isForced && distance > radius) continue;
-        // 路线规划：无关院落/楼栋标签直接隐藏，只保留路线起终点/上下车点。
-        if (emphasis.plan && !isForced) continue;
-        const areaDimText = Boolean(emphasis.plan) && !isForced;
+        // /map 规划结果：无关院落/楼栋标签直接隐藏，只保留路线起终点/上下车点。
+        // 导航页允许它们作为沿途背景信息插空显示。
+        const routeFocus = emphasis.routeFocus;
+        if (routeFocus && !isForced) continue;
+        const areaDimText = routeFocus && !isForced;
         const suppressText = !isForced && emphasis.linearFocus;
         const semanticColor = resolvePoiSemanticColor(marker.categoryId, areaColorRef.current);
         const label = formatMarkerDisplayName(marker.label);
@@ -3452,17 +4083,18 @@ export function Map3DView({
           letterSpacing: textOnly ? letterSpacing : 0,
           icon: textOnly ? null : icon,
           world: [shape.center[0], labelY, shape.center[1]],
-          priority: emphasis.plan
-            ? isForced
+          priority:
+            emphasis.plan && isForced
               ? 3000
-              : areaCourtyard
-                ? 320
-                : 300
-            : (textOnly ? 500 : 18) +
-              areaLabelModeBoost +
-              (mode === 'traffic' && isTransitStationLabel(label) ? 120 : 0) +
-              (isFocused ? 1000 : 0) +
-              (isForced ? 260 : 0),
+              : routeFocus
+                ? areaCourtyard
+                  ? 320
+                  : 300
+                : (textOnly ? 500 : 18) +
+                  areaLabelModeBoost +
+                  (mode === 'traffic' && isTransitStationLabel(label) ? 120 : 0) +
+                  (isFocused ? 1000 : 0) +
+                  (isForced ? 260 : 0),
           focused: isFocused,
           suppressText,
           forceText: isForced,
@@ -3479,10 +4111,16 @@ export function Map3DView({
       emphasis: LabelEmphasisContext,
     ): Map3DLabelEntry[] => {
       const entries: Map3DLabelEntry[] = [];
-      // 路线规划/线路聚焦时只保留各自的高亮要素，普通路名不再抢标签。
-      if (emphasis.plan || emphasis.focusedTransitLine) return entries;
+      const navigationMode = routePlanLabelModeRef.current === 'navigation';
+      // 路线规划/线路聚焦时普通路名不再抢标签；导航态例外：无关道路名以低优先级
+      // 插空显示，路线自身道路名由 buildRouteLabelEntries 以更高优先级负责。
+      if (emphasis.focusedTransitLine) return entries;
+      if (emphasis.plan && !navigationMode) return entries;
       // 选中道路时即使「线要素」图层关闭也要显示它的路名。
       if (!showLinearFeaturesRef.current && !emphasis.focusedRoad) return entries;
+      const routeRoadNames = navigationMode
+        ? new Set((routePlanRef.current?.roadLabels ?? []).map((roadLabel) => roadLabel.label))
+        : undefined;
       const mode = browseModeRef.current;
       if (mode === 'traffic') return entries;
       const focusedId = focusedMarkerIdRef.current;
@@ -3665,9 +4303,68 @@ export function Map3DView({
         return placements;
       };
 
+      const emitRoadLabelEntries = (
+        marker: MapMarker,
+        displayLabel: string,
+        isFocusedRoad: boolean,
+        placements: ReturnType<typeof collectRoadLabelPlacements>,
+      ) => {
+        const latin = isLatinTrajectoryLabel(displayLabel);
+        const semanticColor = resolvePoiSemanticColor(marker.categoryId, areaColorRef.current);
+        const focusBoost = (isFocusedRoad ? 2200 : 0) + (marker.id === focusedId ? 1000 : 0);
+        for (const placement of placements) {
+          const groupKey = `${marker.id}::anchor${placement.index}`;
+          if (latin) {
+            // 整段英文路名作为一个精灵沿轨迹方向摆放，避免拆词后一字一顿或错位。
+            const sample = placement.tokenSamples[0];
+            if (!sample) continue;
+            entries.push({
+              id: `${groupKey}::whole`,
+              markerId: marker.id,
+              marker,
+              text: displayLabel,
+              textColor: semanticColor,
+              letterSpacing: 0,
+              icon: null,
+              world: [sample.point[0], 3, sample.point[1]],
+              priority: 22 + focusBoost,
+              focused: marker.id === focusedId,
+              forceText: isFocusedRoad,
+              forceVisible: isFocusedRoad,
+              groupKey,
+              roadNameGroupKey: marker.id,
+              centerText: true,
+              trajectoryDirection: placement.anchor.direction,
+            });
+            continue;
+          }
+          placement.tokenSamples.forEach((tokenSample, tokenIndex) => {
+            if (!tokenSample) return;
+            entries.push({
+              id: `${groupKey}::${tokenIndex}`,
+              markerId: marker.id,
+              marker,
+              text: splitRoadLabelTokens(displayLabel)[tokenIndex]!,
+              textColor: semanticColor,
+              letterSpacing: 0,
+              icon: null,
+              world: [tokenSample.point[0], 3, tokenSample.point[1]],
+              priority: 22 + focusBoost,
+              focused: marker.id === focusedId,
+              forceText: isFocusedRoad,
+              forceVisible: isFocusedRoad,
+              groupKey,
+              roadNameGroupKey: marker.id,
+            });
+          });
+        }
+      };
+
       for (const marker of roadMarkersRef.current) {
         // 选中道路：只保留它的路名，其它道路标签让位。
         if (focusedRoad && marker.id !== focusedRoad.id) continue;
+        // 路线自身经过的道路由路线标签层优先显示；底层路网只补充无关道路名，避免重复。
+        if (routeRoadNames?.has(formatMarkerDisplayName(marker.label))) continue;
         const isFocusedRoad = Boolean(focusedRoad && marker.id === focusedRoad.id);
         const coordinates = getRoadPathCoordinates(marker);
         if (!coordinates) continue;
@@ -3767,63 +4464,35 @@ export function Map3DView({
               forceVisible: isFocusedRoad,
             });
           }
-          const numberedTokens = splitRoadLabelTokens(formatMarkerDisplayName(marker.label));
+          const displayLabel = formatMarkerDisplayName(marker.label);
+          const numberedTokens = isLatinTrajectoryLabel(displayLabel)
+            ? [displayLabel]
+            : splitRoadLabelTokens(displayLabel);
           if (numberedTokens.length === 0) continue;
           const numberedPlacements = collectRoadLabelPlacements(
             path,
             numberedTokens,
             isFocusedRoad,
-            2,
+            navigationMode ? 1 : 2,
             badgeScreenPoints,
           );
-          for (const placement of numberedPlacements) {
-            const numberedGroupKey = `${marker.id}::anchor${placement.index}`;
-            placement.tokenSamples.forEach((tokenSample, tokenIndex) => {
-              if (!tokenSample) return;
-              entries.push({
-                id: `${numberedGroupKey}::${tokenIndex}`,
-                markerId: marker.id,
-                marker,
-                text: numberedTokens[tokenIndex]!,
-                textColor: semanticColor,
-                letterSpacing: 0,
-                icon: null,
-                world: [tokenSample.point[0], 3, tokenSample.point[1]],
-                priority: 22 + (isFocusedRoad ? 2200 : 0) + (marker.id === focusedId ? 1000 : 0),
-                focused: marker.id === focusedId,
-                forceText: isFocusedRoad,
-                forceVisible: isFocusedRoad,
-                groupKey: numberedGroupKey,
-              });
-            });
-          }
+          emitRoadLabelEntries(marker, displayLabel, isFocusedRoad, numberedPlacements);
           continue;
         }
-        const tokens = splitRoadLabelTokens(formatMarkerDisplayName(marker.label));
+        const displayLabel = formatMarkerDisplayName(marker.label);
+        const tokens = isLatinTrajectoryLabel(displayLabel)
+          ? [displayLabel]
+          : splitRoadLabelTokens(displayLabel);
         if (tokens.length === 0) continue;
-        // 同一条路最多两个路名，且尽量分开放（编号道路的编号单独计算，见上）。
-        const placements = collectRoadLabelPlacements(path, tokens, isFocusedRoad, 2);
-        for (const placement of placements) {
-          const groupKey = `${marker.id}::anchor${placement.index}`;
-          placement.tokenSamples.forEach((tokenSample, tokenIndex) => {
-            if (!tokenSample) return;
-            entries.push({
-              id: `${groupKey}::${tokenIndex}`,
-              markerId: marker.id,
-              marker,
-              text: tokens[tokenIndex]!,
-              textColor: semanticColor,
-              letterSpacing: 0,
-              icon: null,
-              world: [tokenSample.point[0], 3, tokenSample.point[1]],
-              priority: 22 + (isFocusedRoad ? 2200 : 0) + (marker.id === focusedId ? 1000 : 0),
-              focused: marker.id === focusedId,
-              forceText: isFocusedRoad,
-              forceVisible: isFocusedRoad,
-              groupKey,
-            });
-          });
-        }
+        // 同一条路最多两个路名，且尽量分开放（编号道路的编号单独计算，见上）；
+        // 导航态只插空放一个，避免无关路名重复抢注意力。
+        const placements = collectRoadLabelPlacements(
+          path,
+          tokens,
+          isFocusedRoad,
+          navigationMode ? 1 : 2,
+        );
+        emitRoadLabelEntries(marker, displayLabel, isFocusedRoad, placements);
       }
       return entries;
     };
@@ -3842,9 +4511,19 @@ export function Map3DView({
       const focusedId = focusedMarkerIdRef.current;
       const intersections = collectRoadIntersections(roadMarkersRef.current);
       const wppAtTarget = worldPerPixelAtDepth(distanceRef.current);
+      const transitLabelWidthCache = new Map<string, number>();
+      const measureTransitLabelWidth = (label: string): number => {
+        const cached = transitLabelWidthCache.get(label);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const width = measureLabelScreenWidth(label) * wppAtTarget + 20 * wppAtTarget;
+        transitLabelWidthCache.set(label, width);
+        return width;
+      };
       const showAllTransitLines = mode === 'traffic';
-      // 聚焦线路优先；其余按「离画面中心近→远」排序，并限制条数，
-      // 避免交通模式下 60+ 条公交线同时生成几百个逐字精灵。
+      // 聚焦线路优先；其余按「离画面中心近→远」排序。每个标签只占一个精灵，
+      // 因此候选数量可以比逐字摆放时略多。
       const labelCandidates = transitLineMarkersRef.current
         .filter((marker) => {
           if (marker.id === focusedId) return true;
@@ -3864,85 +4543,317 @@ export function Map3DView({
           }
           return left.distance - right.distance;
         })
-        .slice(0, 24)
+        .slice(0, 32)
         .map((item) => item.marker);
-      for (const marker of labelCandidates) {
-        const focused = marker.id === focusedId;
+
+      interface TransitLabelLine {
+        marker: MapMarker;
+        coordinates: Array<[number, number]>;
+        path: RoadPath;
+        label: string;
+        accent: string;
+        focused: boolean;
+      }
+      const shortenLineLabel = (label: string): string =>
+        formatTransitLineShortLabel(formatMarkerDisplayName(label));
+      const transitLines: TransitLabelLine[] = labelCandidates.flatMap((marker) => {
         const coordinates =
           marker.transitLineSegments?.flatMap((segment) => segment.coordinates) ??
           (marker.geometry.type === 'MultiPoint' ? marker.geometry.coordinates : []);
-        if (coordinates.length < 2) continue;
+        if (coordinates.length < 2) {
+          return [];
+        }
         const path = buildRoadPath(coordinates);
-        if (!path) continue;
-        const tokens = splitRoadLabelTokens(formatMarkerDisplayName(marker.label));
-        if (tokens.length === 0) continue;
-        // 与道路标签一致：按线路走向逐字摆放，颜色取线路标识色。
-        const accent = marker.accentColor?.trim() || getMapAccentColor();
-        const spacing = Math.max(90, 260 * wppAtTarget);
-        const anchors = pickRoadLabelAnchors(
-          path,
-          spacing,
-          18,
-          [],
-          focused ? 3 : showAllTransitLines ? 2 : 1,
-        );
-        const nearbyIntersections = intersections;
-        let anchorIndex = 0;
-        for (const anchor of anchors) {
-          if (
-            !focused &&
-            Math.hypot(anchor.point[0] - centerX, anchor.point[1] - centerZ) > radius
-          ) {
+        const label = shortenLineLabel(marker.label);
+        if (!path || !label) {
+          return [];
+        }
+        return [
+          {
+            marker,
+            coordinates,
+            path,
+            label,
+            accent: marker.accentColor?.trim() || getMapAccentColor(),
+            focused: marker.id === focusedId,
+          },
+        ];
+      });
+      if (transitLines.length === 0) {
+        return entries;
+      }
+
+      const transitLineKey = (from: [number, number], to: [number, number]): string => {
+        const a = `${Math.round(from[0] * 10)},${Math.round(from[1] * 10)}`;
+        const b = `${Math.round(to[0] * 10)},${Math.round(to[1] * 10)}`;
+        return a < b ? `${a}|${b}` : `${b}|${a}`;
+      };
+      const edgeLineIds = new Map<string, Set<string>>();
+      for (const line of transitLines) {
+        for (let index = 1; index < line.coordinates.length; index += 1) {
+          const from = line.coordinates[index - 1];
+          const to = line.coordinates[index];
+          if (!from || !to) continue;
+          const key = transitLineKey(from, to);
+          const lineIds = edgeLineIds.get(key) ?? new Set<string>();
+          lineIds.add(line.marker.id);
+          edgeLineIds.set(key, lineIds);
+        }
+      }
+
+      interface TransitSharedCorridor {
+        path: RoadPath;
+        lineIds: Set<string>;
+        midpoint: [number, number];
+      }
+      const corridorByEdges = new Map<string, TransitSharedCorridor>();
+      for (const line of transitLines) {
+        let run: {
+          setKey: string;
+          lineIds: Set<string>;
+          coordinates: Array<[number, number]>;
+          edges: string[];
+        } | null = null;
+        const flushRun = () => {
+          if (!run || run.lineIds.size < 2) {
+            run = null;
+            return;
+          }
+          const path = buildRoadPath(run.coordinates);
+          if (path) {
+            // 同一段共线道路在不同线路里会得到同一组边，据此合并成一个走廊。
+            const signature = [...run.edges].sort().join('|');
+            const existing = corridorByEdges.get(signature);
+            if (existing) {
+              for (const id of run.lineIds) existing.lineIds.add(id);
+            } else {
+              const midpoint =
+                pointAtDistance(path, path.totalLength / 2)?.point ?? run.coordinates[0];
+              if (midpoint) {
+                corridorByEdges.set(signature, {
+                  path,
+                  lineIds: new Set(run.lineIds),
+                  midpoint,
+                });
+              }
+            }
+          }
+          run = null;
+        };
+        for (let index = 1; index < line.coordinates.length; index += 1) {
+          const from = line.coordinates[index - 1];
+          const to = line.coordinates[index];
+          if (!from || !to) continue;
+          const edgeKey = transitLineKey(from, to);
+          const lineIds = edgeLineIds.get(edgeKey);
+          if (!lineIds || lineIds.size < 2) {
+            flushRun();
             continue;
           }
-          // 交叉路口附近让位，避免线路名压住路名。
-          if (
-            nearbyIntersections.some(
-              (intersection) =>
-                Math.hypot(intersection[0] - anchor.point[0], intersection[1] - anchor.point[1]) <
-                30,
-            )
-          ) {
-            continue;
+          const setKey = [...lineIds].sort().join('|');
+          if (!run || run.setKey !== setKey) {
+            flushRun();
+            run = {
+              setKey,
+              lineIds: new Set(lineIds),
+              coordinates: [from, to],
+              edges: [edgeKey],
+            };
+          } else {
+            run.coordinates.push(to);
+            run.edges.push(edgeKey);
           }
-          anchorIndex += 1;
-          const ahead = pointAtDistance(path, Math.min(path.totalLength, anchor.distance + 40));
-          const behind = pointAtDistance(path, Math.max(0, anchor.distance - 40));
-          let sign = 1;
-          if (ahead && behind) {
-            const start = new THREE.Vector3(behind.point[0], 2, behind.point[1]).project(camera);
-            const end = new THREE.Vector3(ahead.point[0], 2, ahead.point[1]).project(camera);
-            const dx = end.x - start.x;
-            const dy = end.y - start.y;
-            const rightward = dx > 0 && Math.abs(dx) >= Math.abs(dy);
-            const downward = dy < 0 && Math.abs(dy) > Math.abs(dx);
-            sign = rightward || downward ? 1 : -1;
-          }
-          const groupKey = `transit:${marker.id}::anchor${anchorIndex}`;
-          const tokenSamples = layoutPathLabelTokens(path, anchor.distance, sign as 1 | -1, tokens);
-          if (tokenSamples.length < tokens.length) continue;
-          if (tokenSamples.some((sample) => sample === null)) continue;
-          tokens.forEach((token, tokenIndex) => {
-            const sample = tokenSamples[tokenIndex];
+        }
+        flushRun();
+      }
+
+      const lineById = new Map(transitLines.map((line) => [line.marker.id, line]));
+      const sharedCorridors = [...corridorByEdges.values()]
+        .map((corridor) => ({
+          ...corridor,
+          lines: [...corridor.lineIds]
+            .map((id) => lineById.get(id))
+            .filter((line): line is TransitLabelLine => Boolean(line)),
+        }))
+        .filter((corridor) => corridor.lines.length > 1);
+      const labeledLineIds = new Set<string>();
+      const labeledOnScreenLineIds = new Set<string>();
+      const selectedCorridorKeys = new Set<TransitSharedCorridor>();
+      const selectedCorridors: Array<(typeof sharedCorridors)[number]> = [];
+      interface TransitCorridorPlacement {
+        line: TransitLabelLine;
+        point: [number, number];
+        direction: [number, number];
+        width: number;
+      }
+      const corridorPlacements = new Map<
+        TransitSharedCorridor,
+        TransitCorridorPlacement[] | null
+      >();
+      /**
+       * 一条共线走廊内每条线路各占一个锚点。当前缩放级别下如果锚点会互相压住，
+       * 这条走廊就不整体参与，改由各线路沿自身路径显示标签。
+       */
+      const getCorridorPlacements = (
+        corridor: (typeof sharedCorridors)[number],
+      ): TransitCorridorPlacement[] | null => {
+        const cached = corridorPlacements.get(corridor);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const corridorLines = [...corridor.lines].sort((left, right) => {
+          if (left.focused !== right.focused) return left.focused ? -1 : 1;
+          return left.label.localeCompare(right.label, 'zh-CN', { numeric: true });
+        });
+        const usableStart = Math.min(140, Math.max(36, corridor.path.totalLength * 0.12));
+        const usableEnd = corridor.path.totalLength - usableStart;
+        const usableLength = usableEnd - usableStart;
+        if (usableLength <= 0) {
+          corridorPlacements.set(corridor, null);
+          return null;
+        }
+        const labelWidths = corridorLines.map((line) => measureTransitLabelWidth(line.label));
+        const totalLabelWidth = labelWidths.reduce((total, width) => total + width, 0);
+        const placements: TransitCorridorPlacement[] = [];
+        if (totalLabelWidth <= usableLength) {
+          let cursor = usableStart + (usableLength - totalLabelWidth) / 2;
+          corridorLines.forEach((line, index) => {
+            const width = labelWidths[index] ?? 0;
+            const sample = pointAtDistance(corridor.path, cursor + width / 2);
+            cursor += width;
             if (!sample) return;
-            entries.push({
-              id: `${groupKey}::${tokenIndex}`,
-              markerId: marker.id,
-              marker,
-              text: token,
-              textColor: accent,
-              letterSpacing: 0,
-              icon: null,
-              world: [sample.point[0], 6, sample.point[1]],
-              priority: (showAllTransitLines ? 34 : 12) + (focused ? 1000 : 0),
-              focused,
-              forceText: focused,
-              // 线路名整组优先显示：避免被沿线车站/POI 图标挤掉。
-              forceVisible: focused || showAllTransitLines,
-              groupKey,
-            });
+            placements.push({ line, point: sample.point, direction: sample.direction, width });
+          });
+        } else {
+          const step = usableLength / corridorLines.length;
+          corridorLines.forEach((line, index) => {
+            const sample = pointAtDistance(corridor.path, usableStart + step * (index + 0.5));
+            const width = labelWidths[index] ?? 0;
+            if (!sample) return;
+            placements.push({ line, point: sample.point, direction: sample.direction, width });
           });
         }
+        // 走廊自身折返时按路径长度仍可能算出重叠锚点；宁可退回每条线路各自的标签，
+        // 也不把多个编号叠在同一个位置。
+        const hasOverlappingLabels = placements.some((placement, index) =>
+          placements.slice(index + 1).some((other) => {
+            const distance = Math.hypot(
+              placement.point[0] - other.point[0],
+              placement.point[1] - other.point[1],
+            );
+            return distance < (placement.width + other.width) * 0.45;
+          }),
+        );
+        const result =
+          hasOverlappingLabels || placements.length !== corridorLines.length ? null : placements;
+        corridorPlacements.set(corridor, result);
+        return result;
+      };
+      // 贪心挑选共线走廊：优先覆盖更多尚未标注的线路，其次靠近当前视野中心。
+      // 当前缩放级别下放不下整组简写的短走廊不参与，改为各线路沿自身路径显示一个标签。
+      for (let picked = 0; picked < 12; picked += 1) {
+        let best: (typeof sharedCorridors)[number] | undefined;
+        let bestScore = Number.NEGATIVE_INFINITY;
+        for (const corridor of sharedCorridors) {
+          if (selectedCorridorKeys.has(corridor)) continue;
+          const newLineCount = corridor.lines.filter(
+            (line) => !labeledLineIds.has(line.marker.id),
+          ).length;
+          if (newLineCount === 0) continue;
+          if (!getCorridorPlacements(corridor)) continue;
+          const distanceFromCenter = Math.hypot(
+            corridor.midpoint[0] - centerX,
+            corridor.midpoint[1] - centerZ,
+          );
+          const duplicateCount = corridor.lines.length - newLineCount;
+          const score =
+            newLineCount * 1000 -
+            distanceFromCenter * 0.4 +
+            Math.min(corridor.path.totalLength, 4000) * 0.05 -
+            duplicateCount * 5;
+          if (score > bestScore) {
+            best = corridor;
+            bestScore = score;
+          }
+        }
+        if (!best) break;
+        selectedCorridorKeys.add(best);
+        selectedCorridors.push(best);
+        for (const line of best.lines) {
+          labeledLineIds.add(line.marker.id);
+        }
+      }
+
+      let transitLabelOrder = 0;
+      const pushTransitLabel = (
+        line: TransitLabelLine,
+        point: [number, number],
+        groupKey: string,
+        direction: [number, number],
+      ) => {
+        const inView = line.focused || Math.hypot(point[0] - centerX, point[1] - centerZ) <= radius;
+        if (!inView) return;
+        labeledOnScreenLineIds.add(line.marker.id);
+        const latin = isLatinTrajectoryLabel(line.label);
+        entries.push({
+          id: `transit:${line.marker.id}::${transitLabelOrder}`,
+          markerId: line.marker.id,
+          marker: line.marker,
+          text: line.label,
+          textColor: line.accent,
+          letterSpacing: 0,
+          icon: null,
+          world: [point[0], 6, point[1]],
+          priority: (showAllTransitLines ? 34 : 12) + (line.focused ? 1000 : 0),
+          focused: line.focused,
+          forceText: line.focused,
+          // 交通模式整条线路优先显示；共享段每条线路各占一个锚点，避免彼此压住。
+          forceVisible: line.focused || showAllTransitLines,
+          groupKey,
+          // 英语等拉丁文字线路名整体沿线路方向摆放；中文线路名保持水平。
+          ...(latin ? { centerText: true, trajectoryDirection: direction } : {}),
+        });
+        transitLabelOrder += 1;
+      };
+
+      selectedCorridors.forEach((corridor, corridorIndex) => {
+        const placements = getCorridorPlacements(corridor);
+        if (!placements) return;
+        for (const placement of placements) {
+          pushTransitLabel(
+            placement.line,
+            placement.point,
+            `transit:${placement.line.marker.id}::corridor${corridorIndex}`,
+            placement.direction,
+          );
+        }
+      });
+
+      // 没有共线走廊可用的线路：各自在自身路径上放一个简写标签。
+      for (const line of transitLines) {
+        if (labeledOnScreenLineIds.has(line.marker.id)) continue;
+        const nearbyIntersections = intersections;
+        const anchors = pickRoadLabelAnchors(
+          line.path,
+          Math.max(90, 260 * wppAtTarget),
+          18,
+          nearbyIntersections,
+          1,
+        );
+        const anchor =
+          anchors.find(
+            (candidate) =>
+              line.focused ||
+              Math.hypot(candidate.point[0] - centerX, candidate.point[1] - centerZ) <= radius,
+          ) ?? anchors[0];
+        const sample =
+          anchor ??
+          pointAtDistance(
+            line.path,
+            Math.min(line.path.totalLength, Math.max(0, line.path.totalLength * 0.5)),
+          );
+        if (!sample) continue;
+        pushTransitLabel(line, sample.point, `transit:${line.marker.id}::single`, sample.direction);
       }
       return entries;
     };
@@ -3999,11 +4910,16 @@ export function Map3DView({
         if (roadLabel.coordinates.length < 2) return;
         const path = buildRoadPath(roadLabel.coordinates);
         if (!path) return;
-        const tokens = splitRoadLabelTokens(roadLabel.label);
+        const displayLabel = roadLabel.label;
+        const latin = isLatinTrajectoryLabel(displayLabel);
+        const tokens = latin ? [displayLabel] : splitRoadLabelTokens(displayLabel);
         if (tokens.length === 0) return;
         // 路线规划沿途的路名统一用黑字：之前跟随路线色（尤其打车）在浅色路面上对比不足。
         const textColor = '#000000';
-        const widthPx = measureLabelScreenWidth(roadLabel.label, 0);
+        // 同一条连续路段拆出的多个锚点共用一个去重键：除非两锚点之间隔着其它标签，
+        // 否则只保留离屏幕中心更近的一个。
+        const roadNameGroupKey = roadLabel.segmentId ?? `route-road:${index}`;
+        const widthPx = measureLabelScreenWidth(displayLabel, 0);
         const spacingWorld = Math.max(
           120,
           (widthPx * 2.4) / worldPerPixelAtDepth(distanceRef.current),
@@ -4013,6 +4929,27 @@ export function Map3DView({
           const distance = path.totalLength * ((slot + 0.5) / count);
           const sample = pointAtDistance(path, distance);
           if (!sample) continue;
+          const groupKey = `route-road:${index}::anchor${slot}`;
+          if (latin) {
+            // 英语等拉丁文字路名：整词沿轨迹方向，只按可读方向翻转。
+            entries.push({
+              id: `${groupKey}::whole`,
+              markerId: groupKey,
+              marker: routeRoadLabelMarker(displayLabel, sample.point),
+              text: displayLabel,
+              textColor,
+              letterSpacing: 0,
+              icon: null,
+              world: [sample.point[0], 12, sample.point[1]],
+              priority: 1800 - slot,
+              focused: false,
+              groupKey,
+              roadNameGroupKey,
+              centerText: true,
+              trajectoryDirection: sample.direction,
+            });
+            continue;
+          }
           // 阅读方向与普通路名一致：始终向画面右侧或下方排字。
           const ahead = pointAtDistance(path, Math.min(path.totalLength, distance + 40));
           const behind = pointAtDistance(path, Math.max(0, distance - 40));
@@ -4026,7 +4963,6 @@ export function Map3DView({
             const downward = dy < 0 && Math.abs(dy) > Math.abs(dx);
             sign = rightward || downward ? 1 : -1;
           }
-          const groupKey = `route-road:${index}::anchor${slot}`;
           const tokenSamples = layoutPathLabelTokens(path, distance, sign, tokens);
           if (tokenSamples.length < tokens.length) continue;
           if (tokenSamples.some((tokenSample) => tokenSample === null)) continue;
@@ -4036,7 +4972,7 @@ export function Map3DView({
             entries.push({
               id: `${groupKey}::${tokenIndex}`,
               markerId: groupKey,
-              marker: routeRoadLabelMarker(roadLabel.label, tokenSample.point),
+              marker: routeRoadLabelMarker(displayLabel, tokenSample.point),
               text: token,
               textColor,
               letterSpacing: 0,
@@ -4045,6 +4981,7 @@ export function Map3DView({
               priority: 1800 - slot,
               focused: false,
               groupKey,
+              roadNameGroupKey,
             });
           });
         }
@@ -4204,6 +5141,7 @@ export function Map3DView({
       const acceptedMeta: Array<{
         markerId: string;
         isRoadName: boolean;
+        roadNameGroupKey?: string;
         centerX: number;
         centerY: number;
         rect: LabelRect;
@@ -4341,6 +5279,7 @@ export function Map3DView({
             acceptedMeta.push({
               markerId: entry.markerId,
               isRoadName: false,
+              roadNameGroupKey: entry.roadNameGroupKey,
               centerX: (iconRect.left + iconRect.right) / 2,
               centerY: (iconRect.top + iconRect.bottom) / 2,
               rect: iconRect,
@@ -4355,10 +5294,17 @@ export function Map3DView({
         const iconHeightPx = iconReady ? iconScreenSize : 0;
         // 图标和文字必须同显同隐：图标未就绪/被隐藏时文字不单独出现、也不预留图标偏移。
         const hasVisibleIcon = hasIcon && iconReady;
-        const textLeftOffsetPx = hasVisibleIcon
-          ? iconWidthPx / 2 + ICON_TEXT_GAP
-          : -textWidthPx / 2;
-        const textWorldOffset = worldHeightForPixels(depth, textLeftOffsetPx);
+        // 英语等拉丁文字标签：整词居中、按轨迹切线旋转；其余标签保持水平。
+        const isTrajectoryLabel = Boolean(entry.centerText);
+        const textRotation = entry.trajectoryDirection ? getTrajectorySpriteRotation(entry) : 0;
+        const textLeftOffsetPx = isTrajectoryLabel
+          ? 0
+          : hasVisibleIcon
+            ? iconWidthPx / 2 + ICON_TEXT_GAP
+            : -textWidthPx / 2;
+        const textWorldOffset = isTrajectoryLabel
+          ? 0
+          : worldHeightForPixels(depth, textLeftOffsetPx);
         // 文字与图标一起抬升：图标+文字以图标中心对齐；纯文字标签也做较轻的
         // 屏幕像素抬升（4px），避免远处文字贴地/沉入地面。
         const textOnlyLiftPx = 4;
@@ -4366,30 +5312,53 @@ export function Map3DView({
         const textWorldY =
           entry.world[1] + groundLift + (hasVisibleIcon ? iconWorldHeight / 2 : textOnlyLiftWorld);
         for (const sprite of [set.textMain, set.textGhost]) {
+          if (!sprite) continue;
+          sprite.center.set(entry.centerText ? 0.5 : 0, 0.5);
           sprite.scale.set(textWorldHeight * textAsset.aspect, textWorldHeight, 1);
+          (sprite.material as THREE.SpriteMaterial).rotation = textRotation;
         }
         set.textVisible = true;
-        set.desiredText = [
-          entry.world[0] + CAMERA_RIGHT.x * textWorldOffset,
-          textWorldY,
-          entry.world[2] + CAMERA_RIGHT.z * textWorldOffset,
-        ];
-        const textLeft = screenX + textLeftOffsetPx;
-        const textCenterY = hasVisibleIcon ? anchorY - iconHeightPx / 2 : anchorY - textOnlyLiftPx;
-        const iconTop = hasVisibleIcon
-          ? anchorY - iconHeightPx
-          : textCenterY - textScreenHeight / 2;
-        const iconBottom = hasVisibleIcon ? anchorY : textCenterY + textScreenHeight / 2;
-        const rect: LabelRect = {
-          left:
-            (hasIcon && iconReady ? Math.min(screenX - iconWidthPx / 2, textLeft) : textLeft) - 2,
-          right:
-            (hasIcon && iconReady
-              ? Math.max(screenX + iconWidthPx / 2, textLeft + textWidthPx)
-              : textLeft + textWidthPx) + 2,
-          top: Math.min(iconTop, textCenterY - textScreenHeight / 2) - 2,
-          bottom: Math.max(iconBottom, textCenterY + textScreenHeight / 2) + 2,
-        };
+        set.desiredText = isTrajectoryLabel
+          ? [entry.world[0], textWorldY, entry.world[2]]
+          : [
+              entry.world[0] + CAMERA_RIGHT.x * textWorldOffset,
+              textWorldY,
+              entry.world[2] + CAMERA_RIGHT.z * textWorldOffset,
+            ];
+        let rect: LabelRect;
+        if (isTrajectoryLabel) {
+          // 旋转文字的碰撞/边界用外接 AABB，避免横排矩形低估竖向道路标签。
+          const cos = Math.abs(Math.cos(textRotation));
+          const sin = Math.abs(Math.sin(textRotation));
+          const halfWidth = (textWidthPx * cos + textScreenHeight * sin) / 2;
+          const halfHeight = (textWidthPx * sin + textScreenHeight * cos) / 2;
+          const centerY = anchorY - textOnlyLiftPx;
+          rect = {
+            left: screenX - halfWidth - 2,
+            right: screenX + halfWidth + 2,
+            top: centerY - halfHeight - 2,
+            bottom: centerY + halfHeight + 2,
+          };
+        } else {
+          const textLeft = screenX + textLeftOffsetPx;
+          const textCenterY = hasVisibleIcon
+            ? anchorY - iconHeightPx / 2
+            : anchorY - textOnlyLiftPx;
+          const iconTop = hasVisibleIcon
+            ? anchorY - iconHeightPx
+            : textCenterY - textScreenHeight / 2;
+          const iconBottom = hasVisibleIcon ? anchorY : textCenterY + textScreenHeight / 2;
+          rect = {
+            left:
+              (hasIcon && iconReady ? Math.min(screenX - iconWidthPx / 2, textLeft) : textLeft) - 2,
+            right:
+              (hasIcon && iconReady
+                ? Math.max(screenX + iconWidthPx / 2, textLeft + textWidthPx)
+                : textLeft + textWidthPx) + 2,
+            top: Math.min(iconTop, textCenterY - textScreenHeight / 2) - 2,
+            bottom: Math.max(iconBottom, textCenterY + textScreenHeight / 2) + 2,
+          };
+        }
         if (entry.ignoreCollision) {
           // 玩家标记：文字层（若有）始终显示，也不占用其它标签的空间。
           set.textVisible = true;
@@ -4416,6 +5385,7 @@ export function Map3DView({
           acceptedMeta.push({
             markerId: entry.markerId,
             isRoadName: false,
+            roadNameGroupKey: entry.roadNameGroupKey,
             centerX: (rect.left + rect.right) / 2,
             centerY: (rect.top + rect.bottom) / 2,
             rect,
@@ -4423,9 +5393,10 @@ export function Map3DView({
         }
       }
 
-      // 逐字道路名 / 线路名：整组一起显隐；道路名还要满足「同一条路的两个路名标签之间
-      // 必须夹着其它 POI 标签（其它道路标签、同一条路的编号等都算）」的规则：
+      // 逐字道路名 / 线路名：整组一起显隐；道路名还要满足「同一路段/同一条路的两个路名标签之间
+      // 必须夹着其它任何标签（POI、其它道路名、同一条路的编号等都算）」的规则：
       // 不满足时只保留离屏幕中心更近的那个，并把让出的空间重新分配给之前被挤掉的道路标签组。
+      // 路线规划的 roadLabels 同样走这条规则（按 segmentId 分组），导航路径也受其约束。
       const roadMarkerIds = new Set(roadMarkersRef.current.map((marker) => marker.id));
       const groupInfos = [...groupRects.entries()]
         .map(([groupKey, rects]) => {
@@ -4441,11 +5412,15 @@ export function Map3DView({
           const owner = labelEntries.find((entry) => entry.groupKey === groupKey);
           const centerX = (union.left + union.right) / 2;
           const centerY = (union.top + union.bottom) / 2;
+          const roadNameGroupKey =
+            owner?.roadNameGroupKey ??
+            (owner?.markerId && roadMarkerIds.has(owner.markerId) ? owner.markerId : undefined);
           return {
             groupKey,
             union,
             markerId: owner?.markerId ?? '',
-            isRoadName: Boolean(owner?.text) && roadMarkerIds.has(owner?.markerId ?? ''),
+            roadNameGroupKey,
+            isRoadName: Boolean(owner?.text) && Boolean(roadNameGroupKey),
             centerX,
             centerY,
             centerDistance: Math.hypot(centerX - width / 2, centerY - height / 2),
@@ -4477,14 +5452,14 @@ export function Map3DView({
           accepted.some((other) => overlaps(info.union, other))
         );
       };
-      /** 两个路名标签之间是否夹着其它已接受的标签（排除同一条路的另一个路名标签本身）。 */
+      /** 两个路名标签之间是否夹着其它已接受的标签（排除同路段/同路的另一个路名标签本身）。 */
       const hasInterveningLabel = (
         previous: { centerX: number; centerY: number },
         current: { centerX: number; centerY: number },
-        markerId: string,
+        roadNameGroupKey: string,
       ) =>
         acceptedMeta.some((meta) => {
-          if (meta.isRoadName && meta.markerId === markerId) return false;
+          if (meta.roadNameGroupKey === roadNameGroupKey) return false;
           return (
             meta.centerX >= Math.min(previous.centerX, current.centerX) - 40 &&
             meta.centerX <= Math.max(previous.centerX, current.centerX) + 40 &&
@@ -4495,13 +5470,14 @@ export function Map3DView({
       const visibleRoadNames = new Map<string, { centerX: number; centerY: number }>();
       for (const info of groupInfos) {
         let blocked = groupIsBlocked(info);
+        const roadNameGroupKey = info.roadNameGroupKey;
         if (
           !blocked &&
-          info.isRoadName &&
-          visibleRoadNames.has(info.markerId) &&
-          !hasInterveningLabel(visibleRoadNames.get(info.markerId)!, info, info.markerId)
+          roadNameGroupKey &&
+          visibleRoadNames.has(roadNameGroupKey) &&
+          !hasInterveningLabel(visibleRoadNames.get(roadNameGroupKey)!, info, roadNameGroupKey)
         ) {
-          // 同一条路的两个路名之间没有其它标签：隐藏离屏幕中心更远的这个。
+          // 同一路段/同一条路的两个路名之间没有其它标签：隐藏离屏幕中心更远的这个。
           blocked = true;
         }
         if (blocked) {
@@ -4514,12 +5490,16 @@ export function Map3DView({
         acceptedMeta.push({
           markerId: info.markerId,
           isRoadName: info.isRoadName,
+          roadNameGroupKey,
           centerX: info.centerX,
           centerY: info.centerY,
           rect: info.union,
         });
-        if (info.isRoadName && !visibleRoadNames.has(info.markerId)) {
-          visibleRoadNames.set(info.markerId, { centerX: info.centerX, centerY: info.centerY });
+        if (roadNameGroupKey && !visibleRoadNames.has(roadNameGroupKey)) {
+          visibleRoadNames.set(roadNameGroupKey, {
+            centerX: info.centerX,
+            centerY: info.centerY,
+          });
         }
       }
       // 让出空间后重算：之前被碰撞挤掉的道路标签组，如果现在放得下就补显出来。
@@ -4528,10 +5508,11 @@ export function Map3DView({
         for (const info of groupInfos) {
           if (!info.blocked) continue;
           if (groupIsBlocked(info)) continue;
+          const roadNameGroupKey = info.roadNameGroupKey;
           if (
-            info.isRoadName &&
-            visibleRoadNames.has(info.markerId) &&
-            !hasInterveningLabel(visibleRoadNames.get(info.markerId)!, info, info.markerId)
+            roadNameGroupKey &&
+            visibleRoadNames.has(roadNameGroupKey) &&
+            !hasInterveningLabel(visibleRoadNames.get(roadNameGroupKey)!, info, roadNameGroupKey)
           ) {
             continue;
           }
@@ -4540,12 +5521,16 @@ export function Map3DView({
           acceptedMeta.push({
             markerId: info.markerId,
             isRoadName: info.isRoadName,
+            roadNameGroupKey,
             centerX: info.centerX,
             centerY: info.centerY,
             rect: info.union,
           });
-          if (info.isRoadName && !visibleRoadNames.has(info.markerId)) {
-            visibleRoadNames.set(info.markerId, { centerX: info.centerX, centerY: info.centerY });
+          if (roadNameGroupKey && !visibleRoadNames.has(roadNameGroupKey)) {
+            visibleRoadNames.set(roadNameGroupKey, {
+              centerX: info.centerX,
+              centerY: info.centerY,
+            });
           }
           info.blocked = false;
           changed = true;
@@ -4889,6 +5874,7 @@ export function Map3DView({
         (item) => item.pointerType === 'touch',
       ).length;
       if (touchCount >= 2) {
+        onUserCameraInteractionRef.current?.();
         beginTwoFingerState();
         activePointers.forEach((_, pointerId) => {
           try {
@@ -4901,6 +5887,10 @@ export function Map3DView({
       }
       // 按住鼠标滚轮（中键）或 Shift + 左键拖动 = 环绕视角。
       if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
+        if (viewControlsLockedRef.current) {
+          event.preventDefault();
+          return;
+        }
         orbiting = true;
       } else if (event.button === 0) {
         dragging = true;
@@ -4913,7 +5903,9 @@ export function Map3DView({
       canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
       // 触屏：单指长按 500ms 才触发 POI 详情，避免拖动/误触选中。
-      if (event.pointerType === 'touch' && !flatMode && !orbiting) {
+      // 2D 平视模式同样由这个渲染器接管指针事件，不能排除 flatMode，
+      // 否则触屏长按在 2D 模式下永远不响应。
+      if (event.pointerType === 'touch' && !orbiting) {
         cancelLongPress();
         longPressFired = false;
         longPressPointerId = event.pointerId;
@@ -4972,8 +5964,11 @@ export function Map3DView({
         if (deltaAngle < -180) deltaAngle += 360;
         twoFingerState = { centerX, centerY, angle, distance: currentDistance };
         // 双指上下移动调俯仰，双指旋转调朝向；平视模式下向上滑动可进入 3D。
-        applyPitchInput(-deltaY * 0.25);
-        if (!flatMode) headingRef.current = (headingRef.current + deltaAngle) % 360;
+        // 锁定视角时只保留双指缩放，避免历史 2D 模式被手势拉进 3D。
+        if (!viewControlsLockedRef.current) {
+          applyPitchInput(-deltaY * 0.25);
+          if (!flatMode) headingRef.current = (headingRef.current + deltaAngle) % 360;
+        }
         event.preventDefault();
         return;
       }
@@ -4987,13 +5982,18 @@ export function Map3DView({
       lastX = event.clientX;
       lastY = event.clientY;
       moved += Math.abs(dx) + Math.abs(dy);
+      if (moved > 4) {
+        onUserCameraInteractionRef.current?.();
+      }
       if (orbiting && !flatMode) {
+        if (viewControlsLockedRef.current) return;
         headingRef.current = (headingRef.current + dx * 0.35 + 360) % 360;
         applyPitchInput(-dy * 0.28);
         return;
       }
       // 平视模式下按住滚轮/Shift+左键向上拖动 = 降低俯仰角进入 3D（带触发行程）。
       if (orbiting && flatMode) {
+        if (viewControlsLockedRef.current) return;
         applyPitchDelta(-dy * 0.28);
         return;
       }
@@ -5039,6 +6039,7 @@ export function Map3DView({
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       event.stopPropagation();
+      onUserCameraInteractionRef.current?.();
       // 滚轮向上（deltaY<0）拉近；向下拉远。构图联动由 applyZoomLog 统一处理。
       applyZoomLog(event.deltaY * 0.0012);
     };
@@ -5159,6 +6160,8 @@ export function Map3DView({
         availableHeight: Math.max(240, height - top - bottom),
         /** 安全区中心相对画布中心的水平像素偏移（正值表示安全区偏右）。 */
         centerOffsetX: (left - right) / 2,
+        /** 安全区中心相对画布中心的垂直像素偏移（正值表示安全区偏下）。 */
+        centerOffsetY: (top - bottom) / 2,
       };
     };
 
@@ -5321,6 +6324,19 @@ export function Map3DView({
       const distance = fitDistanceForGroundBounds(minX, maxX, minZ, maxZ, 1.55);
       distanceRef.current = distance;
       setCameraTargetForBounds((minX + maxX) / 2, (minZ + maxZ) / 2, distance);
+      // 底部浮层较高时，水平/垂直都按安全区居中，避免路线起点藏在面板后面。
+      if (routePlanVerticalSafeCenterRef.current) {
+        const { centerOffsetY } = getSafeViewport();
+        // 安全区中心在画面上方时 centerOffsetY 为负；目标点需要向画面下方平移。
+        const targetShiftPixels = -centerOffsetY;
+        if (Math.abs(targetShiftPixels) > 1) {
+          const shiftWorld = targetShiftPixels * worldPerPixelAtDepth(distance);
+          const headingRadians = (headingRef.current * Math.PI) / 180;
+          // 画面的「下」方向在水平面上的世界向量（heading=0 时为正 Z）。
+          targetRef.current.x += Math.sin(headingRadians) * shiftWorld;
+          targetRef.current.z += Math.cos(headingRadians) * shiftWorld;
+        }
+      }
       // 展示路线规划结果时用最大俯仰角 + 正北朝向；之后用户自行调整不再强制。
       if (!flatMode) {
         pitchRef.current = maxPitch;
@@ -5529,12 +6545,77 @@ export function Map3DView({
         getLabelEntries: () => labelEntries,
         getSpriteCount: () => labelSprites.size,
         getMode: () => browseModeRef.current,
+        /** 当前地面实际使用的瓦片模板（历史模式应为 tile-proxy?version=...）。 */
+        getTileTemplate: () => tileTemplateRef.current,
+        getTileUrls: () => [...tileTextureCache.keys()].slice(0, 24),
         getFocusedMarkerId: () => focusedMarkerIdRef.current,
         getGuideMarker: () => ({
           dotVisible: locationDot.visible,
           dotPosition: locationDot.position.toArray(),
           dotScale: locationDot.scale.toArray(),
         }),
+        /** 导航光标（当前位置箭头）的屏幕位置与跟随相机状态，用于验证下 1/5 构图。 */
+        getNavigationCameraInfo: () => {
+          camera.updateMatrixWorld();
+          camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+          const projected = navigationArrow.position.clone().project(camera);
+          const screenX = (projected.x * 0.5 + 0.5) * width;
+          const screenY = (-projected.y * 0.5 + 0.5) * height;
+          return {
+            arrowVisible: navigationArrow.visible,
+            screenX,
+            screenY,
+            viewportWidth: width,
+            viewportHeight: height,
+            fractionFromBottom: 1 - screenY / Math.max(1, height),
+            cameraDistance: currentView.distance,
+            cameraPitch: currentView.pitch,
+          };
+        },
+        /** 转弯箭头调试：每支箭头的缩放、箭柄段数与采样点数。 */
+        getRouteTurnArrowInfo: () => ({
+          count: routeTurnArrowNodes.length,
+          viewDistance: currentView.distance,
+          arrows: routeTurnArrowNodes.map((node) => ({
+            position: [node.position.x, node.position.z],
+            scale: node.scale.x,
+            shaftSegments: node.userData?.shaftSegments ?? null,
+            pathPointCount: node.userData?.pathPointCount ?? null,
+          })),
+        }),
+        getRoadLabelDebug: () => {
+          const centerX = targetRef.current.x;
+          const centerZ = targetRef.current.z;
+          const radius = Math.min(2200, Math.max(260, distanceRef.current * 0.9));
+          const lineRadius = Math.min(7000, Math.max(radius, distanceRef.current * 1.8));
+          const emphasis = getEmphasisContext();
+          return {
+            mode: routePlanLabelModeRef.current,
+            plan: Boolean(emphasis.plan),
+            focusedTransitLine: Boolean(emphasis.focusedTransitLine),
+            roadMarkerCount: roadMarkersRef.current.length,
+            roadEntryCount: buildRoadLabelEntries(centerX, centerZ, lineRadius, emphasis).length,
+            routeRoadNames: (routePlanRef.current?.roadLabels ?? []).map(
+              (roadLabel) => roadLabel.label,
+            ),
+            safeInset: safeInsetRef.current,
+            sampleRoadMarkers: roadMarkersRef.current.slice(0, 8).map((marker) => marker.label),
+            showLinearFeatures: showLinearFeaturesRef.current,
+          };
+        },
+        /** 当前实际显示（未被碰撞挤掉）的标签，用于验证无关路名是否插空显示。 */
+        getVisibleLabelTexts: () =>
+          labelEntries
+            .filter((entry) => labelSprites.get(entry.id)?.targetVisible)
+            .map((entry) => ({
+              id: entry.id,
+              markerId: entry.markerId,
+              priority: entry.priority,
+              roadNameGroupKey: entry.roadNameGroupKey ?? null,
+              text: entry.text,
+              centerText: Boolean(entry.centerText),
+              rotation: entry.centerText ? getTrajectorySpriteRotation(entry) : 0,
+            })),
         getRouteSpriteInfo: () =>
           labelEntries
             .filter((entry) => (entry.id || '').startsWith('route:'))
@@ -5552,6 +6633,18 @@ export function Map3DView({
                 iconScale: set?.iconMain ? set.iconMain.scale.toArray() : null,
               };
             }),
+        getRoutePlanDebug: () => {
+          const plan = routePlanRef.current;
+          return {
+            segments: (plan?.segments ?? []).map((segment) => ({
+              kind: segment.kind,
+              coordinates: segment.coordinates,
+            })),
+            origin: plan?.origin ?? null,
+            destination: plan?.destination ?? null,
+            stopMarkerIds: plan?.stopMarkerIds ?? [],
+          };
+        },
         getRouteStopDebug: () => {
           const plan = routePlanRef.current;
           const stopIds = plan?.stopMarkerIds ?? [];
@@ -5745,7 +6838,41 @@ export function Map3DView({
         resetFramingAssist();
       },
       getOrientation: () => ({ heading: headingRef.current, pitch: pitchRef.current }),
+      setNavigationView: (view) => {
+        navigationOverview = Boolean(view.overview);
+        targetRef.current = {
+          x: view.x,
+          z: view.z,
+        };
+        if (typeof view.heading === 'number' && Number.isFinite(view.heading)) {
+          headingRef.current = ((view.heading % 360) + 360) % 360;
+        }
+        if (typeof view.pitch === 'number' && Number.isFinite(view.pitch)) {
+          if (!flatMode) {
+            pitchRef.current = Math.max(minPitch, Math.min(maxPitch, view.pitch));
+          }
+        } else if (flatMode) {
+          pitchRef.current = flatCameraPitch;
+        }
+        if (typeof view.distance === 'number' && Number.isFinite(view.distance)) {
+          distanceRef.current = Math.max(
+            cameraMinDistance,
+            Math.min(cameraMaxDistance, view.distance),
+          );
+        }
+        // 导航相机主动接管后清空构图联动，避免系统又按卡片空档把距离推回去。
+        basePitchRef.current = pitchRef.current;
+        baseDistanceRef.current = distanceRef.current;
+        framingPitchAssist = 0;
+        framingZoomAssist = 0;
+      },
+      setNavigationCursor: (location) => {
+        navigationCursor = location;
+        currentLocationRef.current = location;
+        updateGuideMarker();
+      },
     };
+
     viewControllerRef.current = controller;
     onControllerReadyRef.current?.(controller);
     setReady(true);
@@ -5761,6 +6888,7 @@ export function Map3DView({
       advanceView(dt);
       updateCamera();
       updateGuideMarker();
+      applyRouteTurnArrowScale();
       applyFog();
       // 2D/3D 切换：体块从地面生长/收缩；动画完成后切换地面形态（拍平轮廓 ↔ 3D 地面）。
       const volumeTarget = flatMode ? 0 : 1;
@@ -5843,6 +6971,7 @@ export function Map3DView({
       disposeGroup(groundGroup);
       disposeGroup(lineGroup);
       disposeGroup(routeGroup);
+      disposeGroup(routeTurnGroup);
       disposeGroup(volumeGroup);
       disposeGroup(hoverLineGroup);
       for (const set of labelSprites.values()) disposeLabelSet(set);
@@ -5905,13 +7034,14 @@ export function Map3DView({
     hoveredMarkerId,
     areaColorByCategory,
     courtyardAreaIds,
+    routePlanLabelMode,
   ]);
 
   // 路线规划覆盖层。
   useEffect(() => {
     apiRef.current?.rebuildRoute();
     apiRef.current?.fitRoute();
-  }, [routePlan, safeInset]);
+  }, [routePlan, safeInset, routePlanVerticalSafeCenter]);
 
   // 页面侧搜索/列表悬停：同步到 3D 场景的标记/区域/体块高亮。
   useEffect(() => {
@@ -5928,10 +7058,99 @@ export function Map3DView({
   }, [flatView]);
 
   // 键盘：旋转/俯仰始终由 3D 视图处理；/map 主页面接管平移与缩放时跳过 WASD/+/-。
+  // 不依赖系统的按键重复事件：按下后记录在集合里，由单个 rAF 循环按时间积分，
+  // 因此 Q+E、Q+R 等多种按键可以同时生效，长按也能连续平滑地转动，而不是一顿一顿。
   useEffect(() => {
-    const rotateStep = 15;
-    const pitchStep = 8;
-    const panStep = 64;
+    /** 视角旋转速度（度/秒）；约 0.1 秒的轻点仍相当于旧版一次 15° 步进。 */
+    const rotateSpeed = 120;
+    /** 俯仰速度（度/秒）。 */
+    const pitchSpeed = 64;
+    /** 平移速度（像素/秒）。 */
+    const panSpeed = 640;
+    const pressedKeys = new Set<string>();
+    let frameId = 0;
+    let lastTimestamp = 0;
+
+    const isViewKey = (key: string) =>
+      key === 'q' ||
+      key === 'e' ||
+      key === 'home' ||
+      key === 'end' ||
+      key === 'r' ||
+      key === 'v' ||
+      key === 'pageup' ||
+      key === 'pagedown';
+    const isPanKey = (key: string) =>
+      key === 'w' ||
+      key === 'a' ||
+      key === 's' ||
+      key === 'd' ||
+      key === 'arrowup' ||
+      key === 'arrowdown' ||
+      key === 'arrowleft' ||
+      key === 'arrowright';
+
+    const applyHeldKeys = (deltaSeconds: number) => {
+      const controller = viewControllerRef.current;
+      if (!controller) return;
+      let rotate = 0;
+      // Q/Home 与界面「左转」按钮保持同一方向，E/End 与「右转」保持同一方向；
+      // 两组方向按本次需求整体调换，避免键盘和按钮转到相反方向。
+      if (pressedKeys.has('q') || pressedKeys.has('home')) rotate += rotateSpeed;
+      if (pressedKeys.has('e') || pressedKeys.has('end')) rotate -= rotateSpeed;
+      let pitch = 0;
+      if (pressedKeys.has('r') || pressedKeys.has('pageup')) pitch += pitchSpeed;
+      if (pressedKeys.has('v') || pressedKeys.has('pagedown')) pitch -= pitchSpeed;
+      let panX = 0;
+      let panY = 0;
+      if (!externalControls) {
+        if (pressedKeys.has('w') || pressedKeys.has('arrowup')) panY += panSpeed;
+        if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) panY -= panSpeed;
+        if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) panX += panSpeed;
+        if (pressedKeys.has('d') || pressedKeys.has('arrowright')) panX -= panSpeed;
+      }
+      if (rotate !== 0) controller.rotateBy(rotate * deltaSeconds);
+      if (pitch !== 0) controller.pitchBy(pitch * deltaSeconds);
+      if (panX !== 0 || panY !== 0) {
+        controller.panByScreenDelta(panX * deltaSeconds, panY * deltaSeconds);
+      }
+    };
+
+    const tick = (timestamp: number) => {
+      frameId = 0;
+      if (pressedKeys.size === 0) {
+        lastTimestamp = 0;
+        return;
+      }
+      if (!viewControllerRef.current) {
+        // 场景控制器还没就绪时保持循环，避免用户提前按住 Q/E 时整段输入丢失。
+        lastTimestamp = 0;
+        frameId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const deltaSeconds = lastTimestamp
+        ? Math.min(0.1, Math.max(0, (timestamp - lastTimestamp) / 1000))
+        : 0;
+      lastTimestamp = timestamp;
+      applyHeldKeys(deltaSeconds);
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    const ensureLoop = () => {
+      if (frameId !== 0) return;
+      lastTimestamp = 0;
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    const clearPressedKeys = () => {
+      pressedKeys.clear();
+      if (frameId !== 0) {
+        window.cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+      lastTimestamp = 0;
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -5951,48 +7170,46 @@ export function Map3DView({
           return;
         }
       }
-      const controller = viewControllerRef.current;
-      if (!controller) return;
       const key = event.key.toLowerCase();
-      if (key === 'q' || key === 'home') {
-        controller.rotateBy(-rotateStep);
-        event.preventDefault();
-        return;
-      }
-      if (key === 'e' || key === 'end') {
-        controller.rotateBy(rotateStep);
-        event.preventDefault();
-        return;
-      }
-      if (key === 'r' || key === 'pageup') {
-        controller.pitchBy(pitchStep);
-        event.preventDefault();
-        return;
-      }
-      if (key === 'v' || key === 'pagedown') {
-        controller.pitchBy(-pitchStep);
-        event.preventDefault();
-        return;
-      }
-      if (externalControls) return;
-      let deltaX = 0;
-      let deltaY = 0;
-      if (key === 'w' || key === 'arrowup') {
-        deltaY = panStep;
-      } else if (key === 's' || key === 'arrowdown') {
-        deltaY = -panStep;
-      } else if (key === 'a' || key === 'arrowleft') {
-        deltaX = panStep;
-      } else if (key === 'd' || key === 'arrowright') {
-        deltaX = -panStep;
-      } else {
-        return;
-      }
+      // 历史地图锁定 2D 时，旋转/俯仰快捷键也必须立即失效。
+      const handlesView = !viewControlsLockedRef.current && isViewKey(key);
+      // 平移键由 /map 主页面接管时，3D 视图不能重复处理。
+      const handlesPan = !externalControls && isPanKey(key);
+      if (!handlesView && !handlesPan) return;
+      if (!viewControllerRef.current) return;
       event.preventDefault();
-      controller.panByScreenDelta(deltaX, deltaY);
+      if (event.repeat) return;
+      pressedKeys.add(key);
+      ensureLoop();
     };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!pressedKeys.delete(key)) return;
+      if (pressedKeys.size === 0) {
+        if (frameId !== 0) {
+          window.cancelAnimationFrame(frameId);
+          frameId = 0;
+        }
+        lastTimestamp = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) clearPressedKeys();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearPressedKeys);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearPressedKeys();
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearPressedKeys);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [externalControls]);
 
   // Esc 退出 3D 视图。

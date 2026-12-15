@@ -2,6 +2,7 @@ import type { LocaleCode, MapMarkerSnapshot, TransitFareQuote } from '@yct/contr
 import { readPublicMapMarkerSnapshot } from '../map-marker-public-snapshot-store';
 import { readMapSpatialProfile } from '../map-spatial-profile-store';
 import { getMapRoadMarkerKind } from '../map-road-geometry';
+import { buildMapNavigationOptionPath } from '../map-navigation/route-intent';
 import { readTransitRealtimeOverview } from '../transit-data';
 import { getBeijingClockMinutes } from '../transit-realtime';
 import { buildMapPlaceRelationIndex } from '../map-place-relations';
@@ -17,6 +18,7 @@ import type {
   LocalizedMapMarker,
   PointMarker,
   RegionGeometry,
+  RouteNavigationPlan,
   RoutePlanDraft,
   RoutePlanOption,
   RoutePlanTimeContext,
@@ -95,6 +97,11 @@ export interface MapRoutePlanOptionSummary {
   rideMinutes?: number;
   /** 打开地图并自动重建该方案的深链。 */
   mapUrl: string;
+  /**
+   * 单一步行/打车方案可直接打开的模拟导航链接（逐向指引，不跟随实时位置）。
+   * 方案依赖直线估算、含多种交通方式或没有道路几何时不提供。
+   */
+  navigationUrl?: string;
 }
 
 export interface MapRoutePlanResult {
@@ -112,14 +119,42 @@ export interface MapRoutePlanResult {
   mapUrl: string;
 }
 
+export interface MapNavigationPlanRequest {
+  origin: MapRouteEndpointInput;
+  destination: MapRouteEndpointInput;
+  mode: 'walk' | 'taxi';
+  optionId: string;
+  locale?: LocaleCode;
+  timeMode?: RoutePlanTimeMode;
+  time?: string;
+}
+
+/**
+ * 导航页消费的完整方案。与 /map 的方案摘要不同，这里保留整条道路几何、
+ * 子段边界、动作点高度和可做语音调度的累计时长。
+ */
+export interface MapNavigationPlanResult {
+  origin: MapRoutePlanEndpoint;
+  destination: MapRoutePlanEndpoint;
+  mode: 'walk' | 'taxi';
+  optionId: string;
+  title: string;
+  summary: string;
+  estimatedDistance: number;
+  estimatedMinutes: number;
+  navigation: RouteNavigationPlan;
+  asOf?: string;
+  sourceStatus: 'ready';
+}
+
 export class MapRoutePlanError extends Error {
   readonly candidates: MapRoutePlanEndpoint[];
-  readonly kind: 'unavailable' | 'not_found' | 'ambiguous';
+  readonly kind: 'unavailable' | 'not_found' | 'ambiguous' | 'not_navigable';
 
   constructor(
     message: string,
     candidates: MapRoutePlanEndpoint[] = [],
-    kind: 'unavailable' | 'not_found' | 'ambiguous' = 'not_found',
+    kind: 'unavailable' | 'not_found' | 'ambiguous' | 'not_navigable' = 'not_found',
   ) {
     super(message);
     this.name = 'MapRoutePlanError';
@@ -135,6 +170,91 @@ const defaultRoutePlanModes: RouteTransportMode[] = ['walk', 'bus', 'metro', 'tr
  * 数据读取、端点解析和结果裁剪都在这里完成，算法本身复用地图前端的共享引擎。
  */
 export async function planMapRoute(input: MapRoutePlanRequest): Promise<MapRoutePlanResult> {
+  const prepared = await prepareMapRoutePlanning(input);
+  const { markers, origin, destination, enabledModes, timeContext, plannedOptions, requestedTime } =
+    prepared;
+  const { snapshotRecord } = prepared;
+
+  const limit = Math.min(Math.max(input.limit ?? 5, 1), 10);
+  const selectedModes = listEnabledModes(enabledModes);
+  const options = plannedOptions.slice(0, limit).map((option) => {
+    const navigationUrl = buildMapNavigationOptionPath({ origin, destination, option });
+    return {
+      ...summarizeOption(option),
+      mapUrl: buildMapRouteUrl(origin, destination, selectedModes, option.id),
+      ...(navigationUrl ? { navigationUrl } : {}),
+    };
+  });
+  return {
+    origin,
+    destination,
+    timeMode: timeContext.mode,
+    requestedTime,
+    options,
+    searchedMarkerCount: markers.length,
+    asOf: snapshotRecord.snapshot.fetchedAt,
+    sourceStatus: 'ready',
+    mapUrl: options[0]?.mapUrl ?? buildMapRouteUrl(origin, destination, selectedModes),
+  };
+}
+
+/** 导航页使用的完整路线方案；只接受选定模式下仍在结果中的方案 ID。 */
+export async function planMapNavigation(
+  input: MapNavigationPlanRequest,
+): Promise<MapNavigationPlanResult> {
+  const prepared = await prepareMapRoutePlanning(
+    {
+      origin: input.origin,
+      destination: input.destination,
+      modes: [input.mode],
+      locale: input.locale,
+      timeMode: input.timeMode,
+      time: input.time,
+    },
+    { includeTransit: false },
+  );
+  const option = prepared.plannedOptions.find((candidate) => candidate.id === input.optionId);
+  if (!option) {
+    throw new MapRoutePlanError('这条路线方案已经不存在，请返回地图重新选择。', [], 'not_found');
+  }
+  const navigation = option.navigation;
+  const hasDirectLeg = Boolean(navigation?.legs.some((leg) => leg.quality === 'direct'));
+  const hasRoadLeg = Boolean(
+    navigation?.legs.some((leg) => leg.quality === 'road' && leg.mode === input.mode),
+  );
+  if (!navigation || hasDirectLeg || !hasRoadLeg) {
+    throw new MapRoutePlanError('该方案依赖直线估算，暂时无法提供逐向导航。', [], 'not_navigable');
+  }
+  return {
+    origin: prepared.origin,
+    destination: prepared.destination,
+    mode: input.mode,
+    optionId: option.id,
+    title: option.title,
+    summary: option.summary,
+    estimatedDistance: option.estimatedDistance,
+    estimatedMinutes: option.estimatedMinutes,
+    navigation,
+    asOf: prepared.snapshotRecord.snapshot.fetchedAt,
+    sourceStatus: 'ready',
+  };
+}
+
+interface PreparedMapRoutePlanning {
+  destination: MapRoutePlanEndpoint;
+  enabledModes: EnabledRouteTransportModes;
+  markers: LocalizedMapMarker[];
+  origin: MapRoutePlanEndpoint;
+  plannedOptions: RoutePlanOption[];
+  requestedTime: string;
+  snapshotRecord: NonNullable<Awaited<ReturnType<typeof readPublicMapMarkerSnapshot>>>;
+  timeContext: RoutePlanTimeContext;
+}
+
+async function prepareMapRoutePlanning(
+  input: MapRoutePlanRequest,
+  options: { includeTransit?: boolean } = {},
+): Promise<PreparedMapRoutePlanning> {
   const snapshotRecord = await readPublicMapMarkerSnapshot();
   if (!snapshotRecord) {
     throw new MapRoutePlanError(
@@ -159,7 +279,9 @@ export async function planMapRoute(input: MapRoutePlanRequest): Promise<MapRoute
 
   const [spatialProfile, transitOverview] = await Promise.all([
     readMapSpatialProfile(),
-    readTransitRealtimeOverview().catch(() => undefined),
+    options.includeTransit === false
+      ? Promise.resolve(undefined)
+      : readTransitRealtimeOverview().catch(() => undefined),
   ]);
   const pointMarkers = markers.filter(isPointMarker).filter(shouldRenderAsPointPoi);
   const shapeMarkers = markers.filter(isShapeMarker);
@@ -179,9 +301,13 @@ export async function planMapRoute(input: MapRoutePlanRequest): Promise<MapRoute
     spatialProfile.verticalTolerance,
     spatialProfile.worldId,
   );
-  const markerRoadAccessIndex = graph ? buildMarkerRoadAccessIndex(pointMarkers, graph) : new Map();
+  // 区域/楼栋端点也要有道路接入候选，否则会退化为直线估算；入口子 POI 仍由后续接入点
+  // 解析优先选中，这里为没有入口子 POI 的区域/楼栋提供兜底。
+  const markerRoadAccessIndex = graph
+    ? buildMarkerRoadAccessIndex(parentMarkers, graph)
+    : new Map();
   const traversalBarriers = buildTraversalBarriers(markers);
-  const transitLines = buildTransitLines(transitOverview, locale);
+  const transitLines = transitOverview ? buildTransitLines(transitOverview, locale) : [];
   const enabledModes = buildEnabledModes(input.modes);
   const timeContext = buildRoutePlanTimeContext(input);
   const requestedTime = formatClockTime(timeContext.minutes);
@@ -214,22 +340,15 @@ export async function planMapRoute(input: MapRoutePlanRequest): Promise<MapRoute
     time: timeContext,
   });
 
-  const limit = Math.min(Math.max(input.limit ?? 5, 1), 10);
-  const selectedModes = listEnabledModes(enabledModes);
-  const options = plannedOptions.slice(0, limit).map((option) => ({
-    ...summarizeOption(option),
-    mapUrl: buildMapRouteUrl(origin, destination, selectedModes, option.id),
-  }));
   return {
-    origin,
     destination,
-    timeMode: timeContext.mode,
+    enabledModes,
+    markers,
+    origin,
+    plannedOptions,
     requestedTime,
-    options,
-    searchedMarkerCount: markers.length,
-    asOf: snapshotRecord.snapshot.fetchedAt,
-    sourceStatus: 'ready',
-    mapUrl: options[0]?.mapUrl ?? buildMapRouteUrl(origin, destination, selectedModes),
+    snapshotRecord,
+    timeContext,
   };
 }
 
@@ -266,8 +385,9 @@ export function formatMapRoutePlanSummary(result: MapRoutePlanResult): string {
   const lines = [`${header}，共 ${result.options.length} 个方案：`];
   result.options.forEach((option, index) => {
     const timeText = formatOptionTimeText(option);
+    const navigationText = option.navigationUrl ? '，可在网页打开模拟导航' : '';
     lines.push(
-      `${index + 1}. ${option.title}：${option.summary}，约 ${option.estimatedMinutes} 分钟，换乘 ${option.transferCount} 次${timeText}${formatFareText(option.fare)}。`,
+      `${index + 1}. ${option.title}：${option.summary}，约 ${option.estimatedMinutes} 分钟，换乘 ${option.transferCount} 次${timeText}${formatFareText(option.fare)}${navigationText}。`,
     );
     if (option.steps.length > 0) {
       lines.push(`   步骤：${option.steps.map((step) => step.label).join(' → ')}`);
@@ -285,7 +405,9 @@ function formatOptionTimeText(option: MapRoutePlanOptionSummary): string {
   return `${boardText}${waitText}，${option.arrivalTime} 到达`;
 }
 
-function summarizeOption(option: RoutePlanOption): Omit<MapRoutePlanOptionSummary, 'mapUrl'> {
+function summarizeOption(
+  option: RoutePlanOption,
+): Omit<MapRoutePlanOptionSummary, 'mapUrl' | 'navigationUrl'> {
   return {
     id: option.id,
     title: option.title,

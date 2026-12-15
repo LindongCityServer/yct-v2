@@ -167,6 +167,8 @@ export interface RoutePlanOption {
   rideMinutes?: number;
   /** 到达时刻的绝对分钟（服务日口径），供“按到达时间”排序使用。 */
   arrivalSortMinutes?: number;
+  /** 可直接用于路线导航的结构化子段与动作点；仅步行/打车等路面方案提供。 */
+  navigation?: RouteNavigationPlan;
 }
 
 export interface RoutePlanRoadLabel {
@@ -199,6 +201,93 @@ export interface RoutePlanTraceSegment {
   color: string;
   coordinates: Array<[number, number]>;
   kind: 'walk' | 'taxi' | 'transit' | 'transfer';
+}
+
+export type RouteNavigationLegMode = 'walk' | 'taxi';
+export type RouteNavigationLegQuality = 'road' | 'access' | 'direct';
+export type RouteNavigationActionKind =
+  'straight' | 'slight_left' | 'left' | 'slight_right' | 'right' | 'pickup' | 'dropoff' | 'arrive';
+
+export interface RouteNavigationPoint {
+  x: number;
+  z: number;
+  y: number;
+}
+
+export interface RouteNavigationAction {
+  id: string;
+  kind: RouteNavigationActionKind;
+  icon: string;
+  label: string;
+  /** 动作完成后所在或进入的道路名称。 */
+  roadLabel?: string;
+  /**
+   * 路口位置前缀（如“在道路尽头，”“在第 2 个路口，”）。
+   * 已包含在完整 label 中；导航指令卡仍只显示 roadLabel。
+   */
+  instructionPrefix?: string;
+  /** 静态前缀类型；道路尽头优先于路口计数。 */
+  instructionPrefixKind?: 'roadEnd' | 'intersection';
+  /**
+   * 当前道路各路口到动作点的剩余距离（升序，含动作点所在路口）。
+   * 语音播报据此按当前位置计算“还需要几个路口”，静态步骤列表仍用完整路口数。
+   */
+  intersectionDistancesToAction?: number[];
+  /** 不含位置前缀的完整动作文字，用于语音按当前位置动态拼前缀。 */
+  baseLabel?: string;
+  point: RouteNavigationPoint;
+  distanceFromLegStart: number;
+  durationFromLegStartSeconds: number;
+}
+
+export interface RouteNavigationLeg {
+  id: string;
+  mode: RouteNavigationLegMode;
+  quality: RouteNavigationLegQuality;
+  label: string;
+  startLabel: string;
+  endLabel: string;
+  points: RouteNavigationPoint[];
+  distance: number;
+  durationSeconds: number;
+  initialRoadLabel?: string;
+  actions: RouteNavigationAction[];
+  /**
+   * 终点前连续“无路段步行”片段（不含沿路行走）的统计。
+   * 语音在进入这段尾段前即可播报“到达附近、导航结束”，并直接结束导航。
+   */
+  trailingOffRoadWalk?: {
+    pieceCount: number;
+    distance: number;
+    startDistance: number;
+    startElapsedSeconds: number;
+    side?: 'left' | 'right';
+  };
+  /** 本段中不沿道路的轨迹区间（距离相对本段起点），用于导航轨迹虚线标注。 */
+  offRoadRanges?: Array<{ startDistance: number; endDistance: number }>;
+  /** 打车段的后台最高限速（km/h），模拟车速按该限速的 90% 巡航。 */
+  speedLimitKmh?: number;
+  /**
+   * 行车途中改道/续算时的进入车速（km/h）；上车起步不填，按 0 处理。
+   * 供后续中途改道功能从当前速度接续，避免每次重新起步。
+   */
+  initialSpeedKmh?: number;
+  /** 打车段沿途普通路口的位置（相对本段起点的距离），用于轻微减速。 */
+  junctionDistances?: number[];
+  /** 打车段非转弯点弯道的位置（相对本段起点的距离），用于中等减速。 */
+  bendDistances?: number[];
+}
+
+/**
+ * 导航可独立消费的路线结构。
+ * 几何保留道路节点高度；动作点携带距离与时长，供画面和语音共用。
+ */
+export interface RouteNavigationPlan {
+  legs: RouteNavigationLeg[];
+  distance: number;
+  durationSeconds: number;
+  /** 没有显式节点高度的道路继承的游戏默认高度；3D 渲染可据此换算相对高差。 */
+  referenceY?: number;
 }
 
 export interface RoadRouteNode {
@@ -304,6 +393,8 @@ export interface ResolvedRoadRoute {
 
 export interface RoadRouteAccessOptions {
   destinationAccessCandidates?: RoadAccessCandidate[];
+  /** 已在原点处获得的来车方向：优先选择沿该方向继续前进的路线，避免在经停站原地掉头。 */
+  incomingDirection?: [number, number];
   originAccessCandidates?: RoadAccessCandidate[];
 }
 

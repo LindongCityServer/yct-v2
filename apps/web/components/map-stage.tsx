@@ -93,6 +93,8 @@ import {
   type MapCoordinate,
 } from '../lib/map-spatial';
 import { validateMeasureArea, type MapMeasureMode } from '../lib/map-measure';
+import { resolveMapOverlayTopBoundary } from '../lib/map-overlay-bounds';
+import { formatTransitLineShortLabel } from '../lib/transit-line-label';
 import {
   BUILDING_AREA_FILL_COLOR,
   BUILDING_AREA_FILL_OPACITY,
@@ -237,6 +239,8 @@ import {
   type TransitRouteStop,
   type TransitSegmentRouteResolution,
 } from '../lib/map-route-plan';
+import { getNavigationModeForRouteOption } from '../lib/map-navigation/eligibility';
+import { buildMapNavigationPath } from '../lib/map-navigation/route-intent';
 import { Modal } from './ui/modal';
 import type {
   Map3DFocusedTransitLineInfo,
@@ -969,6 +973,10 @@ export function MapStage() {
   const browseModeControlWrapRef = useRef<HTMLDivElement | null>(null);
   const [markerQuery, setMarkerQuery] = useState('');
   const [tileResponse, setTileResponse] = useState<MapTileProvidersResponse | null>(null);
+  /** 至少有一个可查看的历史版本时，把「历史」作为第四种地图模式显示。 */
+  const hasHistoryMode = (tileResponse?.history ?? []).some(
+    (version) => version.status === 'active',
+  );
   const [selectedTileProviderId, setSelectedTileProviderId] = useState('');
   // 历史瓦片：版本只存在内存与 URL 中，不写入 localStorage。
   const [historyVersionId, setHistoryVersionId] = useState<string | null>(null);
@@ -977,6 +985,7 @@ export function MapStage() {
   const [historyTileStatuses, setHistoryTileStatuses] = useState<
     Record<string, 'loaded' | 'missing'>
   >({});
+  const historyMissingToastKeyRef = useRef('');
   const [historyOverlaysFromCurrentData, setHistoryOverlaysFromCurrentData] = useState(false);
   const historyInitializedRef = useRef(false);
   const historyLayerPreferenceRef = useRef<{
@@ -1817,6 +1826,27 @@ export function MapStage() {
   const historyPosition = activeHistoryVersion
     ? navigableHistoryVersions.findIndex((version) => version.id === activeHistoryVersion.id)
     : -1;
+  const mapModeOptions: Array<{
+    value: MapBrowseMode | 'history';
+    labelKey: CommonMessageKey;
+    icon: string;
+  }> = [
+    ...mapBrowseModes,
+    ...(hasHistoryMode
+      ? [
+          {
+            value: 'history' as const,
+            labelKey: 'map.layer.mode.history' as const,
+            icon: 'history',
+          },
+        ]
+      : []),
+  ];
+  /** 地图模式控件显示的值：历史版本激活时选中第四个「历史」标签。 */
+  const activeMapMode: MapBrowseMode | 'history' = activeHistoryVersion ? 'history' : browseMode;
+  /** 历史模式未叠加当前数据时只允许 2D 平视，避免 3D 视角与历史底图语义混淆。 */
+  const historyLocks2D = activeHistoryVersion !== null && !historyOverlaysFromCurrentData;
+  const compactMapModeLabels = mapModeOptions.length > 3 || browseModeLabelsCompact;
   const currentTileTemplate = activeTileProvider?.tileTemplate;
   // 历史模式只使用该版本自己的代理模板；没有版本数据时不会退回当前瓦片。
   const tileTemplate = activeHistoryVersion
@@ -1912,6 +1942,51 @@ export function MapStage() {
       markersVisible,
       playersVisible,
       returnToCurrentMap,
+    ],
+  );
+
+  /** 从历史模式切到某个当前地图模式：恢复进入历史前的图层偏好，再应用目标模式。 */
+  const leaveHistoryToMode = useCallback(
+    (mode: MapBrowseMode) => {
+      setHistoryVersionId(null);
+      setHistoryNotice(null);
+      setHistoryShareStatus('');
+      setHistoryOverlaysFromCurrentData(false);
+      setHistoryTileStatuses({});
+      const preferences = historyLayerPreferenceRef.current;
+      if (preferences) {
+        setMarkersVisible(preferences.markersVisible);
+        setPlayersVisible(preferences.playersVisible);
+        setLinearFeaturesVisible(preferences.linearFeaturesVisible);
+        historyLayerPreferenceRef.current = null;
+      }
+      setBrowseMode(mode);
+      applyMapHistoryUrl(null, mapViewRef.current);
+    },
+    [applyMapHistoryUrl],
+  );
+
+  const selectMapMode = useCallback(
+    (mode: MapBrowseMode | 'history') => {
+      if (mode === 'history') {
+        if (activeHistoryVersion) return;
+        // 默认进入最近一期有日期的历史版本；没有已知日期时退回排序后的第一期。
+        const fallback = navigableHistoryVersions.at(-1) ?? sortedHistoryVersions[0];
+        if (fallback) selectHistoryVersion(fallback.id);
+        return;
+      }
+      if (activeHistoryVersion) {
+        leaveHistoryToMode(mode);
+        return;
+      }
+      setBrowseMode(mode);
+    },
+    [
+      activeHistoryVersion,
+      leaveHistoryToMode,
+      navigableHistoryVersions,
+      selectHistoryVersion,
+      sortedHistoryVersions,
     ],
   );
 
@@ -3025,7 +3100,7 @@ export function MapStage() {
   const [map3dSuppressed, setMap3dSuppressed] = useState(false);
   const map3dParam = searchParams.get('map3d');
   const map3dRequested = map3dEnabled || map3dParam === '1';
-  const map3dActive = map3dRequested && !map3dSuppressed;
+  const map3dActive = map3dRequested && !map3dSuppressed && !historyLocks2D;
   /** 3D 取景安全区：扣除侧栏/浮层占据的屏幕空间。 */
   const map3dSafeInset = useMemo(
     () => ({
@@ -3047,6 +3122,12 @@ export function MapStage() {
       setMeasureNotice('');
     }
   }, [map3dActive, measureMode]);
+  // 历史模式未勾选当前数据叠加层时强制退出 3D（按钮同时禁用，避免反复切换）。
+  useEffect(() => {
+    if (!historyLocks2D) return;
+    setMap3dEnabled(false);
+    setMap3dSuppressed(true);
+  }, [historyLocks2D]);
   const map3dLeaving = false;
   // 3D 视角控制浮窗：与测量面板一致的面板材质 + 可拖动位置。
   const [map3dControlsPosition, setMap3dControlsPosition] = useState<{
@@ -3092,6 +3173,20 @@ export function MapStage() {
     originY: number;
     pointerId: number;
   } | null>(null);
+  /** 把控制条位置收进当前舞台可见范围（含顶栏遮挡限制）。 */
+  const clampMap3dControlsPosition = useCallback((position: { left: number; top: number }) => {
+    const bar = map3dControlsRef.current;
+    const parent = bar?.offsetParent;
+    if (!bar || !(parent instanceof HTMLElement)) return position;
+    const maxLeft = Math.max(8, parent.clientWidth - bar.offsetWidth - 8);
+    // 顶栏固定覆盖在视口顶部：控制条不能拖到标题栏下面，否则会被压住且拖不回来。
+    const minTop = resolveMapOverlayTopBoundary(parent, 8);
+    const maxTop = Math.max(minTop, parent.clientHeight - bar.offsetHeight - 8);
+    return {
+      left: Math.min(Math.max(position.left, 8), maxLeft),
+      top: Math.min(Math.max(position.top, minTop), maxTop),
+    };
+  }, []);
   const handleMap3dControlsDragStart = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     const bar = map3dControlsRef.current;
@@ -3109,27 +3204,28 @@ export function MapStage() {
     event.preventDefault();
     event.stopPropagation();
   }, []);
-  const handleMap3dControlsDragMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
-    const drag = map3dControlsDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (Math.abs(event.clientX - drag.originX) < 3 && Math.abs(event.clientY - drag.originY) < 3) {
-      return;
-    }
-    const bar = map3dControlsRef.current;
-    const parent = bar?.offsetParent;
-    if (!bar || !(parent instanceof HTMLElement)) return;
-    const parentRect = parent.getBoundingClientRect();
-    const left = event.clientX - parentRect.left - drag.offsetX;
-    const top = event.clientY - parentRect.top - drag.offsetY;
-    const maxLeft = Math.max(8, parent.clientWidth - bar.offsetWidth - 8);
-    const maxTop = Math.max(8, parent.clientHeight - bar.offsetHeight - 8);
-    setMap3dControlsPosition({
-      left: Math.min(Math.max(left, 8), maxLeft),
-      top: Math.min(Math.max(top, 8), maxTop),
-    });
-    event.preventDefault();
-    event.stopPropagation();
-  }, []);
+  const handleMap3dControlsDragMove = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      const drag = map3dControlsDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      if (
+        Math.abs(event.clientX - drag.originX) < 3 &&
+        Math.abs(event.clientY - drag.originY) < 3
+      ) {
+        return;
+      }
+      const bar = map3dControlsRef.current;
+      const parent = bar?.offsetParent;
+      if (!bar || !(parent instanceof HTMLElement)) return;
+      const parentRect = parent.getBoundingClientRect();
+      const left = event.clientX - parentRect.left - drag.offsetX;
+      const top = event.clientY - parentRect.top - drag.offsetY;
+      setMap3dControlsPosition(clampMap3dControlsPosition({ left, top }));
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [clampMap3dControlsPosition],
+  );
   const handleMap3dControlsDragEnd = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const drag = map3dControlsDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
@@ -3138,6 +3234,26 @@ export function MapStage() {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
   }, []);
+  // 视口缩窄、面板展开/收起或顶栏高度变化时，把已拖走的控制条重新收回可见范围。
+  useEffect(() => {
+    if (!map3dActive || !map3dMounted) return undefined;
+    const bar = map3dControlsRef.current;
+    const parent = bar?.offsetParent;
+    if (!bar || !(parent instanceof HTMLElement)) return undefined;
+    const clamp = () => {
+      setMap3dControlsPosition((current) =>
+        current ? clampMap3dControlsPosition(current) : current,
+      );
+    };
+    const observer = new ResizeObserver(clamp);
+    observer.observe(parent);
+    observer.observe(bar);
+    window.addEventListener('resize', clamp);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', clamp);
+    };
+  }, [clampMap3dControlsPosition, map3dActive, map3dMounted]);
   const toggleMap3d = useCallback(() => {
     if (map3dActive) {
       setMap3dEnabled(false);
@@ -3150,6 +3266,8 @@ export function MapStage() {
   // 平视 2D ↔ 3D 互相通过俯仰角手势/键盘切换：降低俯仰进 3D，最大俯仰再增大切回 2D。
   useEffect(() => {
     const handleEnter3D = () => {
+      // 历史模式未叠加当前数据时，俯仰手势/快捷键也不能把地图拉进 3D。
+      if (historyLocks2D) return;
       setMap3dSuppressed(false);
       setMap3dEnabled(true);
     };
@@ -3163,7 +3281,7 @@ export function MapStage() {
       window.removeEventListener('yct:map3d-enter-3d', handleEnter3D);
       window.removeEventListener('yct:map3d-exit-3d', handleExit3D);
     };
-  }, []);
+  }, [historyLocks2D]);
   const shapeOverlaySource = useMemo(() => {
     // 规划路线时也保留 2.5D 体块作为城市上下文，不再整片隐藏。
     const focusedShape = focusedMarkerId
@@ -3424,8 +3542,10 @@ export function MapStage() {
         mapSpatialProfile?.verticalTolerance ?? 0,
         mapSpatialProfile?.worldId ?? 'lindong-overworld',
       );
+      // 区域/楼栋等面状 POI 也要参与道路接入索引，否则 /map 的方案预览会把它们
+      // 退回直线估算；点状 POI 与入口子 POI 的既有优先级不变。
       const markerRoadAccessIndex = graph
-        ? buildMarkerRoadAccessIndex(staticPointMarkers, graph)
+        ? buildMarkerRoadAccessIndex([...staticPointMarkers, ...staticShapeMarkers], graph)
         : new Map<string, RoadAccessCandidate[]>();
 
       if (cancelled) {
@@ -3453,6 +3573,7 @@ export function MapStage() {
     mapSpatialProfile?.verticalTolerance,
     roadNetworkSource,
     staticPointMarkers,
+    staticShapeMarkers,
   ]);
   const roadRoutingGraph = roadRoutingSnapshot.graph;
   const markerRoadAccessIndex = roadRoutingSnapshot.markerRoadAccessIndex;
@@ -3819,6 +3940,7 @@ export function MapStage() {
         coordinates: label.coordinates,
         label: label.label,
         color: label.color,
+        segmentId: label.id,
       })),
       markerIds: selectedRouteOption.markerIds,
       stopMarkerIds,
@@ -3947,6 +4069,27 @@ export function MapStage() {
       pending: visibleTiles.tiles.length - loaded - missing,
     };
   }, [activeHistoryVersion, historyTileStatuses, visibleTiles]);
+  useEffect(() => {
+    if (!activeHistoryVersion || !historyTileSummary || historyTileSummary.missing <= 0) {
+      historyMissingToastKeyRef.current = '';
+      return undefined;
+    }
+    const key = `${activeHistoryVersion.id}:${activeTileZoom}`;
+    if (historyMissingToastKeyRef.current === key) {
+      return undefined;
+    }
+    // 瓦片会一张张回包，等缺失数量稳定后再提示一次，避免连续弹出。
+    const timer = window.setTimeout(() => {
+      historyMissingToastKeyRef.current = key;
+      publishToastRequested({
+        message: t('map.history.tileMissing', { count: historyTileSummary.missing }),
+        tone: 'warning',
+        durationMs: 6000,
+        dedupeKey: `map-history-tile-missing:${key}`,
+      });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [activeHistoryVersion, activeTileZoom, historyTileSummary, t]);
   useEffect(() => {
     if (!poiCategoryId && publicPoiCategories.length > 0) {
       setPoiCategoryId(publicPoiCategories[0].id);
@@ -4151,9 +4294,71 @@ export function MapStage() {
     [map3dMounted],
   );
 
+  // 平移函数随渲染变化；键盘循环只注册一次，用 ref 取最新实现。
+  const panByScreenDeltaRef = useRef(panByScreenDelta);
+  panByScreenDeltaRef.current = panByScreenDelta;
+
   // WASD 与方向键平移地图；输入框、可编辑区域和带修饰键的组合键不拦截。
+  // 与 3D 视角键一致：按住时按时间连续累计，支持多个方向键同时按下，
+  // 既不会出现系统按键重复造成的顿挫，也不需要每帧重新判断按键语义。
   useEffect(() => {
-    const panStepPixels = 64;
+    /** 平移速度（像素/秒）；约 0.1 秒的轻点仍接近旧版一次 64px 步进。 */
+    const panSpeed = 640;
+    const pressedKeys = new Set<string>();
+    let frameId = 0;
+    let lastTimestamp = 0;
+
+    const isPanKey = (key: string) =>
+      key === 'w' ||
+      key === 'a' ||
+      key === 's' ||
+      key === 'd' ||
+      key === 'arrowup' ||
+      key === 'arrowdown' ||
+      key === 'arrowleft' ||
+      key === 'arrowright';
+
+    const applyHeldKeys = (deltaSeconds: number) => {
+      let deltaX = 0;
+      let deltaY = 0;
+      if (pressedKeys.has('w') || pressedKeys.has('arrowup')) deltaY += panSpeed;
+      if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) deltaY -= panSpeed;
+      if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) deltaX += panSpeed;
+      if (pressedKeys.has('d') || pressedKeys.has('arrowright')) deltaX -= panSpeed;
+      if (deltaX !== 0 || deltaY !== 0) {
+        panByScreenDeltaRef.current(deltaX * deltaSeconds, deltaY * deltaSeconds);
+      }
+    };
+
+    const tick = (timestamp: number) => {
+      frameId = 0;
+      if (pressedKeys.size === 0) {
+        lastTimestamp = 0;
+        return;
+      }
+      const deltaSeconds = lastTimestamp
+        ? Math.min(0.1, Math.max(0, (timestamp - lastTimestamp) / 1000))
+        : 0;
+      lastTimestamp = timestamp;
+      applyHeldKeys(deltaSeconds);
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    const ensureLoop = () => {
+      if (frameId !== 0) return;
+      lastTimestamp = 0;
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    const clearPressedKeys = () => {
+      pressedKeys.clear();
+      if (frameId !== 0) {
+        window.cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+      lastTimestamp = 0;
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -4164,6 +4369,7 @@ export function MapStage() {
       ) {
         return;
       }
+      if (event.isComposing) return;
       if (event.target instanceof HTMLElement) {
         if (
           event.target.isContentEditable ||
@@ -4173,25 +4379,41 @@ export function MapStage() {
         }
       }
       const key = event.key.toLowerCase();
-      let deltaX = 0;
-      let deltaY = 0;
-      if (key === 'w' || key === 'arrowup') {
-        deltaY = panStepPixels;
-      } else if (key === 's' || key === 'arrowdown') {
-        deltaY = -panStepPixels;
-      } else if (key === 'a' || key === 'arrowleft') {
-        deltaX = panStepPixels;
-      } else if (key === 'd' || key === 'arrowright') {
-        deltaX = -panStepPixels;
-      } else {
-        return;
-      }
+      if (!isPanKey(key)) return;
       event.preventDefault();
-      panByScreenDelta(deltaX, deltaY);
+      if (event.repeat) return;
+      pressedKeys.add(key);
+      ensureLoop();
     };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!pressedKeys.delete(key)) return;
+      if (pressedKeys.size === 0) {
+        if (frameId !== 0) {
+          window.cancelAnimationFrame(frameId);
+          frameId = 0;
+        }
+        lastTimestamp = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) clearPressedKeys();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [panByScreenDelta]);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearPressedKeys);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearPressedKeys();
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearPressedKeys);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   const resetView = useCallback(() => {
     if (map3dMounted && map3dControllerRef.current) {
@@ -5686,6 +5908,7 @@ export function MapStage() {
             endpointQuery={routeEndpointQuery}
             mapCenterCoordinates={[mapView.centerX, mapView.centerZ]}
             secondaryPoiIndex={secondaryPoiIndex}
+            navigationAvailable={webglRenderAvailable}
             options={currentRoutePlanOptions}
             sortMode={routePlanSortMode}
             status={currentRoutePlanStatus}
@@ -6549,40 +6772,6 @@ export function MapStage() {
           </div>
         ) : null}
 
-        {activeHistoryVersion && historyTileSummary && historyTileSummary.pending > 0 ? (
-          <div className="map-history-tile-status" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              hourglass_top
-            </span>
-            <span>{t('map.history.tileLoading', { name: activeHistoryVersion.name })}</span>
-          </div>
-        ) : activeHistoryVersion && historyTileSummary && historyTileSummary.missing > 0 ? (
-          <div className="map-history-tile-status is-missing" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              report
-            </span>
-            <span>{t('map.history.tileMissing', { count: historyTileSummary.missing })}</span>
-          </div>
-        ) : null}
-
-        {historyNotice ? (
-          <div className="map-history-notice" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              info
-            </span>
-            <span>{getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}</span>
-          </div>
-        ) : null}
-
-        {loadStatus === 'ready' && roadRoutingStatus === 'loading' ? (
-          <div className="map-routing-status" role="status">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              route
-            </span>
-            <span>{t('map.routingStatus.projecting')}</span>
-          </div>
-        ) : null}
-
         {poiCoordinatePickMode ? (
           <div className="map-coordinate-pick-hint" role="status">
             <span className="material-symbols-outlined" aria-hidden="true">
@@ -6636,6 +6825,36 @@ export function MapStage() {
                     })
                   : t('map.source.unavailable')}
             </MapHudChip>
+            {activeHistoryVersion && historyTileSummary && historyTileSummary.pending > 0 ? (
+              <MapHudChip
+                variant="source"
+                role="status"
+                icon="hourglass_top"
+                title={t('map.history.tileLoading', { name: activeHistoryVersion.name })}
+              >
+                {t('map.history.tileLoading', { name: activeHistoryVersion.name })}
+              </MapHudChip>
+            ) : null}
+            {historyNotice ? (
+              <MapHudChip
+                variant="source"
+                role="status"
+                icon="info"
+                title={getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
+              >
+                {getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
+              </MapHudChip>
+            ) : null}
+            {loadStatus === 'ready' && roadRoutingStatus === 'loading' ? (
+              <MapHudChip
+                variant="source"
+                role="status"
+                icon="route"
+                title={t('map.routingStatus.projecting')}
+              >
+                {t('map.routingStatus.projecting')}
+              </MapHudChip>
+            ) : null}
             <MapHudChip variant="coordinate" icon={nearbySearchCenter ? 'gps_fixed' : 'near_me'}>
               {nearbySearchCenter
                 ? `X ${formatMapCoordinate(nearbySearchCenter.coordinates[0])} / Z ${formatMapCoordinate(nearbySearchCenter.coordinates[1])}`
@@ -6651,8 +6870,11 @@ export function MapStage() {
             areaColorByCategory={areaColorByCategory}
             browseMode={browseMode}
             courtyardAreaIds={courtyardAreaIds}
-            currentLocation={map3dCurrentLocation}
+            currentLocation={
+              activeHistoryVersion && !historyOverlaysFromCurrentData ? null : map3dCurrentLocation
+            }
             externalControls
+            viewControlsLocked={historyLocks2D}
             flatView={!map3dActive}
             focusedMarkerId={focusedMarkerId}
             focusedTransitLineInfo={map3dFocusedTransitLineInfo}
@@ -6670,7 +6892,10 @@ export function MapStage() {
             initialZoom={mapView.zoom}
             leaving={map3dLeaving}
             markerIconBaseUrl={markerIconBaseUrl}
-            markers={markerSnapshot}
+            // 历史地图只渲染所选版本的瓦片；当前 POI/玩家/体块都要隐藏，
+            // 除非用户显式勾选「叠加当前数据」。否则 3D 平视层会盖住历史瓦片，
+            // 看起来像历史地图没有加载。
+            markers={activeHistoryVersion && !historyOverlaysFromCurrentData ? [] : markerSnapshot}
             onClose={() => {
               setMap3dEnabled(false);
               setMap3dSuppressed(true);
@@ -6684,13 +6909,19 @@ export function MapStage() {
               if (localized) handleMapMarkerActivate(localized);
             }}
             onViewChange={handleMap3dViewChange}
-            routePlan={map3dRoutePlan}
+            routePlan={
+              activeHistoryVersion && !historyOverlaysFromCurrentData ? null : map3dRoutePlan
+            }
             safeInset={map3dSafeInset}
             showLinearFeatures={linearFeaturesVisible}
             showMarkers={markersVisible}
             showPlayers={playersVisible}
-            tileTemplate={currentTileTemplate ?? ''}
-            tileZoomRange={activeTileProvider?.zoomRange ?? undefined}
+            // 3D 渲染器在 2D 平视模式也负责铺地面，必须跟随历史版本模板，
+            // 否则画布会用当前瓦片覆盖下面的历史瓦片层。
+            tileTemplate={tileTemplate ?? ''}
+            tileZoomRange={
+              activeHistoryVersion?.zoomRange ?? activeTileProvider?.zoomRange ?? undefined
+            }
           />
         ) : null}
         {hasMapOverlay || Boolean(visibleTiles?.tiles.length) ? (
@@ -7456,8 +7687,9 @@ export function MapStage() {
             className={map3dActive ? 'is-active' : undefined}
             icon="view_in_ar"
             label={t('map.toolbar.toggle3d')}
-            title={t('map.layer.map3dHint')}
+            title={historyLocks2D ? t('map.history.3dNeedsOverlay') : t('map.layer.map3dHint')}
             aria-pressed={map3dActive}
+            disabled={historyLocks2D}
             onClick={toggleMap3d}
           />
         ) : null}
@@ -7534,11 +7766,12 @@ export function MapStage() {
                 title={t('map.3d.rotateLeft')}
                 onClick={() => {
                   lastControlsInteractionRef.current = Date.now();
-                  map3dControllerRef.current?.rotateBy(-15);
+                  // 与 Q 键的调换保持一致：左转按钮使用与 Q 相同的旋转方向。
+                  map3dControllerRef.current?.rotateBy(15);
                 }}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
-                  rotate_left
+                  turn_left
                 </span>
               </button>
               <button
@@ -7604,11 +7837,11 @@ export function MapStage() {
                 title={t('map.3d.rotateRight')}
                 onClick={() => {
                   lastControlsInteractionRef.current = Date.now();
-                  map3dControllerRef.current?.rotateBy(15);
+                  map3dControllerRef.current?.rotateBy(-15);
                 }}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
-                  rotate_right
+                  turn_right
                 </span>
               </button>
             </>
@@ -7638,19 +7871,23 @@ export function MapStage() {
           <div
             ref={browseModeControlWrapRef}
             className={
-              browseModeLabelsCompact
+              compactMapModeLabels
                 ? 'map-browse-mode-control-wrap is-label-compact'
                 : 'map-browse-mode-control-wrap'
             }
+            data-mode-count={mapModeOptions.length}
           >
             <SegmentedControl
               className="map-browse-mode-control"
               role="tablist"
               ariaLabel={t('map.layer.modeAria')}
-              value={browseMode}
-              onChange={setBrowseMode}
-              options={mapBrowseModes.map((mode) => ({
+              value={activeMapMode}
+              onChange={selectMapMode}
+              options={mapModeOptions.map((mode) => ({
                 value: mode.value,
+                // 紧凑模式会隐藏非选中项文字，这里保留可访问名称与悬停提示。
+                ariaLabel: t(mode.labelKey),
+                title: t(mode.labelKey),
                 label: (
                   <>
                     <span className="material-symbols-outlined" aria-hidden="true">
@@ -7662,7 +7899,7 @@ export function MapStage() {
               }))}
             />
           </div>
-          {browseMode === 'satellite' && tileProviders.length > 1 ? (
+          {activeMapMode === 'satellite' && tileProviders.length > 1 ? (
             <label className="map-tile-provider-select">
               <span className="material-symbols-outlined" aria-hidden="true">
                 map
@@ -7683,169 +7920,177 @@ export function MapStage() {
               </span>
             </label>
           ) : null}
-          <section className="map-history-panel" aria-label={t('map.history.title')}>
-            <div className="map-history-header">
-              <span className="material-symbols-outlined" aria-hidden="true">
-                history
-              </span>
-              <strong>{t('map.history.title')}</strong>
-              {activeHistoryVersion ? (
-                <span className="map-history-badge">
-                  {historyPosition >= 0
-                    ? t('map.history.position', {
-                        index: historyPosition + 1,
-                        total: navigableHistoryVersions.length,
-                      })
-                    : t('map.history.unknownPosition')}
-                </span>
-              ) : null}
-            </div>
+          {activeMapMode === 'history' ? (
+            <section className="map-history-panel" aria-label={t('map.history.title')}>
+              {sortedHistoryVersions.length === 0 ? (
+                <p className="map-history-note">{t('map.history.empty')}</p>
+              ) : (
+                <>
+                  <label className="map-tile-provider-select map-history-version-field">
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      history
+                    </span>
+                    <span>
+                      <strong>{t('map.history.versionLabel')}</strong>
+                      <select
+                        className="map-history-select"
+                        value={historyVersionId ?? ''}
+                        aria-label={t('map.history.selectAria')}
+                        onChange={(event) =>
+                          selectHistoryVersion(event.currentTarget.value || null)
+                        }
+                      >
+                        <option value="">{t('map.history.optionCurrent')}</option>
+                        {sortedHistoryVersions.map((version) => (
+                          <option value={version.id} key={version.id}>
+                            {formatHistoryVersionOption(version, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </span>
+                  </label>
 
-            {sortedHistoryVersions.length === 0 ? (
-              <p className="map-history-note">{t('map.history.empty')}</p>
-            ) : (
-              <>
-                <select
-                  className="map-history-select"
-                  value={historyVersionId ?? ''}
-                  aria-label={t('map.history.selectAria')}
-                  onChange={(event) => selectHistoryVersion(event.currentTarget.value || null)}
-                >
-                  <option value="">{t('map.history.optionCurrent')}</option>
-                  {sortedHistoryVersions.map((version) => (
-                    <option value={version.id} key={version.id}>
-                      {formatHistoryVersionOption(version, t)}
-                    </option>
-                  ))}
-                </select>
+                  <div className="map-history-switch">
+                    <Button
+                      variant="secondary"
+                      disabled={!previousHistoryVersion}
+                      aria-keyshortcuts="Alt+ArrowLeft"
+                      onClick={() =>
+                        previousHistoryVersion && selectHistoryVersion(previousHistoryVersion.id)
+                      }
+                    >
+                      {t('map.history.previous')}
+                    </Button>
+                    <span className="map-history-position">
+                      {activeHistoryVersion
+                        ? historyPosition >= 0
+                          ? t('map.history.position', {
+                              index: historyPosition + 1,
+                              total: navigableHistoryVersions.length,
+                            })
+                          : t('map.history.unknownPosition')
+                        : t('map.history.currentCaption')}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      disabled={!nextHistoryVersion}
+                      aria-keyshortcuts="Alt+ArrowRight"
+                      onClick={() =>
+                        nextHistoryVersion && selectHistoryVersion(nextHistoryVersion.id)
+                      }
+                    >
+                      {t('map.history.next')}
+                    </Button>
+                  </div>
 
-                <div className="map-history-switch">
-                  <Button
-                    variant="secondary"
-                    disabled={!previousHistoryVersion}
-                    aria-keyshortcuts="Alt+ArrowLeft"
-                    onClick={() =>
-                      previousHistoryVersion && selectHistoryVersion(previousHistoryVersion.id)
-                    }
-                  >
-                    {t('map.history.previous')}
-                  </Button>
-                  <span className="map-history-position">
-                    {activeHistoryVersion
-                      ? historyPosition >= 0
-                        ? t('map.history.position', {
-                            index: historyPosition + 1,
-                            total: navigableHistoryVersions.length,
-                          })
-                        : t('map.history.unknownPosition')
-                      : t('map.history.currentCaption')}
-                  </span>
-                  <Button
-                    variant="secondary"
-                    disabled={!nextHistoryVersion}
-                    aria-keyshortcuts="Alt+ArrowRight"
-                    onClick={() =>
-                      nextHistoryVersion && selectHistoryVersion(nextHistoryVersion.id)
-                    }
-                  >
-                    {t('map.history.next')}
-                  </Button>
-                </div>
-
-                {activeHistoryVersion ? (
-                  <>
-                    <p className="map-history-note">
-                      {formatHistoryVersionMeta(activeHistoryVersion, t)}
-                    </p>
-                    <label className="map-history-current-data">
-                      <input
-                        type="checkbox"
-                        checked={historyOverlaysFromCurrentData}
-                        onChange={(event) => {
-                          const checked = event.currentTarget.checked;
-                          setHistoryOverlaysFromCurrentData(checked);
-                          setMarkersVisible(checked);
-                          setPlayersVisible(checked);
-                          setLinearFeaturesVisible(checked);
-                        }}
-                      />
-                      <span>{t('map.history.showCurrentData')}</span>
-                    </label>
-                    {historyOverlaysFromCurrentData ? (
-                      <p className="map-history-warning">{t('map.history.currentDataBadge')}</p>
-                    ) : null}
-                    <div className="map-history-actions">
-                      <Button variant="secondary" onClick={() => void shareHistoryView()}>
-                        {t('map.history.share')}
-                      </Button>
-                      <Button variant="secondary" onClick={returnToCurrentMap}>
-                        {t('map.history.returnCurrent')}
-                      </Button>
-                    </div>
-                    {historyShareStatus ? (
-                      <p className="map-history-note" role="status">
-                        {historyShareStatus}
+                  {activeHistoryVersion ? (
+                    <>
+                      <p className="map-history-note">
+                        {formatHistoryVersionMeta(activeHistoryVersion, t)}
                       </p>
-                    ) : null}
-                  </>
-                ) : null}
-              </>
-            )}
+                      <label className="map-history-current-data">
+                        <input
+                          type="checkbox"
+                          checked={historyOverlaysFromCurrentData}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            setHistoryOverlaysFromCurrentData(checked);
+                            setMarkersVisible(checked);
+                            setPlayersVisible(checked);
+                            setLinearFeaturesVisible(checked);
+                          }}
+                        />
+                        <span>{t('map.history.showCurrentData')}</span>
+                      </label>
+                      {historyOverlaysFromCurrentData ? (
+                        <p className="map-history-warning">{t('map.history.currentDataBadge')}</p>
+                      ) : null}
+                      <div className="map-history-actions">
+                        <Button
+                          variant="secondary"
+                          icon="share"
+                          onClick={() => void shareHistoryView()}
+                        >
+                          {t('map.history.share')}
+                        </Button>
+                      </div>
+                      {historyShareStatus ? (
+                        <p className="map-history-note" role="status">
+                          {historyShareStatus}
+                        </p>
+                      ) : null}
+                    </>
+                  ) : null}
+                </>
+              )}
 
-            {historyNotice ? (
-              <p className="map-history-warning" role="status">
-                {getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
-              </p>
-            ) : null}
-          </section>
+              {historyNotice ? (
+                <p className="map-history-warning" role="status">
+                  {getMapHistoryNoticeText(historyNotice, activeHistoryVersion, t)}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
           <p className="map-layer-note">
-            {browseMode === 'satellite'
-              ? t('map.layer.noteSatellite', {
-                  name:
-                    activeTileProviderName ??
-                    activeTileProvider?.name ??
-                    t('map.source.tileFallback'),
-                })
-              : browseMode === 'road-network'
-                ? t('map.layer.noteRoadNetwork')
-                : t('map.layer.noteTraffic')}
+            {activeMapMode === 'history'
+              ? t('map.layer.noteHistory')
+              : activeMapMode === 'satellite'
+                ? t('map.layer.noteSatellite', {
+                    name:
+                      activeTileProviderName ??
+                      activeTileProvider?.name ??
+                      t('map.source.tileFallback'),
+                  })
+                : activeMapMode === 'road-network'
+                  ? t('map.layer.noteRoadNetwork')
+                  : t('map.layer.noteTraffic')}
           </p>
-          <div className="map-layer-option-list">
-            <MapLayerToggle
-              icon="location_on"
-              title={t('map.layer.markers')}
-              detail={markersVisible ? t('map.layer.markersVisible') : t('map.layer.markersHidden')}
-              checked={markersVisible}
-              onChange={setMarkersVisible}
-            />
-            <MapLayerToggle
-              icon="person_pin_circle"
-              title={t('map.layer.players')}
-              detail={playersVisible ? t('map.layer.playersVisible') : t('map.layer.playersHidden')}
-              checked={playersVisible}
-              onChange={setPlayersVisible}
-            />
-            <MapLayerToggle
-              icon="route"
-              title={t('map.layer.linearFeatures')}
-              detail={
-                linearFeaturesVisible
-                  ? t('map.layer.linearFeaturesVisible')
-                  : t('map.layer.linearFeaturesHidden')
-              }
-              checked={linearFeaturesVisible}
-              onChange={setLinearFeaturesVisible}
-            />
-          </div>
-          <Button
-            variant="primary"
-            icon="add_location_alt"
-            disabled={publicPoiCategories.length === 0}
-            onClick={() => setPoiSubmitDialogOpen(true)}
-          >
-            {t('map.layer.submitPoi')}
-          </Button>
-          {poiSubmitStatus ? <p className="map-source-note">{poiSubmitStatus}</p> : null}
+          {activeMapMode !== 'history' || historyOverlaysFromCurrentData ? (
+            <div className="map-layer-option-list">
+              <MapLayerToggle
+                icon="location_on"
+                title={t('map.layer.markers')}
+                detail={
+                  markersVisible ? t('map.layer.markersVisible') : t('map.layer.markersHidden')
+                }
+                checked={markersVisible}
+                onChange={setMarkersVisible}
+              />
+              <MapLayerToggle
+                icon="person_pin_circle"
+                title={t('map.layer.players')}
+                detail={
+                  playersVisible ? t('map.layer.playersVisible') : t('map.layer.playersHidden')
+                }
+                checked={playersVisible}
+                onChange={setPlayersVisible}
+              />
+              <MapLayerToggle
+                icon="route"
+                title={t('map.layer.linearFeatures')}
+                detail={
+                  linearFeaturesVisible
+                    ? t('map.layer.linearFeaturesVisible')
+                    : t('map.layer.linearFeaturesHidden')
+                }
+                checked={linearFeaturesVisible}
+                onChange={setLinearFeaturesVisible}
+              />
+            </div>
+          ) : null}
+          {activeMapMode !== 'history' ? (
+            <>
+              <Button
+                variant="primary"
+                icon="add_location_alt"
+                disabled={publicPoiCategories.length === 0}
+                onClick={() => setPoiSubmitDialogOpen(true)}
+              >
+                {t('map.layer.submitPoi')}
+              </Button>
+              {poiSubmitStatus ? <p className="map-source-note">{poiSubmitStatus}</p> : null}
+            </>
+          ) : null}
         </aside>
       ) : null}
       {lineInfoDialogOpen && focusedTransitLine ? (
@@ -9506,6 +9751,7 @@ function RoutePlanDraftCard({
   endpointQuery,
   mapCenterCoordinates,
   secondaryPoiIndex,
+  navigationAvailable,
   options,
   sortMode,
   status,
@@ -9535,6 +9781,7 @@ function RoutePlanDraftCard({
   endpointQuery: string;
   mapCenterCoordinates: [number, number];
   secondaryPoiIndex: ReadonlyMap<string, SecondaryPoiLink[]>;
+  navigationAvailable: boolean;
   options: RoutePlanOption[];
   sortMode: RoutePlanSortMode;
   status: RoutePlanStatus;
@@ -9558,6 +9805,26 @@ function RoutePlanDraftCard({
   const selectedOptionBadges = selectedOption
     ? getRouteOptionBadges(selectedOption, options, t)
     : [];
+  const selectedNavigationMode = selectedOption
+    ? getNavigationModeForRouteOption(selectedOption)
+    : null;
+  const navigationHref =
+    navigationAvailable && selectedOption && selectedNavigationMode
+      ? appPath(
+          buildMapNavigationPath({
+            destination: draft.destination,
+            destinationId: isPlayerLocationMarkerId(draft.destinationId)
+              ? undefined
+              : draft.destinationId,
+            destinationLabel: draft.destinationLabel,
+            mode: selectedNavigationMode,
+            optionId: selectedOption.id,
+            origin: draft.origin,
+            originId: isPlayerLocationMarkerId(draft.originId) ? undefined : draft.originId,
+            originLabel: draft.originLabel,
+          }),
+        )
+      : null;
   const hasEnabledModes = routeTransportModeOptions.some((mode) => enabledModes[mode.mode]);
   const allModesEnabled = routeTransportModeOptions.every((mode) => enabledModes[mode.mode]);
   const enabledModeLabels = routeTransportModeOptions
@@ -10108,16 +10375,26 @@ function RoutePlanDraftCard({
                         ) : null}
                         {isSelected ? (
                           <div className="map-route-reminder">
-                            <button
-                              type="button"
-                              className="map-route-reminder-button"
-                              onClick={() => void createOptionReminder()}
-                            >
-                              <span className="material-symbols-outlined" aria-hidden="true">
-                                notifications_active
-                              </span>
-                              {t('map.route.reminder.create')}
-                            </button>
+                            <div className="map-route-reminder-actions">
+                              <button
+                                type="button"
+                                className="map-route-reminder-button"
+                                onClick={() => void createOptionReminder()}
+                              >
+                                <span className="material-symbols-outlined" aria-hidden="true">
+                                  notifications_active
+                                </span>
+                                {t('map.route.reminder.create')}
+                              </button>
+                              {navigationHref ? (
+                                <a className="map-route-navigation-link" href={navigationHref}>
+                                  <span className="material-symbols-outlined" aria-hidden="true">
+                                    navigation
+                                  </span>
+                                  {t('map.navigation.start')}
+                                </a>
+                              ) : null}
+                            </div>
                             {reminderMessage ? (
                               <p className="map-route-reminder-note">{reminderMessage}</p>
                             ) : null}
@@ -14852,7 +15129,9 @@ function projectLinearPoiMarkers(
 
     const [centerX, centerZ] = labelAnchor;
     const roadKind = getRoadMarkerKind(marker);
-    const label = formatMarkerDisplayName(marker.label);
+    const label = isTransitLineMarker(marker)
+      ? formatTransitLineShortLabel(formatMarkerDisplayName(marker.label))
+      : formatMarkerDisplayName(marker.label);
     const hideMarkerIcon = Boolean(marker.spatial?.hideMarkerIcon);
     const dynamicSymbol = hideMarkerIcon ? undefined : resolveMarkerDynamicSymbol(marker);
     const highwayIconUrl =

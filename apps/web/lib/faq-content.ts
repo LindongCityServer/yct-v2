@@ -366,6 +366,13 @@ export const faqGroups: FaqGroup[] = [
         keywords: ['实时位置', '玩家离线', '定位不准', '位置轮询'],
       },
       {
+        id: 'route-navigation-position',
+        question: '路线导航会跟随我的实时位置吗？',
+        answer:
+          '目前的“开始导航”是模拟导航：它按已规划路线和估算速度演示整段行程，不会读取或跟随玩家实时位置，准备页也会标明这一点。之后若接入实时位置，会另行处理更新间隔和观测延迟。',
+        keywords: ['路线导航', '模拟导航', '实时位置', '跟随', 'GPS', '定位延迟'],
+      },
+      {
         id: 'directional-stop-location',
         question: '为什么同一车站在不同线路或方向上显示的停靠位置不同？',
         answer:

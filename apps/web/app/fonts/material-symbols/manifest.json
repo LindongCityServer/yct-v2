@@ -2,7 +2,7 @@
   "family": "Material Symbols Outlined",
   "axes": "opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200",
   "source": "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200",
-  "iconCount": 342,
+  "iconCount": 344,
   "icons": [
     "accessible",
     "accessible_forward",
@@ -106,6 +106,7 @@
     "edit_note",
     "elevator",
     "error",
+    "error_outline",
     "escalator",
     "event_available",
     "event_busy",
@@ -161,6 +162,7 @@
     "layers",
     "leaderboard",
     "link",
+    "link_off",
     "list",
     "list_alt",
     "local_fire_department",
@@ -207,6 +209,7 @@
     "partly_cloudy_day",
     "partly_cloudy_night",
     "passkey",
+    "pause",
     "payments",
     "pending",
     "pentagon",
@@ -220,6 +223,7 @@
     "pin",
     "pin_drop",
     "place",
+    "play_arrow",
     "play_circle",
     "playlist_add",
     "polyline",
@@ -248,8 +252,6 @@
     "restaurant",
     "road",
     "rocket_launch",
-    "rotate_left",
-    "rotate_right",
     "route",
     "rule",
     "run_circle",
@@ -347,5 +349,5 @@
     "wifi_off",
     "woman"
   ],
-  "fontBytes": 313484
+  "fontBytes": 313568
 }
