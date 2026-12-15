@@ -1106,6 +1106,17 @@ export function MapStage() {
     observer.observe(wrapper);
     return () => observer.disconnect();
   }, [browseMode, layerPanelOpen]);
+  /**
+   * HUD 坐标提示按指针类型取词：触屏没有光标，改用「手指移动屏幕」，桌面保留「移动光标」。
+   */
+  const [coarsePointer, setCoarsePointer] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(pointer: coarse)');
+    const sync = () => setCoarsePointer(query.matches);
+    sync();
+    query.addEventListener('change', sync);
+    return () => query.removeEventListener('change', sync);
+  }, []);
   const [markersVisible, setMarkersVisible] = useState(true);
   const [playersVisible, setPlayersVisible] = useState(true);
   const [linearFeaturesVisible, setLinearFeaturesVisible] = useState(true);
@@ -6860,7 +6871,7 @@ export function MapStage() {
                 ? `X ${formatMapCoordinate(nearbySearchCenter.coordinates[0])} / Z ${formatMapCoordinate(nearbySearchCenter.coordinates[1])}`
                 : cursorWorld
                   ? `X ${formatMapCoordinate(cursorWorld.x)} / Z ${formatMapCoordinate(cursorWorld.z)}`
-                  : t('map.hud.cursor')}
+                  : t(coarsePointer ? 'map.hud.cursorTouch' : 'map.hud.cursor')}
             </MapHudChip>
           </div>
         </div>
