@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>雨城通地图与空间能力评估 · 基础 GIS 建设建议（2026-12-15）</title>
+<style>
+  :root {
+    --ink: #17202a;
+    --ink-2: #46505c;
+    --ink-3: #6b7683;
+    --line: #dfe4ea;
+    --line-2: #eef1f4;
+    --bg: #ffffff;
+    --bg-2: #f7f9fb;
+    --accent: #1f6feb;
+    --accent-soft: #eaf1fe;
+    --danger: #b42318;
+    --danger-soft: #fdecea;
+    --warn: #b54708;
+    --warn-soft: #fff4e5;
+    --ok: #067647;
+    --ok-soft: #e8f5ee;
+    --muted: #667085;
+    --muted-soft: #f2f4f7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Source Han Sans SC", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.72;
+    font-size: 15px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 40px 28px 96px; }
+  header.doc { border-bottom: 3px solid var(--ink); padding-bottom: 22px; margin-bottom: 30px; }
+  .kicker { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 30px; line-height: 1.35; margin: 10px 0 8px; letter-spacing: -.01em; }
+  .sub { color: var(--ink-2); font-size: 14px; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: 12.5px; color: var(--ink-3); }
+  .meta-row b { color: var(--ink-2); font-weight: 600; }
+  h2 { font-size: 21px; margin: 46px 0 14px; padding-left: 12px; border-left: 4px solid var(--accent); }
+  h3 { font-size: 16.5px; margin: 28px 0 10px; }
+  h4 { font-size: 14.5px; margin: 20px 0 8px; color: var(--ink-2); }
+  p { margin: 10px 0; }
+  ul, ol { margin: 8px 0 12px; padding-left: 22px; }
+  li { margin: 5px 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 12.6px;
+    background: var(--bg-2);
+    border: 1px solid var(--line-2);
+    border-radius: 4px;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.2px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+  th { background: var(--bg-2); font-weight: 650; color: var(--ink-2); font-size: 12.6px; }
+  td code { white-space: normal; word-break: break-all; }
+  tbody tr:nth-child(even) td { background: #fcfdfe; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+  .b-block { background: var(--danger-soft); color: var(--danger); }
+  .b-high { background: var(--warn-soft); color: var(--warn); }
+  .b-mid { background: #fffbe6; color: #8a6100; }
+  .b-low { background: var(--muted-soft); color: var(--muted); }
+  .b-ok { background: var(--ok-soft); color: var(--ok); }
+  .b-info { background: var(--accent-soft); color: var(--accent); }
+  .lead {
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-left: 5px solid var(--accent);
+    padding: 18px 20px;
+    border-radius: 6px;
+    margin: 18px 0 24px;
+  }
+  .lead p { margin: 8px 0; }
+  .callout { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 14px 16px; margin: 14px 0; }
+  .callout.warn { border-left: 4px solid var(--warn); background: #fffdf8; }
+  .callout.danger { border-left: 4px solid var(--danger); background: #fffbfa; }
+  .callout.ok { border-left: 4px solid var(--ok); background: #fbfefc; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; background: #fff; }
+  .card h3 { margin-top: 0; }
+  .phase { border: 1px solid var(--line); border-radius: 8px; margin: 14px 0; overflow: hidden; }
+  .phase > .ph-head { display: flex; align-items: baseline; gap: 12px; padding: 12px 18px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
+  .ph-no { font-weight: 800; color: var(--accent); font-size: 13px; letter-spacing: .08em; }
+  .ph-title { font-weight: 700; font-size: 15.5px; }
+  .ph-body { padding: 6px 18px 14px; }
+  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 4px 12px; font-size: 13.4px; margin: 8px 0; }
+  .kv dt { color: var(--ink-3); font-weight: 600; }
+  .kv dd { margin: 0; }
+  .ev { font-size: 12.4px; color: var(--ink-3); }
+  .ev b { color: var(--ink-2); }
+  .small { font-size: 12.6px; color: var(--ink-3); }
+  .score { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .lvl { font-weight: 700; font-size: 12.5px; }
+  .l0 { color: var(--danger); }
+  .l1 { color: var(--warn); }
+  .l2 { color: #8a6100; }
+  .l3 { color: var(--ok); }
+  .num { font-variant-numeric: tabular-nums; }
+  footer.doc { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12.4px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  @media (max-width: 860px) {
+    .grid2 { grid-template-columns: 1fr; }
+    h1 { font-size: 24px; }
+    table { font-size: 12.4px; }
+  }
+  @media print {
+    .wrap { max-width: none; padding: 0; }
+    h2 { break-after: avoid; }
+    .phase, .card, table { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="kicker">GIS READINESS REVIEW · READ-ONLY</div>
+  <h1>雨城通地图与空间能力现状评估<br />以及「基础 GIS」补课路径</h1>
+  <div class="sub">线上站点 https://yct.shangxiaoguan.top/ · 代码基线 yct-v2 <code>b14adf0</code>（2026-12-15）</div>
+  <div class="meta-row">
+    <span><b>评估方式</b> 线上只读 GET + 页面浏览；仓库代码/文档交叉验证</span>
+    <span><b>未做</b> 登录、表单提交、写接口、issue</span>
+    <span><b>结论口径</b> 先结论后证据，标注不确定性</span>
+  </div>
+</header>
+
+<div class="lead">
+  <p><b>一句话结论：</b>雨城通当前的「地图」是一套跑在 Minecraft 世界坐标上的专题地图应用——<b>几何模型、空间查询、路网近似最短路、后台标注编辑与审核链路都已成形</b>，但缺三块地基：<b>显式坐标参考系（CRS）契约</b>、<b>标准要素服务与空间索引</b>、<b>标准空间数据导入导出</b>。因此它已是「GIS 雏形」，但还不是「GIS 平台」。</p>
+  <p><b>关于坐标系的专业判断：</b>雨城通的城市是虚构的、底图来自 Minecraft 世界存档，因此不存在「经纬度/投影」问题，<b>正确的做法不是接 EPSG，而是把现有的世界平面明确定义为本地工程坐标系</b>（建议 <code>CRS:YCT:WORLD</code>：平面直角、单位米、X 向东、Z 向南、Y 向上、按 <code>worldId</code> 分维度）。这项工作成本很小，却是所有下游能力的公分母，应排第一。</p>
+  <p><b>最小能力集完成度（自评）：</b>权限与审核 <span class="badge b-ok">已具备</span>；标注编辑、空间关系、测量、图层 <span class="badge b-info">雏形</span>；要素检索 <span class="badge b-mid">部分</span>；坐标基准、数据交换 <span class="badge b-block">缺失</span>。</p>
+</div>
+
+<h2>1. 结论先行：七条判断</h2>
+
+<table>
+  <thead>
+    <tr><th style="width:52px">#</th><th style="width:150px">判断</th><th>结论与依据</th><th style="width:120px">定性</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>坐标系</td>
+      <td>没有任何 CRS 定义或坐标转换层。全站空间位置是 Minecraft 世界坐标 <code>[x, z]</code>，单位在 UI 明确为「1 格 = 1 米」；uNmINeD 的 <code>zoom</code> 是自有的世界缩放层级（线上 <code>-9…3</code>），不是 Web Mercator XYZ。<code>docs/REQUIREMENTS.md</code> 与 <code>docs/MAP_INTEGRATION.md</code> 自己把原点、轴向、屏幕换算列为「待验证」。真实经纬度只出现在 3D 天空的日出日落计算里（<code>map-3d-scene.tsx:712-713</code>），与地图定位无关。</td>
+      <td><span class="badge b-block">阻断级缺口</span></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>底图与瓦片</td>
+      <td>可用但不是标准 GIS 瓦片服务：<code>tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp</code>，前端以 48 个 <code>&lt;img&gt;</code> 拼贴渲染（非 Canvas/WebGL 底图），靠 region 索引过滤不存在的瓦片；有历史版本瓦片能力（线上 <code>2026-07-18</code> 覆盖 <code>x -102400…14848 / z -25600…19968</code>）。代理只放行 3 个白名单 source，线上仅 <code>fresh-http</code> 可用，<code>safe-https-static</code> 返回 <code>not_configured</code>。</td>
+      <td><span class="badge b-info">雏形</span></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>要素与检索</td>
+      <td>线上标记快照 <b class="num">1035</b> 条、<b class="num">582,185 B</b>，一次全量返回；几何类型含 Point 647、LineString 94、Rectangle 138、MultiRectangle 16、Polygon 30、MultiPolygon 4、MultiPoint 106。检索是前端对全量做文本过滤（<code>map-marker-search.ts</code>），服务端无 bbox/属性过滤——实测给 <code>/api/map/markers</code> 加 bbox 参数仍返回 1035 条。公共 API 有 <code>/map/markers</code>、<code>/map/nearby</code>、<code>/map/along-line</code>、<code>/map/route-plan</code>（OpenAPI 共 10 条路径），但没有 <code>layers</code>/<code>legend</code>/<code>search</code>/<code>geocode</code>（实测 404）。</td>
+      <td><span class="badge b-mid">部分具备</span></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>空间关系</td>
+      <td>已有点到点欧氏距离（<code>map-spatial.ts:19-23</code>）、点在矩形/多边形内（<code>:130-147</code>）、沿线走廊垂距与里程筛选（<code>map-spatial-query.ts:102-145</code>）、基于道路端点中心线的图最短路与逐向指引（线上实测两站间 248 格、5 分钟、含 turn_right 步骤，注明「沿道路估算」）。缺缓冲、相交/叠置、最近邻 kNN、空间连接、拓扑校验；所有检索都是 O(n) 线性扫描（<code>map-spatial.ts:164-197</code>），无空间索引。</td>
+      <td><span class="badge b-info">雏形</span></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>标注与编辑</td>
+      <td>后台已有 GIS 式编辑器：POI 几何（点/线/面/矩形/多形状 + 减法环 + 顶点树 + 坐标输入）与行政区工作台（边界/减去图形/控制点），并有 <code>draft → published → archived</code> 状态流；公众投稿走「已实名 ldpass 用户 → 审核 → 发布」（<code>app/api/map/poi-submissions/route.ts:10-13</code>）。缺顶点捕捉、拓扑约束、版本 diff、编辑锁与并发控制。</td>
+      <td><span class="badge b-info">雏形偏强</span></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>行政区划</td>
+      <td>模型、编辑器、公共只读接口、地图渲染四段链路都在（<code>contracts/src/domain.ts:264-286</code>、<code>map-stage.tsx:1002/1441/3387</code>），但线上 <code>/api/map/administrative-areas</code> 返回 <code>{"items":[]}</code>——<b>能力已备、数据为零、地图上看不到任何区划面</b>。这是「有轮子没货」的典型。</td>
+      <td><span class="badge b-high">高优先级缺口</span></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>导视（wayfinding）</td>
+      <td>地铁导视是<b>版式系统</b>：SVG 按布局坐标渲染（<code>metro-wayfinding-svg.ts:114-140</code>），数据来自 CGo OpenMap 的线路/站序/颜色，<b>不使用地理坐标、无比例尺/指北针/图例/注记避让</b>。它是「制图输出」的候选消费者，但不是 GIS 本体；物料 PNG 导出走 resvg + 审计 + 限流，工程质量较好。</td>
+      <td><span class="badge b-low">展示层</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>2. 现状盘点：哪些是 GIS 雏形，哪些只是展示层</h2>
+
+<p>按「能力等级」分四档：<span class="lvl l0">L0 无</span> / <span class="lvl l1">L1 展示层</span> / <span class="lvl l2">L2 可操作雏形</span> / <span class="lvl l3">L3 平台级</span>。</p>
+
+<table>
+  <thead>
+    <tr><th style="width:150px">模块</th><th style="width:78px">等级</th><th>事实（线上 + 代码）</th><th style="width:290px">证据</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>瓦片底图</td>
+      <td><span class="lvl l2">L2</span></td>
+      <td>uNmINeD 静态源直连 + 自研 <code>&lt;img&gt;</code> 平铺、连续无级缩放、瓦片交叉淡入、region 索引裁剪；代理支持 3 个 source 白名单、10s 上游超时、透明占位瓦片与 <code>X-YCT-Tile-Empty</code> 原因标记。</td>
+      <td class="ev"><b>代码</b> <code>app/api/map/tile-proxy/route.ts:28-92,168-174,211-235</code>；<code>lib/map-tile-templates.ts:37-106</code><br /><b>线上</b> <code>/api/map/tile-providers</code> 返回 2 个 provider、zoomRange <code>-9…3</code> 与 <code>-4…2</code></td>
+    </tr>
+    <tr>
+      <td>POI / 标记</td>
+      <td><span class="lvl l2">L2</span></td>
+      <td>单一 <code>MapMarkerSnapshot</code> 聚合三类来源：旧地图 <code>custom.markers.js</code>、BDSLM 实时玩家、后台已发布 POI（线上 176 条）与线路型 POI（80 条）。有分类体系、语义色、多语言标签、图标映射。分类分布：公交站 258、道路 193、线路 80、地铁站 30…</td>
+      <td class="ev"><b>线上</b> <code>GET /api/map/markers</code> 1035 条 / 582 KB，meta 明确「已合并 176 个本地已发布公开 POI」<br /><b>代码</b> <code>lib/poi-categories.ts:13-89</code>、<code>map-poi-semantic-colors.ts:2-76</code></td>
+    </tr>
+    <tr>
+      <td>检索</td>
+      <td><span class="lvl l2">L2</span></td>
+      <td>前端全文匹配（标签、分类、描述、地址、设施、多语言），拼音能力来自 <code>pinyin-pro</code>；无服务端搜索端点、无倒排索引、无纠错/同义词。公共 API 只能整包拉取后自行过滤。</td>
+      <td class="ev"><b>代码</b> <code>lib/map-marker-search.ts:5-63</code>、<code>lib/client-search.ts</code><br /><b>线上</b> <code>/api/map/search</code> → 404</td>
+    </tr>
+    <tr>
+      <td>路线规划</td>
+      <td><span class="lvl l2">L2</span></td>
+      <td>不是直线示意：从道路端点/中心线标记构建 <code>RoadRouteGraph</code>，节点按 <code>junctionSnapTolerance=60</code> 吸附，按方式成本寻路，输出逐向指引；无法连通时回退直线并在 UI 标注「估算」。接驳、换乘、票价（起步 9 元/3000 m）已建模。</td>
+      <td class="ev"><b>代码</b> <code>lib/map-route-plan/engine.ts:1500</code>、<code>service.ts:296-336</code><br /><b>线上</b> <code>/api/v1/public/map/route-plan</code> 实测：<code>walk-direct 248 格 · 沿道路估算</code>，5 分钟，3 步含转向</td>
+    </tr>
+    <tr>
+      <td>行政区划</td>
+      <td><span class="lvl l1">L1</span></td>
+      <td>六边形能力齐全：<code>AdministrativeArea</code> 模型（country→township→custom、boundary 支持 Rectangle/MultiRectangle/Polygon/MultiPolygon、minus 形状、标签位置绑定 POI、缩放区间、发布状态）、后台工作台、公共接口、地图投影渲染。唯一问题：线上数据为空。</td>
+      <td class="ev"><b>代码</b> <code>packages/contracts/src/domain.ts:264-286</code>、<code>lib/administrative-area-store.ts:1-50</code>、<code>map-stage.tsx:1002,3387</code><br /><b>线上</b> <code>/api/map/administrative-areas</code> → <code>items: []</code></td>
+    </tr>
+    <tr>
+      <td>测量</td>
+      <td><span class="lvl l2">L2</span></td>
+      <td>测距（折线分段累计）与测面积（鞋带公式 + 周长）双模式，含重复点、共线、自交校验与退化阈值；UI 明确「水平投影 · 1 格 = 1 米」。缺方位角、圆/半径、结果导出。</td>
+      <td class="ev"><b>代码</b> <code>lib/map-measure.ts:1-98</code>、<code>lib/i18n-catalog.ts:431</code><br /><b>线上</b> 测量面板「测距/测面积 + 添加点/撤销/清空」</td>
+    </tr>
+    <tr>
+      <td>3D 与高程</td>
+      <td><span class="lvl l2">L2</span></td>
+      <td>three.js 真 3D 视图（<code>map-3d-scene.tsx</code>，7,234 行）渲染区域体块；高度来自离线 heightmap 标定（水域 <code>B=84 → Y≈62.5</code> 对齐海平面 62），另有结构检测脚本产出 POI 候选。高程分析仍是离线 Python，未服务化。</td>
+      <td class="ev"><b>代码</b> <code>components/map-3d-scene.tsx</code>、<code>lib/map-extrusion.ts</code><br /><b>文档</b> <code>docs/HEIGHTMAP_CALIBRATION.md:1-40</code>、<code>docs/MAP_25D_EXTRUSION.md:1-30</code></td>
+    </tr>
+    <tr>
+      <td>图层管理</td>
+      <td><span class="lvl l2">L2</span></td>
+      <td>三种浏览模式（卫星 / 路网 / 交通）+ 三个显示开关（标记点 / 玩家位置 / 线条与标签），偏好写 localStorage；瓦片源、历史版本在 provider 层可切换。没有图层目录模型、无 z-order/透明度/样式编辑、无 WMS/WMTS/MVT。</td>
+      <td class="ev"><b>代码</b> <code>components/map-stage.tsx:666-668,873</code>、<code>map-layer-toggle.tsx</code><br /><b>线上</b> 图层面板实测（见附录 A）</td>
+    </tr>
+    <tr>
+      <td>导视 / 物料</td>
+      <td><span class="lvl l1">L1</span></td>
+      <td>地铁导视与材质模板是排版引擎（mm/px 布局坐标），站点/线路数据仅提供文字与颜色，不参与地理定位；导出 PNG 经 resvg 光栅化，带 SHA-256 审计与匿名限流（6 次/分钟）。</td>
+      <td class="ev"><b>代码</b> <code>lib/metro-wayfinding-svg.ts:114-140</code>、<code>lib/material-renderer.ts:29-82</code>、<code>material-export-rate-limit.ts:6-50</code></td>
+    </tr>
+    <tr>
+      <td>权限与审核</td>
+      <td><span class="lvl l3">L3</span></td>
+      <td>管理员走 ldpass 会话 + 成员角色（super_admin），另有个人 API Token（SHA-256 存储、可撤销、继承 Owner 权限）与远程批量接口（按资源白名单代理原路由）；审计事件、投稿审阅、冲突裁决、图片审阅、导出审计均已落地。缺要素级权限与只读 Key 配额。</td>
+      <td class="ev"><b>代码</b> <code>lib/admin-auth.ts</code>、<code>lib/admin-api-token-store.ts</code>、<code>app/api/admin/map/administrative-areas/route.ts:10-12</code><br /><b>文档</b> <code>docs/ADMIN_REMOTE_API.md:1-80</code></td>
+    </tr>
+    <tr>
+      <td>数据交换</td>
+      <td><span class="lvl l0">L0</span></td>
+      <td>全仓无 GeoJSON / KML / GPX / Shapefile / CSV 解析或导出（仅一份文档提到 GeoJSON 一词）。对外只有 PNG 物料与分享图，对内只有后台 JSON 批量写接口。没有「导出当前视图/图层/选区」能力。</td>
+      <td class="ev"><b>检索</b> <code>grep -ri "geojson|kml|shapefile|gpx|ogr2ogr|proj4"</code> 仅命中 <code>docs/HEIGHTMAP_CALIBRATION.md</code><br /><b>线上</b> 无对应路由</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>3. 「基础 GIS」最小能力集 × 当前站点逐项核对</h2>
+
+<p>以下是按 GIS 专业惯例收敛的最小集（7 项核心 + 3 项支撑）。判断依据只有两条：<b>线上能否用</b>、<b>代码里有没有</b>。</p>
+
+<table>
+  <thead>
+    <tr><th style="width:132px">能力项</th><th style="width:210px">至少应包含</th><th style="width:88px">现状</th><th>缺什么（具体）</th><th style="width:250px">证据</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><b>① 坐标系与投影</b></td>
+      <td>CRS 定义、基准/单位、轴向、原点、坐标转换 API、瓦片金字塔参数</td>
+      <td><span class="badge b-block">缺</span></td>
+      <td>没有 CRS 契约；原点/轴向/屏幕换算仍是「待验证」；瓦片公式 <code>tileX=floor(x·2^z/256)</code> 只在文档里，未固化成共享库与回归测试；无坐标转换适配器（<code>CoordinateTransform</code> 仅是文档建议）；不同 <code>worldId</code> 是否共用坐标未定。</td>
+      <td class="ev"><code>docs/MAP_INTEGRATION.md:60-92</code>（待验证清单）<br /><code>docs/REQUIREMENTS.md:1072-1090</code>（原点/轴向待明确）<br /><code>lib/map-spatial.ts:19-23</code>（纯平面欧氏）</td>
+    </tr>
+    <tr>
+      <td><b>② 图层管理</b></td>
+      <td>图层目录、可见性、z-order、样式、比例依赖、元数据</td>
+      <td><span class="badge b-info">雏形</span></td>
+      <td>图层是硬编码的 3 种模式 + 3 个开关；无图层清单/元数据接口（<code>/api/map/layers</code> 404）；无 z-order、透明度、样式编辑；<code>MapStyleBinding</code> 只服务单体要素，不是图层样式。</td>
+      <td class="ev"><code>components/map-stage.tsx:666-668</code><br /><code>app/api/map/tile-providers/route.ts:25-119</code><br />线上 <code>/api/map/layers</code> → 404</td>
+    </tr>
+    <tr>
+      <td><b>③ 要素查询与检索</b></td>
+      <td>属性 + 空间谓词、bbox、分页、排序、索引、稳定 ID</td>
+      <td><span class="badge b-mid">部分</span></td>
+      <td>无 bbox/属性过滤（实测 bbox 参数被忽略，仍 1035 条）；无分页/cursor；无服务端全文索引；无 ETag/增量同步；<code>nearby</code> 有但半径/分类限定，且同样全表扫描。</td>
+      <td class="ev">线上 <code>/api/map/markers?minX=…</code> 返回 1035 条<br /><code>lib/map-spatial.ts:164-197</code>（线性扫描）<br /><code>app/api/v1/public/map/nearby/route.ts</code></td>
+    </tr>
+    <tr>
+      <td><b>④ 空间关系</b></td>
+      <td>距离/包含/相交/缓冲/最近邻/拓扑</td>
+      <td><span class="badge b-info">雏形</span></td>
+      <td>已有：欧氏距离、点在面内（含多矩形/多多边形）、折线投影与沿线里程、图最短路。缺：buffer、intersects/within/overlaps、kNN、空间连接（POI↔区划↔道路）、拓扑校验（缝隙/重叠/悬挂节点）。</td>
+      <td class="ev"><code>lib/map-spatial.ts:19-23,130-147</code><br /><code>lib/map-spatial-query.ts:102-145</code></td>
+    </tr>
+    <tr>
+      <td><b>⑤ 标注与编辑</b></td>
+      <td>点线面编辑、顶点/捕捉、属性表单、版本、并发</td>
+      <td><span class="badge b-info">雏形偏强</span></td>
+      <td>后台编辑器已支持多形状与顶点树，但<b>无捕捉（顶点/线段/网格）、无拓扑约束、无版本 diff/回滚、无编辑锁与乐观并发</b>；公众侧只能提交点类 POI 投稿，不能在地图上直接画。</td>
+      <td class="ev"><code>docs/EDITOR_WORKSPACE_PLAN.md:87-102</code><br /><code>app/admin/map-areas/editor/page.tsx</code><br /><code>app/api/map/poi-submissions/route.ts:10-50</code></td>
+    </tr>
+    <tr>
+      <td><b>⑥ 数据导入导出</b></td>
+      <td>GeoJSON/CSV/KML、坐标系声明、校验、冲突处理、导出选区</td>
+      <td><span class="badge b-block">缺</span></td>
+      <td>完全没有。只有后台 JSON 批量写（<code>/api/admin/remote/batch</code>）与 PNG 物料导出；无导入模板、无坐标校验、无失败回滚、无图层导出。</td>
+      <td class="ev"><code>docs/ADMIN_REMOTE_API.md:1-80</code><br />全仓格式检索无命中</td>
+    </tr>
+    <tr>
+      <td><b>⑦ 权限与审核</b></td>
+      <td>角色、要素级授权、草稿/发布、审计、限流</td>
+      <td><span class="badge b-ok">具备</span></td>
+      <td>已有会话 + Token + 角色 + 审计 + 发布流 + 导出限流。缺：按图层/区划的编辑授权、只读 API Key 配额、玩家位置等敏感空间数据的可见范围控制。</td>
+      <td class="ev"><code>lib/admin-auth.ts</code>、<code>lib/admin-membership-store.ts</code><br /><code>material-export-rate-limit.ts:6-50</code></td>
+    </tr>
+    <tr>
+      <td><b>⑧ 底图服务与缓存</b></td>
+      <td>标准瓦片服务、缓存、版本、可用性</td>
+      <td><span class="badge b-mid">部分</span></td>
+      <td>自有瓦片 scheme（非 WMTS/XYZ）；无 nginx/CDN 缓存配置（<code>deploy/nginx</code> 仅 1 个 location 片段）；代理响应实测 <code>cache-control: no-store</code>，与代码里的 <code>public, max-age=300</code> 不一致，需复核部署版本。</td>
+      <td class="ev">线上 header 实测；<code>tile-proxy/route.ts:211-235</code><br /><code>deploy/nginx/yct-root-locations.conf</code></td>
+    </tr>
+    <tr>
+      <td><b>⑨ 地址与地理编码</b></td>
+      <td>正向/逆向地理编码、地址库</td>
+      <td><span class="badge b-mid">部分</span></td>
+      <td>有 POI 地址推断（<code>poi-address-inference.ts</code>）与站点接驳匹配，但无「输入地址→坐标」能力；区划为空导致无法做「某区/某街道有哪些地点」。</td>
+      <td class="ev"><code>lib/poi-address-inference.ts</code><br />线上区划 <code>[]</code></td>
+    </tr>
+    <tr>
+      <td><b>⑩ 时间维度</b></td>
+      <td>版本化要素、历史回溯</td>
+      <td><span class="badge b-mid">部分</span></td>
+      <td>历史<b>瓦片</b>有（按 version 时间切片，含 coverage 校验），历史<b>要素</b>没有：POI/区划只有当前态 + 状态字段，无时间轴回放与差异查询。</td>
+      <td class="ev"><code>lib/map-history.ts</code>、<code>tile-proxy/route.ts:97-165</code><br />线上 history <code>2026-07-18</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>4. 关键差距（按影响排序）</h2>
+
+<table>
+  <thead>
+    <tr><th style="width:52px">ID</th><th style="width:150px">差距</th><th style="width:74px">级别</th><th>为什么重要 / 不补会怎样</th><th style="width:270px">证据</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>G1</td>
+      <td>无 CRS 契约</td>
+      <td><span class="badge b-block">阻断</span></td>
+      <td>所有空间数据都没有「这是什么坐标」的自描述能力；一旦接入第三方（FluentOS 嵌入、QQ 机器人卡片、外部 GIS 工具），换一个人接手就要重新逆向；轴向若错，测量、路线、编辑会同时系统性偏移。</td>
+      <td class="ev"><code>docs/REQUIREMENTS.md:1072-1090</code>、<code>docs/MAP_INTEGRATION.md:60-92</code></td>
+    </tr>
+    <tr>
+      <td>G2</td>
+      <td>要素服务无 bbox/分页/索引</td>
+      <td><span class="badge b-high">高</span></td>
+      <td>1035 条尚可，但每次打开地图拉 582 KB；要素上到万级后首屏与移动端会先崩；也无法做「当前视野内查询」这类 GIS 最基本的交互。</td>
+      <td class="ev">线上 markers 实测；<code>map-spatial.ts:164-197</code></td>
+    </tr>
+    <tr>
+      <td>G3</td>
+      <td>无标准数据交换</td>
+      <td><span class="badge b-high">高</span></td>
+      <td>数据进不来也出不去：新区域、新路网、新 POI 批量只能靠脚本调后台 JSON；也无法把成果交给排版/印刷/第三方分析。GIS 的「可运营」本质是可交换。</td>
+      <td class="ev">全仓无 GeoJSON/KML/CSV 实现；仅 <code>ADMIN_REMOTE_API.md</code> 的 JSON 批量</td>
+    </tr>
+    <tr>
+      <td>G4</td>
+      <td>行政区划数据为空</td>
+      <td><span class="badge b-high">高</span></td>
+      <td>区划是「空间关系」的骨架：没有面就没有归属、没有「区内搜索」「跨区统计」「按区授权」。代码已备但线上 0 条，等于能力未交付。</td>
+      <td class="ev">线上 <code>{"items":[]}</code>；<code>domain.ts:264-286</code></td>
+    </tr>
+    <tr>
+      <td>G5</td>
+      <td>路网靠端点吸附 + 直线回退</td>
+      <td><span class="badge b-high">高</span></td>
+      <td>60 格吸附阈值会把并行/立交/改名端点误连，导航可信度受限；UI 已诚实标注「估算」，但若要对外承诺导航，必须升级为显式 <code>RoadNode/RoadSegment</code> 要素（文档已设计，未落数据）。</td>
+      <td class="ev"><code>docs/MAP_SPATIAL_ROUTING_ARCHITECTURE.md:2.2/4.1</code><br /><code>engine.ts:1500</code>；线上 route note 明示回退</td>
+    </tr>
+    <tr>
+      <td>G6</td>
+      <td>瓦片无缓存、非标准</td>
+      <td><span class="badge b-mid">中高</span></td>
+      <td>每次平移都回源到 Node 或上游；响应 <code>no-store</code> 让浏览器与 CDN 都帮不上忙。自研 scheme 也意味着未来换底图要改渲染层。</td>
+      <td class="ev">线上响应头；<code>tile-proxy/route.ts:211-235</code>；<code>deploy/nginx</code> 无瓦片缓存</td>
+    </tr>
+    <tr>
+      <td>G7</td>
+      <td>前端单体 + 无空间索引</td>
+      <td><span class="badge b-mid">中</span></td>
+      <td><code>map-stage.tsx</code> 16,209 行、<code>map-3d-scene.tsx</code> 7,234 行，任何 GIS 能力都要动这个巨文件；叠加无索引，编辑态/3D 态性能会被放大。</td>
+      <td class="ev"><code>wc -l</code> 实测；<code>map-spatial.ts</code></td>
+    </tr>
+    <tr>
+      <td>G8</td>
+      <td>JSON 文件存储</td>
+      <td><span class="badge b-mid">中</span></td>
+      <td>无事务、无并发控制、无查询语言；多实例部署会分叉。文档本身也把「能否上 PostgreSQL」列为待定。规模小可接受，但要写进边界。</td>
+      <td class="ev"><code>lib/administrative-area-store.ts:33-50</code>、<code>docs/REQUIREMENTS.md:1090</code></td>
+    </tr>
+    <tr>
+      <td>G9</td>
+      <td>导视与 GIS 脱节</td>
+      <td><span class="badge b-low">低-中</span></td>
+      <td>导视是纯版式；若要做「站点周边导览图 / 街区指示图」，缺比例尺、指北针、图例、注记避让与制图导出。</td>
+      <td class="ev"><code>metro-wayfinding-svg.ts:114-140</code></td>
+    </tr>
+    <tr>
+      <td>G10</td>
+      <td>空间数据权限粒度</td>
+      <td><span class="badge b-mid">中</span></td>
+      <td>玩家实时位置、投稿坐标、后台草稿区划目前只有「公开/管理员」两档；缺按图层/按区划的可见与编辑授权。</td>
+      <td class="ev"><code>app/api/map/player-locations/route.ts</code>、<code>admin-auth.ts</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>5. 分阶段建议：先补什么、怎么复用、代价与风险</h2>
+
+<p class="small">排序原则：<b>先定分母（坐标）→ 再开出口（要素服务）→ 再通进出（交换与数据）→ 再做深度（拓扑与编辑）→ 最后做规模（缓存/标准服务）</b>。代价用「小/中/大」表示相对工作量与主要成本构成，不给日历估算。</p>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">阶段 0</span><span class="ph-title">坐标契约与空间治理（阻断项，必须最先做）</span><span class="badge b-block">P0</span></div>
+  <div class="ph-body">
+    <dl class="kv">
+      <dt>目标</dt><dd>让每一条空间数据都能自证「我在哪个坐标系、什么单位、哪个世界」。</dd>
+      <dt>交付</dt><dd>① 定义 <code>CRS:YCT:WORLD</code>（平面直角 / 单位米 / X 东 / Z 南 / Y 上 / 原点约定 / <code>worldId</code> 分维度），写入 contracts 并在所有 API meta 中回传；② 把瓦片公式、屏幕↔世界换算抽成共享 <code>coordinate-transform</code> 模块并加回归脚本（仓库已有 <code>map:tiles:check</code>、<code>map:navigation:check</code> 可挂）；③ 建立控制点/误差口径（先做 3~5 个已知地标点，量化偏移）；④ UI 坐标读数标注 CRS 与单位。</dd>
+      <dt>复用</dt><dd><code>lib/map-spatial.ts</code>、<code>lib/map-tile-templates.ts</code>、<code>map:navigation</code>/<code>map:tiles</code> 检查脚本、现有 i18n「1 格 = 1 米」口径。</dd>
+      <dt>代价</dt><dd><b>小</b>。主要是梳理与测试成本，几乎不改业务逻辑。</dd>
+      <dt>风险</dt><dd>若控制点误差大，会暴露出历史数据的坐标噪声（旧标记、BDSLM、后台 POI 三源可能不一致），需要一次性对账；建议先只读比对，不批量改数。</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">阶段 1</span><span class="ph-title">最小要素服务：bbox + 分页 + 图层目录 + 空间算子</span><span class="badge b-high">P1</span></div>
+  <div class="ph-body">
+    <dl class="kv">
+      <dt>目标</dt><dd>把「地图数据」变成「可被程序查询的空间数据」。</dd>
+      <dt>交付</dt><dd>① <code>/api/v1/public/map/features?bbox=&amp;category=&amp;layer=&amp;limit=&amp;cursor=</code>，返回 <code>FeatureCollection</code> 形状（<code>Rectangle/MultiRectangle</code> 输出时转 Polygon，内部保留编辑友好类型）；② 服务端网格索引（1000 格单元起步），替换 nearby/along-line 的全表扫描；③ <code>/api/map/layers</code> 图层目录（底图/道路/交通/区划/POI/历史 + CRS、zoomRange、attribution、更新时间）；④ 空间算子最小集：<code>within/intersects/buffer/kNN</code>（可引 turf 单模块，服务端使用）；⑤ 测量补方位角、半径圆、结果复制/导出。</dd>
+      <dt>复用</dt><dd>公共 API 框架与 OpenAPI 生成（<code>app/api/v1/public/openapi</code>）、<code>MapGeometry</code> 契约、<code>map-spatial</code>/<code>map-spatial-query</code>、<code>map-measure</code>、<code>map-marker-public-snapshot-store</code> 快照缓存。</dd>
+      <dt>代价</dt><dd><b>中</b>。索引与 GeoJSON 适配是纯增量；风险集中在 <code>map-stage.tsx</code> 的取数改造。</dd>
+      <dt>风险</dt><dd>两套几何语义（内部 Rectangle vs 外部 Polygon）需要严格往返测试，否则「编辑保存后形状变了」；<code>map-stage</code> 单体改动需先加取数适配层，避免直接改渲染。</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">阶段 2</span><span class="ph-title">数据交换与运营闭环：导入导出 + 行政区数据 + 质量规则</span><span class="badge b-high">P2</span></div>
+  <div class="ph-body">
+    <dl class="kv">
+      <dt>目标</dt><dd>让非开发人员也能把数据搬进来、把成果拿出去。</dd>
+      <dt>交付</dt><dd>① GeoJSON 导入（坐标系声明 + 校验 + 干跑 diff + 冲突策略）与导出（当前视图/选区/图层）；② CSV POI 导入（坐标列校验、重复/近似去重、分类映射）；③ 行政区划首批数据落地（区/街道边界），打通「点在面内 → 自动归属」与「按区搜索」；④ 数据质量规则：面自交、缝隙/重叠、悬挂端点、坐标越界、必填属性；⑤ 导入审计与回滚（复用现有 audit + remote batch 的 dryRun 模式）。</dd>
+      <dt>复用</dt><dd><code>/api/admin/remote/batch</code> 的 dryRun + 白名单机制、行政区工作台与 <code>administrative-area-store</code>、POI 冲突裁决（<code>poi-conflict-decision</code>）、审计事件。</dd>
+      <dt>代价</dt><dd><b>中</b>。主要成本在「冲突策略」与「坐标语义一致性」，不是解析器。</dd>
+      <dt>风险</dt><dd>外部数据坐标系不明（拿到的可能是游戏坐标、像素坐标或测绘坐标）→ 必须强制声明 CRS 且拒绝隐式猜测；行政区边界若为手工绘制，需一次拓扑清理，否则后续统计不可信。</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">阶段 3</span><span class="ph-title">编辑与审核深化：捕捉、拓扑、版本、要素级权限</span><span class="badge b-mid">P3</span></div>
+  <div class="ph-body">
+    <dl class="kv">
+      <dt>目标</dt><dd>从「一个人画得动」到「多人画不乱」。</dd>
+      <dt>交付</dt><dd>① 顶点/线段/网格捕捉与吸附开关；② 拓扑约束（共享边、不重叠、不悬挂）与校验面板；③ 版本 diff / 回滚 / 编辑锁 / 乐观并发（<code>updatedAt</code> 或版本号）；④ 要素级权限：按图层与区划委派编辑权、只读 API Key 与配额；⑤ 敏感空间数据（玩家位置）可见范围策略。</dd>
+      <dt>复用</dt><dd>现有 draft/published/archived 状态机、审计事件、成员角色、API Token、投稿审核流。</dd>
+      <dt>代价</dt><dd><b>大</b>。是四个阶段里最重的一块，涉及数据模型与权限模型同时演进。</dd>
+      <dt>风险</dt><dd>JSON 文件存储在并发编辑下会丢写；这一阶段应同步决策是否迁移 SpatiaLite/PostGIS（文档已把该问题列为待定）。</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="phase">
+  <div class="ph-head"><span class="ph-no">阶段 4</span><span class="ph-title">规模化与平台化：瓦片缓存、正式路网、DEM、标准服务</span><span class="badge b-low">P4</span></div>
+  <div class="ph-body">
+    <dl class="kv">
+      <dt>目标</dt><dd>把能力开放给嵌入端与第三方，并保证性能。</dd>
+      <dt>交付</dt><dd>① 瓦片前置缓存（nginx <code>proxy_cache</code> 或 CDN）+ 版本化 immutable 路径，修正 <code>no-store</code>；② 正式 <code>RoadNode/RoadSegment/TurnRestriction</code> 要素与后台编辑，替代端点吸附；③ heightmap 标定服务化为 DEM/等高线接口；④ 可选 MVT/MapLibre 或 WMTS，供 FluentOS/KJ OS/QQ 机器人复用；⑤ 制图输出（比例尺/指北针/图例/注记避让）供导视与印刷。</dd>
+      <dt>复用</dt><dd><code>scripts/heightmap</code> 管线、<code>map-history</code> 版本瓦片、<code>map-3d-scene</code> 体块、现有 OpenAPI 与鉴权。</dd>
+      <dt>代价</dt><dd><b>大</b>（且可分拆）。缓存与路网是两件独立的事，建议按收益分别立项。</dd>
+      <dt>风险</dt><dd>换渲染栈等于重写 <code>map-stage.tsx</code> 的底图与交互层，须先在阶段 1 完成取数适配层；DEM 服务化会引入新的存储与瓦片协议。</dd>
+    </dl>
+  </div>
+</div>
+
+<h2>6. 自建 / 复用 / 外购的取舍</h2>
+
+<table>
+  <thead>
+    <tr><th style="width:180px">事项</th><th style="width:96px">建议</th><th>理由与边界</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>坐标契约与转换</td><td><span class="badge b-ok">自建</span></td><td>业务特有（虚构城市 + 游戏世界），无现成库可套；代码量小，放 contracts + lib 即可。</td></tr>
+    <tr><td>GeoJSON 适配与校验</td><td><span class="badge b-ok">自建 + 开源库</span></td><td>几何转换自己写（因为 Rectangle/MultiRectangle 是自有扩展）；校验/拓扑用 turf 或 JSTS 的服务端子集，避免把大库打进前端。</td></tr>
+    <tr><td>空间索引</td><td><span class="badge b-info">先自建</span></td><td>1035 要素用内存网格足够；要素数破 5 万或需要 SQL 统计/事务时再迁 SpatiaLite（单文件，贴合现部署）或 PostGIS（需运维支持，文档已列为待定）。</td></tr>
+    <tr><td>要素服务与图层目录</td><td><span class="badge b-ok">复用现有</span></td><td>已有 <code>/api/v1/public</code> 框架、OpenAPI、快照缓存与鉴权，扩参数即可，不要另起一套。</td></tr>
+    <tr><td>瓦片与底图</td><td><span class="badge b-info">复用 + 加缓存</span></td><td>uNmINeD 静态瓦片继续用（数据来源唯一）；先在 nginx/CDN 加缓存与版本路径；换矢量瓦片是「重写渲染层」级别，非必要不做。</td></tr>
+    <tr><td>高程 / DEM</td><td><span class="badge b-info">复用离线管线</span></td><td>已有 heightmap 标定与结构检测脚本，先产出静态数据与 API，不必急于上栅格服务。</td></tr>
+    <tr><td>真实世界底图（高德/天地图）</td><td><span class="badge b-low">谨慎 / 外购</span></td><td>与游戏世界不重合，需要控制点配准、Key/配额/审图号与合规评估；只有在「雨城通要同时表达真实地理位置」时才值得做，属于产品路线决策而非技术补课。</td></tr>
+    <tr><td>制图输出（比例尺/指北针/图例）</td><td><span class="badge b-ok">自建</span></td><td>现有 SVG/resvg 导出链路成熟（<code>material-renderer</code>），复用它做「地图出图」比引入 GIS 制图软件更划算。</td></tr>
+  </tbody>
+</table>
+
+<h2>7. 风险与不确定性</h2>
+
+<div class="callout warn">
+  <h4>已确认的事实风险</h4>
+  <ul>
+    <li><b>坐标语义风险：</b>X 东 / Z 南、屏幕 Y 向下，且瓦片 zoom 非标准。任何轴向或原点错误会同时污染测量、路线与编辑，属于「错一次全错」。</li>
+    <li><b>路网可信度：</b>60 格吸附 + 直线回退，线上结果已明确标注「沿道路估算」。对外承诺导航前必须升级为显式路网要素。</li>
+    <li><b>存储并发：</b>JSON 文件 + 读改写，无事务；多实例或并发编辑会丢写。</li>
+    <li><b>瓦片链路：</b>生产响应 <code>cache-control: no-store</code>，与仓库代码的 <code>public, max-age=300</code> 不一致，说明线上可能不是当前基线，或 Next 动态路由覆盖了响应头——需运维核对。</li>
+    <li><b>代理安全边界：</b>瓦片代理目前只接受 3 个枚举 source（<code>tile-proxy/route.ts:168-174</code>），没有开放 URL 参数，暂无 SSRF 面；一旦为「支持任意瓦片源」放开参数，必须同时加域名白名单与限流。</li>
+    <li><b>单体文件：</b><code>map-stage.tsx</code> 16,209 行、<code>map-3d-scene.tsx</code> 7,234 行，改动回归成本高。</li>
+  </ul>
+</div>
+
+<div class="callout">
+  <h4>本次评估的不确定性（无证据不下结论）</h4>
+  <ul>
+    <li>未登录后台，编辑器能力来自代码与 <code>docs/EDITOR_WORKSPACE_PLAN.md</code>，未做实际交互验证。</li>
+    <li>3D 视图与历史瓦片在线上是否对普通访客默认可用，仅从代码/文档推断；浏览实测未看到 3D 开关（可能受 WebGL 检测或工具栏折叠影响）。</li>
+    <li>行政区划为空可能是「有意未上线」，而非能力缺陷；本报告只陈述「数据为零、线上不可见」。</li>
+    <li>线上与仓库 <code>b14adf0</code> 是否完全一致未验证（瓦片缓存头差异是唯一线索）。</li>
+    <li>部署实例数、是否有 CDN/反代缓存未从仓库确认（<code>deploy/nginx</code> 仅一个 location 片段）。</li>
+    <li>玩家位置接口线上返回 0 人在线且第三方检测不可用，实时性未验证。</li>
+  </ul>
+</div>
+
+<h2>8. 建议的最小验收标准（Definition of Done）</h2>
+
+<p>若按上述路线推进，「具备基础 GIS 能力」可以用下面 8 条客观判定，不依赖主观感受：</p>
+
+<ol>
+  <li>任一空间接口的响应 meta 都能回答：CRS、单位、<code>worldId</code>、数据时间。</li>
+  <li><code>/features?bbox=</code> 对同一视野返回的要素数随视野变化，且响应时间不随总量线性增长（有索引）。</li>
+  <li>任一 POI 可反查所属行政区/街道，且结果与区划面一致（点在面内）。</li>
+  <li>GeoJSON 导入 → 干跑 diff → 发布 → 地图可见 → 导出可往返（round-trip 不丢形状/属性）。</li>
+  <li>测量结果可复制/导出，且与路线里程在同一坐标系下一致（抽样误差可解释）。</li>
+  <li>行政区、道路、POI 三类要素的编辑都有状态流与审计记录，可回滚。</li>
+  <li>瓦片请求命中缓存（响应非 <code>no-store</code>，重复请求有 304 或 CDN 命中）。</li>
+  <li>对外文档（OpenAPI）列出图层目录、bbox 查询、导入导出与坐标系说明。</li>
+</ol>
+
+<h2>附录 A：线上只读实测记录（2026-12-15，均为 GET）</h2>
+
+<table>
+  <thead><tr><th style="width:330px">请求</th><th style="width:110px">结果</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><code>GET /map</code></td><td>200 · 40 KB</td><td>标题「地图探索｜雨城通」；浏览器实测：瓦片以 <code>&lt;img&gt;</code> 拼贴渲染、比例尺 100 格、坐标提示、图层三模式、三开关、测量双模式。</td></tr>
+    <tr><td><code>GET /api/map/tile-providers</code></td><td>200 · 1 KB</td><td>2 个 provider：静态 <code>zoom -9…3</code>（webp）、fresh-http <code>-4…2</code>；历史版本 <code>2026-07-18</code>，coverage <code>minX -102400 / minZ -25600 / maxX 14848 / maxZ 19968</code>。</td></tr>
+    <tr><td><code>GET /api/map/markers</code></td><td>200 · 582 KB</td><td>1035 条；Point 647 / LineString 94 / Rectangle 138 / MultiRectangle 16 / Polygon 30 / MultiPolygon 4 / MultiPoint 106；176 个已发布 POI + 80 条线路 POI。</td></tr>
+    <tr><td><code>GET /api/map/markers?minX=…</code></td><td>200 · 582 KB</td><td>bbox 参数被忽略，仍返回全量 → 无空间过滤。</td></tr>
+    <tr><td><code>GET /api/map/administrative-areas</code></td><td>200</td><td><code>{"items":[],"fetchedAt":"…"}</code> → 线上无区划数据。</td></tr>
+    <tr><td><code>GET /api/map/spatial-profile</code></td><td>200</td><td><code>mapId lindong-main-map</code>、<code>worldId lindong-overworld</code>、<code>defaultY 64</code>、<code>junctionSnapTolerance 60</code>、<code>defaultBusSpeedKmh 30</code>、出租车起步 9 元/3000 m。</td></tr>
+    <tr><td><code>GET /api/v1/public/map/nearby?x=-1000&amp;z=1000&amp;radius=300</code></td><td>200</td><td>按距离返回公交站/地铁站，含 <code>distance</code>；锚点可为坐标。</td></tr>
+    <tr><td><code>GET /api/v1/public/map/route-plan?…&amp;modes=walk</code></td><td>200</td><td>两站间 <code>walk-direct 248 格 · 沿道路估算</code>、5 分钟、3 步含 <code>turn_right</code>；note 明示「无法连通会回退直线」。</td></tr>
+    <tr><td><code>GET /api/map/tile-proxy?source=fresh-http&amp;z=0…</code></td><td>200 · webp</td><td>代理可用；响应头 <code>cache-control: no-store</code>（代码意图为 <code>public, max-age=300</code>）。</td></tr>
+    <tr><td><code>GET /api/map/tile-proxy?source=safe-https-static…</code></td><td>404</td><td><code>not_configured</code>：线上仅配置 fresh-http 源；卫星模式由浏览器直连静态站。</td></tr>
+    <tr><td><code>GET /api/map/layers</code>、<code>/legend</code>、<code>/search</code>、<code>/geocode</code></td><td>404</td><td>无图层目录/图例/服务端搜索/地理编码端点。</td></tr>
+    <tr><td><code>GET /api/v1/public/openapi</code></td><td>200 · 19 KB</td><td>10 条只读路径：operations、services、transit/overview、transit/stations、map/markers、map/nearby、map/along-line、map/route-plan、travel/schedules；无图层/坐标系声明。</td></tr>
+  </tbody>
+</table>
+
+<h2>附录 B：主要代码与文档证据索引</h2>
+
+<table>
+  <thead><tr><th style="width:340px">位置</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td><code>packages/contracts/src/domain.ts:160-175</code></td><td>自有几何词汇（Point/MultiPoint/LineString/Rectangle/MultiRectangle/Polygon/MultiPolygon），坐标系未声明。</td></tr>
+    <tr><td><code>packages/contracts/src/domain.ts:264-286</code></td><td>AdministrativeArea：层级、边界、减法形状、标签绑定、缩放区间、发布状态。</td></tr>
+    <tr><td><code>apps/web/lib/map-spatial.ts:19-23,130-147,164-197</code></td><td>平面欧氏距离、点在面内、周边线性扫描。</td></tr>
+    <tr><td><code>apps/web/lib/map-measure.ts:1-98</code></td><td>测距/测面积、自交与退化校验。</td></tr>
+    <tr><td><code>apps/web/lib/map-spatial-query.ts:102-145</code></td><td>周边/沿线查询（垂距、里程、区内区外）。</td></tr>
+    <tr><td><code>apps/web/lib/map-tile-templates.ts:37-106</code></td><td>uNmINeD 瓦片模板、zoom 交集、格式适配。</td></tr>
+    <tr><td><code>apps/web/app/api/map/tile-proxy/route.ts:28-92,97-165,168-174,211-235</code></td><td>瓦片代理、历史版本、source 白名单、缓存头与透明占位。</td></tr>
+    <tr><td><code>apps/web/lib/map-route-plan/engine.ts:1500</code>、<code>service.ts:296-336</code></td><td>道路图构建与路线服务；直线回退。</td></tr>
+    <tr><td><code>apps/web/lib/administrative-area-store.ts:1-50</code></td><td>区划 JSON 文件存储（无事务/索引）。</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:666-668,1002,3387</code></td><td>浏览模式、区划状态与投影渲染；文件 16,209 行。</td></tr>
+    <tr><td><code>apps/web/lib/i18n-catalog.ts:431</code></td><td>「水平投影 · 1 格 = 1 米」单位口径。</td></tr>
+    <tr><td><code>docs/MAP_INTEGRATION.md:15-92</code></td><td>uNmINeD 结构、瓦片规则、「待验证坐标转换」清单。</td></tr>
+    <tr><td><code>docs/REQUIREMENTS.md:1072-1090</code></td><td>坐标系未定项（原点/轴向/维度）、数据库选型未定。</td></tr>
+    <tr><td><code>docs/MAP_SPATIAL_ROUTING_ARCHITECTURE.md</code></td><td>正式路网、世界坐标、行政区独立实体等目标架构（部分未落地）。</td></tr>
+    <tr><td><code>docs/EDITOR_WORKSPACE_PLAN.md:87-102</code></td><td>POI 几何与区划工作台的能力清单（已完成项）。</td></tr>
+    <tr><td><code>docs/ADMIN_REMOTE_API.md:1-80</code></td><td>Token 化批量接口与资源白名单。</td></tr>
+    <tr><td><code>docs/HEIGHTMAP_CALIBRATION.md</code>、<code>docs/MAP_25D_EXTRUSION.md</code></td><td>高程标定与 3D 体块规则。</td></tr>
+    <tr><td><code>deploy/nginx/yct-root-locations.conf</code></td><td>无瓦片缓存配置。</td></tr>
+  </tbody>
+</table>
+
+<footer class="doc">
+  评估范围：https://yct.shangxiaoguan.top/ 公开页面与只读接口；yct-v2 仓库 <code>b14adf0</code>。所有线上操作均为 GET/浏览，未登录、未提交表单、未写入任何数据。
+  本报告为现状评估与方案建议，不代表已实施；代码位置以当前仓库为准，行号可能随提交漂移。
+</footer>
+
+</div>
+</body>
+</html>
