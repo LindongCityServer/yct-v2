@@ -17,6 +17,11 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
+import {
+  buildOutcomeGuidance,
+  detectClarificationState,
+  findSimilarEntityNames,
+} from '../../apps/web/lib/assistant/retrieval-outcome';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
@@ -175,6 +180,7 @@ await test('上下文块包含上一轮指代且明确禁止复用旧引用编�
       contextText: '（没有可用资料）',
       sourceStatus: 'ready',
       generatedAt: new Date().toISOString(),
+      outcome: 'empty',
     },
     previousReferences: [{ source: '线路', title: '3路', snippet: '末班 22:00' }],
   });
@@ -486,6 +492,34 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   // 强制调用入口必须经过 shouldForceScheduleTool 的槽位/意图判断。
   assert.match(source, /shouldForceScheduleTool\(/u);
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
+});
+
+await test('零结果状态区分近名、澄清、降级与不可用', () => {
+  const clarification = detectClarificationState('那个广场几点关门', [
+    '市府广场',
+    '飞达广场',
+    '临东站',
+  ]);
+  assert.equal(clarification?.category, '广场');
+  assert.deepEqual(clarification?.candidates, ['市府广场', '飞达广场']);
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'clarification', clarification: clarification! }),
+    /先问用户具体指哪一个/,
+  );
+  assert.deepEqual(findSimilarEntityNames('万达广场', ['飞达广场', '临东站']), ['飞达广场']);
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'name_similar', similarNames: ['飞达广场'] }),
+    /不是同一对象/,
+  );
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'degraded', failedSources: ['Wiki'] }),
+    /不能说“站内没有收录”/,
+  );
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'unavailable', failedSources: ['Wiki'] }),
+    /暂时无法检索/,
+  );
+  assert.match(buildOutcomeGuidance({ outcome: 'empty' }), /没有匹配/);
 });
 
 console.log(`\n${passed} 项问一问质量检查通过。`);

@@ -59,6 +59,13 @@ import { withDeadline, isRetrievalTimeoutReason } from './retrieval-deadline';
 import { matchEntityNames, normalizeLineName } from './entity-normalize';
 import { parseServiceDate } from './service-date';
 import type { ScheduleIntent } from './schedule-intent';
+import {
+  buildOutcomeGuidance,
+  detectClarificationState,
+  findSimilarEntityNames,
+  type AssistantRetrievalOutcome,
+  type ClarificationState,
+} from './retrieval-outcome';
 
 export interface AssistantReference {
   id: number;
@@ -85,6 +92,10 @@ export interface AssistantRetrieval {
   sourceStatus: DataSourceStatus;
   asOf?: string;
   generatedAt: string;
+  /** 结构化检索结果状态；空结果、近名、澄清、降级不再混为一谈。 */
+  outcome: AssistantRetrievalOutcome;
+  failedSources?: string[];
+  similarNames?: string[];
 }
 
 /** 意图层确认不需要检索时使用，避免为寒暄或服务器状态读取站内数据源。 */
@@ -94,6 +105,7 @@ export function createEmptyAssistantRetrieval(): AssistantRetrieval {
     contextText: '',
     sourceStatus: 'ready',
     generatedAt: new Date().toISOString(),
+    outcome: 'found',
   };
 }
 
@@ -161,6 +173,8 @@ export async function buildAssistantRetrieval(
   const references: AssistantReference[] = [];
   const seen = new Set<string>();
   const statuses: DataSourceStatus[] = [];
+  let clarification: ClarificationState | undefined;
+  let similarNames: string[] = [];
 
   if (!normalizedQuery) {
     return {
@@ -168,6 +182,7 @@ export async function buildAssistantRetrieval(
       contextText: '',
       sourceStatus: 'not_configured',
       generatedAt: new Date().toISOString(),
+      outcome: 'empty',
     };
   }
 
@@ -391,6 +406,7 @@ export async function buildAssistantRetrieval(
       sourceStatus: 'ready',
       asOf: undefined,
       generatedAt: new Date().toISOString(),
+      outcome: references.length > 0 ? 'found' : 'empty',
     };
   }
 
@@ -1104,9 +1120,24 @@ export async function buildAssistantRetrieval(
           })
         : [];
 
+    // 没有唯一对象的“那个广场/哪个商场”先澄清，不直接罗列全部结论。
+    clarification = detectClarificationState(
+      query,
+      placeMarkers.map((marker) => marker.label),
+    );
     // 两段检索可能命中同一条地点，合并时按 id 去重，避免参考答案出现重复卡片。
     const seenMarkers = new Set<string>();
-    for (const marker of [...matches, ...categoryMatches]) {
+    const markerMatches = [...matches, ...categoryMatches];
+    // 澄清状态把候选地点放进引用，模型只需追问“具体哪一个”。
+    if (clarification) {
+      for (const candidate of clarification.candidates) {
+        const marker = placeMarkers.find((entry) => entry.label === candidate);
+        if (marker && !markerMatches.includes(marker)) {
+          markerMatches.push(marker);
+        }
+      }
+    }
+    for (const marker of markerMatches) {
       if (seenMarkers.has(marker.id)) {
         continue;
       }
@@ -1121,6 +1152,13 @@ export async function buildAssistantRetrieval(
         tone: 'place',
         snippet: buildMarkerSnippet(marker, categoryNames, locale),
       });
+    }
+    // 没有精确命中时记录近名候选；只用于“不是同一对象”提示，不当作答案。
+    if (!clarification && matches.length === 0 && categoryMatches.length === 0) {
+      similarNames = findSimilarEntityNames(
+        query,
+        placeMarkers.map((marker) => marker.label),
+      );
     }
   }
 
@@ -1163,11 +1201,29 @@ export async function buildAssistantRetrieval(
     unavailable,
     sourceNames: failureSourceNames,
   });
+  const outcome: AssistantRetrievalOutcome = clarification
+    ? 'clarification'
+    : references.length > 0
+      ? unavailable || timedOut
+        ? 'degraded'
+        : 'found'
+      : unavailable || timedOut
+        ? 'unavailable'
+        : similarNames.length > 0
+          ? 'name_similar'
+          : 'empty';
+  const outcomeGuidance = buildOutcomeGuidance({
+    outcome,
+    similarNames,
+    clarification,
+    failedSources: failureSourceNames,
+  });
 
   return {
     references,
     contextText: [
       buildContextText(references, { timedOut, unavailable }),
+      outcomeGuidance,
       sourceTimeoutNames.length > 0
         ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
         : '',
@@ -1183,6 +1239,9 @@ export async function buildAssistantRetrieval(
     sourceStatus,
     asOf,
     generatedAt: new Date().toISOString(),
+    outcome,
+    failedSources: failureSourceNames.length > 0 ? failureSourceNames : undefined,
+    similarNames: similarNames.length > 0 ? similarNames : undefined,
   };
 }
 
