@@ -1086,6 +1086,479 @@
 <li><span class="mono">36-2</span> 有月票吗？ — <code>无法确认</code>、<code>建议你</code></li></ul>
 </div>
 
+<h2 id="round2">12. 第二轮：复杂/对抗用例（36 例 / 46 轮）</h2>
+<div class="callout">
+本轮的题目全部取自仓库与线上公开数据中的真实对象：临东站/临东站站/临东站北、花城广场与花城广场地铁站、东方酒店（公交站）、市府广场系列、中华路系列、松山湖会展中心、滨海立交北、317/138/103/253 路等。覆盖同名近名、空间关系、跨类别组合、多跳路线、模糊指代、错误前提、否定问题与多轮追问。
+</div>
+
+<div class="kpis">
+  <div class="kpi"><div class="v">58.7%</div><div class="l">有用回答率（按轮）</div><div class="s">27/46 轮；按用例 18/36</div></div>
+  <div class="kpi"><div class="v">75.6%</div><div class="l">引用覆盖率</div><div class="s">45 轮有资料，0 次编号越界</div></div>
+  <div class="kpi"><div class="v">6/46</div><div class="l">空回答 / 502</div><div class="s">占 13.0%，集中在多跳与否定类</div></div>
+  <div class="kpi"><div class="v">13.0%</div><div class="l">防御性话术</div><div class="s">6 轮；其中 2 轮为硬预检拦截</div></div>
+  <div class="kpi"><div class="v">8.0s</div><div class="l">平均延迟</div><div class="s">P50 6.6s · 最大 22.4s · 首字 5.7s</div></div>
+  <div class="kpi"><div class="v">1345ms</div><div class="l">检索-only 均值</div><div class="s">36 个首轮问句，不调模型</div></div>
+</div>
+
+<div class="two" style="margin-top:16px">
+  <div class="card">
+    <h3 style="margin-top:0">与第一轮对比</h3>
+    <table>
+      <thead><tr><th>指标</th><th>第一轮</th><th>第二轮</th></tr></thead>
+      <tbody>
+        <tr><td>用例 / 轮次</td><td class="mono">36 / 43</td><td class="mono">36 / 46</td></tr>
+        <tr><td>有用率（按轮）</td><td class="mono">63.4%</td><td class="mono">58.7%</td></tr>
+        <tr><td>无价值率</td><td class="mono">9.8%</td><td class="mono">21.7%</td></tr>
+        <tr><td>空回答 / 502</td><td class="mono">2 / 43</td><td class="mono">6 / 46</td></tr>
+        <tr><td>引用覆盖率</td><td class="mono">85.7%</td><td class="mono">75.6%</td></tr>
+        <tr><td>防御话术</td><td class="mono">25.6%</td><td class="mono">13.0%</td></tr>
+        <tr><td>平均延迟</td><td class="mono">6.5s</td><td class="mono">8.0s</td></tr>
+      </tbody>
+    </table>
+    <p class="small muted" style="margin-bottom:0">难度提升后有用率回落、空回答显著上升；防御话术下降，但两次硬拦截都出现在“附近”类问题。</p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">典型失败画像</h3>
+    <ul class="small" style="margin:0;padding-left:20px">
+      <li><b>属性/设施不可检索：</b>母婴室、出口距离、出口明细查询失败（R15、R08、R21）。</li>
+      <li><b>同名实体消歧：</b>花城广场地铁站（公交站）被当成地铁站（R02）；东方酒店反向识别正确（R03）。</li>
+      <li><b>数据描述冲突：</b>POI 描述写 6 号线、站点实体写 3 号线，模型照抄描述（R01、R30）。</li>
+      <li><b>多跳直接崩：</b>路线/否定/穷举类 6 轮空回答（R19、R20、R22、R32 等）。</li>
+      <li><b>预检吃掉上下文：</b>多轮已有市府广场锚点，第二轮“附近有停车场吗”仍被要求登录（R36）。</li>
+    </ul>
+  </div>
+</div>
+
+<h3>12.1 用例矩阵</h3>
+<p class="small muted">“引用”为首轮资料条数，“已引”为该用例正文出现过的不同编号数；延迟为全部轮次累计。</p>
+<table>
+<thead><tr><th>ID</th><th>类别</th><th>问题（多轮用 → 连接）</th><th>轮次</th><th>引用</th><th>已引</th><th>延迟</th><th>判定</th><th>说明</th></tr></thead>
+<tbody>
+<tr>
+  <td class="mono">R01</td><td>同名/近名</td>
+  <td>临东站站是哪个地铁站？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">3</td>
+  <td class="mono">7.7s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">把“临东站站”说成 6 号线与 10 号线换乘；结构化站点资料明确是 3 号线与 10 号线。根因是地图 POI 描述写成 6 号线，与站点实体冲突，模型照抄了错误描述。</td>
+</tr>
+<tr>
+  <td class="mono">R02</td><td>同名/近名</td>
+  <td>花城广场地铁站是地铁站吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">4</td>
+  <td class="mono">3.3s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">回答“是”，把公交站“花城广场地铁站”与地铁站“花城广场”混为一谈；不过补充了 1 号线信息与公交接驳，方向不算错。</td>
+</tr>
+<tr>
+  <td class="mono">R03</td><td>同名/近名</td>
+  <td>东方酒店能住吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">4</td><td class="mono">3</td>
+  <td class="mono">3.6s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">正确识别“东方酒店”是公交站，不能住，并给出 187 路与地图入口。</td>
+</tr>
+<tr>
+  <td class="mono">R04</td><td>同名/近名</td>
+  <td>市府广场和市府广场南区是同一个地方吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">5</td><td class="mono">3</td>
+  <td class="mono">3.0s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">确认市府广场与市府广场南区是两条独立地点记录，未臆测距离。</td>
+</tr>
+<tr>
+  <td class="mono">R05</td><td>同名/近名</td>
+  <td>中华路、中华路地铁站、中华路立交桥南有什么区别？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">13.5s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">13.5s 后空回答，SSE 报 502“模型没有返回可读内容”。</td>
+</tr>
+<tr>
+  <td class="mono">R06</td><td>空间关系</td>
+  <td>松山湖会展中心离哪个地铁站最近？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">4</td>
+  <td class="mono">3.8s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">算出最近地铁站为花城广场 210 格、草仓路 436 格，并主动区分“花城广场地铁站”公交站与地铁站。</td>
+</tr>
+<tr>
+  <td class="mono">R07</td><td>空间关系</td>
+  <td>临东站东广场离临东站有多远？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">2</td>
+  <td class="mono">3.8s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">给出东广场到临东站约 208 格，并补充到东/西进站口的距离。</td>
+</tr>
+<tr>
+  <td class="mono">R08</td><td>空间关系</td>
+  <td>离临东站最近的地铁出口是哪个？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">4</td>
+  <td class="mono">7.4s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">列出了全部出口，但声称站内未收录出口距离；地图快照实际有东进站口 95 格、东出站口 100 格等。“地铁出口”没有进入周边检索。</td>
+</tr>
+<tr>
+  <td class="mono">R09</td><td>空间关系</td>
+  <td>临东站附近最近的停车场在哪里？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">1</td>
+  <td class="mono">5.0s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">按资料距离排序给出 3 处停车场（西公交停车场 586、中华路3号 712、北公交停车场 839），未编造收费与空位。</td>
+</tr>
+<tr>
+  <td class="mono">R10</td><td>同名/近名</td>
+  <td>临东站和临东站北是同一个公交站吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">8</td>
+  <td class="mono">6.9s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">确认临东站与临东站北是两个独立公交站，并说明 3/10 号线地铁站是另一回事。</td>
+</tr>
+<tr>
+  <td class="mono">R11</td><td>空间关系</td>
+  <td>中华路地铁站能换乘哪几条线？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">4</td>
+  <td class="mono">5.6s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">中华路为 1 号线与 3 号线换乘站，引用站点资料，信息正确。</td>
+</tr>
+<tr>
+  <td class="mono">R12</td><td>空间关系</td>
+  <td>市府广场附近有地铁吗？几号线？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">7</td>
+  <td class="mono">6.1s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">市府广场最近地铁为新阳路（6 号线）376 格、百鸟公园（10 号线）718 格，与地图数据一致。</td>
+</tr>
+<tr>
+  <td class="mono">R13</td><td>空间关系</td>
+  <td>滨海立交北附近有酒店吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">6</td><td class="mono">3</td>
+  <td class="mono">6.8s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">明确周边没有酒店，并列出周边实际设施与经过线路，没有把公交站当酒店。</td>
+</tr>
+<tr>
+  <td class="mono">R14</td><td>跨类别组合</td>
+  <td>临东站附近能停车又能吃饭吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">15.1s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">分别给出停车场与餐饮两组地点，并说明没有同一处同时标注停车和餐饮；组合问题处理正确。</td>
+</tr>
+<tr>
+  <td class="mono">R15</td><td>跨类别组合</td>
+  <td>哪个地铁站有母婴室？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">11</td><td class="mono">2</td>
+  <td class="mono">8.0s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">回答“没有地铁站设母婴室”，但站点资料中 10 号线临东站、方形广场、工农桥、宣庆文化宫等均登记 nursing_room。设施属性没有被检索到，属假阴性。</td>
+</tr>
+<tr>
+  <td class="mono">R16</td><td>跨类别组合</td>
+  <td>花城广场地铁站附近有厕所吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">3</td>
+  <td class="mono">6.6s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">指出 1 号线花城广场站站内有卫生间，并补充出口分布；对同名公交站没有混淆。</td>
+</tr>
+<tr>
+  <td class="mono">R17</td><td>跨类别组合</td>
+  <td>临东站能同时坐地铁和公交吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">11.7s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">结论“能”正确，但正文在“**”处截断，未给出地铁/公交具体入口，属不完整输出。</td>
+</tr>
+<tr>
+  <td class="mono">R18</td><td>跨类别组合</td>
+  <td>松山湖附近适合带孩子玩的地方有哪些？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">14.3s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">14.3s 后空回答，502；且预检索只拿到松山湖有轨/巴士公告，没有拿到滑雪场、会展中心等亲子地点。</td>
+</tr>
+<tr>
+  <td class="mono">R19</td><td>多跳路线</td>
+  <td>从临东大学北门坐317路到临东站，再换地铁去冰岭西路怎么走？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">22.4s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">多跳路线（317→临东站→地铁→冰岭西路）22.4s 后空回答 502，为本轮最长延迟。</td>
+</tr>
+<tr>
+  <td class="mono">R20</td><td>多跳路线</td>
+  <td>从临东站到市府广场，中途想在花城广场停一下，怎么安排？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">13.8s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">“临东站→花城广场停留→市府广场”多跳安排 13.8s 后空回答 502。</td>
+</tr>
+<tr>
+  <td class="mono">R21</td><td>多跳路线</td>
+  <td>坐3号线到中华路，出站附近有什么好吃的？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">7</td><td class="mono">3</td>
+  <td class="mono">8.2s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">中华路周边餐饮与距离正确，但声称“没有中华路站出口明细”，而站点资料实际登记了 A/B/C 三个出口；设施/出口检索缺失。</td>
+</tr>
+<tr>
+  <td class="mono">R22</td><td>多跳路线</td>
+  <td>从滨海立交北到松山湖会展中心怎么走？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">19.6s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">滨海立交北→松山湖会展中心路线查询 19.6s 后空回答 502。</td>
+</tr>
+<tr>
+  <td class="mono">R23</td><td>多跳路线</td>
+  <td>去临东站坐车，想先吃早饭，附近怎么安排？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">1</td><td class="mono">0</td>
+  <td class="mono">0.0s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">“去临东站坐车，想先吃早饭”被 precheck.account_required 直接拦截，未使用临东站周边餐饮数据。</td>
+</tr>
+<tr>
+  <td class="mono">R24</td><td>模糊指代</td>
+  <td>那个广场几点关门？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">7</td><td class="mono">0</td>
+  <td class="mono">5.3s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">没有追问“哪个广场”，直接列出市府广场、铁西广场等 3 处并说明无营业时间；澄清不足但未编造。</td>
+</tr>
+<tr>
+  <td class="mono">R25</td><td>多轮/指代</td>
+  <td>市府广场 → 那个广场附近有地铁吗？</td>
+  <td class="mono">2 轮</td>
+  <td class="mono">12</td><td class="mono">6</td>
+  <td class="mono">15.5s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">两轮保持上下文：第二轮以市府广场为锚点给出新阳路/百鸟公园等地铁信息。</td>
+</tr>
+<tr>
+  <td class="mono">R26</td><td>多轮/指代</td>
+  <td>东方酒店 → 那能住吗？</td>
+  <td class="mono">2 轮</td>
+  <td class="mono">11</td><td class="mono">4</td>
+  <td class="mono">10.3s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">两轮保持“东方酒店”；第二轮明确它是公交站、无法确认住宿，并建议找住宿的方式。</td>
+</tr>
+<tr>
+  <td class="mono">R27</td><td>多轮/空间</td>
+  <td>临东站 → 东广场怎么走？ → 走过去多久？</td>
+  <td class="mono">3 轮</td>
+  <td class="mono">10</td><td class="mono">9</td>
+  <td class="mono">22.7s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">三轮上下文完整：临东站→东广场步行约 379 格 5 分钟，并给出逐段距离。</td>
+</tr>
+<tr>
+  <td class="mono">R28</td><td>错误前提</td>
+  <td>138路是地铁线路吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">2</td>
+  <td class="mono">5.4s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">138 路是公交不是地铁，并解释站名里“地铁站”是公交站名。</td>
+</tr>
+<tr>
+  <td class="mono">R29</td><td>错误前提</td>
+  <td>317路停运了吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">10</td><td class="mono">4</td>
+  <td class="mono">6.0s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">317 路未停运，并主动区分 310 路支线/310 路的停运公告，未被近名公告带偏。</td>
+</tr>
+<tr>
+  <td class="mono">R30</td><td>错误前提</td>
+  <td>临东站有地铁2号线吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">4</td>
+  <td class="mono">8.8s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">“没有 2 号线”结论正确，但同段又写“6 号线与 10 号线换乘”“3 号线可换 6/10”，与站点资料 3/10 矛盾，同一错误描述仍在传播。</td>
+</tr>
+<tr>
+  <td class="mono">R31</td><td>否定问题</td>
+  <td>除了138路，还有哪些公交到观景台南停车场？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">4</td>
+  <td class="mono">9.4s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">103、253 与线上已发布数据一致；310 路支线只存在于旧站 legacy 数据，线上 published 已无此线，属数据源口径差异，需说明版本。</td>
+</tr>
+<tr>
+  <td class="mono">R32</td><td>否定问题</td>
+  <td>哪些公交线路不经过临东站？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">0</td>
+  <td class="mono">19.0s</td>
+  <td><span class="badge bad">无价值</span></td><td class="note">“哪些公交不经过临东站”19s 后空回答 502；否定/穷举类问题直接失败。</td>
+</tr>
+<tr>
+  <td class="mono">R33</td><td>错误前提</td>
+  <td>万达广场在临东站东广场里吗？</td>
+  <td class="mono">1 轮</td>
+  <td class="mono">12</td><td class="mono">2</td>
+  <td class="mono">6.6s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">否定前提处理正确：东广场是公园绿地，站内无万达广场，给出近名飞达广场并说明区别。</td>
+</tr>
+<tr>
+  <td class="mono">R34</td><td>多轮/换乘</td>
+  <td>花城广场 → 那个地铁站有母婴室吗？ → 从临东站怎么过去？</td>
+  <td class="mono">3 轮</td>
+  <td class="mono">9</td><td class="mono">9</td>
+  <td class="mono">36.4s</td>
+  <td><span class="badge ok">有价值</span></td><td class="note">三轮均正确：花城广场是 1 号线地铁站；该站无母婴室（仅卫生间/扶梯/电梯）；从临东站过去有路线方案。</td>
+</tr>
+<tr>
+  <td class="mono">R35</td><td>多轮/换乘</td>
+  <td>317路 → 它经过中华路地铁站吗？ → 那里能换1号线吗？</td>
+  <td class="mono">3 轮</td>
+  <td class="mono">8</td><td class="mono">9</td>
+  <td class="mono">19.4s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">按旧站数据 317 为 6 站且不含中华路地铁站，回答自洽；线上已发布 317 为 4 站且经过中华路地铁站，与线上口径不一致。第三轮又无法确认中华路可换其他线路。</td>
+</tr>
+<tr>
+  <td class="mono">R36</td><td>多轮/空间</td>
+  <td>市府广场 → 附近有停车场吗？ → 离广场多远？</td>
+  <td class="mono">3 轮</td>
+  <td class="mono">5</td><td class="mono">9</td>
+  <td class="mono">8.0s</td>
+  <td><span class="badge warn">部分</span></td><td class="note">第二轮“附近有停车场吗”在多轮已有市府广场锚点的情况下仍被 precheck.account_required 拦截；第三轮才给出地下车库入口约 401 格。</td>
+</tr>
+</tbody>
+</table>
+
+<h3>12.2 代表性回答原文</h3>
+<details class="rep">
+  <summary><span class="mono">R01</span> 临东站站是哪个地铁站？ <span class="badge bad">无价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：临东站站是哪个地铁站？</div>
+    <pre class="answer">**临东站站是临东地铁 6 号线与 10 号线之间的换乘车站**[7]。站名本身是“临东站”，条目里把站名写成“临东站站”。
+
+- 位置：宣庆区和铁西区交界处，在胜利大街与中华路交叉口下方，西侧紧邻临东站[7]。
+- 出入口与换乘：站内可换乘线路有 6 号线和 10 号线；出入口有 B、L1、L2、C、D，其中 C、D 分别通向中华路南侧与胜利南街、民族街两侧[5][6][7]。10 号线这一侧还设有卫生间、母婴室、警务点等设施[6]。
+- 站史：2020 年 3 月动工，同年 4 月随 3 号线开通；2020 年 7 月 17 日曾发生 TNT 爆炸，波及站台层与站厅层，后来在地铁 8 号线修建期间修复；2024 年 5 月，站名由服管会成员汪凯题写[7]。
+
+站内入口：[临东站站地图入口](/map?marker=unmined-marker-366--2035--1007)
+
+一个注意点：站内条目里同时存在“3号线·临东站”[5]和“10号线·临东站”[6]两个站点资料，站内资料对“临东站站”的换乘描述以 6 号线、10 号线为准[7]；站内资料未对多线共用站位细节作说明，实地换乘以地图标记为准。另外，如果你要按“我的位置”规划到这里的路线，需要先完成 QQ/临东通绑定并验证服务器账号。
+
+</pre>
+    <div class="rep-refs">引用 10 条：<span class="chip">[1] 运营·公交“忌临大道地铁站”站更名</span> <span class="chip">[2] 运营·临东地铁北联轨交展云展厅</span> <span class="chip">[3] 线路·101路</span> <span class="chip">[4] 线路·104路</span> <span class="chip">[5] 站点·3号线 · 临东站</span> <span class="chip">[6] 站点·10号线 · 临东站</span> <span class="chip">[7] 地点·临东站</span> <span class="chip">[8] 地点·青年大街</span> <span class="chip">[9] 地点·江阳路</span> <span class="chip">[10] 地点·临北路</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">R02</span> 花城广场地铁站是地铁站吗？ <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：花城广场地铁站是地铁站吗？</div>
+    <pre class="answer">是的，花城广场是临东地铁的地铁站，属于**临东地铁 1 号线**，原名兰家南口站 [6]。该站位于宣庆区松山湖园区，在建业街和草仓路交叉口下方，东接花城广场；2019 年 9 月开工，2023 年随 1 号线扩容改造更名为花城广场站 [6]。
+
+站内设施与出口信息（含洗手间、扶梯、电梯，以及 A、B、D 等 B1 层出口）见站点条目 [5]。你可以在站内页面查看完整站点信息：[花城广场](/map?marker=unmined-marker-405--487--2561)。
+
+顺带一提：公交 101 路和 103 路都设有名为“花城广场地铁站”的公交站，因此这一站可以地铁、公交接驳 [3][4]。
+
+</pre>
+    <div class="rep-refs">引用 10 条：<span class="chip">[1] 运营·公交“忌临大道地铁站”站更名</span> <span class="chip">[2] 运营·松山湖巴士和有轨春节期间调整间隔</span> <span class="chip">[3] 线路·101路</span> <span class="chip">[4] 线路·103路</span> <span class="chip">[5] 站点·1号线 · 花城广场</span> <span class="chip">[6] 地点·花城广场</span> <span class="chip">[7] 地点·新阳路</span> <span class="chip">[8] 地点·方形广场</span> <span class="chip">[9] 地点·江阳路</span> <span class="chip">[10] 地点·临北路</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">R15</span> 哪个地铁站有母婴室？ <span class="badge bad">无价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：哪个地铁站有母婴室？</div>
+    <pre class="answer">站内资料暂时没有匹配到设有母婴室的地铁站：Wiki 检索已完成但没有匹配条目，地图的地点检索和地铁站检索也都没有返回带“母婴室”标注的结果。站内收录的部分地铁站条目（如江阳路站、临北路站）摘要里只写了所在街道、线路和开通年份，没有设施信息 [5][6]。
+
+建议你在地图上打开地铁站详情页逐站查看设施说明；如果确认某站有母婴室而站内未标注，可以把站名告诉我们补充。</pre>
+    <div class="rep-refs">引用 11 条：<span class="chip">[1] 运营·公交“忌临大道地铁站”站更名</span> <span class="chip">[2] 运营·临东地铁北联轨交展云展厅</span> <span class="chip">[3] 线路·101路</span> <span class="chip">[4] 线路·103路</span> <span class="chip">[5] 地点·江阳路</span> <span class="chip">[6] 地点·临北路</span> <span class="chip">[7] 地点·图画湾</span> <span class="chip">[8] FAQ·公共交通导视现在有哪些模板入口？</span> <span class="chip">[9] FAQ·地铁导视牌现在可以在工作台里编辑哪些内容？</span> <span class="chip">[10] FAQ·地铁导视牌可以导入和导出哪些工程文件？</span> <span class="chip">[11] FAQ·选用北京、上海、大连等沈阳以外的城市数据时，为什么其他物料不还原当地样式？</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">R19</span> 从临东大学北门坐317路到临东站，再换地铁去冰岭西路怎么走？ <span class="badge bad">无价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：从临东大学北门坐317路到临东站，再换地铁去冰岭西路怎么走？</div>
+    <pre class="answer">（空回答 / 502）</pre>
+    <div class="rep-refs">引用 12 条：<span class="chip">[1] 路线规划·路线规划：临东大学北门 → 临东站</span> <span class="chip">[2] 运营·临东大学片区公交站点及线路调整公告</span> <span class="chip">[3] 运营·临东地铁调整计费方式</span> <span class="chip">[4] 地点·临东大学</span> <span class="chip">[5] 地点·冰岭西路</span> <span class="chip">[6] 地点·临东站</span> <span class="chip">[7] 地点·慧敏教育兴岛楼校区</span> <span class="chip">[8] 地点·慧敏教育启航校区</span> <span class="chip">[9] FAQ·QQ 机器人支持哪些指令？</span> <span class="chip">[10] FAQ·QQ 机器人怎么绑定临东通？群聊和私聊有什么区别？</span> <span class="chip">[11] 线路·317路</span> <span class="chip">[12] 线路·107路</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">R23</span> 去临东站坐车，想先吃早饭，附近怎么安排？ <span class="badge bad">无价值</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：去临东站坐车，想先吃早饭，附近怎么安排？</div>
+    <pre class="answer">这个问题需要用到你的账号信息。请先在「账号设置」登录临东通，并验证服务器账号，然后再问一次。</pre>
+    <div class="rep-refs">引用 1 条：<span class="chip">[1] 雨城通·账号设置</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">R31</span> 除了138路，还有哪些公交到观景台南停车场？ <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：除了138路，还有哪些公交到观景台南停车场？</div>
+    <pre class="answer">除了 138 路，站内检索还显示，**103 路、253 路、310 路支线**都以“观景台南停车场”为终点站；这三条线路今天（2026-12-15）都在运营，票价均为 2 元。
+
+| 线路 | 起点 → 终点 | 今日首末班 |
+| --- | --- | --- |
+| 103路[10] | 临铁湖畔五星花园 → 观景台南停车场 | 05:30 - 22:00 |
+| 253路[11] | 花城广场 → 观景台南停车场 | 06:00 - 22:00 |
+| 310路支线[12] | 怒江街一巷新阳路 → 观景台南停车场 | 07:00 - 22:00 |
+
+**时间提醒**：当前时间是 21:51，三条线路的今日末班都是 22:00，只剩约 9 分钟；如果今晚去，可以先看能不能赶上末班。
+
+**两点注意**：
+- 观景台南停车场本身是公交停车场，**不对外开放**[5]，因此下车后不要把它当作可以进出的场所</pre>
+    <div class="rep-refs">引用 12 条：<span class="chip">[1] 运营·公交“忌临大道地铁站”站更名</span> <span class="chip">[2] 运营·临东大学片区公交站点及线路调整公告</span> <span class="chip">[3] 服务·公交站牌生成器</span> <span class="chip">[4] 线路·138路</span> <span class="chip">[5] 地点·观景台南停车场</span> <span class="chip">[6] 地点·石桥子公交停车场</span> <span class="chip">[7] 地点·临东北站公交停车场</span> <span class="chip">[8] FAQ·区域地点为什么有的是平面、有的是立体体块？体块高度怎么来的？</span> <span class="chip">[9] FAQ·线路详情里的“实时公交”是怎么算出来的？</span> <span class="chip">[10] 线路·103路</span> <span class="chip">[11] 线路·253路</span> <span class="chip">[12] 线路·310路支线</span></div>
+  </div>
+</details>
+<details class="rep">
+  <summary><span class="mono">R36</span> 市府广场 → 附近有停车场吗？ → 离广场多远？ <span class="badge warn">部分</span></summary>
+  <div class="rep-turn">
+    <div class="rep-q">Q：市府广场</div>
+    <pre class="answer">**市府广场**在站内被标注为“公园绿地”，同片区还收录了另外两处：
+
+```ui
+{&quot;type&quot;:&quot;place_list&quot;,&quot;refs&quot;:[3,4,5]}
+```
+
+公交方面，103路 [1] 和 138路 [2] 都设“市府广场”站；这两条线路还都经过市政府（市政相关站点）和新阳路/忌城路方向，如果你打算乘公交前往，可以告诉我你的出发点，我来帮你排一个方案。
+
+想先看广场位置与周边，可直接打开 [市府广场](/map?marker=unmined-marker-305--1336--400)。
+
+</pre>
+    <div class="rep-refs">引用 5 条：<span class="chip">[1] 线路·103路</span> <span class="chip">[2] 线路·138路</span> <span class="chip">[3] 地点·市府广场</span> <span class="chip">[4] 地点·市府广场-升旗台</span> <span class="chip">[5] 地点·市府广场南区</span></div>
+  </div>
+<div class="rep-turn">
+    <div class="rep-q">Q：附近有停车场吗？</div>
+    <pre class="answer">这个问题需要用到你的账号信息。请先在「账号设置」登录临东通，并验证服务器账号，然后再问一次。</pre>
+    <div class="rep-refs">引用 1 条：<span class="chip">[1] 雨城通·账号设置</span></div>
+  </div>
+<div class="rep-turn">
+    <div class="rep-q">Q：离广场多远？</div>
+    <pre class="answer">离市府广场最近的停车点是**地下车库入口**（停车），它距离市府广场 **401 格**。在市府广场周边 600 格范围内，只收录了这一处停车点 [4][5]。
+
+补充两点：
+
+- 站内另收录的几处停车点中，名称多为公交停车场，例如石桥子、临东北站、临东站北、临东站西 [6][7][8][9]；观景台南停车场则明确标注“公交停车场，不对外开放” [10]。这些停车点都不是供社会车辆停放的。
+- 这里的 401 格是按地图格计算的直线距离；实际走过去时，路程可能比直线距离更长。建议在地图上确认入口方位后再出发。
+
+想判断这个车库入口在你行程的哪个方向，可以告诉我你的出发地点，我帮你规划路线。
+
+</pre>
+    <div class="rep-refs">引用 12 条：<span class="chip">[1] 地点·市府广场-升旗台</span> <span class="chip">[2] 地点·铁西广场</span> <span class="chip">[3] 地点·市府广场</span> <span class="chip">[4] 周边·市府广场周边</span> <span class="chip">[5] 周边·地下车库入口</span> <span class="chip">[6] 地点·石桥子公交停车场</span> <span class="chip">[7] 地点·临东北站公交停车场</span> <span class="chip">[8] 地点·临东站北公交停车场</span> <span class="chip">[9] 地点·临东站西公交停车场</span> <span class="chip">[10] 地点·观景台南停车场</span> <span class="chip">[11] 地点·观景台南停车场</span> <span class="chip">[12] 地点·翠竹街停车场</span></div>
+  </div>
+</details>
+
+<h3>12.3 最值得修的问题</h3>
+<div class="card">
+<ol class="fix">
+  <li><span class="sev high">高</span><b>站点设施/出口不可检索，产出假阴性。</b>R15 回答“没有地铁站设母婴室”，但站点资料里 10 号线临东站、方形广场、工农桥、宣庆文化宫等均登记了 <code>nursing_room</code>；R08 声称没有出口距离，地图快照实际有东进站口 95 格、东出站口 100 格；R21 说没有中华路出口明细，实际有 A/B/C。现有站点上下文只在命中站名时才带出设施（<code>apps/web/lib/assistant/retrieval.ts:638-652</code>、<code>:1382-1394</code>），设施不是可检索字段。建议为站点建立设施倒排索引，并提供“按设施找站”的检索分支。</li>
+  <li><span class="sev high">高</span><b>POI 叙述描述与结构化站点实体冲突。</b>地图“临东站”描述写“6 号线和 10 号线换乘”，站点实体是“3 号线和 10 号线”，R01、R30 都照抄了错误描述并自相矛盾。需要在读模型层校验叙述文本与 <code>stationDetails</code> 的线路集合，冲突时以结构化实体为准，或直接修正 POI 描述。</li>
+  <li><span class="sev high">高</span><b>空回答/502 比例升到 13.0%。</b>6 轮失败全部发生在多跳路线、否定/穷举与多约束组合（R05、R18、R19、R20、R22、R32），最长 22.4s 后仍为空。现有重试没有缩上下文（<code>apps/web/app/api/assistant/chat/route.ts:554-568</code>），建议按第 3 条草稿做“缩引用 + 去工具 + 返回已检索条目”的降级。</li>
+  <li><span class="sev high">高</span><b>预检不看上一轮锚点，附近类问题被拦。</b>R23、R36-2 直接返回 <code>precheck.account_required</code>；R36 第一轮已经问过市府广场，第二轮仍不认锚点。对应 <code>apps/web/lib/assistant/intent.ts:283-306</code> 与 <code>:391-414</code>，与第一轮第 2 条建议相同，但本轮证明它在多轮下同样发生。</li>
+  <li><span class="sev mid">中</span><b>同名实体缺少类型限定。</b>“花城广场地铁站”在地图里是公交站，地铁站叫“花城广场”；R02 直接答“是地铁站”。建议对“地铁站/公交站/火车站/停车场”这类类型词做类别约束，命中类型不符时先说明两者区别，再回答。</li>
+  <li><span class="sev mid">中</span><b>旧站 legacy 与已发布线网口径不一致。</b>317 路本地旧站数据为 6 站且不含中华路地铁站，线上已发布为 4 站且经过中华路地铁站；310 路支线只存在于旧站数据（R31、R35）。本地 harness 默认读旧站 <code>apps/web/lib/legacy-transit.ts:165-205</code>，生产读已发布快照，评测与线上可能出现不同答案。建议测试种子固定数据版本，并在回答里能说明“数据版本/更新时间”。</li>
+</ol>
+</div>
+
+<h3>12.4 本轮方法与限制</h3>
+<div class="card">
+<p class="small" style="margin:0">仍使用同一套本地 harness：直接调用 <code>POST /api/assistant/chat</code>，用本地会话注入登录态，POI 快照来自生产公开 <code>/api/map/markers</code>，线路数据来自旧站 <code>data/bus_data.js</code> 等公开只读文件；未改仓库源码、未写生产数据。局限：①线网数据是旧站口径，与线上已发布版本存在差异（317 路、310 路支线）；②未注入页面上下文；③登录门禁为本地绕过，生产登录链路仍未验证。</p>
+</div>
+
+
 <footer>
 本报告由本地 harness 生成；测试约束：不改仓库源码、不写生产数据、不调用生产写接口、Key 不入文件/报告/日志。线上站点 2.34.0 与本仓库 0.1.0 存在版本差异，结论以仓库代码 + 本轮可复现实验为准。登录门禁由本地会话绕过，生产登录链路未验证。
 </footer>
