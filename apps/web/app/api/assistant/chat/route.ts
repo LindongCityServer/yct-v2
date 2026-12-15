@@ -17,6 +17,11 @@ import {
   resolveCurrentPlayerLocation,
 } from '../../../../lib/assistant/current-location';
 import { isEasterEggQuery } from '../../../../lib/assistant/easter-egg';
+import {
+  buildDegradedFallbackAnswer,
+  buildDegradedRetryInstruction,
+  isTruncatedAssistantText,
+} from '../../../../lib/assistant/answer-fallback';
 import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
 import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
 import {
@@ -263,6 +268,7 @@ export async function POST(request: NextRequest) {
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
   const runRetrieval =
     shouldRunAssistantRetrieval(intent) || isEasterEggQuery(latestUserMessage.content);
+  const retrievalStartedAt = Date.now();
   const retrieval = runRetrieval
     ? await buildAssistantRetrieval(retrievalQuery, locale, {
         pathname: includePageContext ? page?.pathname : undefined,
@@ -274,6 +280,7 @@ export async function POST(request: NextRequest) {
         scheduleIntent,
       })
     : createEmptyAssistantRetrieval();
+  const retrievalMs = Date.now() - retrievalStartedAt;
   const baseSystemPrompt = buildAssistantSystemPrompt(locale);
   // 渠道提示放在工具规则之后，用来覆盖网页专属的 Markdown、引用编号和卡片格式。
   const channelPrompt = channel ? buildAssistantChannelPrompt(channel) : '';
@@ -420,6 +427,43 @@ export async function POST(request: NextRequest) {
         query: latestUserMessage.content,
       });
       let toolSyntaxRetried = false;
+      // 空/截断输出只降级重试一次；仍失败则返回确定性条目列表，不再抛 502。
+      let degradedAttempt = false;
+      let usedDeterministicFallback = false;
+      let firstTokenMs: number | undefined;
+      const rebuildProviderMessages = (systemContext: string) => {
+        const rebuilt: AssistantProviderMessage[] = messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+        }));
+        for (let index = rebuilt.length - 1; index >= 0; index -= 1) {
+          const message = rebuilt[index];
+          if (message?.role !== 'user') {
+            continue;
+          }
+          rebuilt[index] = {
+            role: 'user',
+            content: `${systemContext}\n\n---\n\n用户问题：${message.content ?? ''}`,
+          };
+          break;
+        }
+        providerMessages.splice(0, providerMessages.length, ...rebuilt);
+      };
+      const switchToDegradedAttempt = () => {
+        degradedAttempt = true;
+        toolsEnabled = false;
+        const degradedContext = buildAssistantContextBlock({
+          retrieval: {
+            ...retrieval,
+            references: retrieval.references.slice(0, 6),
+          },
+          page: includePageContext ? page : undefined,
+          viewerPrompt: [viewerPrompt, currentLocationPrompt].filter(Boolean).join('\n'),
+          previousReferences,
+          scheduleIntent: actionableScheduleIntent,
+        });
+        rebuildProviderMessages(`${degradedContext}\n\n${buildDegradedRetryInstruction(locale)}`);
+      };
 
       try {
         while (true) {
@@ -473,6 +517,7 @@ export async function POST(request: NextRequest) {
               signal: abortController.signal,
             })) {
               if (event.type === 'text') {
+                firstTokenMs ??= Date.now() - retrievalStartedAt;
                 roundText += event.text;
                 const visible = textFilter.push(followUpSplitter.push(event.text));
                 if (visible) {
@@ -549,20 +594,21 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // 清洗后没有可读内容（例如 `<<<<<<</` 或只剩符号）时：
-          // 先关掉工具重答一次，仍为空再明确报错，避免把原始标记发给用户。
-          if (toolCalls.length === 0 && !isMeaningfulAssistantText(visibleText)) {
-            if (toolsEnabled) {
-              toolsEnabled = false;
-              providerMessages.splice(
-                0,
-                providerMessages.length,
-                ...flattenToolHistory(providerMessages),
-              );
-              send('reset', { reason: 'empty_answer' });
+          // 清洗后没有可读内容（例如 `<<<<<<</` 或只剩符号），或正文明显截断时：
+          // 先裁短资料降级重答一次；仍失败则返回已检索条目列表，不再抛 502。
+          const emptyVisible = toolCalls.length === 0 && !isMeaningfulAssistantText(visibleText);
+          const truncatedVisible =
+            toolCalls.length === 0 && !emptyVisible && isTruncatedAssistantText(visibleText);
+          if (emptyVisible || truncatedVisible) {
+            if (!degradedAttempt) {
+              send('reset', { reason: emptyVisible ? 'empty_answer' : 'truncated_answer' });
+              switchToDegradedAttempt();
               continue;
             }
-            throw new AssistantProviderError(502, '模型没有返回可读内容，请重试。');
+            send('reset', { reason: 'answer_fallback' });
+            send('delta', { text: buildDegradedFallbackAnswer(mergedReferences, locale) });
+            usedDeterministicFallback = true;
+            break;
           }
 
           if (toolCalls.length === 0 || toolRounds >= maximumToolRounds) {
@@ -618,7 +664,22 @@ export async function POST(request: NextRequest) {
         if (finalFollowUps.length > 0) {
           send('followups', { items: finalFollowUps });
         }
-        send('done', { ok: true });
+        // 分段耗时与降级标记只写结构化日志，不包含用户问题或模型正文。
+        console.info(
+          '[assistant-chat]',
+          JSON.stringify({
+            provider: provider.id,
+            model,
+            references: mergedReferences.length,
+            contextLength: contextBlock.length,
+            retrievalMs,
+            firstTokenMs,
+            durationMs: Date.now() - retrievalStartedAt,
+            degraded: degradedAttempt,
+            deterministicFallback: usedDeterministicFallback,
+          }),
+        );
+        send('done', { ok: true, degraded: degradedAttempt });
       } catch (error) {
         const providerError = error instanceof AssistantProviderError ? error : undefined;
         const message = providerError?.message ?? '问一问暂时不可用，请稍后再试。';

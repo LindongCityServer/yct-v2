@@ -17,6 +17,11 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
+import {
+  buildDegradedFallbackAnswer,
+  buildDegradedRetryInstruction,
+  isTruncatedAssistantText,
+} from '../../apps/web/lib/assistant/answer-fallback';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
@@ -488,7 +493,32 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
 });
 
-console.log(`\n${passed} 项问一问质量检查通过。`);
+await test('空/截断回答有确定性兜底与截断检测', () => {
+  assert.equal(isTruncatedAssistantText('正常回答，已写完。'), false);
+  assert.equal(isTruncatedAssistantText('这是未闭合的**粗体'), true);
+  assert.equal(isTruncatedAssistantText('开头\n```ui\n{"type":"place_list"'), true);
+  assert.equal(isTruncatedAssistantText('| 线路 | 站点 |\n| --- | --- |'), true);
+  assert.equal(isTruncatedAssistantText('参考 [1'), true);
+
+  const fallback = buildDegradedFallbackAnswer(
+    [
+      {
+        id: 1,
+        title: '3路',
+        source: '线路',
+        href: '/map?line=3',
+        snippet: '首班 06:00，末班 22:00',
+      },
+    ],
+    'zh-CN',
+  );
+  assert.match(fallback, /模型未生成完整回答/);
+  assert.match(fallback, /3路/);
+  assert.match(fallback, /\/map\?line=3/);
+  assert.match(buildDegradedRetryInstruction('zh-CN'), /前 6 条资料/);
+  const emptyFallback = buildDegradedFallbackAnswer([], 'zh-CN');
+  assert.match(emptyFallback, /没有检索到/);
+});
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {
   assert.equal(getTransitLineMatchScore('881路', '881路'), 3);
