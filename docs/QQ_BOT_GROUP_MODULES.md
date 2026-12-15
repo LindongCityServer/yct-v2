@@ -62,15 +62,15 @@
 
 问一问拆成“常驻的使用说明 + 可关的内容范围”。常驻部分保证任何群都能问清楚“这个机器人怎么用、怎么绑定、站内服务怎么找”。
 
-| id               | 名称       | 覆盖的意图/工具                                                                                                                                           | 默认 | 可关 |
-| ---------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ---- |
-| `ask.basics`     | 使用说明   | `site_help`、`smalltalk`、`search_site_content`（服务/FAQ）、`list_material_templates`                                                                    | 开   | 否   |
-| `ask.server`     | 临东服资料 | `public_info.wiki`、`server_status`、`search_wiki`、`get_server_status`                                                                                   | 开   | 是   |
-| `ask.transit`    | 公交与线路 | `public_info.transit`、公开起终点的 `route`、`search_transit`、`line_timetable`、`journey_plan`、`plan_route`、`query_travel_schedules`、`network_health` | 开   | 是   |
-| `ask.operations` | 公告与运营 | `public_info.operations`、`poi_notices`、`service_notices`、`operation_detail`                                                                            | 开   | 是   |
-| `ask.map`        | 地图与地点 | `public_info.place` / `place_nearby` / `page_anchor` / `map`、`search_places`、`nearby_places`、`along_line_places`                                       | 开   | 是   |
-| `ask.reality`    | 现实查询   | `public_info.reality`、中国铁路/12306、城市天气、OpenMap 地铁和真实城市事实                                                                               | 开   | 是   |
-| `ask.general`    | 通用问答   | `unknown`（没有上下文时的通用知识、闲聊式提问）                                                                                                           | 开   | 是   |
+| id               | 名称       | 覆盖的意图/工具                                                                                                                                                              | 默认 | 可关 |
+| ---------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ---- |
+| `ask.basics`     | 使用说明   | `site_help`、`smalltalk`、`search_site_content`（服务/FAQ）、`search_release_notes`、`list_material_templates`                                                               | 开   | 否   |
+| `ask.server`     | 临东服资料 | `public_info.wiki`、`server_status`、`search_wiki`、`get_server_status`                                                                                                      | 开   | 是   |
+| `ask.transit`    | 公交与线路 | `public_info.transit`、公开起终点的 `route`、`search_transit`、`line_timetable`、`journey_plan`、`plan_route`、`plan_navigation`、`query_travel_schedules`、`network_health` | 开   | 是   |
+| `ask.operations` | 公告与运营 | `public_info.operations`、`poi_notices`、`service_notices`、`operation_detail`                                                                                               | 开   | 是   |
+| `ask.map`        | 地图与地点 | `public_info.place` / `place_nearby` / `page_anchor` / `map`、`search_places`、`nearby_places`、`along_line_places`                                                          | 开   | 是   |
+| `ask.reality`    | 现实查询   | `public_info.reality`、中国铁路/12306、城市天气、OpenMap 地铁和真实城市事实                                                                                                  | 开   | 是   |
+| `ask.general`    | 通用问答   | `unknown`（没有上下文时的通用知识、闲聊式提问）                                                                                                                              | 开   | 是   |
 
 展示分组（只影响 `/模块` 排版，配置里仍是 `ask.*` 模块 id）：
 
@@ -93,19 +93,19 @@
 
 ### 3.3 指令与机器人能力
 
-| id               | 名称         | 包含指令/能力                                                                 | 默认       |
-| ---------------- | ------------ | ----------------------------------------------------------------------------- | ---------- |
-| `tools`          | 实用工具     | `/随机` `/骰子` `/算` `/电码` `/gb2312` `/天气` `/ip` `/历史` `/对联`         | 开         |
-| `community`      | 群互动       | `/签到` `/签到榜` `/发言统计` `/发言榜` `/运势` `/重抽`                       | 开         |
-| `query`          | 查询指令     | `/随机地点` `/人数`                                                           | 开         |
+| id               | 名称         | 包含指令/能力                                                                                                | 默认       |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------ | ---------- |
+| `tools`          | 实用工具     | `/随机` `/骰子` `/算` `/电码` `/gb2312` `/天气` `/ip` `/历史` `/对联`                                        | 开         |
+| `community`      | 群互动       | `/签到` `/签到榜` `/发言统计` `/发言榜` `/运势` `/重抽`                                                      | 开         |
+| `query`          | 查询指令     | `/随机地点` `/人数`                                                                                          | 开         |
 | `metroQuery`     | 地铁查询     | `/地铁查询` `/地铁站` `/地铁线路`（CGo OpenMap 现实地铁查询，见 [QQ_BOT_COMMANDS.md](./QQ_BOT_COMMANDS.md)） | 开         |
-| `link`           | 账号绑定     | `/绑定` `/确认` `/我的绑定` `/解绑`                                           | 开         |
-| `bilibili`       | 视频解析     | B 站链接自动回复标题、UP 主、封面                                             | 开         |
-| `railway`        | 铁路查询     | `车站` `随机车站` `电报码` `同城` `车次号` `车次`（含车底交路） `大屏` `车组` | 开         |
-| `railjourney`    | 铁路漫游     | `上车` `行程` `下车` `换乘` `返航` `留在车上` `旅行榜` `结束旅行`             | 关（可选） |
-| `notices`        | 进退群提示   | 入群欢迎、被踢、退群文案（每群文案继续放在 `group-notices.json`）             | 开         |
-| `playerEvents`   | 玩家进出播报 | 玩家进服/退服消息广播到本群，事件桥和轮询都生效（机器人侧需先开启同步）       | 关         |
-| `serverMessages` | 服务器消息   | 游戏服务器聊天消息广播到本群（机器人侧需先开启事件桥）                        | 关         |
+| `link`           | 账号绑定     | `/绑定` `/确认` `/我的绑定` `/解绑`                                                                          | 开         |
+| `bilibili`       | 视频解析     | B 站链接自动回复标题、UP 主、封面                                                                            | 开         |
+| `railway`        | 铁路查询     | `车站` `随机车站` `电报码` `同城` `车次号` `车次`（含车底交路） `大屏` `车组`                                | 开         |
+| `railjourney`    | 铁路漫游     | `上车` `行程` `下车` `换乘` `返航` `留在车上` `旅行榜` `结束旅行`                                            | 关（可选） |
+| `notices`        | 进退群提示   | 入群欢迎、被踢、退群文案（每群文案继续放在 `group-notices.json`）                                            | 开         |
+| `playerEvents`   | 玩家进出播报 | 玩家进服/退服消息广播到本群，事件桥和轮询都生效（机器人侧需先开启同步）                                      | 关         |
+| `serverMessages` | 服务器消息   | 游戏服务器聊天消息广播到本群（机器人侧需先开启事件桥）                                                       | 关         |
 
 `notices` 和 `playerEvents` 关闭后只影响本群：事件仍然会到达机器人，但不再往这个群发消息。
 `playerEvents` 的 `/模块` 开关负责选择目标群；机器人运维还要在 `.env` 里配置
@@ -342,21 +342,21 @@
 
 ### 8.1 命令
 
-| 用法                            | 说明                                       |
-| ------------------------------- | ------------------------------------------ |
-| `/模块`                         | 列出本群模块状态，标注被运维锁定的项       |
-| `/模块 关 问一问`               | 关闭问一问全部六个可关范围（含现实查询）   |
-| `/模块 关 临东服` / `开 临东服` | 只批量开关临东服四个范围                   |
-| `/模块 关 现实`                 | 只关现实查询，通用问答不动                 |
-| `/模块 关 公交`                 | 只关公交与线路问答                         |
-| `/模块 开 天气`                 | 打开单个指令                               |
-| `/模块 关 天气 铁路 视频解析`   | 一条命令多个目标，逐项生效，认不出的单列   |
-| `/模块 全关` / `/模块 全部关闭` | 关闭本群所有可调整模块，常开项不受影响     |
-| `/模块 全开` / `/模块 全部开启` | 打开本群所有可调整模块                     |
-| `/模块 开 玩家进出播报`         | 开启本群的玩家进服/退服播报（默认关）      |
-| `/模块 开 服务器消息`           | 开启本群的服务器聊天推送（默认关）         |
-| `/模块 详情 问一问`             | 看各范围的状态、包含内容和最后修改人       |
-| `/模块 恢复默认`                | 清除本群覆盖                               |
+| 用法                            | 说明                                     |
+| ------------------------------- | ---------------------------------------- |
+| `/模块`                         | 列出本群模块状态，标注被运维锁定的项     |
+| `/模块 关 问一问`               | 关闭问一问全部六个可关范围（含现实查询） |
+| `/模块 关 临东服` / `开 临东服` | 只批量开关临东服四个范围                 |
+| `/模块 关 现实`                 | 只关现实查询，通用问答不动               |
+| `/模块 关 公交`                 | 只关公交与线路问答                       |
+| `/模块 开 天气`                 | 打开单个指令                             |
+| `/模块 关 天气 铁路 视频解析`   | 一条命令多个目标，逐项生效，认不出的单列 |
+| `/模块 全关` / `/模块 全部关闭` | 关闭本群所有可调整模块，常开项不受影响   |
+| `/模块 全开` / `/模块 全部开启` | 打开本群所有可调整模块                   |
+| `/模块 开 玩家进出播报`         | 开启本群的玩家进服/退服播报（默认关）    |
+| `/模块 开 服务器消息`           | 开启本群的服务器聊天推送（默认关）       |
+| `/模块 详情 问一问`             | 看各范围的状态、包含内容和最后修改人     |
+| `/模块 恢复默认`                | 清除本群覆盖                             |
 
 批量组只处理可编辑模块（问一问可关范围 + 指令类模块）：常开项（使用说明、帮助等）不参与，
 锁定项单独提示“由机器人管理员锁定”，默认关闭的可选模块按现有规则计入（全开时会一并打开并提示运维依赖）。
@@ -443,22 +443,22 @@
 
 ## 11. 代码与验证
 
-| 位置                                                                           | 作用                                           |
-| ------------------------------------------------------------------------------ | ---------------------------------------------- |
-| `integrations/qq-bot/src/modules.mjs`                                          | 模块注册表、别名、分组、新群预设、帮助文本     |
+| 位置                                                                           | 作用                                               |
+| ------------------------------------------------------------------------------ | -------------------------------------------------- |
+| `integrations/qq-bot/src/modules.mjs`                                          | 模块注册表、别名、分组、新群预设、帮助文本         |
 | `integrations/qq-bot/src/group-modules.mjs`                                    | 按群配置存储、优先级、锁定、审计、热加载、新群预设 |
-| `integrations/qq-bot/src/ops-reminder.mjs`                                     | 运维提醒校验、模板、幂等、私聊发送和 pending   |
-| `integrations/qq-bot/src/event-bridge.mjs`                                     | `/onebot`、`/server`、`/ops` 本机事件入口      |
-| `integrations/qq-bot/notify-ops.ps1`                                           | 手动/部署调用 `/ops`                           |
-| `integrations/qq-bot/src/module-command.mjs`                                   | `/模块` 命令、权限与变更文案                   |
-| `integrations/qq-bot/src/hints.mjs`                                            | 关闭提示节流                                   |
-| `integrations/qq-bot/src/bot.mjs`                                              | 指令/问一问/B 站分发时读取策略；延迟先发提示   |
-| `integrations/qq-bot/src/assistant-client.mjs`                                 | 发送能力位、读取 `routing.reasonCode`          |
-| `apps/web/lib/assistant/scope.ts`                                              | 意图 → 范围映射、预检、提示词                  |
-| `apps/web/lib/assistant/tools/*.ts`                                            | 工具标注 `scope`，按范围过滤                   |
-| `apps/web/app/api/assistant/chat/route.ts`                                     | 范围预检、工具过滤                             |
-| `scripts/checks/verify-assistant-scope.ts`                                     | 网页侧范围校验（`pnpm assistant:scope:check`） |
-| `integrations/qq-bot/test/{modules,group-modules,module-command,bot}.test.mjs` | 机器人侧单测（`pnpm qqbot:test`）              |
+| `integrations/qq-bot/src/ops-reminder.mjs`                                     | 运维提醒校验、模板、幂等、私聊发送和 pending       |
+| `integrations/qq-bot/src/event-bridge.mjs`                                     | `/onebot`、`/server`、`/ops` 本机事件入口          |
+| `integrations/qq-bot/notify-ops.ps1`                                           | 手动/部署调用 `/ops`                               |
+| `integrations/qq-bot/src/module-command.mjs`                                   | `/模块` 命令、权限与变更文案                       |
+| `integrations/qq-bot/src/hints.mjs`                                            | 关闭提示节流                                       |
+| `integrations/qq-bot/src/bot.mjs`                                              | 指令/问一问/B 站分发时读取策略；延迟先发提示       |
+| `integrations/qq-bot/src/assistant-client.mjs`                                 | 发送能力位、读取 `routing.reasonCode`              |
+| `apps/web/lib/assistant/scope.ts`                                              | 意图 → 范围映射、预检、提示词                      |
+| `apps/web/lib/assistant/tools/*.ts`                                            | 工具标注 `scope`，按范围过滤                       |
+| `apps/web/app/api/assistant/chat/route.ts`                                     | 范围预检、工具过滤                                 |
+| `scripts/checks/verify-assistant-scope.ts`                                     | 网页侧范围校验（`pnpm assistant:scope:check`）     |
+| `integrations/qq-bot/test/{modules,group-modules,module-command,bot}.test.mjs` | 机器人侧单测（`pnpm qqbot:test`）                  |
 
 检查命令：
 

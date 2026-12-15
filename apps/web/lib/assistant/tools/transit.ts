@@ -1,9 +1,10 @@
-import { readTransitOverview } from '../../transit-data';
+import { readAssistantTransitOverview } from '../../transit-data';
 import { readTransitStationDetails } from '../../transit-station-details';
 import {
   buildJourneyPlanReferences,
   buildLineTimetableReference,
   buildNetworkHealthSummaryReference,
+  getTransitLineOperationStatusLabel,
 } from '../extra-retrieval';
 import { buildStationSnippet, rankSearchMatches } from '../retrieval';
 import { normalizeLineName } from '../entity-normalize';
@@ -21,7 +22,7 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
   scope: 'transit',
   title: '搜索线路与站点',
   description:
-    '检索公交/地铁线路和站点详情，返回线路经过的站点、票价、运营方，或站点的设施、出口与换乘信息。',
+    '检索公交/地铁线路和站点详情，返回线路经过的站点、票价、运营方和运营状态（含未开通线路），或站点的设施、出口与换乘信息。未开通线路可以查站序，但没有首末班和乘车方案。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -41,7 +42,7 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
     const kind = input.kind ?? 'all';
     const limit = input.limit ?? 4;
     const [overview, stations] = await Promise.all([
-      readTransitOverview(),
+      readAssistantTransitOverview(),
       readTransitStationDetails(),
     ]);
 
@@ -62,13 +63,15 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
       );
       for (const line of lines) {
         const stationNames = line.stationNames.slice(0, 40);
+        const statusLabel = getTransitLineOperationStatusLabel(line.operationStatus);
         references.push({
-          title: line.name,
+          title: statusLabel ? `${line.name}（${statusLabel}）` : line.name,
           source: '线路',
           href: `/map?line=${encodeURIComponent(line.id)}`,
           color: line.color,
           tone: 'line',
           snippet: [
+            statusLabel,
             line.firstStationName && line.lastStationName
               ? `${line.firstStationName} → ${line.lastStationName}`
               : undefined,
@@ -93,14 +96,16 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
         limit,
       );
       const lineIds = new Map(overview.lines.map((line) => [line.name, line.id]));
+      const lineStatuses = new Map(overview.lines.map((line) => [line.name, line.operationStatus]));
       for (const station of matches) {
         const lineId = lineIds.get(station.lineName);
+        const statusLabel = getTransitLineOperationStatusLabel(lineStatuses.get(station.lineName));
         references.push({
           title: `${station.lineName} · ${station.stationName}`,
           source: '站点',
           href: lineId ? `/map?line=${encodeURIComponent(lineId)}` : undefined,
           tone: 'station',
-          snippet: buildStationSnippet(station),
+          snippet: [statusLabel, buildStationSnippet(station)].filter(Boolean).join(' · '),
         });
       }
     }
@@ -134,7 +139,7 @@ export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
   scope: 'transit',
   title: '线路发车时刻',
   description:
-    '查询某条线路的首末班和上下行下一班发车时间。时间以北京时间计算，可直接回答“末班车还有吗”。',
+    '查询某条线路的运营状态（已开通/未开通/已关闭）和首末班、上下行下一班发车时间。时间以北京时间计算，可直接回答“末班车还有吗”；未开通线路会明确说明暂无首末班和发车时刻。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -149,7 +154,7 @@ export const lineTimetableTool: AssistantTool<LineTimetableInput> = {
   },
   async run(input): Promise<AssistantToolResult> {
     const lineText = input.line.trim();
-    const overview = await readTransitOverview();
+    const overview = await readAssistantTransitOverview();
     const query = normalizeTransitLineName(lineText);
     const matches = overview.lines
       .map((line) => ({ line, name: normalizeTransitLineName(line.name) }))

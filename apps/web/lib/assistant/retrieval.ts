@@ -37,6 +37,7 @@ import {
   buildNetworkHealthReference,
   buildPoiOperationReferences,
   buildServiceNoticeReferences,
+  getTransitLineOperationStatusLabel,
   hasExplicitJourneyIntent,
 } from './extra-retrieval';
 import { readPoiCategories } from '../poi-categories';
@@ -51,7 +52,7 @@ import {
   scoreSearchMatch,
 } from '../text-search';
 import { readTransitStationDetails } from '../transit-station-details';
-import { readTransitOverview } from '../transit-data';
+import { readAssistantTransitOverview } from '../transit-data';
 import { readTravelScheduleQuery } from '../travel-schedules';
 import { searchWikiWithStatus, type WikiSearchOutcome } from '../wiki-search';
 import { withDeadline, isRetrievalTimeoutReason } from './retrieval-deadline';
@@ -263,7 +264,7 @@ export async function buildAssistantRetrieval(
   ] = await Promise.all([
     withDeadline(readOperationsFeed(), remainingBudget()),
     withDeadline(readServiceEntryGroups(), remainingBudget()),
-    withDeadline(readTransitOverview(), remainingBudget()),
+    withDeadline(readAssistantTransitOverview(), remainingBudget()),
     withDeadline(readTransitStationDetails(), remainingBudget()),
     withDeadline(readPublicMapMarkerSnapshot(), remainingBudget()),
     wantsSchedule
@@ -1024,13 +1025,15 @@ export async function buildAssistantRetrieval(
         );
     for (const line of matches) {
       const stationNames = line.stationNames.slice(0, 40);
+      const statusLabel = getTransitLineOperationStatusLabel(line.operationStatus);
       addReference({
-        title: line.name,
+        title: statusLabel ? `${line.name}（${statusLabel}）` : line.name,
         source: '线路',
         href: `/map?line=${encodeURIComponent(line.id)}`,
         color: line.color,
         tone: 'line',
         snippet: [
+          statusLabel,
           line.firstStationName && line.lastStationName
             ? `${line.firstStationName} → ${line.lastStationName}`
             : undefined,

@@ -1,6 +1,6 @@
 # 问一问（/ask）信息覆盖缺口
 
-更新时间：2026-12-03
+更新时间：2026-12-15
 
 本文只盘点“站内已经有、但问一问拿不到”的信息。问一问的检索和工具清单在
 `apps/web/lib/assistant/retrieval.ts` 与 `apps/web/lib/assistant/tools/`，MCP 复用同一份工具。
@@ -9,29 +9,32 @@
 
 ## 已经覆盖
 
-| 信息                                     | 入口                                                             |
-| ---------------------------------------- | ---------------------------------------------------------------- |
-| 运营公告、提醒、内容流与正文             | 预检索 + `search_site_content` / `get_operation_detail`          |
-| 服务目录、常见问题、社交入口             | 预检索 + `search_site_content`                                   |
-| 地图地点、分类、周边、沿线               | 预检索 + `search_places` / `nearby_places` / `along_line_places` |
-| 公交、地铁、有轨电车线路与站点           | 预检索 + `search_transit`                                        |
-| 首末班、下一班、特殊班次                 | `line_timetable`                                                 |
-| 客运班次、起终点换乘                     | `plan_journey` / `query_travel_schedules`                        |
-| 地图路线规划（步行、公交、驾车等）       | `plan_route`                                                     |
-| 地点公告、客运停运/调整公告              | `poi_notices` / `service_notices`                                |
-| 线网数据健康                             | `network_health`                                                 |
-| Wiki 检索                                | `search_wiki`                                                    |
-| 中国铁路车站档案（POC 已接）             | `railway_station`（共享查询包 `@yct/railway-query`）             |
-| 中国铁路车次（POC 已接）                 | `railway_train`（完整经停 / 正晚点 / 车型）                      |
-| 车站大屏（POC 已接）                     | `railway_bigscreen`（12306 出发 / 到达）                         |
-| 动车组车组运用（POC 已接）               | `railway_emu`（配属 + 近期担当，共享包）                         |
-| 车次字头规则（POC 已接）                 | `railway_prefix`（共享包字头表）                                 |
-| 城市天气（POC 已接，仅登录）             | `weather_current`（共享包 `@yct/weather-query`）                 |
-| 物料模板清单与工作台操作说明             | `list_material_templates` + 页面指南                             |
-| 页面功能说明、界面图例、路线/地图操作    | 页面指南与 UI 指南                                               |
-| 点名玩家的位置（不给在线状态、不列全量） | 预检索 + 玩家位置快照                                            |
-| 当前登录账号绑定的最后位置               | 预检索                                                           |
-| 问一问彩蛋资料                           | 彩蛋提示词                                                       |
+| 信息                                     | 入口                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------- |
+| 运营公告、提醒、内容流与正文             | 预检索 + `search_site_content` / `get_operation_detail`                       |
+| 服务目录、常见问题、社交入口             | 预检索 + `search_site_content`                                                |
+| 地图地点、分类、周边、沿线               | 预检索 + `search_places` / `nearby_places` / `along_line_places`              |
+| 公交、地铁、有轨电车线路与站点           | 预检索 + `search_transit`（含未开通线路状态与站序）                           |
+| 首末班、下一班、特殊班次                 | `line_timetable`（未开通线路只返回状态，不给首末班）                          |
+| 客运班次、起终点换乘                     | `plan_journey` / `query_travel_schedules`                                     |
+| 地图路线规划（步行、公交、驾车等）       | `plan_route`                                                                  |
+| 路线导航（模拟，不跟随实时位置）         | `plan_route` 返回模拟导航入口，`plan_navigation` 返回逐向导航指令和链接       |
+| 真实城市地铁（CGo OpenMap）              | `metro_station` / `metro_line`（含站外换乘、免费/付费规则、对端站与国铁接驳） |
+| 版本更新日志与版本说明                   | `search_release_notes`（与 `/services/changelog` 共用发布清单）               |
+| 地点公告、客运停运/调整公告              | `poi_notices` / `service_notices`                                             |
+| 线网数据健康                             | `network_health`                                                              |
+| Wiki 检索                                | `search_wiki`                                                                 |
+| 中国铁路车站档案（POC 已接）             | `railway_station`（共享查询包 `@yct/railway-query`）                          |
+| 中国铁路车次（POC 已接）                 | `railway_train`（完整经停 / 正晚点 / 车型）                                   |
+| 车站大屏（POC 已接）                     | `railway_bigscreen`（12306 出发 / 到达）                                      |
+| 动车组车组运用（POC 已接）               | `railway_emu`（配属 + 近期担当，共享包）                                      |
+| 车次字头规则（POC 已接）                 | `railway_prefix`（共享包字头表）                                              |
+| 城市天气（POC 已接，仅登录）             | `weather_current`（共享包 `@yct/weather-query`）                              |
+| 物料模板清单与工作台操作说明             | `list_material_templates` + 页面指南                                          |
+| 页面功能说明、界面图例、路线/地图操作    | 页面指南与 UI 指南                                                            |
+| 点名玩家的位置（不给在线状态、不列全量） | 预检索 + 玩家位置快照                                                         |
+| 当前登录账号绑定的最后位置               | 预检索                                                                        |
+| 问一问彩蛋资料                           | 彩蛋提示词                                                                    |
 
 ## POC：中国铁路（已接）
 
@@ -73,13 +76,11 @@
   继续提供带 `presence` 的坐标；问一问的玩家检索
   （`apps/web/lib/assistant/player-retrieval.ts`）仍只返回被点名玩家的位置，不提供按坐标检索任意玩家。
 
-### 2. 更新日志与版本说明
+### 2. 更新日志与版本说明（已补齐）
 
-- `apps/web/release-notes.json` 保存了完整发布说明，站内有更新日志页面；
-- 问一问的检索和工具都没有读取它，MCP 也没有；
-- 用户可以问“最近更新了什么”，现在只能回答不知道。
-
-建议：增加一个 `search_release_notes` 只读工具，按版本和关键词返回摘要。
+- `apps/web/release-notes.json` 与 `release-history.json` 在构建时合并为发布清单，站内 `/services/changelog` 直接读取；
+- 问一问与 MCP 通过只读工具 `search_release_notes` 按版本或关键词检索同一份清单，不再只回答不知道；
+- 工具注册在共享工具表，网页问一问、QQ 机器人问一问与 MCP 自动同步。
 
 ### 3. 电报工具的码表与资费
 
@@ -127,10 +128,10 @@
 | 优先级 | 缺口                      | 理由                                       |
 | ------ | ------------------------- | ------------------------------------------ |
 | 已完成 | 服务器状态 + 在线玩家名单 | 顶栏、问一问和 QQ 机器人共用同一份接口数据 |
-| P1     | 更新日志                  | 纯公开读模型，接入成本低                   |
+| 已完成 | 更新日志                  | 已有发布清单，工具按版本和关键词返回摘要   |
 | P1     | 电报码表与资费            | 站内已有完整逻辑，适合抽成共享工具         |
 | P2     | 物料模板字段/预览         | 依赖模板数据结构，收益中等                 |
 | P2     | 地图测量                  | 使用频率不确定，先保留页面指南             |
 
-QQ 机器人这边已经先补了电码、天气、IP、历史等本地能力；服务器状态已按“网页端先补工具，
-机器人通过 `/ask` 复用”的方式接入，更新日志仍待补。
+QQ 机器人这边已经先补了电码、天气、IP、历史等本地能力；服务器状态与更新日志已按“网页端先补工具，
+机器人通过 `/ask` 复用”的方式接入。
