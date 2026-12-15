@@ -63,6 +63,7 @@ import { EditorToolbarActionButton } from './editor/editor-toolbar-actions';
 import { buildEditorToolbarSections } from './editor/editor-toolbar-sections';
 import type { EditorToolbarOverflowItem } from './editor/editor-toolbar-overflow';
 import { EditorHeaderToolsPortal } from './editor/editor-header-tools-portal';
+import { EditorDialogPortal } from './editor/editor-dialog-portal';
 import { EditorHeaderToolbar } from './editor/editor-header-toolbar';
 import { EditorInspectorEntry } from './editor/editor-inspector-entry';
 import {
@@ -196,6 +197,11 @@ interface PoiSubmissionEditInput {
   address: string;
   addressRoadMarkerId: string;
   facilities: PoiFacilitySnapshot[];
+  /**
+   * 编辑弹窗暂存的子地点标记 id 列表。
+   * 子地点关系实际落在子地点的 `parentMarkerId` 上，保存时由后台统一同步，不直接提交给投稿接口。
+   */
+  childMarkerIds?: string[];
 }
 
 type PoiSubmissionFormInput = Omit<PoiSubmissionEditInput, 'geometry'>;
@@ -216,6 +222,8 @@ interface LegacyPoiMarkerEditInput {
   address: string;
   addressRoadMarkerId: string;
   facilities: PoiFacilitySnapshot[];
+  /** 同投稿编辑：暂存的子地点列表，保存时同步到各子地点的 `parentMarkerId`。 */
+  childMarkerIds?: string[];
 }
 
 export interface CoordinateDraft {
@@ -409,6 +417,38 @@ export function AdminPoiPanel({
         .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')),
     [mapMarkers],
   );
+  /**
+   * 父子地点编辑候选：地图标记之外，还包含尚未发布（草稿/待审核/待发布）的投稿，
+   * 让“子地点”栏可以管理所有可编辑 POI，而不只局限在公开地图上已经出现的地点。
+   */
+  const childMarkerOptions = useMemo(() => {
+    const optionsById = new Map(mapMarkers.map((marker) => [marker.id, marker] as const));
+    for (const submission of submissions) {
+      if (!isEditablePoiSubmissionStatus(submission.status)) {
+        continue;
+      }
+      const markerId = `poi-${submission.id}`;
+      if (optionsById.has(markerId)) {
+        continue;
+      }
+      const marker: MapMarker = {
+        id: markerId,
+        label: submission.title,
+        categoryId: submission.categoryId,
+        geometry: submission.geometry,
+        spatial: submission.spatial,
+        iconFileName: submission.iconFileName,
+        parentMarkerId: submission.parentMarkerId,
+        floorLabel: submission.floorLabel,
+      };
+      if (isManageablePoiChildMarker(marker)) {
+        optionsById.set(markerId, marker);
+      }
+    }
+    return Array.from(optionsById.values())
+      .filter((marker) => isManageablePoiChildMarker(marker))
+      .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN'));
+  }, [mapMarkers, submissions]);
   const roadMarkerOptions = useMemo(
     () =>
       mapMarkers
@@ -1144,18 +1184,131 @@ export function AdminPoiPanel({
     }
   };
 
+  /**
+   * 把某个地点写成另一个地点的子地点（或者解除关系）。
+   * 旧有标记点走 legacy-markers，已发布/草稿投稿走 poi-submissions，均复用现有后台接口。
+   */
+  const patchChildMarkerParent = async (
+    child: MapMarker,
+    parentMarkerId: string,
+  ): Promise<string | null> => {
+    if (child.id.startsWith('poi-')) {
+      const submission = submissions.find((item) => `poi-${item.id}` === child.id);
+      if (!submission) {
+        return `找不到子地点“${child.label}”对应的 POI 投稿记录。`;
+      }
+      const response = await fetch(
+        appPath(`/api/admin/map/poi-submissions/${encodeURIComponent(submission.id)}`),
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildPoiSubmissionRelationEditInput(submission, parentMarkerId)),
+        },
+      );
+      const data = (await response.json().catch(() => ({}))) as { message?: string };
+      return response.ok ? null : (data.message ?? `更新子地点“${child.label}”失败`);
+    }
+
+    if (!isManageablePoiChildMarker(child)) {
+      return `子地点“${child.label}”暂不支持编辑。`;
+    }
+    const response = await fetch(
+      appPath(`/api/admin/map/legacy-markers/${encodeURIComponent(child.id)}`),
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildLegacyPoiMarkerRelationEditInput(child, parentMarkerId)),
+      },
+    );
+    const data = (await response.json().catch(() => ({}))) as { message?: string };
+    return response.ok ? null : (data.message ?? `更新子地点“${child.label}”失败`);
+  };
+
+  /**
+   * 按“目标子地点列表”对比当前关系并逐项同步。
+   * 仅处理可编辑的 POI 子地点，其他地图标记（线路、道路、玩家等）不会被误解除。
+   */
+  const applyPoiChildRelations = async (
+    parentMarkerId: string,
+    childMarkerIds: string[],
+  ): Promise<string | null> => {
+    const currentChildren = childMarkerOptions.filter(
+      (marker) => marker.parentMarkerId === parentMarkerId,
+    );
+    const desiredIds = new Set(childMarkerIds);
+    const removals = currentChildren.filter((marker) => !desiredIds.has(marker.id));
+    const additions: MapMarker[] = [];
+    for (const id of childMarkerIds) {
+      if (currentChildren.some((marker) => marker.id === id)) {
+        continue;
+      }
+      const marker = childMarkerOptions.find((option) => option.id === id);
+      if (!marker) {
+        return `找不到要添加的子地点：${id}`;
+      }
+      additions.push(marker);
+    }
+
+    if (additions.length === 0 && removals.length === 0) {
+      return null;
+    }
+
+    const ancestorIds = new Set<string>();
+    let cursor = childMarkerOptions.find((marker) => marker.id === parentMarkerId)?.parentMarkerId;
+    while (cursor) {
+      if (ancestorIds.has(cursor)) {
+        break;
+      }
+      ancestorIds.add(cursor);
+      cursor = childMarkerOptions.find((marker) => marker.id === cursor)?.parentMarkerId;
+    }
+    for (const child of additions) {
+      if (!isManageablePoiChildMarker(child)) {
+        return `子地点“${child.label}”暂不支持编辑。`;
+      }
+      if (child.id === parentMarkerId) {
+        return '不能把地点绑定为自己的子地点。';
+      }
+      if (ancestorIds.has(child.id)) {
+        return `不能把父级地点“${child.label}”设为子地点，避免层级循环。`;
+      }
+    }
+
+    const updates = [
+      ...removals.map((marker) => ({ marker, parentMarkerId: '' })),
+      ...additions.map((marker) => ({ marker, parentMarkerId })),
+    ];
+    let changed = false;
+    let error: string | null = null;
+    for (const update of updates) {
+      const patchError = await patchChildMarkerParent(update.marker, update.parentMarkerId);
+      if (patchError) {
+        error = patchError;
+        break;
+      }
+      changed = true;
+    }
+
+    if (changed) {
+      notifyPoiDataChanged('record_updated');
+      await reloadPoiData();
+    }
+    return error;
+  };
+
   const updateSubmission = async (
     poiId: string,
     input: PoiSubmissionEditInput,
   ): Promise<string | null> => {
     setIsBusy(true);
     try {
+      const { childMarkerIds, ...payload } = input;
       const response = await fetch(
         appPath(`/api/admin/map/poi-submissions/${encodeURIComponent(poiId)}`),
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
+          body: JSON.stringify(payload),
         },
       );
       const data = (await response.json()) as PoiSubmission & { message?: string };
@@ -1172,6 +1325,13 @@ export function AdminPoiPanel({
             ? `已修正 ${data.title} 的投稿资料，可继续直接发布。`
             : `已修正 ${data.title} 的投稿资料`,
       );
+      if (childMarkerIds !== undefined) {
+        const relationError = await applyPoiChildRelations(`poi-${poiId}`, childMarkerIds);
+        if (relationError) {
+          setStatusText(relationError);
+          return relationError;
+        }
+      }
       return null;
     } finally {
       setIsBusy(false);
@@ -1184,10 +1344,11 @@ export function AdminPoiPanel({
   ): Promise<{ error: string | null; submission: AdminPoiSubmission | null }> => {
     setIsBusy(true);
     try {
+      const { childMarkerIds: _childMarkerIds, ...payload } = input;
       const response = await fetch(appPath('/api/admin/map/poi-submissions'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...input, asDraft: options?.asDraft === true }),
+        body: JSON.stringify({ ...payload, asDraft: options?.asDraft === true }),
       });
       const data = (await response.json()) as AdminPoiSubmission & { message?: string };
       if (!response.ok) {
@@ -1219,6 +1380,7 @@ export function AdminPoiPanel({
     }
     try {
       const poiId = options?.poiId;
+      const { childMarkerIds, ...payload } = input;
       const response = await fetch(
         poiId
           ? appPath(`/api/admin/map/poi-submissions/${encodeURIComponent(poiId)}`)
@@ -1226,7 +1388,7 @@ export function AdminPoiPanel({
         {
           method: poiId ? 'PATCH' : 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(poiId ? input : { ...input, asDraft: true }),
+          body: JSON.stringify(poiId ? payload : { ...payload, asDraft: true }),
         },
       );
       const data = (await response.json()) as AdminPoiSubmission & { message?: string };
@@ -1241,6 +1403,13 @@ export function AdminPoiPanel({
         await reloadPoiData();
         setStatusFilter('draft');
         setStatusText(`已保存 ${data.title} 草稿，可继续完善几何与简介后再提交审核。`);
+      }
+      if (childMarkerIds !== undefined) {
+        const relationError = await applyPoiChildRelations(`poi-${data.id}`, childMarkerIds);
+        if (relationError) {
+          setStatusText(relationError);
+          return { error: relationError, submission: data };
+        }
       }
       return { error: null, submission: data };
     } catch {
@@ -1284,12 +1453,13 @@ export function AdminPoiPanel({
   ): Promise<string | null> => {
     setIsBusy(true);
     try {
+      const { childMarkerIds, ...payload } = input;
       const response = await fetch(
         appPath(`/api/admin/map/legacy-markers/${encodeURIComponent(markerId)}`),
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
+          body: JSON.stringify(payload),
         },
       );
       const data = (await response.json()) as { message?: string };
@@ -1300,6 +1470,13 @@ export function AdminPoiPanel({
       notifyPoiDataChanged('record_updated');
       await reloadPoiData();
       setStatusText(`已保存旧有标记点：${input.label.trim()}`);
+      if (childMarkerIds !== undefined) {
+        const relationError = await applyPoiChildRelations(markerId, childMarkerIds);
+        if (relationError) {
+          setStatusText(relationError);
+          return relationError;
+        }
+      }
       return null;
     } finally {
       setIsBusy(false);
@@ -1565,6 +1742,7 @@ export function AdminPoiPanel({
       return (
         <EditPoiSubmissionDialog
           categories={categories}
+          childMarkerOptions={childMarkerOptions}
           contextMarkers={auditContextMarkersBySubmissionId.get(editTarget.id) ?? []}
           defaultCoordinate={defaultDraftCoordinate}
           editorMode="page"
@@ -1591,6 +1769,7 @@ export function AdminPoiPanel({
       return (
         <EditLegacyPoiMarkerDialog
           categories={categories}
+          childMarkerOptions={childMarkerOptions}
           editorMode="page"
           editorSessionId={editorSessionId}
           iconBaseUrl={categoryIconBaseUrl}
@@ -1988,6 +2167,7 @@ export function AdminPoiPanel({
       {editTarget ? (
         <EditPoiSubmissionDialog
           categories={categories}
+          childMarkerOptions={childMarkerOptions}
           iconBaseUrl={categoryIconBaseUrl}
           contextMarkers={auditContextMarkersBySubmissionId.get(editTarget.id) ?? []}
           defaultCoordinate={defaultDraftCoordinate}
@@ -1999,6 +2179,10 @@ export function AdminPoiPanel({
           tilePreviewConfig={tilePreviewConfig}
           translation={translationBySubmissionId.get(editTarget.id)}
           onClose={() => setEditTarget(null)}
+          onCreateChild={(parentMarkerId) => {
+            setEditTarget(null);
+            setCreateTarget({ parentMarkerId });
+          }}
           onSaveDraft={(input, options) =>
             savePoiDraft(input, { ...options, poiId: options?.poiId ?? editTarget.id })
           }
@@ -2016,6 +2200,7 @@ export function AdminPoiPanel({
       {createTarget ? (
         <EditPoiSubmissionDialog
           categories={categories}
+          childMarkerOptions={childMarkerOptions}
           iconBaseUrl={categoryIconBaseUrl}
           contextMarkers={[]}
           defaultCoordinate={defaultDraftCoordinate}
@@ -2041,6 +2226,7 @@ export function AdminPoiPanel({
       {legacyEditTarget ? (
         <EditLegacyPoiMarkerDialog
           categories={categories}
+          childMarkerOptions={childMarkerOptions}
           iconBaseUrl={categoryIconBaseUrl}
           isBusy={isBusy}
           marker={legacyEditTarget}
@@ -2050,6 +2236,10 @@ export function AdminPoiPanel({
           tilePreviewConfig={tilePreviewConfig}
           translation={translationByLegacyMarkerId.get(legacyEditTarget.id)}
           onClose={() => setLegacyEditTarget(null)}
+          onCreateChild={(parentMarkerId) => {
+            setLegacyEditTarget(null);
+            setCreateTarget({ parentMarkerId });
+          }}
           onSubmit={async (input) => {
             const error = await updateLegacyMarker(legacyEditTarget.id, input);
             if (!error) {
@@ -3099,12 +3289,14 @@ function PoiWorldMetadataEditor({
 
 function EditLegacyPoiMarkerDialog({
   categories,
+  childMarkerOptions,
   editorMode = 'dialog',
   editorSessionId = 'legacy-poi-dialog',
   iconBaseUrl,
   isBusy,
   marker,
   onClose,
+  onCreateChild,
   onSubmit,
   pageWorkspace = 'geometry',
   parentMarkerOptions,
@@ -3114,12 +3306,14 @@ function EditLegacyPoiMarkerDialog({
   translation,
 }: Readonly<{
   categories: PoiCategory[];
+  childMarkerOptions: MapMarker[];
   editorMode?: 'dialog' | 'page';
   editorSessionId?: string;
   iconBaseUrl: string;
   isBusy: boolean;
   marker: MapMarker;
   onClose: () => void;
+  onCreateChild?: (parentMarkerId: string) => void;
   onSubmit: (input: LegacyPoiMarkerEditInput) => Promise<string | null>;
   /** page 模式下要渲染的工作台；dialog 模式忽略。 */
   pageWorkspace?: 'geometry' | 'intro';
@@ -3150,7 +3344,14 @@ function EditLegacyPoiMarkerDialog({
     createPoiGeometryDraft(marker.geometry, marker.spatial?.coordinateY),
   );
   const [error, setError] = useState('');
-  const [isDirty, setIsDirty] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
+  const [childMarkerIds, setChildMarkerIds] = useState<string[]>(() =>
+    childMarkerOptions
+      .filter((option) => option.parentMarkerId === marker.id)
+      .map((option) => option.id),
+  );
+  const initialChildMarkerIdsRef = useRef<string[]>(childMarkerIds);
+  const isDirty = formDirty || !sameStringSet(childMarkerIds, initialChildMarkerIdsRef.current);
   const [pointYText, setPointYText] = useState(() => formatPointCoordinateY(marker.spatial));
   const [activeTab, setActiveTab] = useState<PoiEditTab>('basic');
   const [volumeInputsValid, setVolumeInputsValid] = useState(true);
@@ -3183,7 +3384,7 @@ function EditLegacyPoiMarkerDialog({
       return next;
     });
     setError('');
-    setIsDirty(true);
+    setFormDirty(true);
     publishEditorDraftChanged({
       dirty: true,
       editorKind: 'poi',
@@ -3198,12 +3399,38 @@ function EditLegacyPoiMarkerDialog({
       spatial: normalizePoiSpatialInput(current.spatial, current.categoryId, draft.type),
     }));
     setError('');
-    setIsDirty(true);
+    setFormDirty(true);
     publishEditorDraftChanged({
       dirty: true,
       editorKind: 'poi',
       sessionId: editorSessionId,
     });
+  };
+
+  const updateChildMarkerIds = (nextChildMarkerIds: string[]) => {
+    const normalized = Array.from(new Set(nextChildMarkerIds));
+    setChildMarkerIds(normalized);
+    setError('');
+    publishEditorDraftChanged({
+      dirty: formDirty || !sameStringSet(normalized, initialChildMarkerIdsRef.current),
+      editorKind: 'poi',
+      sessionId: editorSessionId,
+    });
+  };
+
+  const handleCreateChild = async () => {
+    if (!onCreateChild) {
+      return;
+    }
+    if (isDirty) {
+      const confirmed = await requestConfirmation(
+        '新建子地点会关闭当前编辑窗口，未保存的修改将丢失。确认继续？',
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+    onCreateChild(marker.id);
   };
 
   const updateIntroForm = (patch: Partial<PoiSubmissionFormInput>) => {
@@ -3261,12 +3488,14 @@ function EditLegacyPoiMarkerDialog({
       address: form.address.trim(),
       addressRoadMarkerId: form.addressRoadMarkerId,
       facilities: form.facilities,
+      childMarkerIds,
     });
     if (submitError) {
       setError(submitError);
       return false;
     }
-    setIsDirty(false);
+    initialChildMarkerIdsRef.current = childMarkerIds;
+    setFormDirty(false);
     publishEditorDraftChanged({
       dirty: false,
       editorKind: 'poi',
@@ -3501,6 +3730,16 @@ function EditLegacyPoiMarkerDialog({
             markerOptions={parentMarkerOptions}
             selectedId={form.parentMarkerId}
             onChange={(parentMarkerId) => updateForm({ parentMarkerId })}
+          />
+          <PoiChildLocationsFieldset
+            categories={categories}
+            childMarkerIds={childMarkerIds}
+            disabled={isBusy}
+            iconBaseUrl={iconBaseUrl}
+            markerId={marker.id}
+            markerOptions={childMarkerOptions}
+            onChange={updateChildMarkerIds}
+            onCreateChild={onCreateChild ? () => void handleCreateChild() : undefined}
           />
           <PoiRegionBindingsFieldset
             markerOptions={regionMarkerOptions}
@@ -4881,6 +5120,7 @@ function BulkPublishPoiDialog({
 
 function EditPoiSubmissionDialog({
   categories,
+  childMarkerOptions,
   contextMarkers,
   defaultCoordinate = [0, 0],
   editorMode = 'dialog',
@@ -4889,6 +5129,7 @@ function EditPoiSubmissionDialog({
   iconBaseUrl,
   isBusy,
   onClose,
+  onCreateChild,
   onSaveDraft,
   onSubmit,
   onSubmitForReview,
@@ -4901,6 +5142,7 @@ function EditPoiSubmissionDialog({
   translation,
 }: Readonly<{
   categories: PoiCategory[];
+  childMarkerOptions: MapMarker[];
   contextMarkers: PoiAuditContextMarker[];
   defaultCoordinate?: [number, number];
   editorMode?: 'dialog' | 'page';
@@ -4909,6 +5151,7 @@ function EditPoiSubmissionDialog({
   iconBaseUrl: string;
   isBusy: boolean;
   onClose: () => void;
+  onCreateChild?: (parentMarkerId: string) => void;
   onSaveDraft?: (
     input: PoiSubmissionEditInput,
     options?: { poiId?: string; silent?: boolean },
@@ -4949,7 +5192,7 @@ function EditPoiSubmissionDialog({
       : createEmptyPoiGeometryDraft('Point'),
   );
   const [pointYText, setPointYText] = useState(() => formatPointCoordinateY(submission?.spatial));
-  const [isDirty, setIsDirty] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
   useEffect(() => {
     if (geometryDraft.type === 'Point') {
       setPointYText(formatPointCoordinateY(form.spatial));
@@ -4971,6 +5214,17 @@ function EditPoiSubmissionDialog({
   const formVersionRef = useRef(0);
   const [autoSaveTick, setAutoSaveTick] = useState(0);
   const submissionMarkerId = submission ? `poi-${submission.id}` : null;
+  const childOwnerMarkerId = submissionMarkerId ?? (draftId ? `poi-${draftId}` : null);
+  const [childMarkerIds, setChildMarkerIds] = useState<string[]>(() =>
+    submissionMarkerId
+      ? childMarkerOptions
+          .filter((option) => option.parentMarkerId === submissionMarkerId)
+          .map((option) => option.id)
+      : [],
+  );
+  const initialChildMarkerIdsRef = useRef<string[]>(childMarkerIds);
+  const childRelationsDirty = !sameStringSet(childMarkerIds, initialChildMarkerIdsRef.current);
+  const isDirty = formDirty || childRelationsDirty;
   const selectedCategory = categories.find((category) => category.id === form.categoryId);
   const iconOptions = selectedCategory?.iconMapping.iconFileNames ?? [];
   // 已发布的投稿按其地图标记 id 命中院落索引；草稿尚未上图，按楼栋估算。
@@ -5004,7 +5258,7 @@ function EditPoiSubmissionDialog({
       return next;
     });
     setError('');
-    setIsDirty(true);
+    setFormDirty(true);
     publishEditorDraftChanged({ dirty: true, editorKind: 'poi', sessionId: editorSessionId });
   };
 
@@ -5016,12 +5270,39 @@ function EditPoiSubmissionDialog({
       spatial: normalizePoiSpatialInput(current.spatial, current.categoryId, draft.type),
     }));
     setError('');
-    setIsDirty(true);
+    setFormDirty(true);
     publishEditorDraftChanged({ dirty: true, editorKind: 'poi', sessionId: editorSessionId });
+  };
+
+  const updateChildMarkerIds = (nextChildMarkerIds: string[]) => {
+    const normalized = Array.from(new Set(nextChildMarkerIds));
+    setChildMarkerIds(normalized);
+    setError('');
+    publishEditorDraftChanged({
+      dirty: formDirty || !sameStringSet(normalized, initialChildMarkerIdsRef.current),
+      editorKind: 'poi',
+      sessionId: editorSessionId,
+    });
+  };
+
+  const handleCreateChild = async () => {
+    if (!onCreateChild || !childOwnerMarkerId) {
+      return;
+    }
+    if (isDirty) {
+      const confirmed = await requestConfirmation(
+        '新建子地点会关闭当前编辑窗口，未保存的修改将丢失。确认继续？',
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+    onCreateChild(childOwnerMarkerId);
   };
 
   const buildInput = (options?: {
     allowMissingGeometry?: boolean;
+    includeChildRelations?: boolean;
     silent?: boolean;
   }): PoiSubmissionEditInput | null => {
     const fail = (tab: PoiEditTab, message: string) => {
@@ -5085,6 +5366,7 @@ function EditPoiSubmissionDialog({
       address: form.address.trim(),
       addressRoadMarkerId: form.addressRoadMarkerId,
       facilities: form.facilities,
+      ...(options?.includeChildRelations === false ? {} : { childMarkerIds }),
     };
   };
 
@@ -5104,7 +5386,10 @@ function EditPoiSubmissionDialog({
     }
 
     setError('');
-    setIsDirty(false);
+    if (input.childMarkerIds !== undefined) {
+      initialChildMarkerIdsRef.current = input.childMarkerIds;
+    }
+    setFormDirty(false);
     publishEditorDraftChanged({ dirty: false, editorKind: 'poi', sessionId: editorSessionId });
     return true;
   };
@@ -5125,7 +5410,10 @@ function EditPoiSubmissionDialog({
     }
 
     setError('');
-    setIsDirty(false);
+    if (input.childMarkerIds !== undefined) {
+      initialChildMarkerIdsRef.current = input.childMarkerIds;
+    }
+    setFormDirty(false);
     setAutoSaveState('saved');
     publishEditorDraftChanged({ dirty: false, editorKind: 'poi', sessionId: editorSessionId });
     if (result.submission) {
@@ -5153,7 +5441,10 @@ function EditPoiSubmissionDialog({
         const result = await onSaveDraft(input, { poiId: draftId });
         saveError = result.error;
         if (!saveError) {
-          setIsDirty(false);
+          if (input.childMarkerIds !== undefined) {
+            initialChildMarkerIdsRef.current = input.childMarkerIds;
+          }
+          setFormDirty(false);
           publishEditorDraftChanged({
             dirty: false,
             editorKind: 'poi',
@@ -5186,7 +5477,7 @@ function EditPoiSubmissionDialog({
   /** 自动保存草稿：仅新建或草稿态生效，避免改动已发布/待审核内容。 */
   const autoSaveEnabled = Boolean(onSaveDraft) && (!submission || submission.status === 'draft');
   useEffect(() => {
-    if (!autoSaveEnabled || !isDirty || isBusy) {
+    if (!autoSaveEnabled || !formDirty || isBusy) {
       return undefined;
     }
 
@@ -5194,7 +5485,11 @@ function EditPoiSubmissionDialog({
       if (autoSavePendingRef.current) {
         return;
       }
-      const input = buildInput({ allowMissingGeometry: true, silent: true });
+      const input = buildInput({
+        allowMissingGeometry: true,
+        includeChildRelations: false,
+        silent: true,
+      });
       if (!input) {
         return;
       }
@@ -5218,13 +5513,13 @@ function EditPoiSubmissionDialog({
           setAutoSaveState('saved');
           const unchanged = formVersionRef.current === version;
           if (unchanged) {
-            setIsDirty(false);
+            setFormDirty(false);
           } else {
             // 保存期间又改过内容：触发一次补存，避免最后一次修改丢失。
             setAutoSaveTick((current) => current + 1);
           }
           publishEditorDraftChanged({
-            dirty: !unchanged,
+            dirty: !unchanged || childRelationsDirty,
             editorKind: 'poi',
             sessionId: editorSessionId,
           });
@@ -5239,12 +5534,13 @@ function EditPoiSubmissionDialog({
   }, [
     autoSaveEnabled,
     autoSaveTick,
+    childRelationsDirty,
     draftId,
     editorSessionId,
     form,
+    formDirty,
     geometryDraft,
     isBusy,
-    isDirty,
     onSaveDraft,
   ]);
 
@@ -5575,6 +5871,16 @@ function EditPoiSubmissionDialog({
             markerOptions={parentMarkerOptions}
             selectedId={form.parentMarkerId}
             onChange={(parentMarkerId) => updateForm({ parentMarkerId })}
+          />
+          <PoiChildLocationsFieldset
+            categories={categories}
+            childMarkerIds={childMarkerIds}
+            disabled={isBusy}
+            iconBaseUrl={iconBaseUrl}
+            markerId={childOwnerMarkerId}
+            markerOptions={childMarkerOptions}
+            onChange={updateChildMarkerIds}
+            onCreateChild={onCreateChild ? () => void handleCreateChild() : undefined}
           />
           <PoiRegionBindingsFieldset
             markerOptions={regionMarkerOptions}
@@ -7337,19 +7643,27 @@ function AdminPoiImageEditor({
   );
 }
 
-function ParentMarkerSelect({
+function MarkerSearchSelect({
   categories,
-  excludedMarkerId,
+  emptyMessage,
+  excludedMarkerIds,
   iconBaseUrl,
+  listLabel,
   markerOptions,
+  noneOption,
   onChange,
+  searchPlaceholder,
   selectedId,
 }: Readonly<{
   categories: PoiCategory[];
-  excludedMarkerId?: string;
+  emptyMessage: string;
+  excludedMarkerIds?: readonly string[];
   iconBaseUrl: string;
+  listLabel: string;
   markerOptions: MapMarker[];
+  noneOption?: { description: string; label: string };
   onChange: (markerId: string) => void;
+  searchPlaceholder: string;
   selectedId: string;
 }>) {
   const [query, setQuery] = useState('');
@@ -7358,9 +7672,10 @@ function ParentMarkerSelect({
     [categories],
   );
   const options = useMemo(() => {
+    const excluded = new Set(excludedMarkerIds ?? []);
     const normalized = normalizeSearchText(query);
     return markerOptions.filter((marker) => {
-      if (marker.id === excludedMarkerId) {
+      if (excluded.has(marker.id)) {
         return false;
       }
       if (marker.id === selectedId || !normalized) {
@@ -7376,16 +7691,11 @@ function ParentMarkerSelect({
         ].join(' '),
       ).includes(normalized);
     });
-  }, [categoryById, excludedMarkerId, markerOptions, query, selectedId]);
-
-  const selectedMarker = markerOptions.find((marker) => marker.id === selectedId);
+  }, [categoryById, excludedMarkerIds, markerOptions, query, selectedId]);
   const visibleOptions = options.slice(0, query.trim() ? 12 : 6);
 
   return (
-    <PoiEditorSection
-      summary={selectedMarker ? `已绑定：${selectedMarker.label}` : '不建立地点层级关系'}
-      title="父地点"
-    >
+    <>
       <label className="poi-editor-search">
         <span className="material-symbols-outlined" aria-hidden="true">
           search
@@ -7394,25 +7704,27 @@ function ParentMarkerSelect({
           type="search"
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder="输入地点名称、译名或 ID"
+          placeholder={searchPlaceholder}
         />
       </label>
-      <div className="poi-editor-option-list" role="listbox" aria-label="父地点候选">
-        <button
-          className={!selectedId ? 'is-selected' : ''}
-          type="button"
-          role="option"
-          aria-selected={!selectedId}
-          onClick={() => onChange('')}
-        >
-          <span className="material-symbols-outlined" aria-hidden="true">
-            block
-          </span>
-          <span>
-            <strong>无父地点</strong>
-            <small>不建立地点层级关系</small>
-          </span>
-        </button>
+      <div className="poi-editor-option-list" role="listbox" aria-label={listLabel}>
+        {noneOption ? (
+          <button
+            className={!selectedId ? 'is-selected' : ''}
+            type="button"
+            role="option"
+            aria-selected={!selectedId}
+            onClick={() => onChange('')}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              block
+            </span>
+            <span>
+              <strong>{noneOption.label}</strong>
+              <small>{noneOption.description}</small>
+            </span>
+          </button>
+        ) : null}
         {visibleOptions.map((marker) => {
           const category = categoryById.get(marker.categoryId ?? '');
           const categoryName = formatCategoryName(marker.categoryId ?? 'uncategorized', category);
@@ -7440,11 +7752,236 @@ function ParentMarkerSelect({
         })}
       </div>
       {visibleOptions.length === 0 ? (
-        <p className="muted">没有匹配的父地点。</p>
+        <p className="muted">{emptyMessage}</p>
       ) : options.length > visibleOptions.length ? (
         <p className="muted">{`共 ${options.length} 个候选，继续输入关键词缩小范围。`}</p>
       ) : null}
+    </>
+  );
+}
+
+function ParentMarkerSelect({
+  categories,
+  excludedMarkerId,
+  iconBaseUrl,
+  markerOptions,
+  onChange,
+  selectedId,
+}: Readonly<{
+  categories: PoiCategory[];
+  excludedMarkerId?: string;
+  iconBaseUrl: string;
+  markerOptions: MapMarker[];
+  onChange: (markerId: string) => void;
+  selectedId: string;
+}>) {
+  const excludedMarkerIds = useMemo(
+    () => (excludedMarkerId ? [excludedMarkerId] : []),
+    [excludedMarkerId],
+  );
+  const selectedMarker = markerOptions.find((marker) => marker.id === selectedId);
+
+  return (
+    <PoiEditorSection
+      summary={selectedMarker ? `已绑定：${selectedMarker.label}` : '不建立地点层级关系'}
+      title="父地点"
+    >
+      <MarkerSearchSelect
+        categories={categories}
+        emptyMessage="没有匹配的父地点。"
+        excludedMarkerIds={excludedMarkerIds}
+        iconBaseUrl={iconBaseUrl}
+        listLabel="父地点候选"
+        markerOptions={markerOptions}
+        noneOption={{
+          description: '不建立地点层级关系',
+          label: '无父地点',
+        }}
+        onChange={onChange}
+        searchPlaceholder="输入地点名称、译名或 ID"
+        selectedId={selectedId}
+      />
     </PoiEditorSection>
+  );
+}
+
+function PoiChildLocationsFieldset({
+  categories,
+  childMarkerIds,
+  disabled,
+  iconBaseUrl,
+  markerId,
+  markerOptions,
+  onChange,
+  onCreateChild,
+}: Readonly<{
+  categories: PoiCategory[];
+  childMarkerIds: string[];
+  disabled: boolean;
+  iconBaseUrl: string;
+  markerId: string | null;
+  markerOptions: MapMarker[];
+  onChange: (childMarkerIds: string[]) => void;
+  onCreateChild?: () => void;
+}>) {
+  const pickerTitleId = useId();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const categoryById = useMemo(
+    () => new Map(categories.map((category) => [category.id, category] as const)),
+    [categories],
+  );
+  const markerById = useMemo(
+    () => new Map(markerOptions.map((marker) => [marker.id, marker] as const)),
+    [markerOptions],
+  );
+  // 不能把自己、自己的祖先或已经添加的子地点再次加入，避免层级循环和重复项。
+  const blockedMarkerIds = useMemo(() => {
+    const blocked = new Set(childMarkerIds);
+    if (!markerId) {
+      return blocked;
+    }
+    blocked.add(markerId);
+    let cursor = markerById.get(markerId)?.parentMarkerId;
+    while (cursor && !blocked.has(cursor)) {
+      blocked.add(cursor);
+      cursor = markerById.get(cursor)?.parentMarkerId;
+    }
+    return blocked;
+  }, [childMarkerIds, markerById, markerId]);
+  const excludedCandidateIds = useMemo(() => Array.from(blockedMarkerIds), [blockedMarkerIds]);
+  const childEntries = childMarkerIds.map((id) => ({
+    id,
+    marker: markerById.get(id) ?? null,
+  }));
+  const summary = !markerId
+    ? '保存后可用'
+    : childMarkerIds.length > 0
+      ? `${childMarkerIds.length} 个子地点`
+      : '暂无子地点';
+  const actions = markerId ? (
+    <div className="poi-editor-section-actions">
+      <Button
+        disabled={disabled}
+        icon="search"
+        variant="secondary"
+        onClick={() => setPickerOpen(true)}
+      >
+        搜索添加子地点
+      </Button>
+      {onCreateChild ? (
+        <Button
+          disabled={disabled}
+          icon="add_location_alt"
+          variant="secondary"
+          onClick={onCreateChild}
+        >
+          新建子地点
+        </Button>
+      ) : null}
+    </div>
+  ) : undefined;
+
+  return (
+    <>
+      <PoiEditorSection actions={actions} summary={summary} title="子地点">
+        {!markerId ? (
+          <p className="muted">保存该地点后，可在这里搜索、添加、移除子地点。</p>
+        ) : (
+          <>
+            {childEntries.length > 0 ? (
+              <ul className="poi-child-location-list" aria-label="现有子地点">
+                {childEntries.map(({ id, marker }) => {
+                  const category = marker?.categoryId
+                    ? categoryById.get(marker.categoryId)
+                    : undefined;
+                  const childLabel = marker?.label ?? id;
+                  return (
+                    <li className="poi-child-location-item" key={id}>
+                      {marker ? (
+                        <PoiCategoryIcon
+                          category={category}
+                          iconBaseUrl={iconBaseUrl}
+                          iconFileName={marker.iconFileName}
+                        />
+                      ) : (
+                        <span className="material-symbols-outlined" aria-hidden="true">
+                          location_on
+                        </span>
+                      )}
+                      <div>
+                        <strong>{childLabel}</strong>
+                        <small>
+                          {marker
+                            ? `${formatCategoryName(
+                                marker.categoryId ?? 'uncategorized',
+                                category,
+                              )} · ${marker.id}`
+                            : '未在当前地图标记中找到'}
+                        </small>
+                      </div>
+                      <IconButton
+                        disabled={disabled}
+                        icon="link_off"
+                        label={`移除子地点 ${childLabel}`}
+                        title="移除子地点（仅解除父子关系，不会删除该地点）"
+                        onClick={() => onChange(childMarkerIds.filter((item) => item !== id))}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="muted">暂无子地点；可用右上角的「搜索添加子地点」添加。</p>
+            )}
+            {childEntries.length > 0 ? (
+              <p className="muted">移除子地点只会解除父子关系，不会删除该地点。</p>
+            ) : null}
+            {onCreateChild ? (
+              <p className="muted">
+                「新建子地点」会打开新建 POI 流程，并预先绑定当前地点为父地点。
+              </p>
+            ) : null}
+          </>
+        )}
+      </PoiEditorSection>
+      {markerId && pickerOpen ? (
+        <EditorDialogPortal>
+          <Modal
+            aria-labelledby={pickerTitleId}
+            backdropClassName="editor-dialog-backdrop"
+            onBackdropClick={() => setPickerOpen(false)}
+          >
+            <div className="section-heading">
+              <h2 id={pickerTitleId}>添加子地点</h2>
+              <IconButton
+                variant="icon"
+                icon="close"
+                label="关闭添加子地点"
+                onClick={() => setPickerOpen(false)}
+              />
+            </div>
+            <p className="muted">搜索并点击一个已有地点，即可加入子地点列表；保存本弹窗后生效。</p>
+            <MarkerSearchSelect
+              categories={categories}
+              emptyMessage="没有匹配的可添加地点。"
+              excludedMarkerIds={excludedCandidateIds}
+              iconBaseUrl={iconBaseUrl}
+              listLabel="可添加的子地点"
+              markerOptions={markerOptions}
+              onChange={(markerIdToAdd) => {
+                if (!markerIdToAdd) {
+                  return;
+                }
+                onChange(Array.from(new Set([...childMarkerIds, markerIdToAdd])));
+                setPickerOpen(false);
+              }}
+              searchPlaceholder="输入地点名称、译名或 ID"
+              selectedId=""
+            />
+          </Modal>
+        </EditorDialogPortal>
+      ) : null}
+    </>
   );
 }
 
@@ -10743,6 +11280,84 @@ function isLegacyPoiMapMarker(marker: MapMarker): boolean {
   }
 
   return Boolean(marker.label.trim());
+}
+
+/** 后台允许继续修正的投稿状态（与 poi-submission-workflow 的编辑白名单一致）。 */
+function isEditablePoiSubmissionStatus(status: PoiSubmissionStatus): boolean {
+  return (
+    status === 'draft' ||
+    status === 'pending_review' ||
+    status === 'approved' ||
+    status === 'published'
+  );
+}
+
+/** 可编辑为子地点的标记：已发布投稿（poi-*）与旧有 POI；线路、道路、玩家等不参与父子关系管理。 */
+function isManageablePoiChildMarker(marker: MapMarker): boolean {
+  const categoryId = marker.categoryId?.toLowerCase() ?? '';
+  if (categoryId === 'transit-line' || categoryId === 'player') {
+    return false;
+  }
+  if (marker.id.startsWith('transit-line-') || isRoadReferenceMarker(marker)) {
+    return false;
+  }
+  return marker.id.startsWith('poi-') || isLegacyPoiMapMarker(marker);
+}
+
+function sameStringSet(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  const leftSet = new Set(left);
+  return right.every((item) => leftSet.has(item));
+}
+
+/** 把投稿记录还原成后台 PATCH 所需的完整输入，仅替换父地点。 */
+function buildPoiSubmissionRelationEditInput(
+  submission: PoiSubmission,
+  parentMarkerId: string,
+): PoiSubmissionEditInput {
+  return {
+    title: submission.title,
+    categoryId: submission.categoryId,
+    iconFileName: submission.iconFileName ?? '',
+    description: submission.description ?? '',
+    href: submission.href ?? '',
+    imageUrls: getPoiImageUrls(submission),
+    geometry: submission.geometry,
+    spatial: submission.spatial,
+    parentMarkerId,
+    floorLabel: submission.floorLabel ?? '',
+    boundRegionMarkerIds: submission.boundRegionMarkerIds ?? [],
+    openingHours: submission.openingHours ?? '',
+    address: submission.address ?? '',
+    addressRoadMarkerId: submission.addressRoadMarkerId ?? '',
+    facilities: submission.facilities ?? [],
+  };
+}
+
+/** 把旧有标记点快照还原成后台 PATCH 所需的完整输入，仅替换父地点。 */
+function buildLegacyPoiMarkerRelationEditInput(
+  marker: MapMarker,
+  parentMarkerId: string,
+): LegacyPoiMarkerEditInput {
+  return {
+    label: marker.label,
+    categoryId: marker.categoryId ?? '',
+    iconFileName: marker.iconFileName ?? '',
+    description: marker.description ?? '',
+    href: marker.href ?? '',
+    imageUrls: getPoiImageUrls(marker),
+    geometry: marker.geometry,
+    spatial: marker.spatial,
+    parentMarkerId,
+    floorLabel: marker.floorLabel ?? '',
+    boundRegionMarkerIds: marker.boundRegionMarkerIds ?? [],
+    openingHours: marker.openingHours ?? '',
+    address: marker.address ?? '',
+    addressRoadMarkerId: marker.addressRoadMarkerId ?? '',
+    facilities: marker.facilities ?? [],
+  };
 }
 
 interface PolygonGroupPaths {

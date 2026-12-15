@@ -960,6 +960,14 @@
   min-width: 0;
 }
 
+.poi-editor-section-heading > .poi-editor-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--yct-space-2);
+}
+
 .poi-editor-section-heading strong {
   color: var(--yct-color-text);
   font-size: var(--yct-font-size-13);
@@ -1110,6 +1118,56 @@
 
 .poi-editor-chip button .material-symbols-outlined {
   font-size: var(--yct-font-size-16);
+}
+
+/* POI 编辑弹窗的子地点列表：复用编辑分区外壳，行内提供解除父子关系操作。 */
+.poi-child-location-list {
+  display: grid;
+  gap: var(--yct-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.poi-child-location-item {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--yct-space-2);
+  min-height: 44px;
+  padding: var(--yct-space-2);
+  border: 1px solid var(--yct-color-border-subtle);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+}
+
+.poi-child-location-item > span:first-child,
+.poi-child-location-item .admin-poi-category-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.poi-child-location-item > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.poi-child-location-item strong,
+.poi-child-location-item small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.poi-child-location-item strong {
+  font-size: var(--yct-font-size-13);
+}
+
+.poi-child-location-item small {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
 }
 
 .admin-entity-translations,
