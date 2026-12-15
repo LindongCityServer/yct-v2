@@ -278,20 +278,18 @@ export function OperationsHome({
         ) : null}
       </section>
 
-      <section className="reminder-panel" aria-label={t('operations.remindersAria')}>
-        <div className="reminder-panel-layout">
-          <span className="material-symbols-outlined reminder-panel-icon" aria-hidden="true">
-            campaign
-          </span>
-          <div className="reminder-panel-marquee">
-            {activeReminders.length > 0 ? (
+      {activeReminders.length > 0 ? (
+        <section className="reminder-panel" aria-label={t('operations.remindersAria')}>
+          <div className="reminder-panel-layout">
+            <span className="material-symbols-outlined reminder-panel-icon" aria-hidden="true">
+              campaign
+            </span>
+            <div className="reminder-panel-marquee">
               <ReminderTicker items={activeReminders} t={t} />
-            ) : (
-              <span className="reminder-panel-empty">{t('operations.noStrongReminder')}</span>
-            )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      ) : null}
 
       <ServerStatusPanel
         displayState={serverStatusDisplayState}
@@ -303,31 +301,11 @@ export function OperationsHome({
       <section className="feed-panel" aria-label={t('operations.feedAria')}>
         <div className="operations-feed-toolbar">
           <h2>{t('operations.latestTitle')}</h2>
-          <nav className="operations-social-links" aria-label={t('operations.socialAria')}>
-            {operationsSocialLinks.map((link) => (
-              <a
-                className="operations-social-link"
-                href={link.href}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={t(link.labelKey)}
-                title={t(link.labelKey)}
-                key={link.href}
-              >
-                <img
-                  src={appPath(`/icons/social/${link.iconFile}`)}
-                  alt=""
-                  aria-hidden="true"
-                  loading="lazy"
-                  decoding="async"
-                  fetchPriority="low"
-                />
-                <span>{t(link.labelKey)}</span>
-              </a>
-            ))}
-          </nav>
         </div>
-        <div className="category-strip" aria-label={t('operations.categoryAria')}>
+        <div
+          className="category-strip operations-category-strip"
+          aria-label={t('operations.categoryAria')}
+        >
           {categories.map((category) => {
             const isActive = activeCategory === category.key;
             return (
@@ -364,6 +342,32 @@ export function OperationsHome({
           </EmptyState>
         )}
       </section>
+
+      <footer className="operations-social-footer">
+        <nav className="operations-social-links" aria-label={t('operations.socialAria')}>
+          {operationsSocialLinks.map((link) => (
+            <a
+              className="operations-social-link"
+              href={link.href}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={t(link.labelKey)}
+              title={t(link.labelKey)}
+              key={link.href}
+            >
+              <img
+                src={appPath(`/icons/social/${link.iconFile}`)}
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                decoding="async"
+                fetchPriority="low"
+              />
+              <span>{t(link.labelKey)}</span>
+            </a>
+          ))}
+        </nav>
+      </footer>
     </div>
   );
 }
