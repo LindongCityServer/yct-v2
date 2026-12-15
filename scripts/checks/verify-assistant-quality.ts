@@ -17,6 +17,11 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
+import {
+  buildStationLineIndex,
+  checkStationDescriptionConsistency,
+  reconcileDescriptionWithLines,
+} from '../../apps/web/lib/assistant/station-consistency';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
@@ -486,6 +491,39 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   // 强制调用入口必须经过 shouldForceScheduleTool 的槽位/意图判断。
   assert.match(source, /shouldForceScheduleTool\(/u);
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
+});
+
+await test('站点描述与结构化线路集合冲突时以实体为准', () => {
+  const stations = [
+    { stationName: '临东站', lineName: '3号线', transfers: [{ line: '10号线' }] },
+    { stationName: '临东站', lineName: '10号线', transfers: [{ line: '3号线' }] },
+  ];
+  const conflict = checkStationDescriptionConsistency({
+    description: '6 号线和 10 号线换乘',
+    stations,
+  });
+  assert.equal(conflict.conflict, true);
+  assert.deepEqual(conflict.structuredLines, ['3号线', '10号线']);
+  assert.match(
+    reconcileDescriptionWithLines({
+      description: '6 号线和 10 号线换乘',
+      structuredLines: conflict.structuredLines,
+    }) ?? '',
+    /以结构化站点实体为准/u,
+  );
+  assert.equal(
+    reconcileDescriptionWithLines({
+      description: '3 号线和 10 号线换乘',
+      structuredLines: conflict.structuredLines,
+    }),
+    '3 号线和 10 号线换乘',
+  );
+  const index = buildStationLineIndex(stations);
+  assert.deepEqual(index.get('临东站'), ['3号线', '10号线']);
+  assert.equal(
+    checkStationDescriptionConsistency({ description: '3 号线和 10 号线', stations }).conflict,
+    false,
+  );
 });
 
 console.log(`\n${passed} 项问一问质量检查通过。`);
