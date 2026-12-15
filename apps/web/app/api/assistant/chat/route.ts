@@ -224,6 +224,12 @@ export async function POST(request: NextRequest) {
     hasAccountContext,
     page,
     highlights: page?.highlights,
+    previousReferences,
+    previousUserQueries: messages
+      .filter((message) => message.role === 'user')
+      .slice(0, -1)
+      .map((message) => message.content),
+    hasLocation: Boolean(currentLocation),
   });
   const precheck = buildAssistantIntentPrecheck({
     result: intent,

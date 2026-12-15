@@ -261,6 +261,117 @@ console.log('── 2. 关键区分 ──────────────�
       !pageNearby.needsLocation,
     JSON.stringify(pageNearby),
   );
+
+  const explicitVisitNearby = intent('去临东站坐车，想先吃早饭');
+  check(
+    '“去临东站坐车，想先吃早饭”按公开地点周边处理，不要求登录',
+    explicitVisitNearby.intent === 'public_info' &&
+      explicitVisitNearby.reasonCode === 'public_info.place_nearby' &&
+      !explicitVisitNearby.needsAccount &&
+      !explicitVisitNearby.needsLocation &&
+      !precheck(explicitVisitNearby),
+    JSON.stringify(explicitVisitNearby),
+  );
+
+  const multiTurnNearby = intent('附近有停车场吗', {
+    previousReferences: [{ source: '地点', title: '市府广场' }],
+  });
+  check(
+    '多轮追问复用用户原话锚点，不触发账号预检',
+    multiTurnNearby.intent === 'public_info' &&
+      multiTurnNearby.reasonCode === 'public_info.place_nearby' &&
+      !multiTurnNearby.needsAccount &&
+      precheck(multiTurnNearby) === undefined,
+    JSON.stringify(multiTurnNearby),
+  );
+
+  const historyNearby = intent('附近有停车场吗', {
+    previousReferences: [{ source: '地图', title: '在地图上选择起点' }],
+    previousUserQueries: ['市府广场附近有停车场吗'],
+  });
+  check(
+    '预检卡片不能当锚点，改用用户上一轮原话锚点',
+    historyNearby.reasonCode === 'public_info.place_nearby',
+    JSON.stringify(historyNearby),
+  );
+
+  const bareHistoryNearby = intent('附近有停车场吗', {
+    previousUserQueries: ['市府广场'],
+  });
+  check(
+    '上一轮裸地名原话也能作为本轮锚点',
+    bareHistoryNearby.reasonCode === 'public_info.place_nearby' &&
+      precheck(bareHistoryNearby) === undefined,
+    JSON.stringify(bareHistoryNearby),
+  );
+
+  const bareQuestionNearby = intent('附近有停车场吗', {
+    previousUserQueries: ['市府广场在哪'],
+  });
+  check(
+    '上一轮“市府广场在哪”去掉疑问后缀后仍可作为锚点',
+    bareQuestionNearby.reasonCode === 'public_info.place_nearby',
+    JSON.stringify(bareQuestionNearby),
+  );
+
+  const precheckCardOnly = intent('附近有停车场吗', {
+    previousReferences: [{ source: '地图', title: '在地图上选择起点' }],
+  });
+  check(
+    '上一轮只有预检地图卡片时不能当锚点',
+    precheckCardOnly.reasonCode === 'nearby.anchor_required',
+    JSON.stringify(precheckCardOnly),
+  );
+
+  const ticketAtStation = intent('在临东站买票');
+  check(
+    '“在临东站买票”优先票务，不误判为地点周边',
+    ticketAtStation.reasonCode === 'public_info.ticket_purchase',
+    JSON.stringify(ticketAtStation),
+  );
+
+  const unanchoredNearby = intent('附近有停车场吗');
+  const unanchoredPrecheck = precheck(unanchoredNearby, {
+    channel: 'qq-c2c',
+    hasLocation: false,
+  });
+  check(
+    '没有锚点且没有位置时先问以哪里为中心，不再要求登录',
+    unanchoredNearby.intent === 'nearby' &&
+      unanchoredNearby.reasonCode === 'nearby.anchor_required' &&
+      !unanchoredNearby.needsAccount &&
+      !unanchoredNearby.needsLocation &&
+      unanchoredPrecheck?.reasonCode === 'precheck.nearby_anchor_required' &&
+      Boolean(unanchoredPrecheck?.text.includes('哪个地点')) &&
+      !unanchoredPrecheck.text.includes('地图') &&
+      !unanchoredPrecheck.text.includes('打开'),
+    unanchoredPrecheck?.text,
+  );
+
+  const locatedNearby = intent('附近有停车场吗', { hasLocation: true });
+  check(
+    '已经有本人位置时不再追问中心地点',
+    locatedNearby.reasonCode === 'nearby.self_anchor' &&
+      locatedNearby.needsLocation &&
+      !locatedNearby.needsAccount &&
+      precheck(locatedNearby, { hasLocation: true }) === undefined,
+    JSON.stringify(locatedNearby),
+  );
+
+  const webSelfNearby = intent('我附近有什么', { hasAccountContext: false });
+  const webSelfPrecheck = precheck(webSelfNearby, {
+    channel: undefined,
+    hasAccountContext: false,
+    hasVerifiedAccount: false,
+    hasLocation: false,
+  });
+  check(
+    '网页会话已建立但未验证服务器账号时不提示“请先登录”',
+    webSelfPrecheck?.reasonCode === 'precheck.location_missing' &&
+      !webSelfPrecheck.text.includes('登录') &&
+      Boolean(webSelfPrecheck.text.includes('位置')),
+    webSelfPrecheck?.text,
+  );
 }
 
 console.log('── 2b. 现实查询（铁路 / 天气 / 真实城市地铁）─────');
