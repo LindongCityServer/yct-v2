@@ -17,6 +17,14 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
+import {
+  buildFacilityMissingGuidance,
+  detectStationFacilityQuery,
+  findStationExits,
+  findStationMention,
+  findStationsWithFacility,
+  normalizeFacilityType,
+} from '../../apps/web/lib/assistant/station-facilities';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
@@ -486,6 +494,83 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   // 强制调用入口必须经过 shouldForceScheduleTool 的槽位/意图判断。
   assert.match(source, /shouldForceScheduleTool\(/u);
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
+});
+
+await test('站点设施倒排与出口距离可检索', () => {
+  const stations = [
+    {
+      sourceId: 's1',
+      lineName: '10号线',
+      stationName: '临东站',
+      layers: [],
+      facilities: [{ type: 'nursing_room', floor: 'B1' }],
+      exits: [{ code: 'A', description: '东进站口', placeMarkerId: 'entrance-a' }],
+      transfers: [],
+      surroundingStationNames: [],
+    },
+    {
+      sourceId: 's2',
+      lineName: '10号线',
+      stationName: '方形广场',
+      layers: [],
+      facilities: [{ type: 'nursing-room' }],
+      exits: [],
+      transfers: [],
+      surroundingStationNames: [],
+    },
+    {
+      sourceId: 's3',
+      lineName: '3号线',
+      stationName: '临东站',
+      layers: [],
+      facilities: [],
+      exits: [{ code: 'B', placeMarkerId: 'entrance-b' }],
+      transfers: [],
+      surroundingStationNames: [],
+    },
+  ];
+  const facilityQuery = detectStationFacilityQuery('哪个地铁站有母婴室');
+  assert.equal(facilityQuery?.label, '母婴室');
+  assert.equal(normalizeFacilityType('nursing_room'), 'nursing-room');
+  const matches = findStationsWithFacility(stations as never, 'nursing-room');
+  assert.deepEqual(
+    matches.map((match) => match.stationName),
+    ['方形广场', '临东站'],
+  );
+  assert.match(buildFacilityMissingGuidance('母婴室'), /未登记/);
+
+  const exits = findStationExits({
+    stationName: '临东站',
+    stations: stations as never,
+    markers: [
+      {
+        id: 'station',
+        label: '临东站',
+        categoryId: 'metro-station',
+        geometry: { type: 'Point', coordinates: [0, 0] },
+      },
+      {
+        id: 'entrance-a',
+        label: '东进站口',
+        categoryId: 'metro-entrance',
+        geometry: { type: 'Point', coordinates: [95, 0] },
+      },
+      {
+        id: 'entrance-b',
+        label: 'B 出口',
+        categoryId: 'metro-entrance',
+        geometry: { type: 'Point', coordinates: [107, 0] },
+      },
+    ],
+  });
+  assert.deepEqual(
+    exits.map((exit) => [exit.code, exit.distance]),
+    [
+      ['A', 95],
+      ['B', 107],
+    ],
+  );
+  assert.equal(findStationMention('离临东站最近的地铁出口', stations as never), '临东站');
 });
 
 console.log(`\n${passed} 项问一问质量检查通过。`);
