@@ -55,6 +55,7 @@
   .b-info { background: var(--accent-soft); color: var(--accent); }
   .lead { background: var(--bg-2); border: 1px solid var(--line); border-left: 5px solid var(--accent); padding: 18px 20px; border-radius: 6px; margin: 18px 0 24px; }
   .lead p { margin: 8px 0; }
+  .superseded { background: #fff8e6; border: 1px solid #f0d38a; border-radius: 6px; padding: 10px 14px; font-size: 13px; color: #6b4e00; margin-bottom: 18px; }
   .callout { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 14px 16px; margin: 14px 0; }
   .callout.warn { border-left: 4px solid var(--warn); background: #fffdf8; }
   .callout.danger { border-left: 4px solid var(--danger); background: #fffbfa; }
@@ -74,6 +75,7 @@
 <body>
 <div class="wrap">
 
+<div class="superseded">本报告关于 geodetic CRS / WKT2 / 逐要素 crsId / 有效域的部分已被《纯方块世界下的世界坐标契约》收敛替代；证据与风险仍有效。</div>
 <header class="doc">
   <div class="kicker">LOCAL CRS SPECIFICATION · READ-ONLY</div>
   <h1>雨城通本地工程 CRS 方案<br />可行性与工作量评估</h1>
@@ -90,7 +92,7 @@
   <p><b>结论 2：1 格 = 1 米可以直接定稿。</b>它已经是产品现有口径（UI 文案「水平投影 · 1 格 = 1 米」），代码里票价、限速、距离也都按米处理，把隐式约定写成显式规范属于零业务改动。</p>
   <p><b>结论 3：没有技术阻塞，但有三项产品决策卡点。</b>分别是：① 是否正式承认「1 格 = 1 米」为度量定义；② 世界边界/有效范围取哪一档；③ 导出到 GeoJSON 时 Y 轴是保持「南为正」还是翻转为「北为正」。这三项不决策，导入导出与第三方对接就无法定稿。</p>
   <p><b>结论 4：工作量可控。</b>最小可用（契约 + 换算 + API 元数据 + 编辑器标注 + 对账）约 <b class="num">15 人日</b>；完整落地（含导入导出、历史兼容、多世界）约 <b class="num">43 人日</b>，其中导入导出 11 人日可与 GIS 路线图的阶段 2 合并计算。</p>
-  <p><b>结论 5：最大的隐性风险不是公式，而是数据。</b>线上 1035 条要素里只有 183 条带 <code>spatial</code> 元数据、<b>0 条带 <code>worldId</code></b>、<b>0 条带 <code>defaultY</code></b>、已有 <b>9 条小数坐标</b>，且旧地图标记、BDSLM 玩家、后台 POI 三源并存。CRS 落地必须先做一次只读「控制点对账」，否则会把历史偏差固化成规范。</p>
+  <p><b>结论 5：最大的隐性风险不是公式，而是数据。</b>线上 1035 条要素里只有 183 条带 <code>spatial</code> 元数据、<b>0 条带 <code>worldId</code></b>、<b>0 条带 <code>defaultY</code></b>、已有 <b>1,285 个非整数坐标值</b>，且旧地图标记、BDSLM 玩家、后台 POI 三源并存。CRS 落地必须先做一次只读「控制点对账」，否则会把历史偏差固化成规范。</p>
 </div>
 
 <h2>1. CRS 定义</h2>
@@ -130,7 +132,7 @@
 <table>
   <thead><tr><th style="width:150px">环节</th><th style="width:170px">规则</th><th>说明</th></tr></thead>
   <tbody>
-    <tr><td>存储 / 传输</td><td>最多 2 位小数（0.01 格 = 1 cm）</td><td>线上已存在 9 条小数坐标，必须现在定规则，否则后续无法判定「相等」</td></tr>
+    <tr><td>存储 / 传输</td><td>最多 2 位小数（0.01 格 = 1 cm）</td><td>线上已存在 1,285 个非整数坐标值，必须现在定规则，否则后续无法判定「相等」</td></tr>
     <tr><td>比较 / 去重</td><td>容差 <code>1e-6</code>（严格）或 <code>0.01</code>（业务去重）</td><td>测量去重现用 <code>0.01</code> 格；拓扑校验建议 <code>1e-6</code></td></tr>
     <tr><td>HUD 坐标读数</td><td>整数</td><td>现实现为 <code>Math.round(value)</code>，与「格」粒度一致，保持</td></tr>
     <tr><td>编辑器 / URL</td><td>整数原样，小数保留 2 位</td><td>现实现已如此（整数不带 <code>.00</code>）</td></tr>
@@ -202,7 +204,7 @@
     <tr>
       <td><b>schemas</b><br /><code>packages/schemas/src/map.ts:4</code></td>
       <td><code>coordinateSchema</code> 增加范围校验（valid extent）与精度约束（小数 ≤ 2 位，或直接放宽为 <code>finite</code> + 写入前量化）；<code>poiSubmissionSchema</code>、<code>administrativeAreaUpsertSchema</code> 增加可选 <code>crsId</code>。</td>
-      <td>校验过严会拒掉历史数据（线上有 9 条小数坐标），建议<b>读取不校验、写入才量化</b>。</td>
+      <td>校验过严会拒掉历史数据（线上有 1,285 个非整数坐标值），建议<b>读取不校验、写入才量化</b>。</td>
     </tr>
     <tr>
       <td><b>API 元数据</b><br /><code>/api/map/markers</code>、<code>nearby</code>、<code>along-line</code>、<code>route-plan</code>、<code>tile-providers</code>、<code>administrative-areas</code>、<code>spatial-profile</code></td>
@@ -361,7 +363,7 @@
     <tr><td>R1</td><td>坐标漂移（三源不一致）</td><td><span class="badge b-high">高</span></td><td>旧 <code>custom.markers.js</code>、BDSLM 实时位置、后台 POI 对同一地标给出不同坐标。缓解：先只读对账（M6），残差 &gt; 1 格的地标进人工清单，不批量改数。</td></tr>
     <tr><td>R2</td><td>负坐标与整除取整</td><td><span class="badge b-high">高</span></td><td><code>Math.trunc</code>/位运算会把 <code>-0.5</code> 归到错误瓦片，产生接缝或错位。缓解：统一 <code>Math.floor</code>，单测覆盖 <code>-0.0001</code>、<code>-256</code>、<code>-999</code>。</td></tr>
     <tr><td>R3</td><td>跨城市 / 跨工程混用</td><td><span class="badge b-high">高</span></td><td>OpenMap 40 城的示意图坐标若被当成世界坐标，线路会落到错误位置。缓解：类型层隔离 + 导入时拒绝未声明 CRS 的数据（F5）。</td></tr>
-    <tr><td>R4</td><td>精度语义不一致</td><td><span class="badge b-mid">中</span></td><td>线上已有 9 条小数坐标；HUD 取整、URL 2 位、测量 1 位。缓解：明确「存储 2 位 / 显示分场景」并统一舍入函数（M2、F7）。</td></tr>
+    <tr><td>R4</td><td>精度语义不一致</td><td><span class="badge b-mid">中</span></td><td>线上已有 1,285 个非整数坐标值；HUD 取整、URL 2 位、测量 1 位。缓解：明确「存储 2 位 / 显示分场景」并统一舍入函数（M2、F7）。</td></tr>
     <tr><td>R5</td><td>前后端各写一套公式</td><td><span class="badge b-mid">中</span></td><td><code>map-stage.tsx</code> 的 <code>tileSize</code>/<code>2**zoom</code> 与 <code>lib/map-tile-templates.ts</code> 的模板各自演进。缓解：M3 单一来源，前端只引用。</td></tr>
     <tr><td>R6</td><td>旧数据迁移风险</td><td><span class="badge b-mid">中</span></td><td>JSON 文件存储无事务，批量重写可能丢写或半写。缓解：只做「写时补齐」，永不批量重写；迁移前做快照。</td></tr>
     <tr><td>R7</td><td>多世界缺省回落</td><td><span class="badge b-mid">中</span></td><td><code>worldId</code> 可选（线上 0 条填写），未来接入下界/末地时可能全部被当成主世界。缓解：F6 中把「缺省 = 默认世界」写成显式规则并加校验告警。</td></tr>
@@ -405,7 +407,7 @@
     <tr><td><code>apps/web/lib/map-transit-line-markers.ts:120-132</code></td><td>地图线路使用 legacy 世界坐标，与 OpenMap 分离</td></tr>
     <tr><td><code>docs/MAP_INTEGRATION.md:60-92</code>、<code>docs/REQUIREMENTS.md:1072-1090</code></td><td>坐标转换与原点/轴向仍列为待验证</td></tr>
     <tr><td>线上 <code>/api/map/spatial-profile</code></td><td><code>worldId lindong-overworld</code>、<code>defaultY 64</code>、<code>verticalTolerance 0</code></td></tr>
-    <tr><td>线上 <code>/api/map/markers</code></td><td>1035 条；183 条带 spatial、0 条 worldId、0 条 defaultY、9 条小数坐标</td></tr>
+    <tr><td>线上 <code>/api/map/markers</code></td><td>1035 条；183 条带 spatial、0 条 worldId、0 条 defaultY、1,285 个非整数坐标值</td></tr>
     <tr><td>线上 <code>/api/map/tile-providers</code></td><td>zoomRange <code>-9…3</code> / <code>-4…2</code>；历史 coverage</td></tr>
   </tbody>
 </table>

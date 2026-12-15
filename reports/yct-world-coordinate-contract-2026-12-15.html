@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>纯方块世界下的世界坐标契约（对 CRS 方案的收敛）· 2026-12-15</title>
+<style>
+  :root {
+    --ink: #17202a; --ink-2: #46505c; --ink-3: #6b7683;
+    --line: #dfe4ea; --line-2: #eef1f4; --bg-2: #f7f9fb;
+    --accent: #1f6feb; --accent-soft: #eaf1fe;
+    --danger: #b42318; --danger-soft: #fdecea;
+    --warn: #b54708; --warn-soft: #fff4e5;
+    --ok: #067647; --ok-soft: #e8f5ee;
+    --muted: #667085; --muted-soft: #f2f4f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Source Han Sans SC", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.72; font-size: 15px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 40px 28px 96px; }
+  header.doc { border-bottom: 3px solid var(--ink); padding-bottom: 22px; margin-bottom: 30px; }
+  .kicker { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 29px; line-height: 1.35; margin: 10px 0 8px; letter-spacing: -.01em; }
+  .sub { color: var(--ink-2); font-size: 14px; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: 12.5px; color: var(--ink-3); }
+  .meta-row b { color: var(--ink-2); font-weight: 600; }
+  h2 { font-size: 21px; margin: 44px 0 14px; padding-left: 12px; border-left: 4px solid var(--accent); }
+  h3 { font-size: 16.5px; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  ul, ol { margin: 8px 0 12px; padding-left: 22px; }
+  li { margin: 5px 0; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 12.6px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 14px 16px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
+  pre code { background: none; border: none; padding: 0; color: inherit; white-space: pre; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.2px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+  th { background: var(--bg-2); font-weight: 650; color: var(--ink-2); font-size: 12.6px; }
+  td code { white-space: normal; word-break: break-all; }
+  tbody tr:nth-child(even) td { background: #fcfdfe; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+  .b-block { background: var(--danger-soft); color: var(--danger); }
+  .b-high { background: var(--warn-soft); color: var(--warn); }
+  .b-mid { background: #fffbe6; color: #8a6100; }
+  .b-low { background: var(--muted-soft); color: var(--muted); }
+  .b-ok { background: var(--ok-soft); color: var(--ok); }
+  .b-info { background: var(--accent-soft); color: var(--accent); }
+  .lead { background: var(--bg-2); border: 1px solid var(--line); border-left: 5px solid var(--accent); padding: 18px 20px; border-radius: 6px; margin: 18px 0 24px; }
+  .lead p { margin: 8px 0; }
+  .callout { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 14px 16px; margin: 14px 0; }
+  .callout.warn { border-left: 4px solid var(--warn); background: #fffdf8; }
+  .callout.danger { border-left: 4px solid var(--danger); background: #fffbfa; }
+  .callout.ok { border-left: 4px solid var(--ok); background: #fbfefc; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; background: #fff; }
+  .card h3 { margin-top: 0; }
+  .ev { font-size: 12.4px; color: var(--ink-3); }
+  .small { font-size: 12.6px; color: var(--ink-3); }
+  .num { font-variant-numeric: tabular-nums; }
+  .sum { background: #f5f8ff; border: 1px solid #cfe0ff; border-radius: 8px; padding: 14px 18px; margin: 14px 0 20px; }
+  .sum .big { font-size: 26px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .superseded { background: #fff8e6; border: 1px solid #f0d38a; border-radius: 6px; padding: 10px 14px; font-size: 13px; color: #6b4e00; margin-bottom: 18px; }
+  footer.doc { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12.4px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } h1 { font-size: 24px; } table { font-size: 12.4px; } }
+  @media print { .wrap { max-width: none; padding: 0; } h2 { break-after: avoid; } table, .card, .sum { break-inside: avoid; } pre { background: #f5f5f5; color: #111; border: 1px solid #ddd; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="kicker">WORLD COORDINATE CONTRACT · REVISED · READ-ONLY</div>
+  <h1>纯方块世界不需要投影<br />但需要一份「世界坐标契约」</h1>
+  <div class="sub">对《本地工程 CRS 方案》的收敛与返工评估 · 代码基线 yct-v2 <code>b14adf0</code> · 2026-12-15</div>
+  <div class="meta-row">
+    <span><b>前提</b> Minecraft 方块世界，x/z 为原生坐标</span>
+    <span><b>结论</b> 撤回 geodetic CRS 相关内容，保留并改名「世界坐标契约」</span>
+    <span><b>性质</b> 只读评估，未改代码</span>
+  </div>
+</header>
+
+<div class="lead">
+  <p><b>反驳成立，此前的 CRS 方案确实过度设计。</b>在纯方块世界里，x/z 就是数据本身的坐标，没有地球椭球、没有投影带、没有 EPSG 可编。把 datum、WKT2、有效经纬度范围写进核心契约，是「术语驱动」而非「问题驱动」，会把一项两三天就能定稿的约定，拖成一场关于 GIS 标准的讨论。</p>
+  <p><b>但结论不是「什么都不用定」。</b>方块世界仍然会出现四类真实故障：<b>负坐标取整错位</b>（瓦片接缝/错位）、<b>小数精度不一致</b>（同一地点判不相等）、<b>坐标顺序/轴向被误读</b>（z 当成 y、+Z 当成北）、<b>多世界/示意图坐标混用</b>（OpenMap 线路飘到错误位置）。这些与投影无关，属于「世界坐标契约」（World Coordinate Contract，下称 WCC）该管的事。</p>
+  <p><b>建议改名，不换实质：</b>把 <code>CRS:YCT:WORLD</code> 改为 <code>YCT/WORLD/1</code>（世界坐标契约 v1），只保留 <code>worldId</code> 作为命名空间；<b>删除</b> datum、projection、WKT2、EPSG 相关表述；把 GeoJSON、真实经纬度、控制点配准全部移到<b>可选出口适配层</b>，不进核心。</p>
+  <p><b>重新估算：</b>纯 MC 契约 MVP <b class="num">13 人日</b>、完整 <b class="num">26 人日</b>；未来投影/外部 GIS 适配 <b class="num">23–25 人日</b>，按触发条件启动，不占主线。</p>
+</div>
+
+<h2>1. 之前建议的处理：撤回 / 改名 / 保留</h2>
+
+<table>
+  <thead><tr><th style="width:210px">原方案内容</th><th style="width:96px">处置</th><th>理由与替代写法</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>「Local / Engineering CRS」定位、<code>datum: none</code>、<code>projection: identity</code></td>
+      <td><span class="badge b-block">撤回</span></td>
+      <td>CRS 一词天然指向大地参考与投影；写「datum none」等于用 GIS 的语法描述一个非 GIS 对象，只会引发「那要不要 EPSG」的讨论。改为「世界坐标契约」，一句话说明「方块坐标即原生坐标」。</td>
+    </tr>
+    <tr>
+      <td><code>CRS:YCT:WORLD</code> 标识</td>
+      <td><span class="badge b-high">改名</span></td>
+      <td>改为 <code>YCT/WORLD/1</code>（契约名 + 主版本）。原标识可作为别名短期保留，避免外部引用立刻失效；但<b>不再</b>使用 <code>CRS:</code> 前缀。</td>
+    </tr>
+    <tr>
+      <td>WKT2 互操作样例、EPSG 适用性说明</td>
+      <td><span class="badge b-block">移出核心</span></td>
+      <td>外部工具根本读不懂虚构世界的 WKT；只有在做 GeoJSON/GIS 导出时才需要「说明性元数据」，放到适配层文档即可。</td>
+    </tr>
+    <tr>
+      <td>有效域 <code>±29,999,984</code> 写死进 CRS</td>
+      <td><span class="badge b-high">降级</span></td>
+      <td>世界边界是服务端配置，不是坐标系统属性。改为「可配置的数据校验范围」，默认取服务范围，越界只告警/拒绝写入，不参与坐标语义。</td>
+    </tr>
+    <tr>
+      <td>每个要素携带 <code>crsId</code></td>
+      <td><span class="badge b-block">撤回</span></td>
+      <td>纯 MC 单世界下每个要素都挂同一个值，属于冗余。改为：要素带 <code>worldId</code>（可继承），契约版本由全局元数据给出。</td>
+    </tr>
+    <tr>
+      <td>「Y 轴翻转（northup）」列为产品决策卡点</td>
+      <td><span class="badge b-high">降级</span></td>
+      <td>核心不需要选边：内部永远 <code>(x, z)</code>、+Z 南。只有导出给外部工具时才提供 <code>northup</code> 选项，默认不改。</td>
+    </tr>
+    <tr>
+      <td>GeoJSON 顶层 <code>yct_crs</code> 外来成员作为核心契约</td>
+      <td><span class="badge b-high">移出核心</span></td>
+      <td>GeoJSON 只在「要交给外部 GIS」时才产生；其元数据写法属于适配层的输出规范，不该反向约束内部数据模型。</td>
+    </tr>
+    <tr>
+      <td>控制点 / 七参数 / 真实地理关联</td>
+      <td><span class="badge b-high">移出阶段 0</span></td>
+      <td>当前无任何真实地理需求；一旦要做，是独立课题（需要底图、Key、合规、审图号），不应污染主线的契约设计。</td>
+    </tr>
+    <tr>
+      <td>「1 格 = 1 米」</td>
+      <td><span class="badge b-ok">保留</span></td>
+      <td>但改称<b>度量约定</b>，并注明「产品约定，非物理真值」——它直接影响票价、限速、导航文案，改了就是产品级变更。</td>
+    </tr>
+    <tr>
+      <td>轴向 / 坐标顺序 / 负坐标 / 精度 / 舍入</td>
+      <td><span class="badge b-ok">保留并强化</span></td>
+      <td>这是 WCC 的核心，与投影无关；现实数据已存在小数坐标（见 §3.2），不定就会产生「同一地点不相等」。</td>
+    </tr>
+    <tr>
+      <td>瓦片 / 屏幕换算</td>
+      <td><span class="badge b-ok">保留</span></td>
+      <td>但它不是「投影」，而是<b>显示变换</b>（缩放 + 平移）。建议统一改称「世界→瓦片→屏幕变换」，避免再被理解成地图投影。</td>
+    </tr>
+    <tr>
+      <td>版本化</td>
+      <td><span class="badge b-ok">保留</span></td>
+      <td>改称「契约版本」；只在轴向、单位、顺序等语义变化时升版，范围/精度调整不升版。</td>
+    </tr>
+    <tr>
+      <td>三源控制点对账</td>
+      <td><span class="badge b-ok">保留，优先级最高</span></td>
+      <td>这是唯一能发现「历史数据本身就错」的手段，与 CRS 无关，纯 MC 下同样必要。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <b>一句话：</b>撤回的是「GIS 术语与大地测量假设」，保留的是「坐标语义与工程约束」。前者是包装，后者是地基。
+</div>
+
+<h2>2. 纯 MC 前提下：必须定 vs 可以不定</h2>
+
+<h3>2.1 必须定（不定就会出错）</h3>
+<table>
+  <thead><tr><th style="width:150px">契约项</th><th style="width:250px">建议取值</th><th>为什么必须定</th></tr></thead>
+  <tbody>
+    <tr><td>轴向</td><td>+X 向东，+Z 向南，+Y 向上（右手系：X×Y=Z）</td><td>轴向错一次，测量、路线、编辑、瓦片全部同时错；且「+Z 南」与屏幕向下一致，容易被误当成 y 轴。</td></tr>
+    <tr><td>坐标顺序</td><td>二维 <code>(x, z)</code>，三维 <code>(x, z, y)</code>；<b>不写成 (lat, lon)</b></td><td>外部工具默认把二元组当经纬度；不声明顺序会被当成 <code>(x, y)</code>，z 变北。</td></tr>
+    <tr><td>单位</td><td>1 格 = 1 米（度量约定，产品级）</td><td>票价、限速、步行时间、测量结果全部依赖；改单位等于改业务规则。</td></tr>
+    <tr><td>原点与负坐标</td><td>原点 (0,0) 合法；负坐标合法且常见</td><td>瓦片与区域索引必须用 <code>floor</code>；用 <code>trunc</code>/位运算会让 <code>-0.5</code> 落到相邻瓦片，产生接缝与错位。</td></tr>
+    <tr><td>精度与舍入</td><td>存储最多 2 位小数（0.01 格）；显示分场景（HUD 整数、测量 1 位、编辑器/URL 2 位）；负数四舍五入远离零</td><td>线上已存在大量小数坐标（§3.2），不统一就会出现「同一地点不相等」、往返导出漂移、负坐标 1 格偏差。</td></tr>
+    <tr><td>Y 轴语义</td><td>方块高度，默认 64，垂直容差 0；不是海拔</td><td>3D 视图、可达性、楼层判断都读它；若被当成海拔，会与真实地理混淆。</td></tr>
+    <tr><td>世界命名</td><td><code>worldId</code> 必填（缺省回落 <code>lindong-overworld</code>）；不同维度不共享坐标系</td><td>线上 183 条带 spatial 的要素里 0 条填了 worldId；未来接末地/下界时会把所有要素当成主世界。</td></tr>
+    <tr><td>世界→瓦片→屏幕变换</td><td><code>tileSize=256</code>、<code>scale=2^zoom</code>、<code>zoom ∈ [-9,3]</code>、tile 用 <code>floor(c·2^z/256)</code>、无环绕</td><td>这是「显示」的正确性来源；公式散落在 16,209 行组件与模板库里各写一份，迟早分叉。</td></tr>
+    <tr><td>数据范围</td><td>三档且可配置：校验范围 / 服务范围（有底图）/ 数据范围（要素包围盒）</td><td>越界数据会让地图空白、索引失效；但不该把世界边界写死进契约。</td></tr>
+    <tr><td>多边形闭合与自交</td><td>首尾不重复存储；面积用鞋带公式取绝对值；自交拒绝出面积</td><td>现有测量与 3D 体块都依赖这一口径；不定会导致同一面在测量与挤出里结果不同。</td></tr>
+    <tr><td>契约版本</td><td><code>YCT/WORLD/1</code>；语义变化才升版</td><td>没有版本，未来调整顺序/单位时无法兼容旧客户端与旧数据。</td></tr>
+  </tbody>
+</table>
+
+<h3>2.2 可以不定（定了也没有消费者）</h3>
+<table>
+  <thead><tr><th style="width:180px">可不定项</th><th>为什么可以不定</th></tr></thead>
+  <tbody>
+    <tr><td>datum / 椭球 / 基准面</td><td>没有地球参考对象。写「none」只是给 GIS 读者看的，代码与产品都不会读它。</td></tr>
+    <tr><td>投影参数（中央经线、比例因子、假东假北）</td><td>恒等映射，参数全为空；写出来只会让人以为存在可调的投影。</td></tr>
+    <tr><td>EPSG 编码</td><td>虚构世界没有对应编码，编造一个反而误导外部工具。</td></tr>
+    <tr><td>WKT / WKT2 / PROJ 字符串</td><td>外部 GIS 无法理解非地球坐标；只有做导出适配时才需要「说明性」文本，不影响内部。</td></tr>
+    <tr><td>海拔基准 / 大地水准面</td><td>Y 是游戏高度，与真实海拔无关；若未来要接真实地形，属于适配层课题。</td></tr>
+    <tr><td>真北 / 磁偏角 / 方位角基准</td><td>方块世界没有真实北方，只有 +Z 南；导航转向基于屏幕与轴线，不需要大地方位。</td></tr>
+    <tr><td>大地线 / 测地线距离</td><td>平面欧氏距离已满足测量与路线；引入测地线计算纯属过度。</td></tr>
+    <tr><td>地图分带 / 图幅编号</td><td>没有比例尺制图与分幅需求；瓦片金字塔已承担切片职责。</td></tr>
+    <tr><td>多边形环绕方向（内部）</td><td>现有面积计算取绝对值，内部不依赖绕向；只有导出 GeoJSON 时外部校验器可能要求右手规则，放到适配层处理。</td></tr>
+    <tr><td>时区 / 时间基准</td><td>与空间坐标无关；班次时间另有体系。</td></tr>
+  </tbody>
+</table>
+
+<div class="callout ok">
+  <b>判定标准很简单：</b>一项契约如果「没有任何代码或用户会读它」，就不进核心；如果「错了会静默产生错误地图」，就必须定。
+</div>
+
+<h2>3. 契约的最小内容</h2>
+
+<h3>3.1 一页规格</h3>
+<table>
+  <thead><tr><th style="width:170px">字段</th><th>取值</th></tr></thead>
+  <tbody>
+    <tr><td>名称</td><td>YCT 世界坐标契约（World Coordinate Contract）</td></tr>
+    <tr><td>标识</td><td><code>YCT/WORLD/1</code>；实例命名空间 <code>worldId</code>（如 <code>lindong-overworld</code>）</td></tr>
+    <tr><td>坐标</td><td><code>(x, z)</code> 平面 + <code>y</code> 高度；x/z/y 均为方块单位</td></tr>
+    <tr><td>轴向</td><td>+X 东、+Z 南、+Y 上；右手系</td></tr>
+    <tr><td>单位</td><td>1 格 = 1 米（度量约定）；垂直同单位</td></tr>
+    <tr><td>精度</td><td>存储 0.01；比较容差 1e-6（严格）/ 0.01（业务去重）</td></tr>
+    <tr><td>范围</td><td>可配置三档；越界只告警或拒绝写入，不改变坐标语义</td></tr>
+    <tr><td>版本</td><td>整型主版本；语义变更才 +1</td></tr>
+    <tr><td>显示变换</td><td>tileSize 256、scale 2^zoom、zoom -9..3、floor 取整、无环绕</td></tr>
+  </tbody>
+</table>
+
+<h3>3.2 换算（这不是投影，是显示变换）</h3>
+<pre><code>scale(zoom) = 2^zoom            // 像素 / 格
+tileSize   = 256                // 像素
+
+世界 → 瓦片（负坐标必须 floor）
+  tileX = floor(x · 2^z / 256)
+  tileZ = floor(z · 2^z / 256)
+  xd = floor(tileX / 10),  yd = floor(tileZ / 10)
+
+瓦片 → 世界（西北角）
+  x0 = tileX · 256 / 2^z
+  z0 = tileZ · 256 / 2^z
+
+世界 → 屏幕
+  sx = W/2 + (x - centerX) · 2^zoom
+  sy = H/2 + (z - centerZ) · 2^zoom
+
+分辨率：z=3 → 8 px/格；z=0 → 1 px/格；z=-9 → 0.00195 px/格
+</code></pre>
+<p class="small">与地图投影的本质区别：这里没有椭球、没有比例因子、没有分带，只有「缩放 + 平移 + 取整」；因此把它叫「显示变换」比叫「投影」更准确，也更不容易引来 EPSG 讨论。</p>
+
+<h3>3.3 现状证据（为什么这些必须定）</h3>
+<ul>
+  <li><b>小数坐标已大量存在：</b>线上 1035 条要素共 4,850 个坐标对，其中 <b class="num">1,285 个坐标值不是整数</b>（分布在 9 个点要素以及多条线/面几何）。不统一精度，「同一地点是否相等」无法判定。<span class="ev">（上一版报告写「9 条小数坐标」，此处更正为按坐标值统计。）</span></li>
+  <li><b>世界维度基本没落：</b>183 条带 <code>spatial</code> 的要素中，<code>worldId</code> 与 <code>defaultY</code> 均为 <b>0 条</b>；世界信息只存在于全局 profile 的硬编码默认值里。</li>
+  <li><b>换算常量分散：</b><code>tileSize=256</code>（<code>map-stage.tsx:851</code>）、<code>scale=2**zoom</code>（<code>:15561-15563</code>）、tile 范围 <code>Math.floor((world·scale)/tileSize)</code>（<code>:13159-13161</code>）都在单体组件内。</li>
+  <li><b>显示与存储精度不同：</b>HUD 取整、URL 2 位、测量 1 位，若无统一规则，会出现「界面显示 0 偏差但数据不等」的排查困难。</li>
+</ul>
+
+<h2>4. 未来 GIS 的最小适配层</h2>
+
+<p>核心永远只认 <code>(x, z)</code>。所有「外部世界」的表示，都由一层薄适配器在边界完成转换；核心不得引入任何投影字段。</p>
+
+<table>
+  <thead><tr><th style="width:170px">适配能力</th><th style="width:230px">最小实现</th><th style="width:190px">触发条件</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>GeoJSON 导出</td>
+      <td>内部几何 → <code>FeatureCollection</code>；<code>Rectangle/MultiRectangle</code> → Polygon；默认 <code>y = z</code>（南为正）；可选 <code>northup</code> 取负</td>
+      <td>要把成果交给 QGIS/ArcGIS、第三方分析、AI 客户端</td>
+      <td>GeoJSON 名义上只支持 WGS84，用在方块世界属于事实标准外的约定；必须写明「非经纬度」，并处理右手规则（外环绕向在 y 南为正时要重新判定）。</td>
+    </tr>
+    <tr>
+      <td>CSV 导出/导入</td>
+      <td>列 <code>id,label,category,x,z,y,world,updatedAt</code></td>
+      <td>运营同学批量维护点类 POI</td>
+      <td>CSV 只承载点；线/面走 GeoJSON，避免「CSV 里塞 WKT」的双轨。</td>
+    </tr>
+    <tr>
+      <td>真实地理配准</td>
+      <td>控制点（≥3）+ 四参数相似变换；输出残差报告；<b>不宣称测绘精度</b></td>
+      <td>要把临东市叠到真实底图、或与现实地址/导航联动</td>
+      <td>需要产品先决策「虚构城市是否对应真实地理位置」；一旦做，涉及底图 Key、坐标系（GCJ-02/CGCS2000）、审图号与合规。</td>
+    </tr>
+    <tr>
+      <td>真实底图叠加</td>
+      <td>外购/接入高德或天地图，独立图层，默认关闭</td>
+      <td>同上</td>
+      <td>与游戏世界不重合，只能作「示意对照」；不要与卫星瓦片混成同一底图。</td>
+    </tr>
+    <tr>
+      <td>标准服务（MVT/WMTS）</td>
+      <td>把要素切片为 MVT 或把瓦片包成 WMTS</td>
+      <td>要给 FluentOS/KJ OS 嵌入端或第三方提供稳定图层服务</td>
+      <td>属于平台化阶段；现阶段自研瓦片 scheme 已够用。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <b>适配层接口形态（建议）：</b>纯函数 <code>toExternal(point, profile)</code> / <code>fromExternal(point, profile)</code>，<code>profile = { mode: 'as-is' | 'northup' | 'affine' | 'geodetic', params }</code>。核心代码只 import 类型，不 import 实现，保证不反向依赖。
+</div>
+
+<h2>5. 重新估算工作量与分期</h2>
+
+<div class="sum">
+  <div>纯 MC 契约 MVP <span class="big">13</span> 人日　·　纯 MC 完整 <span class="big">26</span> 人日</div>
+  <div>未来投影/GIS 适配 <span class="big">23–25</span> 人日（按需，不进主线）</div>
+  <div class="small">MVP 按 1 名熟悉仓库的工程师折算约 2.5–3 周；不含评审与等待决策。相比上一版（MVP 15 / 完整 43），减少的 2 人日来自删除 CRS/WKT 包装，减少的 17 人日来自把导入导出与地理配准移出主线。</div>
+</div>
+
+<h3>5.1 纯 MC 契约 MVP（13 人日）</h3>
+<table>
+  <thead><tr><th style="width:56px">编号</th><th style="width:300px">工作项</th><th style="width:70px">人日</th><th>完成定义</th><th style="width:170px">前置</th></tr></thead>
+  <tbody>
+    <tr><td>W1</td><td>世界坐标契约文档 + 常量（<code>YCT/WORLD/1</code>，无 datum/WKT）</td><td class="num">1.5</td><td>一页规格可评审；常量集中一处</td><td>产品确认 1 格=1 米</td></tr>
+    <tr><td>W2</td><td>共享「世界→瓦片→屏幕」变换模块 + 单测</td><td class="num">2.5</td><td>负数、0 点、±256 边界、zoom -9/0/3、非整数全绿</td><td>W1</td></tr>
+    <tr><td>W3</td><td>API 元数据注入（world/unit/axisOrder/tileScheme）</td><td class="num">1.5</td><td>6 个端点可见字段，旧字段不变</td><td>W1</td></tr>
+    <tr><td>W4</td><td>HUD / 测量 / 编辑器：单位、坐标顺序、越界提示</td><td class="num">1.5</td><td>界面能说明「x,z 是什么」；越界被拦截</td><td>W2</td></tr>
+    <tr><td>W5</td><td>精度与舍入统一（含 1,285 个小数坐标值、负数舍入）</td><td class="num">2.0</td><td>存储/显示/URL/比较四套规则落地并有单测</td><td>W1</td></tr>
+    <tr><td>W6</td><td>三源控制点对账（只读）</td><td class="num">2.0</td><td>差异清单 + 残差统计；不动数据</td><td>W2</td></tr>
+    <tr><td>W7</td><td>文档更新（MAP_INTEGRATION / REQUIREMENTS）+ 回归</td><td class="num">2.0</td><td>「待验证」改为「已验证 + 脚本」；现有 map:* 检查全绿</td><td>W2–W5</td></tr>
+    <tr><th colspan="2">合计</th><th class="num">13.0</th><th colspan="2"></th></tr>
+  </tbody>
+</table>
+
+<h3>5.2 纯 MC 契约完整落地（追加 13 人日，累计 26）</h3>
+<table>
+  <thead><tr><th style="width:56px">编号</th><th style="width:300px">工作项</th><th style="width:70px">人日</th><th>完成定义</th><th style="width:170px">前置</th></tr></thead>
+  <tbody>
+    <tr><td>X1</td><td>worldId 写时补齐 + 脏数据清单</td><td class="num">3.0</td><td>新写入必带 worldId；旧数据只读兼容</td><td>W5</td></tr>
+    <tr><td>X2</td><td>OpenMap 示意图命名空间隔离</td><td class="num">1.5</td><td>类型与校验层禁止混用</td><td>W1</td></tr>
+    <tr><td>X3</td><td>多世界支持（profile → 瓦片 → 要素 → 路线）</td><td class="num">4.0</td><td>按 worldId 隔离，缺省回落主世界</td><td>产品决策</td></tr>
+    <tr><td>X4</td><td>多边形口径统一（闭合、面积符号、自交）</td><td class="num">2.0</td><td>测量/3D/编辑三处结果一致</td><td>W5</td></tr>
+    <tr><td>X5</td><td>契约版本迁移策略与测试</td><td class="num">2.5</td><td>升版流程有文档、有兼容用例</td><td>W1–W7</td></tr>
+    <tr><th colspan="2">追加合计</th><th class="num">13.0</th><th colspan="2"></th></tr>
+  </tbody>
+</table>
+
+<h3>5.3 未来投影 / 外部 GIS 适配（23–25 人日，触发才做）</h3>
+<table>
+  <thead><tr><th style="width:56px">编号</th><th style="width:300px">工作项</th><th style="width:80px">人日</th><th>触发条件</th></tr></thead>
+  <tbody>
+    <tr><td>A1</td><td>GeoJSON 导出（含 northup、绕向修正）</td><td class="num">4.0</td><td>需要交给外部 GIS / AI 客户端</td></tr>
+    <tr><td>A2</td><td>外部地理数据导入（GeoJSON/CSV，含 CRS 声明校验）</td><td class="num">4.0</td><td>要与外部数据源交换</td></tr>
+    <tr><td>A3</td><td>真实地理配准（控制点 + 四参数 + 残差）</td><td class="num">4.0</td><td>要把临东叠到真实地图</td></tr>
+    <tr><td>A4</td><td>真实底图接入（Key / GCJ-02 / 审图号 / 合规）</td><td class="num">6–8</td><td>产品决定引入现实地理</td></tr>
+    <tr><td>A5</td><td>MVT/WMTS 标准服务</td><td class="num">5.0</td><td>嵌入端或第三方需要稳定图层服务</td></tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <b>建议：</b>A1/A2 可以在「确实有人要导出」时做（成本低、收益明确）；A3/A4 必须先有产品决策，且不要与主线契约混在一起评审，否则会把一个 13 人日的工程拖成跨部门项目。
+</div>
+
+<h2>6. 风险（收敛后）</h2>
+<table>
+  <thead><tr><th style="width:44px">#</th><th style="width:190px">风险</th><th style="width:70px">等级</th><th>缓解</th></tr></thead>
+  <tbody>
+    <tr><td>R1</td><td>负坐标取整错误</td><td><span class="badge b-high">高</span></td><td>统一 <code>Math.floor</code>，单测覆盖 <code>-0.0001 / -256 / -999.5</code>；禁止位运算取整。</td></tr>
+    <tr><td>R2</td><td>小数精度不一致</td><td><span class="badge b-high">高</span></td><td>存储 0.01、比较容差分场景；现有 1,285 个非整数坐标值纳入回归样本。</td></tr>
+    <tr><td>R3</td><td>轴向 / 坐标顺序误读</td><td><span class="badge b-high">高</span></td><td>元数据显式声明 <code>(x,z)</code> 与 +Z 南；导出文件显著标注「非经纬度」。</td></tr>
+    <tr><td>R4</td><td>三源坐标漂移</td><td><span class="badge b-high">高</span></td><td>W6 只读对账，残差 &gt; 1 格进人工清单，不批量改数。</td></tr>
+    <tr><td>R5</td><td>OpenMap 示意图坐标混入</td><td><span class="badge b-mid">中</span></td><td>X2 命名空间隔离 + 导入拒绝。</td></tr>
+    <tr><td>R6</td><td>多世界缺省回落</td><td><span class="badge b-mid">中</span></td><td>X1/X3 把「缺省 = 主世界」写成显式规则并告警。</td></tr>
+    <tr><td>R7</td><td>1 格 = 1 米 被当成物理真值</td><td><span class="badge b-mid">中</span></td><td>文档标注为产品约定；若未来改比例，需同步票价/限速/文案。</td></tr>
+    <tr><td>R8</td><td>导出被误认为合规地理数据</td><td><span class="badge b-low">低</span></td><td>适配层输出带显著元数据与文档声明；不提供「看起来像经纬度」的字段名。</td></tr>
+  </tbody>
+</table>
+
+<h2>7. 验收标准</h2>
+<ol>
+  <li>任一空间接口的 <code>meta</code> 能回答：worldId、单位、轴向与坐标顺序、tileScheme、契约版本。</li>
+  <li>给定 <code>x/z/zoom</code>，共享模块的瓦片与屏幕结果与线上渲染逐像素一致，含负坐标与边界。</li>
+  <li>同一坐标在 HUD、编辑器、URL、API、CSV（若启用）中读回一致（按各自精度规则）。</li>
+  <li>1,285 个非整数坐标值全部落在统一精度规则内，无「假相等/假不等」。</li>
+  <li>三源对账有残差报告；超标地标有处理结论。</li>
+  <li>OpenMap 示意图坐标无法写入世界要素（类型或校验层阻断）。</li>
+  <li>现有 <code>map:tiles:check</code>、<code>map:measure:check</code>、<code>map:navigation:check</code> 全绿。</li>
+  <li>核心代码不出现 datum / projection / EPSG / WKT 等字段（grep 可验证）。</li>
+</ol>
+
+<h2>附录：证据索引</h2>
+<table>
+  <thead><tr><th style="width:360px">位置</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td><code>apps/web/lib/map-spatial.ts:3,19-23</code></td><td><code>[x,z]</code> 二元组与平面欧氏距离，单位即「格」</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:851,13154-13161,15561-15563</code></td><td>tileSize=256、2^zoom、floor 取 tile 范围</td></tr>
+    <tr><td><code>apps/web/components/map-stage.tsx:2717-2720,15544-15546,6861-6863</code></td><td>世界→屏幕变换、HUD 取整与读数</td></tr>
+    <tr><td><code>apps/web/lib/map-measure.ts:101-106</code>、<code>lib/i18n-catalog.ts:431</code></td><td>测量 1 位小数；「1 格 = 1 米」文案</td></tr>
+    <tr><td><code>apps/web/lib/map-spatial-profile-store.ts:12-13</code></td><td>mapId / worldId 硬编码默认值</td></tr>
+    <tr><td><code>packages/contracts/src/domain.ts:160-175,235,264-286,325-337</code></td><td>几何类型、worldId 可选、行政区、空间档案</td></tr>
+    <tr><td><code>packages/schemas/src/map.ts:4,564-586</code></td><td>坐标仅校验 finite，无范围/精度约束</td></tr>
+    <tr><td><code>apps/web/lib/openmap-loop-direction.ts:1</code>、<code>docs/OPENMAP_DATA_SOURCE.md:28</code></td><td>OpenMap 为示意图坐标（y 向下），非经纬度</td></tr>
+    <tr><td><code>docs/MAP_INTEGRATION.md:60-92</code>、<code>docs/REQUIREMENTS.md:1072-1090</code></td><td>坐标换算与原点/轴向仍列为待验证</td></tr>
+    <tr><td>线上 <code>/api/map/markers</code>（2026-12-15）</td><td>1035 条、4850 个坐标对、1285 个非整数坐标值；183 条带 spatial，0 条 worldId/defaultY</td></tr>
+    <tr><td>线上 <code>/api/map/spatial-profile</code></td><td><code>worldId lindong-overworld</code>、<code>defaultY 64</code>、<code>verticalTolerance 0</code></td></tr>
+    <tr><td>线上 <code>/api/map/tile-providers</code></td><td>zoom <code>-9…3</code> / <code>-4…2</code>；历史 coverage</td></tr>
+  </tbody>
+</table>
+
+<footer class="doc">
+  本报告为只读评估，未修改代码、未创建 PR/issue。它替代 2026-12-15 的《本地工程 CRS 方案》中关于 geodetic CRS、WKT2、有效域与逐要素 crsId 的建议；原报告其余证据与风险仍然有效。
+</footer>
+
+</div>
+</body>
+</html>
