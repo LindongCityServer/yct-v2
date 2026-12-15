@@ -17,6 +17,7 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
+import { sanitizeAssistantOutput } from '../../apps/web/lib/assistant/output-guard';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
@@ -488,7 +489,45 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
 });
 
-console.log(`\n${passed} 项问一问质量检查通过。`);
+await test('输出后校验：白名单外域名、Wiki 断言与否定句引用', () => {
+  const references = [
+    {
+      id: 1,
+      title: '临东站',
+      source: '地点',
+      href: '/map?marker=marker-1',
+      snippet: '地铁站',
+    },
+    {
+      id: 2,
+      title: '临东站',
+      source: 'Wiki',
+      href: 'https://wiki.shangxiaoguan.top/wiki/临东站',
+      snippet: '条目',
+    },
+  ];
+  const fabricated = sanitizeAssistantOutput(
+    '打开 [地图](https://yuchengtong.map/map?marker=marker-1)，或看 https://evil.example.com/x',
+    references,
+  );
+  assert.match(fabricated.text, /\[\u5730\u56fe\]\(\/map\?marker=marker-1\)/u);
+  assert.doesNotMatch(fabricated.text, /yuchengtong\.map|evil\.example/u);
+
+  const noWiki = sanitizeAssistantOutput('Wiki 中也没有找到相关资料 [1][2]。', [references[0]!]);
+  assert.match(noWiki.text, /站内没有找到/u);
+  assert.doesNotMatch(noWiki.text, /Wiki/u);
+  assert.doesNotMatch(noWiki.text, /\[\d+\]/u);
+
+  const withWiki = sanitizeAssistantOutput('Wiki 中没有找到相关资料。', references);
+  assert.match(withWiki.text, /Wiki 中没有找到/u);
+  assert.equal(withWiki.changed, false);
+
+  const allowed = sanitizeAssistantOutput(
+    '条目在 [Wiki](https://wiki.shangxiaoguan.top/wiki/临东站) 里。',
+    references,
+  );
+  assert.equal(allowed.changed, false);
+});
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {
   assert.equal(getTransitLineMatchScore('881路', '881路'), 3);
