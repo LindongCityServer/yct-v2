@@ -5,6 +5,7 @@ import { readOperationDetail, readOperationsFeed } from '../../operations-conten
 import { readServiceEntryGroups } from '../../service-entries';
 import { readTravelScheduleQuery } from '../../travel-schedules';
 import { normalizeToolServiceDate, parseServiceDate } from '../service-date';
+import { isBarePlaceCategoryQuery } from '../place-synonyms';
 import { rankSearchMatches } from '../retrieval';
 import { emptyToolResult, type AssistantTool, type AssistantToolResult } from './types';
 
@@ -59,6 +60,7 @@ export const searchSiteContentTool: AssistantTool<SearchSiteContentInput> = {
           ...(item.customTags ?? []),
         ],
         perScope,
+        { strictEntity: !isBarePlaceCategoryQuery(query) },
       );
       if (matches.length > 0) {
         sections.push(
@@ -89,6 +91,7 @@ export const searchSiteContentTool: AssistantTool<SearchSiteContentInput> = {
         query,
         ({ entry, groupTitle }) => [entry.title, entry.description, groupTitle, entry.href],
         perScope,
+        { strictEntity: !isBarePlaceCategoryQuery(query) },
       );
       if (matches.length > 0) {
         sections.push(
@@ -120,6 +123,7 @@ export const searchSiteContentTool: AssistantTool<SearchSiteContentInput> = {
         query,
         ({ item }) => [item.question, faqAnswerText(item.answer), ...(item.keywords ?? [])],
         perScope,
+        { strictEntity: !isBarePlaceCategoryQuery(query) },
       );
       if (matches.length > 0) {
         sections.push(

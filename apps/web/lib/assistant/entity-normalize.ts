@@ -57,7 +57,7 @@ export function findEntityNamesInQuery(query: string, candidateNames: Iterable<s
 export function matchEntityNames<T extends { name: string }>(
   query: string,
   candidates: T[],
-): Array<T & { score: number; normalizedName: string }> {
+): Array<T & { score: number; normalizedName: string; kind: 'direct' | 'pinyin' | 'fuzzy' }> {
   const normalizedQuery = normalizeEntityText(query);
   const pinyinQuery = toEntityPinyinKey(query);
   type MatchKind = 'direct' | 'pinyin' | 'fuzzy';
@@ -143,6 +143,7 @@ export function matchEntityNames<T extends { name: string }>(
       ...entry.candidate,
       score: entry.score,
       normalizedName: entry.normalizedName,
+      kind: entry.kind,
     }));
 }
 
