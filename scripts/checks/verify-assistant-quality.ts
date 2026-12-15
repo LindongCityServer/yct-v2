@@ -17,6 +17,7 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
+import { planRetrievalSources } from '../../apps/web/lib/assistant/retrieval-plan';
 import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
@@ -486,6 +487,36 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   // 强制调用入口必须经过 shouldForceScheduleTool 的槽位/意图判断。
   assert.match(source, /shouldForceScheduleTool\(/u);
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
+});
+
+await test('预检索按意图裁剪来源', () => {
+  const timetable = planRetrievalSources({ query: '3路末班几点' });
+  assert.equal(timetable.wiki, false);
+  assert.equal(timetable.social, false);
+  assert.equal(timetable.markers, false);
+  assert.equal(timetable.services, false);
+  assert.equal(timetable.categories, false);
+  assert.equal(timetable.administrativeAreas, false);
+
+  const nearby = planRetrievalSources({ query: '临东站附近有什么', nearbyIntent: true });
+  assert.equal(nearby.wiki, false);
+  assert.equal(nearby.social, false);
+  assert.equal(nearby.markers, true);
+
+  const announcement = planRetrievalSources({ query: '明天有停运公告吗' });
+  assert.equal(announcement.wiki, false);
+  assert.equal(announcement.social, false);
+  assert.equal(announcement.categories, false);
+
+  const wiki = planRetrievalSources({ query: '临东站的历史 Wiki' });
+  assert.equal(wiki.wiki, true);
+  assert.equal(wiki.social, false);
+  assert.equal(wiki.markers, false);
+
+  const general = planRetrievalSources({ query: '临东有哪些值得去的地方' });
+  assert.equal(general.wiki, true);
+  assert.equal(general.social, true);
+  assert.equal(general.markers, true);
 });
 
 console.log(`\n${passed} 项问一问质量检查通过。`);

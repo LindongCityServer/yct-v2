@@ -263,6 +263,7 @@ export async function POST(request: NextRequest) {
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
   const runRetrieval =
     shouldRunAssistantRetrieval(intent) || isEasterEggQuery(latestUserMessage.content);
+  const retrievalStartedAt = Date.now();
   const retrieval = runRetrieval
     ? await buildAssistantRetrieval(retrievalQuery, locale, {
         pathname: includePageContext ? page?.pathname : undefined,
@@ -274,6 +275,7 @@ export async function POST(request: NextRequest) {
         scheduleIntent,
       })
     : createEmptyAssistantRetrieval();
+  const retrievalMs = Date.now() - retrievalStartedAt;
   const baseSystemPrompt = buildAssistantSystemPrompt(locale);
   // 渠道提示放在工具规则之后，用来覆盖网页专属的 Markdown、引用编号和卡片格式。
   const channelPrompt = channel ? buildAssistantChannelPrompt(channel) : '';
@@ -411,6 +413,7 @@ export async function POST(request: NextRequest) {
       let toolsEnabled = shouldEnableTools(intent);
       let round = 0;
       let toolRounds = 0;
+      let firstTokenMs: number | undefined;
       let finalFollowUps: string[] = [];
       // 强制班次查询只在槽位确定且意图确实是班次类问题时启用；
       // 周边/路线/站内帮助/反馈类问法即使夹带“机场/船票”也交给模型正常调用工具。
@@ -473,6 +476,7 @@ export async function POST(request: NextRequest) {
               signal: abortController.signal,
             })) {
               if (event.type === 'text') {
+                firstTokenMs ??= Date.now() - retrievalStartedAt;
                 roundText += event.text;
                 const visible = textFilter.push(followUpSplitter.push(event.text));
                 if (visible) {
@@ -618,6 +622,19 @@ export async function POST(request: NextRequest) {
         if (finalFollowUps.length > 0) {
           send('followups', { items: finalFollowUps });
         }
+        // 分段耗时埋点：只记录数值，不包含用户问题或模型正文。
+        console.info(
+          '[assistant-latency]',
+          JSON.stringify({
+            provider: provider.id,
+            model,
+            references: mergedReferences.length,
+            retrievalMs,
+            firstTokenMs,
+            totalMs: Date.now() - retrievalStartedAt,
+            toolRounds,
+          }),
+        );
         send('done', { ok: true });
       } catch (error) {
         const providerError = error instanceof AssistantProviderError ? error : undefined;
