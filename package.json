@@ -30,6 +30,7 @@
     "map:measure:check": "tsx --test scripts/checks/verify-map-measure.mjs",
     "map:history:check": "tsx --test scripts/checks/verify-map-history.ts",
     "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts",
+    "map:first-screen:check": "tsx --test scripts/checks/verify-map-first-screen.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
     "release:freeze-history": "node scripts/freeze-release-history.mjs",

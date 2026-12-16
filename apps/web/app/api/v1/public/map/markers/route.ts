@@ -40,7 +40,8 @@ export async function GET(request: Request) {
     });
   }
 
-  const internalResponse = await getMapMarkers();
+  // 内部路由会按 Accept-Encoding 主动 gzip；这里直接读 JSON，传入不带压缩头的请求。
+  const internalResponse = await getMapMarkers(new Request('http://localhost/api/map/markers'));
   const body = (await internalResponse.json()) as InternalMapMarkersResponse;
   const meta = createPublicApiMeta(request, body.meta, {
     canonicalPath: '/api/v1/public/map/markers',

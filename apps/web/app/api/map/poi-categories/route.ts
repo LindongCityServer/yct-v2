@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
 import type { ApiListResponse, PoiCategory } from '@yct/contracts';
+import {
+  createCachedJsonResponse,
+  mapPoiCategoryCacheControl,
+  unavailableCacheControl,
+} from '../../../../lib/api-json-response';
 import { createApiMeta } from '../../../../lib/api-meta';
 import { readPoiCategories } from '../../../../lib/poi-categories';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
@@ -8,7 +13,7 @@ interface PoiCategoryListResponse extends ApiListResponse<PoiCategory> {
   iconBaseUrl: string;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const config = readRuntimeConfig();
   let items: PoiCategory[];
   try {
@@ -23,7 +28,7 @@ export async function GET() {
         items: [],
         iconBaseUrl: config.unminedMapBaseUrl,
       } satisfies PoiCategoryListResponse,
-      { status: 502 },
+      { status: 502, headers: { 'Cache-Control': unavailableCacheControl } },
     );
   }
 
@@ -36,5 +41,8 @@ export async function GET() {
     iconBaseUrl: config.unminedMapBaseUrl,
   };
 
-  return NextResponse.json(response);
+  // 分类数据变化很少：允许较长缓存，避免每次进入地图都重新计算。
+  return createCachedJsonResponse(request, response, {
+    cacheControl: mapPoiCategoryCacheControl,
+  });
 }
