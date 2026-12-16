@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
-import { UnminedCustomMarkerProvider } from '@yct/adapters';
 import type { EntityTranslationRecord, MapMarkerSnapshot, MapSpatialProfile } from '@yct/contracts';
+import {
+  createCachedJsonResponse,
+  mapMarkerCacheControl,
+  unavailableCacheControl,
+} from '../../../../lib/api-json-response';
 import { createApiMeta } from '../../../../lib/api-meta';
 import {
   roadNameTranslationEntityId,
@@ -20,6 +24,7 @@ import {
 import { readTransitLinePoiMarkers } from '../../../../lib/map-transit-line-markers';
 import { enrichMapMarkerPlaceRelations } from '../../../../lib/map-place-relations';
 import { writePublicMapMarkerSnapshot } from '../../../../lib/map-marker-public-snapshot-store';
+import { readStaticMapMarkerSnapshot } from '../../../../lib/map-static-markers';
 import { applyLegacyMapMarkerOverrides } from '../../../../lib/legacy-map-marker-override-store';
 import { readMapSpatialProfile } from '../../../../lib/map-spatial-profile-store';
 import {
@@ -30,8 +35,7 @@ import {
 } from '../../../../lib/published-transit-read-model';
 import { readPoiCategories } from '../../../../lib/poi-categories';
 import { listPublishedPublicPoiSubmissions } from '../../../../lib/poi-submission-store';
-import { readRuntimeConfig, type RuntimeConfig } from '../../../../lib/runtime-config';
-import { createTimedCache } from '../../../../lib/server-cache';
+import { readRuntimeConfig } from '../../../../lib/runtime-config';
 import { readTransitOverview } from '../../../../lib/transit-data';
 import {
   buildVisualRoadGraph,
@@ -43,9 +47,7 @@ import type {
   TransitLineSummary,
 } from '../../../../lib/legacy-transit';
 
-const providerMarkerSnapshotCache = createTimedCache<MapMarkerSnapshot>(60 * 1000);
-
-export async function GET() {
+export async function GET(request: Request) {
   const config = readRuntimeConfig();
   const iconBaseUrl = config.unminedMapBaseUrl;
   const [
@@ -67,7 +69,7 @@ export async function GET() {
   ]);
 
   try {
-    const staticSnapshot = await readStaticMarkerSnapshot(config);
+    const staticSnapshot = await readStaticMarkerSnapshot();
     // 先应用单点覆盖，再按覆盖后的名称重建道路点组；最后再应用点组覆盖。
     // 这样旧点被改名后仍能进入原点组，不会重新以独立 POI 出现。
     const staticSnapshotWithPointOverrides = await applyLegacyMapMarkerOverrides(staticSnapshot, {
@@ -120,7 +122,8 @@ export async function GET() {
       iconBaseUrl,
     };
     await writePublicMapMarkerSnapshot(response).catch(() => undefined);
-    return NextResponse.json(response);
+    // 标记快照体积大且变化慢：允许浏览器/CDN 短缓存，并主动 gzip。
+    return createCachedJsonResponse(request, response, { cacheControl: mapMarkerCacheControl });
   } catch (error) {
     const localSnapshot = applyMapMarkerTranslations(
       enrichMapMarkerPlaceRelations(
@@ -151,7 +154,9 @@ export async function GET() {
         iconBaseUrl,
       };
       await writePublicMapMarkerSnapshot(response).catch(() => undefined);
-      return NextResponse.json(response);
+      return NextResponse.json(response, {
+        headers: { 'Cache-Control': unavailableCacheControl },
+      });
     }
 
     return NextResponse.json(
@@ -166,7 +171,7 @@ export async function GET() {
         } satisfies MapMarkerSnapshot,
         iconBaseUrl,
       },
-      { status: 502 },
+      { status: 502, headers: { 'Cache-Control': unavailableCacheControl } },
     );
   }
 }
@@ -314,18 +319,8 @@ function formatTransitModeName(mode: PublishedTransitMode | undefined): string {
   }[mode ?? 'custom'];
 }
 
-async function readStaticMarkerSnapshot(config: RuntimeConfig): Promise<MapMarkerSnapshot> {
-  const provider = new UnminedCustomMarkerProvider({
-    id: 'unmined-custom-markers',
-    name: 'uNmINeD 静态标记',
-    baseUrl: config.unminedMapBaseUrl,
-    fetchTimeoutMs: config.markerBdslmTimeoutMs,
-  });
-
-  return providerMarkerSnapshotCache.read(
-    [provider.id, config.unminedMapBaseUrl, config.markerBdslmTimeoutMs].join('|'),
-    async () => normalizeMarkerSnapshotText(await provider.fetchMarkers('default')),
-  );
+async function readStaticMarkerSnapshot(): Promise<MapMarkerSnapshot> {
+  return normalizeMarkerSnapshotText(await readStaticMapMarkerSnapshot());
 }
 
 function resolveTransitLineMarkerCoordinates(

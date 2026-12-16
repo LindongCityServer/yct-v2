@@ -43,6 +43,7 @@ import QRCode from 'qrcode';
 import { appPath } from '../lib/app-paths';
 import { MOBILE_NAV_MEDIA_QUERY, SINGLE_COLUMN_MEDIA_QUERY } from '../lib/breakpoints';
 import { buildMapShareDescription, buildShareImagePreviewSrc } from '../lib/map-share-card';
+import { mapFirstScreenTimeouts } from '../lib/map-first-screen-policy';
 import {
   buildMapHistoryShareUrl,
   buildMapHistoryTileCacheKey,
@@ -1413,80 +1414,118 @@ export function MapStage() {
 
   useEffect(() => {
     let cancelled = false;
-    const controller = new AbortController();
-    // 地图标记首次请求需要构建道路图与线路投影，冷启动可能超过 12s，这里放宽到 60s。
-    const timeout = window.setTimeout(() => controller.abort(), 60000);
+    const controllers = new Set<AbortController>();
+    const timers = new Set<number>();
+
+    /** 分级超时的单请求封装：超时/失败只返回 `ok: false`，不拖住其他请求。 */
+    function requestJson<T>(path: string, timeoutMs: number): Promise<{ ok: boolean; data?: T }> {
+      const controller = new AbortController();
+      controllers.add(controller);
+      const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+      timers.add(timer);
+      return fetch(appPath(path), { cache: 'no-store', signal: controller.signal })
+        .then(async (response) => ({
+          ok: response.ok,
+          data: (await response.json()) as T,
+        }))
+        .catch(() => ({ ok: false }))
+        .finally(() => {
+          window.clearTimeout(timer);
+          timers.delete(timer);
+          controllers.delete(controller);
+        });
+    }
 
     async function loadMapData() {
       setLoadStatus('loading');
 
-      try {
-        const [tileResult, markerResult, categoryResult, spatialProfileResult, areaResult] =
-          await Promise.all([
-            fetch(appPath('/api/map/tile-providers'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }),
-            fetch(appPath('/api/map/markers'), { cache: 'no-store', signal: controller.signal }),
-            fetch(appPath('/api/map/poi-categories'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }),
-            fetch(appPath('/api/map/spatial-profile'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }).catch(() => null),
-            fetch(appPath('/api/map/administrative-areas'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }).catch(() => null),
-          ]);
+      // 关键路径：底图 5s、标记 12s（标记首次构建道路图较慢）。两者并行且各自超时，
+      // 底图先到就先渲染，标记超时只降级标记层，不再让整屏一起等。
+      const markerRequest = requestJson<MarkerResponse>(
+        '/api/map/markers',
+        mapFirstScreenTimeouts.markers,
+      );
+      const tileResult = await requestJson<ApiListResponse<TileProviderDescriptor>>(
+        '/api/map/tile-providers',
+        mapFirstScreenTimeouts.tiles,
+      );
+      if (!cancelled && tileResult.data) {
+        setTileResponse(tileResult.data);
+      }
 
-        const tileData = (await tileResult.json()) as ApiListResponse<TileProviderDescriptor>;
-        const markerData = (await markerResult.json()) as MarkerResponse;
-        const categoryData = (await categoryResult.json()) as ApiListResponse<PoiCategory>;
-        const spatialProfileData = spatialProfileResult
-          ? ((await spatialProfileResult.json().catch(() => ({}))) as MapSpatialProfileResponse)
-          : {};
-        const areaData = areaResult
-          ? ((await areaResult.json().catch(() => ({}))) as AdministrativeAreaResponse)
-          : {};
+      const markerResult = await markerRequest;
+      if (cancelled) {
+        return;
+      }
 
-        if (!cancelled) {
-          setTileResponse(tileData);
-          setMarkerResponse(
-            markerResult.ok && Array.isArray(markerData.snapshot?.markers) ? markerData : null,
-          );
-          setCategoryResponse(categoryData);
-          setMapSpatialProfile(spatialProfileData.profile ?? null);
-          setAdministrativeAreas(areaData.items ?? []);
-          setLoadStatus(
-            tileResult.ok &&
-              markerResult.ok &&
-              categoryResult.ok &&
-              Array.isArray(tileData.items) &&
-              Array.isArray(markerData.snapshot?.markers) &&
-              Array.isArray(categoryData.items)
-              ? 'ready'
-              : 'unavailable',
-          );
+      let markers: MarkerResponse | null =
+        markerResult.ok && Array.isArray(markerResult.data?.snapshot?.markers)
+          ? (markerResult.data ?? null)
+          : null;
+      setMarkerResponse(markers);
+      const tilesReady = tileResult.ok && Array.isArray(tileResult.data?.items);
+
+      // 非关键路径先发出，不阻塞标记重试与首屏完成态。
+      const deferredRequest = Promise.all([
+        requestJson<ApiListResponse<PoiCategory>>(
+          '/api/map/poi-categories',
+          mapFirstScreenTimeouts.deferred,
+        ),
+        requestJson<MapSpatialProfileResponse>(
+          '/api/map/spatial-profile',
+          mapFirstScreenTimeouts.deferred,
+        ),
+        requestJson<AdministrativeAreaResponse>(
+          '/api/map/administrative-areas',
+          mapFirstScreenTimeouts.deferred,
+        ),
+      ]);
+
+      if (!markers && tilesReady) {
+        // 冷启动首次构建道路图可能超过 12s；服务端此时多半已经算完，重试一次可命中热缓存。
+        const retry = await requestJson<MarkerResponse>(
+          '/api/map/markers',
+          mapFirstScreenTimeouts.deferred,
+        );
+        if (cancelled) {
+          return;
         }
-      } catch {
-        if (!cancelled) {
-          setLoadStatus('unavailable');
+        if (retry.ok && Array.isArray(retry.data?.snapshot?.markers)) {
+          markers = retry.data ?? null;
+          setMarkerResponse(markers);
         }
+      }
+
+      setLoadStatus(tilesReady && markers ? 'ready' : 'unavailable');
+      setMapCompletedReload(exploreReload);
+
+      // 非关键路径：POI 分类、空间参数与行政区失败静默降级。
+      const [categoryResult, spatialProfileResult, areaResult] = await deferredRequest;
+      if (cancelled) {
+        return;
+      }
+
+      if (categoryResult.ok && categoryResult.data && Array.isArray(categoryResult.data.items)) {
+        setCategoryResponse(categoryResult.data);
+      }
+      if (spatialProfileResult.data?.profile) {
+        setMapSpatialProfile(spatialProfileResult.data.profile);
+      }
+      if (areaResult.data && Array.isArray(areaResult.data.items)) {
+        setAdministrativeAreas(areaResult.data.items);
       }
     }
 
-    void loadMapData().finally(() => {
-      window.clearTimeout(timeout);
-      if (!cancelled) setMapCompletedReload(exploreReload);
-    });
+    void loadMapData();
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timeout);
-      controller.abort();
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      for (const controller of controllers) {
+        controller.abort();
+      }
     };
   }, [exploreReload]);
 

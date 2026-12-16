@@ -1,9 +1,6 @@
-import {
-  buildPoiCategoriesFromIconFileNames,
-  groupPoiIconsByCategory,
-  UnminedCustomMarkerProvider,
-} from '@yct/adapters';
+import { buildPoiCategoriesFromIconFileNames, groupPoiIconsByCategory } from '@yct/adapters';
 import type { PoiCategory } from '@yct/contracts';
+import { readStaticMapMarkerSnapshot } from './map-static-markers';
 import { listPoiCategoryProfiles } from './poi-category-profile-store';
 import { readRuntimeConfig } from './runtime-config';
 import { createTimedCache } from './server-cache';
@@ -41,13 +38,8 @@ async function readPoiCategoriesUncached(
       sortOrder: index * 10,
     }));
   } else {
-    const provider = new UnminedCustomMarkerProvider({
-      id: 'unmined-custom-markers',
-      name: 'uNmINeD 静态标记',
-      baseUrl: config.unminedMapBaseUrl,
-      fetchTimeoutMs: config.markerBdslmTimeoutMs,
-    });
-    const snapshot = await provider.fetchMarkers('default');
+    // 与 /api/map/markers 共用同一份静态标记快照缓存，冷启动只回源一次。
+    const snapshot = await readStaticMapMarkerSnapshot();
     baseCategories = buildPoiCategoriesFromIconFileNames(
       snapshot.markers
         .map((marker) => marker.iconFileName)
