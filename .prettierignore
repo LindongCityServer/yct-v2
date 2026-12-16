@@ -20,3 +20,5 @@ pnpm-lock.yaml
 CHANGELOG.md
 apps/web/app/dev/controls/controls-inventory.json
 packages/*/data/
+# Next 在 build/dev 时自动改写（会追加 next/image 类型引用），提交前格式化会在构建后变红
+apps/web/next-env.d.ts

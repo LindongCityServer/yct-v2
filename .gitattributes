@@ -1,0 +1,17 @@
+# 行尾统一为 LF：prettier 3 会读 .editorconfig（end_of_line = lf），
+# 若检出仍按平台默认转换（Windows CRLF），format:check 会全仓变红。
+* text=auto eol=lf
+
+# 二进制资源不参与行尾转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.pdf binary

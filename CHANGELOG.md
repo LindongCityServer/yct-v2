@@ -6,9 +6,13 @@
 ## Unreleased
 
 <!-- changelog:unreleased:start -->
-区间：2026-12-15T09:26:49.545Z → 当前时间；已合并 PR 0 个。
 
-本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+区间：2026-12-15T09:26:49.545Z → 当前时间；已合并 PR 1 个。
+
+### 修复
+
+- 附近类问题与多轮锚点不再被账号预检拦截（[#101](https://github.com/LindongCityServer/yct-v2/pull/101)，@WangKai-878787）
+
 <!-- changelog:unreleased:end -->
 
 ## 2.34.0 — 2026-12-15
