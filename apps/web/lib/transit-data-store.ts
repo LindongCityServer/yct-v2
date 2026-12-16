@@ -90,10 +90,15 @@ export async function updateTransitDataRevision(
 export async function publishTransitDataRevisionAtomically(
   revisionId: string,
   updater: (revision: TransitDataRevision) => TransitDataRevision,
+  options: { expectedStatus?: TransitDataRevisionStatus } = {},
 ): Promise<TransitDataRevision | undefined> {
   const snapshot = await readSnapshot();
   const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
   if (!existing) {
+    return undefined;
+  }
+  // 读-改-写之间状态可能已被归档；调用方传入期望状态后，避免把已归档版本直接写成发布态。
+  if (options.expectedStatus && existing.status !== options.expectedStatus) {
     return undefined;
   }
 

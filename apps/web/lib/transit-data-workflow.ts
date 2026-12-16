@@ -445,11 +445,17 @@ export async function publishTransitDataRevision(input: {
   }
 
   const publishedAt = new Date().toISOString();
-  const updated = await publishTransitDataRevisionAtomically(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, 'published', {
-      publishedAt,
-    }),
+  const updated = await publishTransitDataRevisionAtomically(
+    input.revisionId,
+    (current) =>
+      withTransitDataRevisionStatus(current, 'published', {
+        publishedAt,
+      }),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionPublished', input.actorId, {
@@ -479,10 +485,21 @@ export async function restoreTransitDataRevision(input: {
     return invalidTransition(restoreCheck.reason);
   }
 
+  // 恢复也必须走显式状态迁移：archived 是终态，不能直接回到 published。
+  const transition = transitionTransitDataRevisionStatus(revision.status, 'published');
+  if (!transition.ok) {
+    return invalidTransition(transition.reason);
+  }
+
   const publishedAt = new Date().toISOString();
-  const updated = await publishTransitDataRevisionAtomically(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, 'published', { publishedAt }),
+  const updated = await publishTransitDataRevisionAtomically(
+    input.revisionId,
+    (current) => withTransitDataRevisionStatus(current, 'published', { publishedAt }),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionPublished', input.actorId, {

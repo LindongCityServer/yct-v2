@@ -7,7 +7,9 @@ const transitRevisionTransitions: Record<TransitDataRevisionStatus, TransitDataR
   approved: ['published', 'archived'],
   rejected: ['pending_review', 'archived'],
   published: ['superseded', 'archived'],
-  superseded: ['archived'],
+  // superseded -> published 只用于“恢复已替换版本”，恢复动作必须在 workflow 中显式校验。
+  // archived 是终态，不允许直接回到 published，避免绕过内容治理。
+  superseded: ['published', 'archived'],
   archived: [],
 };
 

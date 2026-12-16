@@ -5,6 +5,7 @@ import { syncOperationsContentReminderRuleSource } from './operations-reminder-c
 import { ensureOperationsReminderRefreshListenersRegistered } from './operations-reminder-refresh-listeners';
 import { processDuePushDeliveries } from './notification-delivery-workflow';
 import { syncPlayerLocations } from './player-location-workflow';
+import { refreshPublicMapMarkerSnapshotFromApi } from './map-marker-snapshot-refresh';
 import type { OperationsReminderSourceSyncResult } from './operations-reminder-source-sync-workflow';
 import { syncTransitServiceNoticeReminderSource } from './operations-reminder-source-sync-workflow';
 import { processExpiredTicketOrders } from './ticket-order-workflow';
@@ -41,6 +42,7 @@ export interface InternalTaskRunResult {
   events: Awaited<ReturnType<typeof replayPendingAppEvents>>;
   notifications: Awaited<ReturnType<typeof processDuePushDeliveries>>;
   playerLocations: Awaited<ReturnType<typeof syncPlayerLocations>>;
+  mapMarkerSnapshot: Awaited<ReturnType<typeof refreshPublicMapMarkerSnapshotFromApi>>;
   ticketing: Awaited<ReturnType<typeof processExpiredTicketOrders>>;
 }
 
@@ -101,6 +103,9 @@ export async function runInternalTasks(
     actorType: 'system',
   });
 
+  // 快照刷新放在内部任务里，公开 GET /api/map/markers 保持只读。
+  const mapMarkerSnapshot = await refreshPublicMapMarkerSnapshotFromApi();
+
   const events = await replayPendingAppEvents(input.eventLimit);
   const notifications = await processDuePushDeliveries({
     limit: input.pushLimit,
@@ -114,6 +119,7 @@ export async function runInternalTasks(
     events,
     notifications,
     playerLocations,
+    mapMarkerSnapshot,
   });
 
   const result: InternalTaskRunResult = {
@@ -128,6 +134,7 @@ export async function runInternalTasks(
       events,
       notifications,
       playerLocations,
+      mapMarkerSnapshot,
       ticketing,
     }),
     operationsReminders,
@@ -135,6 +142,7 @@ export async function runInternalTasks(
     events,
     notifications,
     playerLocations,
+    mapMarkerSnapshot,
     ticketing,
   };
 
@@ -147,6 +155,7 @@ function inferInternalTaskRunStatus(input: {
   events: InternalTaskRunResult['events'];
   notifications: InternalTaskRunResult['notifications'];
   playerLocations: InternalTaskRunResult['playerLocations'];
+  mapMarkerSnapshot: InternalTaskRunResult['mapMarkerSnapshot'];
 }): InternalTaskRunResult['status'] {
   if (
     input.operationsReminders.status === 'not_configured' ||
@@ -154,7 +163,8 @@ function inferInternalTaskRunStatus(input: {
     input.events.failed > 0 ||
     input.notifications.failed > 0 ||
     input.playerLocations.status === 'not_configured' ||
-    input.playerLocations.status === 'unavailable'
+    input.playerLocations.status === 'unavailable' ||
+    input.mapMarkerSnapshot.status === 'failed'
   ) {
     return 'warning';
   }
@@ -169,6 +179,7 @@ function buildInternalTaskRunStatusSummary(input: {
   events: InternalTaskRunResult['events'];
   notifications: InternalTaskRunResult['notifications'];
   playerLocations: InternalTaskRunResult['playerLocations'];
+  mapMarkerSnapshot: InternalTaskRunResult['mapMarkerSnapshot'];
   ticketing: InternalTaskRunResult['ticketing'];
 }): string {
   const parts = [
@@ -188,6 +199,7 @@ function buildInternalTaskRunStatusSummary(input: {
     parts.push(`通知发送失败 ${input.notifications.failed} 条`);
   }
   parts.push(input.playerLocations.message);
+  parts.push(input.mapMarkerSnapshot.message);
   if (input.ticketing.expiredOrderCount > 0 || input.ticketing.expiredHoldCount > 0) {
     parts.push(
       `已清理过期订单 ${input.ticketing.expiredOrderCount} 条、过期占座 ${input.ticketing.expiredHoldCount} 条`,

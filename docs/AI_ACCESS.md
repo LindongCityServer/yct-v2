@@ -67,7 +67,7 @@ AI 或第三方客户端处理时间敏感数据时，必须同时检查 `source
 
 公共接口运行在现有 Next.js standalone 应用内，复用当前已发布读模型。默认响应使用短缓存和 `Access-Control-Allow-Origin: *`，但不会开放写入能力。
 
-地图标记接口优先读取 `.yct-data/map-marker-public-snapshot.json` 中最近一次成功快照；`run-yct-internal-tasks.ps1` 会在后台刷新该快照，公开 AI 请求不会等待外部地图源的冷启动。响应中的 `asOf` 表示快照数据时间，不能把请求时间当成地图数据更新时间。
+地图标记接口优先读取 `.yct-data/map-marker-public-snapshot.json` 中最近一次成功快照；内部任务 `runInternalTasks` 会通过公开 GET `/api/map/markers` 生成并刷新该快照（结果见响应里的 `mapMarkerSnapshot`），公开 AI 请求和 `/api/map/markers` 本身都不再写快照。响应中的 `asOf` 表示快照数据时间，不能把请求时间当成地图数据更新时间。
 
 生产部署需要确认：
 

@@ -424,6 +424,21 @@ Invoke-WebRequest -Uri "https://yct.shangxiaoguan.top/api/health?check=$(Get-Dat
 
 如果这里的 `buildId` 仍是旧值，说明当前运行进程、部署目录或反代目标仍没有切到新包，先不要继续排查页面逻辑。
 
+`/api/health` 另外返回 `administrativeAreas`，用于监控行政区划数据源：
+
+```json
+{
+  "administrativeAreas": {
+    "status": "ready",
+    "areaCount": 12,
+    "publishedCount": 10,
+    "message": "已发布 10 个行政区划。"
+  }
+}
+```
+
+`status` 为 `missing`（文件不存在）、`invalid`（JSON 损坏）、`empty`（无已发布数据）或 `ready`；公开 `/api/map/administrative-areas` 在空数据时返回 `meta.sourceStatus = not_configured`。监控应针对 `publishedCount = 0` 告警。
+
 部署包中还会附带一个现成的烟雾检查脚本，可把上面的几步合并成一次检查：
 
 ```powershell

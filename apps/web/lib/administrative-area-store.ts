@@ -10,8 +10,73 @@ interface AdministrativeAreaStoreSnapshot {
 
 const emptySnapshot: AdministrativeAreaStoreSnapshot = { version: 1, areas: [] };
 
+export interface AdministrativeAreaStoreHealth {
+  status: 'ready' | 'empty' | 'missing' | 'invalid';
+  storePath: string;
+  areaCount: number;
+  publishedCount: number;
+  message: string;
+}
+
 export async function listAdministrativeAreas(): Promise<AdministrativeArea[]> {
   return [...(await readSnapshot()).areas].sort(compareAreas);
+}
+
+/**
+ * 行政区划数据源健康信息：区分「文件不存在」「JSON 损坏」「有数据但未发布」，
+ * 避免公开接口静默返回空数组时无法判断是没数据还是配置/数据损坏。
+ */
+export async function readAdministrativeAreaStoreHealth(): Promise<AdministrativeAreaStoreHealth> {
+  const storePath = resolveStorePath();
+  let source: string;
+  try {
+    source = await readFile(storePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return {
+        status: 'missing',
+        storePath,
+        areaCount: 0,
+        publishedCount: 0,
+        message: '行政区划数据文件不存在。',
+      };
+    }
+    return {
+      status: 'invalid',
+      storePath,
+      areaCount: 0,
+      publishedCount: 0,
+      message: `行政区划数据文件读取失败：${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  let areas: AdministrativeArea[];
+  try {
+    const parsed = JSON.parse(source) as Partial<AdministrativeAreaStoreSnapshot>;
+    areas = Array.isArray(parsed.areas) ? parsed.areas : [];
+  } catch {
+    return {
+      status: 'invalid',
+      storePath,
+      areaCount: 0,
+      publishedCount: 0,
+      message: '行政区划数据文件不是合法 JSON。',
+    };
+  }
+
+  const publishedCount = areas.filter((area) => area.status === 'published').length;
+  return {
+    status: publishedCount > 0 ? 'ready' : 'empty',
+    storePath,
+    areaCount: areas.length,
+    publishedCount,
+    message:
+      publishedCount > 0
+        ? `已发布 ${publishedCount} 个行政区划。`
+        : areas.length > 0
+          ? `有 ${areas.length} 个行政区划草稿，但没有已发布数据。`
+          : '行政区划数据为空。',
+  };
 }
 
 export async function listPublishedAdministrativeAreas(): Promise<AdministrativeArea[]> {
