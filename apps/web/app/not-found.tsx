@@ -12,7 +12,7 @@ export default function NotFound() {
   return (
     <SecondaryShell title={t('notFound.title')} backHref="/">
       <section className="module-panel app-error-panel">
-        <EmptyState icon="search_off">
+        <EmptyState icon="location_off">
           <h1>{t('notFound.title')}</h1>
           <p>{t('notFound.description')}</p>
           <div className="app-error-actions">
