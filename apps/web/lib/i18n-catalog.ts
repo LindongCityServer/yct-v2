@@ -6,6 +6,9 @@ type CommonCatalog = Record<CommonMessageKey, string>;
 export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
   'zh-CN': {
     'map.explore.action': '手气不错',
+    'admin.loginRequired.title': '需要登录',
+    'admin.loginRequired.description': '管理后台需要先使用临东通账号登录。',
+    'admin.loginRequired.action': '使用临东通登录',
     'map.explore.loading': '正在寻找一个好去处…',
     'map.explore.failed': '暂时无法读取探索资料，请再次点击标题重试。',
     'map.explore.empty': '暂时没有可探索的地点或运营线路。',
@@ -2531,6 +2534,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
   },
   'zh-Hant': {
     'map.explore.action': '好手氣',
+    'admin.loginRequired.title': '需要登入',
+    'admin.loginRequired.description': '管理後台需要先使用臨東通帳號登入。',
+    'admin.loginRequired.action': '使用臨東通登入',
     'map.explore.loading': '正在尋找一個好去處…',
     'map.explore.failed': '暫時無法讀取探索資料，請再次點擊標題重試。',
     'map.explore.empty': '暫時沒有可探索的地點或營運路線。',
@@ -5056,6 +5062,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
   },
   en: {
     'map.explore.action': 'I’m feeling lucky',
+    'admin.loginRequired.title': 'Sign in required',
+    'admin.loginRequired.description': 'The admin console requires a Lindong Pass account.',
+    'admin.loginRequired.action': 'Sign in with Lindong Pass',
     'map.explore.loading': 'Finding somewhere to explore…',
     'map.explore.failed': 'Could not load places to explore. Select the title to try again.',
     'map.explore.empty': 'No places or operating lines are available to explore.',

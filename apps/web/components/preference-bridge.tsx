@@ -23,8 +23,10 @@ import {
   subscribeMaterialPreferenceChanged,
   type MaterialPreference,
 } from '../lib/client-material-preference';
+import { writeThemePreferenceCookie, type ThemeMode } from '../lib/theme-preference-cookie';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
+export type { ThemeMode } from '../lib/theme-preference-cookie';
+
 export type AccentMode = 'ldpass' | 'green' | 'red' | 'gray';
 export type MotionMode = 'system' | 'full' | 'reduced';
 export type FontMode = 'harmony' | 'system';
@@ -42,6 +44,8 @@ const ldpassAccentSyncIntervalMs = 60_000;
 export function applyThemeMode(mode: ThemeMode) {
   document.documentElement.dataset.colorScheme = mode;
   window.localStorage.setItem(preferenceKeys.theme, mode);
+  // cookie 供服务端首屏渲染，避免深色用户每次导航都先闪一帧浅色。
+  writeThemePreferenceCookie(mode);
   // 主题改变后同步刷新高级材质的边缘、内阴影和文字阴影颜色。
   applyMaterialPreference(readMaterialPreference());
 }

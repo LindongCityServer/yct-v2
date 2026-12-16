@@ -39,6 +39,9 @@ type MapCategoryMessageKey =
 
 export type CommonMessageKey =
   | MapCategoryMessageKey
+  | 'admin.loginRequired.title'
+  | 'admin.loginRequired.description'
+  | 'admin.loginRequired.action'
   | 'account.offlinePackage.area'
   | 'account.offlinePackage.bounds'
   | 'account.offlinePackage.close'
