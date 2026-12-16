@@ -15,7 +15,8 @@ const contentRevisionTransitions: Record<ContentRevisionStatus, ContentRevisionS
   draft: ['pending_review', 'archived'],
   pending_review: ['approved', 'rejected', 'archived'],
   approved: ['scheduled', 'published', 'archived'],
-  scheduled: ['published', 'draft', 'archived'],
+  // 定时内容到期由 content-store 的公开列表按时间判定，不做 scheduled → published 状态迁移。
+  scheduled: ['draft', 'archived'],
   rejected: ['draft', 'archived'],
   published: ['archived'],
   archived: ['draft'],

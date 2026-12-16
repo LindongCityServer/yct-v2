@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { contentRevisionStatusSchema } from '../../packages/schemas/src/content';
 import {
   canPublishContentRevision,
@@ -75,15 +77,64 @@ function buildCreateInput(contentId: string) {
   };
 }
 
+const repoRoot = path.resolve(import.meta.dirname, '../..');
+const contentStoreModuleUrl = pathToFileURL(
+  path.resolve(repoRoot, 'apps/web/lib/content-store.ts'),
+).href;
+
+/** 用独立 Node 进程写入，验证 .lock 文件能跨进程互斥。 */
+function runConcurrentWriter(prefix: string): Promise<void> {
+  const code = `
+    const { createContentRecord } = await import(${JSON.stringify(contentStoreModuleUrl)});
+    const prefix = process.env.YCT_WRITER_PREFIX;
+    if (!prefix) throw new Error('缺少 YCT_WRITER_PREFIX');
+    for (let index = 0; index < 20; index += 1) {
+      await createContentRecord({
+        contentId: prefix + '_' + index,
+        title: prefix,
+        categoryId: '运营信息',
+        markdown: '正文',
+        assetIds: [],
+        metadata: { showInBanner: false },
+        actorId: 'cross-process-check',
+      });
+    }
+  `;
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '--eval', code],
+      {
+        cwd: repoRoot,
+        env: { ...process.env, YCT_WRITER_PREFIX: prefix },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      },
+    );
+    let stderr = '';
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on('error', reject);
+    child.on('exit', (exitCode) => {
+      if (exitCode === 0) {
+        resolve();
+        return;
+      }
+      reject(new Error(`写入进程 ${prefix} 退出 ${exitCode}：${stderr}`));
+    });
+  });
+}
+
 try {
   await check('内容状态 schema 包含 scheduled 且拒绝未知状态', () => {
     assert.equal(contentRevisionStatusSchema.parse('scheduled'), 'scheduled');
     assert.throws(() => contentRevisionStatusSchema.parse('pending_schedule'));
   });
 
-  await check('内容状态机支持 approved → scheduled → published/draft', () => {
+  await check('内容状态机支持 approved → scheduled，到期不依赖状态迁移', () => {
     assert.equal(transitionContentRevisionStatus('approved', 'scheduled').status, 'scheduled');
-    assert.equal(transitionContentRevisionStatus('scheduled', 'published').ok, true);
+    assert.equal(transitionContentRevisionStatus('scheduled', 'published').ok, false);
     assert.equal(transitionContentRevisionStatus('scheduled', 'draft').ok, true);
     assert.equal(transitionContentRevisionStatus('scheduled', 'archived').ok, true);
     assert.equal(transitionContentRevisionStatus('scheduled', 'pending_review').ok, false);
@@ -273,6 +324,39 @@ try {
 
     const publishedIds = (await listPublishedContentRecords()).map((record) => record.contentId);
     assert.deepEqual(publishedIds.sort(), ['content_published', 'content_scheduled_due']);
+  });
+
+  await check('定时内容缺少或非法 scheduledAt 时保持不可见', async () => {
+    const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    await writeStoreJson({
+      version: 1,
+      revision: 0,
+      records: [
+        buildStoredRecord({
+          contentId: 'scheduled_missing',
+          status: 'scheduled',
+          publishedAt: past,
+        }),
+        buildStoredRecord({
+          contentId: 'scheduled_invalid',
+          status: 'scheduled',
+          scheduledAt: 'not-a-date',
+          publishedAt: past,
+        }),
+      ],
+    });
+
+    assert.deepEqual(await listPublishedContentRecords(), []);
+  });
+
+  await check('跨进程并发写入不会丢失', async () => {
+    await writeStoreJson({ version: 1, revision: 0, records: [] });
+    await Promise.all([runConcurrentWriter('proc_a'), runConcurrentWriter('proc_b')]);
+
+    const records = await listContentRecords();
+    assert.equal(records.length, 40);
+    const stored = await readStoreJson();
+    assert.equal(stored.revision, 40);
   });
 
   console.log(`\n通过 ${passed} 项契约与领域一致性检查。`);
