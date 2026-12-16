@@ -31,3 +31,8 @@ function normalizeBasePath(value: string): string {
 function isExternalOrSpecialPath(path: string): boolean {
   return /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(path);
 }
+
+/** 后台与鉴权页不承载全局搜索/问一问入口。 */
+export function isBlockedSearchPath(pathname: string): boolean {
+  return pathname.startsWith(appPath('/admin')) || pathname.startsWith(appPath('/auth'));
+}

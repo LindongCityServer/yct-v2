@@ -41,6 +41,18 @@ jobs:
       - name: POI area kind regressions
         run: pnpm poi:area-kind:check
 
+      - name: Web build
+        run: pnpm --filter @yct/web build
+
+      - name: Initial bundle split
+        # 发布脚本用纯 node 直调门禁（scripts/web-build-artifact.ps1），这里保持同样的调用方式：
+        # 不经过 pnpm/tsx，并清空 NODE_PATH，避免外部解析把 standalone 里断掉的 next 链接掩盖成通过。
+        run: node scripts/checks/verify-initial-bundle.mjs
+        env:
+          # CI runner 自带 Chrome，要求必须跑浏览器交互用例，不允许降级跳过。
+          YCT_REQUIRE_BROWSER_CHECK: '1'
+          NODE_PATH: ''
+
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 

@@ -1506,6 +1506,8 @@ export type CommonMessageKey =
   | 'globalSearch.mode.search'
   | 'globalSearch.noMatch'
   | 'globalSearch.pageDisabled'
+  | 'globalSearch.panelLoadFailed'
+  | 'globalSearch.panelRetry'
   | 'globalSearch.placeholder'
   | 'globalSearch.placeholderAsk'
   | 'globalSearch.resultCount'

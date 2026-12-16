@@ -294,7 +294,11 @@ function Invoke-YctCommand {
   param(
     [Parameter(Mandatory = $true)][string]$FilePath,
     [Parameter(Mandatory = $true)][string[]]$Arguments,
-    [string]$WorkingDirectory
+    [string]$WorkingDirectory,
+    # 发布链路的模块解析只能来自部署目录本身。pnpm/CI 可能注入 NODE_PATH，它会把
+    # 部署目录里断掉的相对链接兜住，让「打包产物可用」这个结论变成假绿。
+    # 需要验证真实解析的调用（首包门禁、standalone runtime 探针）显式清掉它。
+    [switch]$ClearNodePath
   )
 
   if ($FilePath -match "\.(cmd|bat)$") {
@@ -340,6 +344,9 @@ function Invoke-YctCommand {
   $startInfo.Environment["ComSpec"] = $commandProcessor
   # PortableGit's sh must not win the fallback race if pnpm ever looks for a shell.
   $startInfo.Environment["npm_config_script_shell"] = $commandProcessor
+  if ($ClearNodePath) {
+    [void]$startInfo.Environment.Remove("NODE_PATH")
+  }
 
   $process = [System.Diagnostics.Process]::new()
   $process.StartInfo = $startInfo
@@ -390,7 +397,9 @@ function Copy-YctDirectoryTree {
     # /E copies subdirectories including empty ones, /DCOPY:DAT preserves directory
     # timestamps, and the log switches keep the output silent.
     $robocopyArguments = @(
-      "/E", "/DCOPY:DAT", "/R:2", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"
+      "/E", "/DCOPY:DAT", "/R:2", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP",
+      # 运行时数据目录不进发布包。
+      "/XD", ".yct-data"
     )
     if ($ExcludeJunctions) {
       $robocopyArguments += "/XJ"
@@ -429,10 +438,41 @@ function Assert-YctNoRuntimeEnvironmentFiles {
       ForEach-Object { [System.IO.Path]::GetRelativePath($StageRoot, $_.FullName) }
     throw "Deployment staging contains runtime environment files: $($relativePaths -join ', ')"
   }
+
+  # 运行时数据（会话、POI 快照、别名等）绝不能进发布包：
+  # 历史上门禁直接跑在 standalone 目录时会在这里生成 .yct-data，统一剔除后再断言。
+  $runtimeDataDirs = @(
+    Get-ChildItem -LiteralPath $StageRoot -Recurse -Force -Directory -Filter ".yct-data" -ErrorAction SilentlyContinue
+  )
+  foreach ($runtimeDataDir in $runtimeDataDirs) {
+    Remove-Item -LiteralPath $runtimeDataDir.FullName -Recurse -Force
+  }
+  $remainingRuntimeDataDirs = @(
+    Get-ChildItem -LiteralPath $StageRoot -Recurse -Force -Directory -Filter ".yct-data" -ErrorAction SilentlyContinue
+  )
+  if ($remainingRuntimeDataDirs.Count -gt 0) {
+    throw "Deployment staging still contains runtime data directories: .yct-data"
+  }
 }
 
-function Copy-YctPublicAssets {
+# 发布包必须可整体搬目录：`.next\static` 只能是真实目录，
+# 不能是构建目录的绝对路径链接（否则换机器/换目录后静态资源全部 404）。
+function Assert-YctStagingRelocatable {
   param(
+    [Parameter(Mandatory = $true)][string]$StageRoot
+  )
+
+  $stagedStatic = Join-Path $StageRoot "apps\web\.next\static"
+  if (-not (Test-Path -LiteralPath $stagedStatic)) {
+    throw "Deployment staging is missing .next\static: $stagedStatic"
+  }
+  $staticItem = Get-Item -LiteralPath $stagedStatic -Force
+  if (($staticItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "Deployment staging .next\static is a link instead of a real directory; the bundle would not be relocatable."
+  }
+}
+
+function Copy-YctPublicAssets {  param(
     [Parameter(Mandatory = $true)][string]$Source,
     [Parameter(Mandatory = $true)][string]$Destination
   )
@@ -713,7 +753,8 @@ for (const id of ids) {
   try {
     $validationExitCode = Invoke-YctCommand `
       -FilePath $NodeCommand `
-      -Arguments @($validationScriptPath, $serverJsFull)
+      -Arguments @($validationScriptPath, $serverJsFull) `
+      -ClearNodePath
     if ($validationExitCode -ne 0) {
       throw "Staged Next runtime validation failed with exit code $validationExitCode."
     }
@@ -756,7 +797,8 @@ probe('sharp')({ create: { width: 1, height: 1, channels: 4, background: '#00000
   try {
     $validationExitCode = Invoke-YctCommand `
       -FilePath $NodeCommand `
-      -Arguments @($validationScriptPath, $NodeModules)
+      -Arguments @($validationScriptPath, $NodeModules) `
+      -ClearNodePath
     if ($validationExitCode -ne 0) {
       throw "Staged sharp runtime validation failed with exit code $validationExitCode."
     }
@@ -1107,11 +1149,42 @@ if (-not $SkipBuild) {
     if ($buildExitCode -ne 0) {
       throw "Next.js build failed with exit code $buildExitCode."
     }
+
+    # 首包门禁：直接对刚构建出的 standalone 产物跑（面板 chunk 挂起首击用例 + 首屏 gzip 预算），
+    # 保证发布包不会因为「代码漏回首包」或「首击丢失」被静默发出去。
+    # 浏览器交互用例是附加检查：检测到 Chrome 时强制执行，缺失时降级并打印原因（结构与预算断言始终执行）。
+    $chromeCandidates = @()
+    if ($env:CHROME_PATH) { $chromeCandidates += $env:CHROME_PATH }
+    if ($env:ProgramFiles) { $chromeCandidates += (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe") }
+    if (${env:ProgramFiles(x86)}) { $chromeCandidates += (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe") }
+    if ($env:LOCALAPPDATA) { $chromeCandidates += (Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe") }
+    $chromePath = $chromeCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    $previousRequireBrowserCheck = $env:YCT_REQUIRE_BROWSER_CHECK
+    if ($chromePath) {
+      $env:YCT_REQUIRE_BROWSER_CHECK = "1"
+    } else {
+      Write-Warning "未检测到 Chrome：首包门禁跳过双击 Shift / 语音 / 首击 / 重试浏览器用例（chunk 结构与 gzip 预算断言仍然执行）。可用 CHROME_PATH 指定 Chrome 以启用。"
+      Remove-Item Env:\YCT_REQUIRE_BROWSER_CHECK -ErrorAction SilentlyContinue
+    }
+    # 门禁按真实发布条件跑：纯 node、干净解析（不让 pnpm/CI 注入的 NODE_PATH 兜住断链）。
+    $bundleCheckExitCode = Invoke-YctCommand `
+      -FilePath "node" `
+      -Arguments @("scripts\checks\verify-initial-bundle.mjs") `
+      -WorkingDirectory $root `
+      -ClearNodePath
+    if ($bundleCheckExitCode -ne 0) {
+      throw "Initial bundle check failed with exit code $bundleCheckExitCode."
+    }
   } finally {
     $env:NEXT_PUBLIC_YCT_BASE_PATH = $previousPublicBasePath
     $env:YCT_BASE_PATH = $previousServerBasePath
     $env:NEXT_PUBLIC_YCT_BUILD_ID = $previousBuildId
     $env:YCT_REQUIRE_PREPARED_RELEASE = $previousRequirePreparedRelease
+    if ($null -eq $previousRequireBrowserCheck) {
+      Remove-Item Env:\YCT_REQUIRE_BROWSER_CHECK -ErrorAction SilentlyContinue
+    } else {
+      $env:YCT_REQUIRE_BROWSER_CHECK = $previousRequireBrowserCheck
+    }
   }
 }
 
@@ -1135,6 +1208,7 @@ if ($SkipStaging) {
   # the whole expensive build and staging pass had already succeeded. Re-running the
   # cleanup here makes the skip path idempotent instead of dependent on branch history.
   Remove-YctRuntimeEnvironmentFiles -StageRoot $stageRoot
+  Assert-YctStagingRelocatable -StageRoot $stageRoot
 } else {
   if (-not (Test-Path -LiteralPath $standaloneRoot)) {
     throw "Standalone output is missing. Check apps/web/next.config.mjs output: 'standalone'."
@@ -1440,6 +1514,7 @@ Notes:
   Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-root-locations.conf") -Destination (Join-Path $stageNginxRoot "yct-root-locations.conf") -Force
   Write-YctUtf8File -Path (Join-Path $stageRoot "DEPLOYMENT.txt") -Content $deploymentNotes
   Remove-YctRuntimeEnvironmentFiles -StageRoot $stageRoot
+  Assert-YctStagingRelocatable -StageRoot $stageRoot
 }
 
 Assert-YctNoRuntimeEnvironmentFiles -StageRoot $stageRoot
