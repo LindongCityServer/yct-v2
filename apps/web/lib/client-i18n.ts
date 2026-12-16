@@ -366,6 +366,7 @@ export type CommonMessageKey =
   | 'map.history.versionMeta'
   | 'map.hud.aria'
   | 'map.hud.cursor'
+  | 'map.hud.cursorTouch'
   | 'map.hud.scale.blocks'
   | 'map.hud.scale.kilometers'
   | 'map.layer.aria'
