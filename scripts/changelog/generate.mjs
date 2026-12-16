@@ -90,7 +90,8 @@ function renderSection(key, heading, body) {
   return {
     key,
     heading,
-    block: `<!-- changelog:${key}:start -->\n${body.trimEnd()}\n<!-- changelog:${key}:end -->`,
+    // 标记块前后各留一个空行：与 prettier 对 markdown 的要求一致，生成后无需再格式化。
+    block: `<!-- changelog:${key}:start -->\n\n${body.trimEnd()}\n\n<!-- changelog:${key}:end -->`,
   };
 }
 

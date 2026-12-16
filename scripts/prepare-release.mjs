@@ -1,6 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { format, resolveConfig } from 'prettier';
 import {
+  REPO_ROOT,
   RELEASE_NOTES_PATH,
   calculateNextReleaseVersion,
   createReleaseManifest,
@@ -9,6 +12,12 @@ import {
 } from './release-manifest.mjs';
 
 const RELEASEABLE_TYPES = new Set(['feat', 'fix', 'perf', 'style']);
+/** 对外版本号必须跟随 release-notes：根包、Web 包与 QQ 机器人包。 */
+const VERSIONED_PACKAGES = [
+  'package.json',
+  'apps/web/package.json',
+  'integrations/qq-bot/package.json',
+];
 
 try {
   const options = parseArgs(process.argv.slice(2));
@@ -81,9 +90,39 @@ try {
   writeFileSync(RELEASE_NOTES_PATH, formattedReleaseNotes, 'utf8');
   console.log(`已准备版本 ${candidate.version}，变更 ${candidate.changes.length} 项。`);
   console.log(`发布清单：${RELEASE_NOTES_PATH}`);
+
+  // 版本号只以 release-notes 为真源：发版时同步到各包，避免 package.json 落后。
+  const synced = await syncPackageVersions(candidate.version);
+  if (synced.length > 0) {
+    console.log(`已同步包版本号：${synced.join('、')}`);
+  }
+
+  // 发版前必须刷新 CHANGELOG，否则 build 末尾的 changelog:check 会因漏收录已合并 PR 而红灯。
+  execFileSync(process.execPath, [resolve(REPO_ROOT, 'scripts/changelog/generate.mjs')], {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+  });
+  console.log('已刷新 CHANGELOG（scripts/changelog/generate.mjs）。');
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
+}
+
+/** 把最新版本号写进对外包，并保持与仓库一致的 prettier 格式。 */
+async function syncPackageVersions(version) {
+  const changed = [];
+  for (const relative of VERSIONED_PACKAGES) {
+    const absolute = resolve(REPO_ROOT, relative);
+    const pkg = JSON.parse(readFileSync(absolute, 'utf8'));
+    if (pkg.version === version) {
+      continue;
+    }
+    pkg.version = version;
+    const config = (await resolveConfig(absolute, { editorconfig: true })) ?? {};
+    writeFileSync(absolute, await format(JSON.stringify(pkg), { ...config, parser: 'json' }), 'utf8');
+    changed.push(relative);
+  }
+  return changed;
 }
 
 function parseArgs(argv) {

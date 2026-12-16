@@ -1,6 +1,6 @@
 {
   "name": "yuchengtong",
-  "version": "0.1.0",
+  "version": "2.34.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.7.0",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @yct/web dev",
-    "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm changelog:check",
+    "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm release:version:check && pnpm changelog:check",
     "typecheck": "pnpm -r typecheck",
     "transit:check": "tsx --test scripts/checks/verify-transit-departure-editor.mjs",
     "transit-network:check": "tsx scripts/checks/verify-transit-network-profiles.ts",
@@ -32,6 +32,7 @@
     "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
+    "release:version:check": "node scripts/checks/verify-release-version.mjs",
     "release:freeze-history": "node scripts/freeze-release-history.mjs",
     "changelog:gen": "node scripts/changelog/generate.mjs",
     "changelog:check": "node scripts/changelog/check.mjs",

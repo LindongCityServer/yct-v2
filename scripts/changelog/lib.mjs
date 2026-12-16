@@ -220,8 +220,11 @@ function getMergedPullRequestsFromGh() {
       'merged',
       '--limit',
       '1000',
+      // `gh pr list` 不支持 closingIssuesReferences（只有 `gh pr view` 支持），
+      // 带上它会让整个请求失败并静默退回 git 提交标题（“Merge pull request #N from…”）。
+      // 关联 issue 统一由合并提交正文解析。
       '--json',
-      'number,title,mergedAt,author,url,mergeCommit,closingIssuesReferences',
+      'number,title,mergedAt,author,url,mergeCommit',
     ]);
     return pullRequests
       .filter((item) => item && item.mergedAt)
