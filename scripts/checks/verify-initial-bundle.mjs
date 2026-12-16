@@ -200,10 +200,16 @@ async function startServerWithRetry(attempts = 3) {
 }
 
 const releaseStandaloneRoot = join(nextRoot, 'standalone', 'apps', 'web');
+const releaseStandaloneTree = join(nextRoot, 'standalone');
 
 /**
  * 发布用的 standalone 目录不能被门禁改动。
  * 每次运行复制一份到临时目录，序列与静态资源链接都只建在副本里，跑完即删。
+ *
+ * 必须复制整个 `.next/standalone`，而不是只复制 `standalone/apps/web`：
+ * `apps/web/node_modules/next` 是指向 `../../../node_modules/.pnpm/...` 的相对链接，
+ * 单独复制 apps/web 会让链接落到临时目录根部而断链，纯 node 启动时报
+ * `Cannot find module 'next'`。复制整棵树后链接在副本内自洽，与发布打包结构一致。
  */
 let standaloneCopyPromise;
 function getStandaloneCopy() {
@@ -214,12 +220,13 @@ function getStandaloneCopy() {
         `找不到 standalone 入口 ${join(releaseStandaloneRoot, 'server.js')}，请先 pnpm --filter @yct/web build`,
       );
       const tempRoot = await mkdtemp(join(tmpdir(), 'yct-standalone-'));
-      const copyRoot = join(tempRoot, 'web');
-      cpSync(releaseStandaloneRoot, copyRoot, {
+      const copyTreeRoot = join(tempRoot, 'standalone');
+      cpSync(releaseStandaloneTree, copyTreeRoot, {
         recursive: true,
         dereference: false,
         verbatimSymlinks: true,
       });
+      const copyRoot = join(copyTreeRoot, 'apps', 'web');
 
       // standalone 不自带 .next/static；只在副本里建相对链接，换目录/换机器仍可用，
       // 也避免把绝对路径链接写进发布目录。
@@ -246,10 +253,16 @@ async function startServer(port) {
   const { copyRoot } = await getStandaloneCopy();
   const serverEntry = join(copyRoot, 'server.js');
 
+  // 发布脚本用纯 node 启动 standalone，没有 pnpm 注入的 NODE_PATH 兜底。
+  // 这里显式清掉，让门禁在真实发布解析条件下运行：包内相对链接一旦断链就会立刻失败，
+  // 而不是被外部 NODE_PATH 掩盖成通过。
+  const serverEnv = { ...process.env };
+  delete serverEnv.NODE_PATH;
+
   const child = spawn(process.execPath, [serverEntry], {
     cwd: copyRoot,
     env: {
-      ...process.env,
+      ...serverEnv,
       NEXT_TELEMETRY_DISABLED: '1',
       HOSTNAME: '127.0.0.1',
       PORT: String(port),
@@ -920,4 +933,69 @@ test('门禁不改动发布目录，包内不含 .yct-data', async (t) => {
     '发布目录不应留下门禁创建的 .next/static 链接（应为打包含内的相对复制）',
   );
   t.diagnostic('发布目录快照一致，无 .yct-data 与门禁残留链接');
+});
+
+// 第 19 条：发布脚本（scripts/web-build-artifact.ps1）用纯 node 直调本门禁，
+// 既没有 pnpm 预热，也没有 NODE_PATH 兜底。CI 过去带着 NODE_PATH 跑，
+// standalone 里断掉的 next 相对链接被外部解析掩盖，发布打包实际不可用却显示通过。
+// 这里用只保留必需变量的干净 env 再跑一遍本门禁，确保发布调用方式本身能跑通。
+test('发布调用方式：干净 env + node 直调也能跑通门禁', async (t) => {
+  if (process.env.YCT_BUNDLE_CLEAN_ENV_CHILD === '1') {
+    t.skip('当前已是干净 env 子进程，跳过递归调用');
+    return;
+  }
+
+  // 只透传启动 node 与定位构建产物所必需的变量，NODE_PATH / NODE_OPTIONS 一律不带。
+  const passthroughKeys = [
+    'PATH',
+    'HOME',
+    'USERPROFILE',
+    'SystemRoot',
+    'ComSpec',
+    'TEMP',
+    'TMP',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'ProgramFiles',
+    'ProgramFiles(x86)',
+    'ProgramW6432',
+    'CI',
+    // 发布脚本按 basePath 构建后在同一次运行里直调门禁，这里保持同一条件。
+    'NEXT_PUBLIC_YCT_BASE_PATH',
+  ];
+  const childEnv = { YCT_BUNDLE_CLEAN_ENV_CHILD: '1', YCT_CHROME_DISABLED: '1' };
+  for (const key of passthroughKeys) {
+    if (process.env[key]) {
+      childEnv[key] = process.env[key];
+    }
+  }
+
+  const repoRoot = join(import.meta.dirname, '..', '..');
+  const child = spawn(
+    process.execPath,
+    [join(import.meta.dirname, 'verify-initial-bundle.mjs')],
+    {
+      cwd: repoRoot,
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let output = '';
+  child.stdout.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  child.stderr.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  const exitCode = await new Promise((resolve) => {
+    child.on('error', (error) => {
+      output += String(error);
+      resolve(-1);
+    });
+    child.on('exit', (code) => resolve(code ?? -1));
+  });
+
+  t.diagnostic(`干净 env 直调 exit ${exitCode}`);
+  assert.equal(exitCode, 0, `干净 env 下门禁退出码 ${exitCode}：\n${output.slice(-3000)}`);
+  assert.match(output, /# fail 0/, `干净 env 下门禁仍有失败用例：\n${output.slice(-3000)}`);
 });

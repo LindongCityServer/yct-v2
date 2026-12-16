@@ -294,7 +294,11 @@ function Invoke-YctCommand {
   param(
     [Parameter(Mandatory = $true)][string]$FilePath,
     [Parameter(Mandatory = $true)][string[]]$Arguments,
-    [string]$WorkingDirectory
+    [string]$WorkingDirectory,
+    # 发布链路的模块解析只能来自部署目录本身。pnpm/CI 可能注入 NODE_PATH，它会把
+    # 部署目录里断掉的相对链接兜住，让「打包产物可用」这个结论变成假绿。
+    # 需要验证真实解析的调用（首包门禁、standalone runtime 探针）显式清掉它。
+    [switch]$ClearNodePath
   )
 
   if ($FilePath -match "\.(cmd|bat)$") {
@@ -340,6 +344,9 @@ function Invoke-YctCommand {
   $startInfo.Environment["ComSpec"] = $commandProcessor
   # PortableGit's sh must not win the fallback race if pnpm ever looks for a shell.
   $startInfo.Environment["npm_config_script_shell"] = $commandProcessor
+  if ($ClearNodePath) {
+    [void]$startInfo.Environment.Remove("NODE_PATH")
+  }
 
   $process = [System.Diagnostics.Process]::new()
   $process.StartInfo = $startInfo
@@ -746,7 +753,8 @@ for (const id of ids) {
   try {
     $validationExitCode = Invoke-YctCommand `
       -FilePath $NodeCommand `
-      -Arguments @($validationScriptPath, $serverJsFull)
+      -Arguments @($validationScriptPath, $serverJsFull) `
+      -ClearNodePath
     if ($validationExitCode -ne 0) {
       throw "Staged Next runtime validation failed with exit code $validationExitCode."
     }
@@ -789,7 +797,8 @@ probe('sharp')({ create: { width: 1, height: 1, channels: 4, background: '#00000
   try {
     $validationExitCode = Invoke-YctCommand `
       -FilePath $NodeCommand `
-      -Arguments @($validationScriptPath, $NodeModules)
+      -Arguments @($validationScriptPath, $NodeModules) `
+      -ClearNodePath
     if ($validationExitCode -ne 0) {
       throw "Staged sharp runtime validation failed with exit code $validationExitCode."
     }
@@ -1157,10 +1166,12 @@ if (-not $SkipBuild) {
       Write-Warning "未检测到 Chrome：首包门禁跳过双击 Shift / 语音 / 首击 / 重试浏览器用例（chunk 结构与 gzip 预算断言仍然执行）。可用 CHROME_PATH 指定 Chrome 以启用。"
       Remove-Item Env:\YCT_REQUIRE_BROWSER_CHECK -ErrorAction SilentlyContinue
     }
+    # 门禁按真实发布条件跑：纯 node、干净解析（不让 pnpm/CI 注入的 NODE_PATH 兜住断链）。
     $bundleCheckExitCode = Invoke-YctCommand `
       -FilePath "node" `
       -Arguments @("scripts\checks\verify-initial-bundle.mjs") `
-      -WorkingDirectory $root
+      -WorkingDirectory $root `
+      -ClearNodePath
     if ($bundleCheckExitCode -ne 0) {
       throw "Initial bundle check failed with exit code $bundleCheckExitCode."
     }
