@@ -341,13 +341,25 @@ foreach ($relativePath in @(
 - 读不到 Cookie：返回 401 `session_revalidation_required`（`recoverable: true`），**保留本地会话**；修好 ldpass 的 `AUTH_COOKIE_DOMAIN` 后重新登录即可恢复，不会要求用户清空数据。
 - ldpass 明确返回未认证 / 用户不一致：吊销本地会话并返回 401 `session_revoked`，同时写入会话结束事件与 `console.warn` 审计日志。
 - 回查超过 3 秒或网络失败：返回 503（`session_revalidation_timeout` / `session_revalidation_unavailable`），不放行敏感写。
-- 嵌入通道：优先用服务端抄存的 `ldpass_session` 令牌复核；没有任何可用令牌时返回可恢复的 401，并在文案中提示第三方 Cookie 策略，不再静默跳过。
+- 嵌入通道：优先用进程内存中抄存的 `ldpass_session` 令牌复核；没有任何可用令牌时返回可恢复的 401，并在文案中提示第三方 Cookie 策略，不再静默跳过。
+- 回查超时会通过 `AbortController` 取消底层 fetch，不只结束响应，避免并发高峰后残留 ESTAB 连接。
 
 管理端 Cookie 会话同样执行复核；使用 `YCT_ADMIN_API_TOKEN` 或个人 Token 的运维调用不走该复核。需要即时失效时调用 `POST /api/admin/sessions/revoke`（body `{ "ldpassUserId": "..." }` 或 `{ "sessionId": "..." }`），该资源已加入远程批量管理白名单（resource `sessions`）；后台页面暂无单独入口，按后续迭代补充。
 
+**应急吊销（ldpass 不可达时）**：配置 `YCT_ADMIN_EMERGENCY_TOKEN` 后，带请求头 `x-yct-admin-emergency-token` 直接调用同一接口即可绕过管理员会话复核；该令牌只授权吊销，不授予其他后台能力，用后请立即轮换。
+
+```powershell
+curl -X POST "https://<yct-host>/api/admin/sessions/revoke" `
+  -H "Content-Type: application/json" `
+  -H "x-yct-admin-emergency-token: $env:YCT_ADMIN_EMERGENCY_TOKEN" `
+  -d '{"ldpassUserId":"<ldpass-user-id>"}'
+```
+
+**令牌与文件权限**：嵌入通道的临东通令牌只存在进程内存，不写会话 JSON、不进 `.yct-data` 备份；吊销、过期、进程重启后即不可用。会话文件目录权限 `0700`、文件 `0600`；早期本地文件中若存在明文令牌，读入时会剥离，下一次写入彻底移除。备份恢复后嵌入通道需要用户重新登录一次。
+
 #### 4. 复核性能
 
-复核时间戳存在进程内 TTL 缓存，不写回会话 JSON。压测脚本：
+复核时间戳存在进程内 TTL 缓存，不写回会话 JSON；复核缓存与令牌缓存都有上限（各 10000 条），超出后先清过期项再淘汰最旧条目。压测脚本：
 
 ```powershell
 pnpm exec tsx scripts/checks/bench-session-revalidation.ts 5000
@@ -355,6 +367,14 @@ pnpm exec tsx scripts/checks/bench-session-revalidation.ts 20000
 ```
 
 输出 `before_ms`（旧实现：全量重写 JSON）与 `after_ms`（新实现：内存写入），用于发布前回归。
+
+#### 5. 沙箱无法验证、必须上线前实测
+
+1. 真实 ldpass 环境的 `client-session` 响应与网络时延（本地测试使用 mock）。
+2. 生产 `AUTH_COOKIE_DOMAIN` / `AUTH_COOKIE_SECURE` 实际值（用 `verify-ldpass-cookie.ts` 校验）。
+3. Windows PowerShell 部署脚本的实际执行（仓库内 CI 仅覆盖 Node/tsx 等价脚本）。
+4. 多实例部署：复核缓存、嵌入令牌、吊销广播都是进程内的；负载均衡到另一实例时最多多回查一次，吊销需要每个实例分别收到请求或改用共享存储。
+5. FluentOS / KJ OS 宿主真机的第三方 Cookie 行为。
 
 ### 需要迁移哪些数据
 

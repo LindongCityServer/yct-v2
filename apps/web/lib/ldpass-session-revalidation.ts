@@ -111,21 +111,26 @@ export class LdpassSessionRevalidationTimeoutError extends Error {
 }
 
 /**
- * 给回查加响应时限。
+ * 给回查加响应时限，并把取消信号透传给底层 fetch。
  *
- * 只影响响应，不取消底层 fetch（Provider 目前不接受 signal）；
- * 超时后请求按 503 返回，底层请求会在运行时的默认超时内自行结束。
+ * 超时后 abort 会真正取消底层请求，避免并发高峰后残留 ESTAB 连接；
+ * 取消原因使用同一个超时错误，保证调用方拿到稳定的错误类型。
  */
 export function withLdpassRevalidationTimeout<T>(
-  promise: Promise<T>,
+  operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number = ldpassSessionRevalidationTimeoutMs,
 ): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new LdpassSessionRevalidationTimeoutError()), timeoutMs);
+    timer = setTimeout(() => {
+      const error = new LdpassSessionRevalidationTimeoutError();
+      controller.abort(error);
+      reject(error);
+    }, timeoutMs);
   });
 
-  return Promise.race([promise, timeout]).finally(() => {
+  return Promise.race([operation(controller.signal), timeout]).finally(() => {
     if (timer) {
       clearTimeout(timer);
     }

@@ -16,6 +16,7 @@ import {
   markYctServerSessionRevalidated,
   readYctServerSession,
   readYctServerSessionRevalidatedAt,
+  readYctSessionLdpassToken,
   revokeYctServerSession,
 } from './yct-server-session-store';
 import {
@@ -159,14 +160,16 @@ export async function revalidateSensitiveLdpassSession(input: {
   sessionId?: string;
   serverSession: StoredYctServerSession;
   fromEmbeddedCookie: boolean;
+  /** 仅测试注入；生产固定使用 3 秒上限。 */
+  timeoutMs?: number;
 }): Promise<NextResponse | null> {
   const config = readRuntimeConfig();
   const ldpassSession = input.serverSession.ldpassSession;
   const ldpassUser = ldpassSession.user;
   // 优先用浏览器带来的父域 Cookie；嵌入 iframe 里第三方 Cookie 被拦截时，
-  // 回退到登录时抄存在服务端的令牌，避免嵌入通道的敏感写永久 401。
+  // 回退到登录时抄存在进程内存的令牌（不落盘），避免敏感写永久 401。
   const requestCookie = input.request.cookies.get(ldpassSessionCookieName)?.value?.trim();
-  const ldpassCookie = requestCookie ?? input.serverSession.ldpassSessionToken?.trim();
+  const ldpassCookie = requestCookie ?? readYctSessionLdpassToken(input.sessionId);
   const decision = decideSessionRevalidation({
     ldpassConfigured: Boolean(config.ldpassBaseUrl && config.ldpassClientId),
     localAdmin: isLocalAdminUser(ldpassUser),
@@ -188,16 +191,23 @@ export async function revalidateSensitiveLdpassSession(input: {
     return null;
   }
 
+  const ldpassBaseUrl = config.ldpassBaseUrl;
+  const ldpassClientId = config.ldpassClientId;
+
   try {
     const provider = new LdpassIdentityProvider({
-      baseUrl: config.ldpassBaseUrl,
-      clientId: config.ldpassClientId,
+      baseUrl: ldpassBaseUrl,
+      clientId: ldpassClientId,
     });
     const remoteSession = await withLdpassRevalidationTimeout(
-      provider.readClientSession({
-        clientId: config.ldpassClientId,
-        cookieHeader: `${ldpassSessionCookieName}=${ldpassCookie}`,
-      }),
+      (signal) =>
+        provider.readClientSession({
+          clientId: ldpassClientId,
+          cookieHeader: `${ldpassSessionCookieName}=${ldpassCookie}`,
+          // 超时 abort 一路传到 fetch，真正取消底层连接。
+          signal,
+        }),
+      input.timeoutMs,
     );
     const outcome = evaluateLdpassSessionRevalidation({
       storedLdpassUserId: ldpassUser.id,

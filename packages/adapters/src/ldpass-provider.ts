@@ -31,6 +31,7 @@ export class LdpassIdentityProvider implements IdentityProvider {
     const response = await fetch(url, {
       headers: input.cookieHeader ? { cookie: input.cookieHeader } : undefined,
       credentials: 'include',
+      signal: input.signal,
     });
 
     if (!response.ok) {

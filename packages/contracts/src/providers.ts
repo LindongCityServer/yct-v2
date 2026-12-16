@@ -97,6 +97,8 @@ export interface LoginRedirectInput {
 export interface ClientSessionInput {
   clientId: string;
   cookieHeader?: string;
+  /** 调用方超时取消信号；透传给底层 fetch，避免超时后残留连接。 */
+  signal?: AbortSignal;
 }
 
 export interface IdentityProvider {

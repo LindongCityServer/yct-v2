@@ -6,7 +6,10 @@ import { renderEmbedAuthCompletePage } from '../../../../lib/embed-auth-complete
 import { markResponseNoStore } from '../../../../lib/http-cache';
 import { isSecureNextRequest, resolvePublicSiteOrigin } from '../../../../lib/request-site-url';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
-import { createYctServerSession } from '../../../../lib/yct-server-session-store';
+import {
+  createYctServerSession,
+  rememberYctSessionLdpassToken,
+} from '../../../../lib/yct-server-session-store';
 import {
   expiredCookieOptions,
   normalizeStoredReturnOrigin,
@@ -80,9 +83,13 @@ export async function GET(request: NextRequest) {
     const yctSession = await createYctServerSession({
       ldpassSession: session,
       snapshot,
-      // 登录是顶层跳转，父域 Cookie 能被本站读到；抄存一份供嵌入 iframe 复核使用。
-      ldpassSessionToken: request.cookies.get(ldpassSessionCookieName)?.value,
     });
+    // 令牌只放进程内存：不写会话 JSON、不进备份，进程重启后由用户重新登录恢复。
+    rememberYctSessionLdpassToken(
+      yctSession.id,
+      request.cookies.get(ldpassSessionCookieName)?.value,
+      yctSession.expiresAt,
+    );
     return finish(snapshot.authenticated ? 'login_success' : 'readonly', yctSession.id);
   } catch {
     return finish('session_error');
