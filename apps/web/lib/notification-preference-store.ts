@@ -22,7 +22,9 @@ export async function findPushPreferenceByUserId(
 
 export async function listPushPreferences(): Promise<UserPushPreference[]> {
   const snapshot = await readSnapshot();
-  return [...snapshot.preferences].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  return [...snapshot.preferences].sort((left, right) =>
+    right.updatedAt.localeCompare(left.updatedAt),
+  );
 }
 
 export async function upsertPushPreference(

@@ -85,7 +85,10 @@ export async function writeLatestInternalTaskRun(
 ): Promise<InternalTaskRunRecord> {
   const snapshot = await readSnapshot();
   const record = toInternalTaskRunRecord(latest);
-  const nextRecent = [record, ...snapshot.recent.filter((item) => item.processedAt !== record.processedAt)]
+  const nextRecent = [
+    record,
+    ...snapshot.recent.filter((item) => item.processedAt !== record.processedAt),
+  ]
     .sort((left, right) => right.processedAt.localeCompare(left.processedAt))
     .slice(0, maxTaskRunHistory);
 
@@ -110,7 +113,9 @@ function toInternalTaskRunRecord(result: InternalTaskRunResult): InternalTaskRun
       candidateCount: result.operationsReminders.candidateCount,
       checkedAt: result.operationsReminders.checkedAt,
       changedAt: normalizeOptionalText(
-        'changedAt' in result.operationsReminders ? result.operationsReminders.changedAt : undefined,
+        'changedAt' in result.operationsReminders
+          ? result.operationsReminders.changedAt
+          : undefined,
       ),
       refreshRequestedAt: normalizeOptionalText(
         'refreshRequestedAt' in result.operationsReminders
@@ -172,7 +177,9 @@ async function readSnapshot(): Promise<InternalTaskRunSnapshot> {
     const source = await readFile(storePath, 'utf8');
     const parsed = JSON.parse(source) as InternalTaskRunSnapshot;
     const recent = Array.isArray(parsed.recent)
-      ? parsed.recent.map(normalizeRecord).sort((left, right) => right.processedAt.localeCompare(left.processedAt))
+      ? parsed.recent
+          .map(normalizeRecord)
+          .sort((left, right) => right.processedAt.localeCompare(left.processedAt))
       : [];
     return {
       version: 1,
@@ -208,14 +215,17 @@ function normalizeRecord(record: InternalTaskRunRecord): InternalTaskRunRecord {
       message: normalizeOptionalText(record.operationsReminders.message),
     },
     contentOperationsReminders: {
-      sourceKey: normalizeOptionalText(record.contentOperationsReminders?.sourceKey)
-        ?? 'operations_content_rule_visibility',
+      sourceKey:
+        normalizeOptionalText(record.contentOperationsReminders?.sourceKey) ??
+        'operations_content_rule_visibility',
       status: normalizeContentOperationsReminderStatus(record.contentOperationsReminders?.status),
       candidateCount: normalizeCount(record.contentOperationsReminders?.candidateCount ?? 0),
       checkedAt:
         normalizeOptionalText(record.contentOperationsReminders?.checkedAt) ?? record.processedAt,
       changedAt: normalizeOptionalText(record.contentOperationsReminders?.changedAt),
-      refreshRequestedAt: normalizeOptionalText(record.contentOperationsReminders?.refreshRequestedAt),
+      refreshRequestedAt: normalizeOptionalText(
+        record.contentOperationsReminders?.refreshRequestedAt,
+      ),
       refreshTriggered: record.contentOperationsReminders?.refreshTriggered === true,
       message: normalizeOptionalText(record.contentOperationsReminders?.message),
     },
@@ -236,8 +246,7 @@ function normalizeRecord(record: InternalTaskRunRecord): InternalTaskRunRecord {
       checkedAt: normalizeOptionalText(record.playerLocations?.checkedAt) ?? record.processedAt,
       onlineCount: normalizeCount(record.playerLocations?.onlineCount ?? 0),
       changed: record.playerLocations?.changed === true,
-      message:
-        normalizeOptionalText(record.playerLocations?.message) ?? '尚无玩家位置同步结果。',
+      message: normalizeOptionalText(record.playerLocations?.message) ?? '尚无玩家位置同步结果。',
     },
     ticketing: {
       processedAt: record.ticketing.processedAt,

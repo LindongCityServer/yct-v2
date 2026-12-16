@@ -200,7 +200,9 @@ export function deriveCoachRoadStopTimes(input: {
 function sameStationSequence(left: string[], right: string[]): boolean {
   return (
     left.length === right.length &&
-    left.every((stationName, index) => normalizeName(stationName) === normalizeName(right[index] ?? ''))
+    left.every(
+      (stationName, index) => normalizeName(stationName) === normalizeName(right[index] ?? ''),
+    )
   );
 }
 
@@ -250,7 +252,9 @@ function estimateRoadSegmentTravelMinutes(input: {
   }
   const distance = route.coordinates.slice(1).reduce((total, coordinate, index) => {
     const previous = route.coordinates[index];
-    return previous ? total + Math.hypot(coordinate[0] - previous[0], coordinate[1] - previous[1]) : total;
+    return previous
+      ? total + Math.hypot(coordinate[0] - previous[0], coordinate[1] - previous[1])
+      : total;
   }, 0);
   if (distance <= 0) {
     return undefined;

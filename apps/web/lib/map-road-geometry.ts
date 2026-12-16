@@ -175,7 +175,11 @@ export function collectMapRoadConnectionProjections(
         if (
           projection.distance <= 0.01 ||
           projection.distance > tolerance ||
-          !isProjectionOutsideTerminus(terminus, projection.coordinate, terminusOvershootTolerance) ||
+          !isProjectionOutsideTerminus(
+            terminus,
+            projection.coordinate,
+            terminusOvershootTolerance,
+          ) ||
           (projection.ratio <= 0.000001 && target.startIsRoadTerminus) ||
           (projection.ratio >= 0.999999 && target.endIsRoadTerminus)
         ) {

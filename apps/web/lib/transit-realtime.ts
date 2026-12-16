@@ -433,7 +433,9 @@ function buildDepartureSchedule(input: {
   // 只有站名全部能匹配且保持本方向单调递增时才按短交路处理，避免异常数据把整条线路吞掉。
   const servedStopIndexes =
     requestedIndexes.length >= 2 &&
-    requestedIndexes.every((index, position) => position === 0 || index > requestedIndexes[position - 1]!)
+    requestedIndexes.every(
+      (index, position) => position === 0 || index > requestedIndexes[position - 1]!,
+    )
       ? requestedIndexes
       : Array.from({ length: input.stopCount }, (_, index) => index);
 

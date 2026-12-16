@@ -8,12 +8,12 @@
 
 App 侧被两条硬约束夹住，两者都是 FluentOS 沙箱的既定行为，不是配置项：
 
-| 约束 | 出处 | 后果 |
-| --- | --- | --- |
+| 约束                                             | 出处                                           | 后果                                                         |
+| ------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------ |
 | 安装态 iframe `sandbox` 不含 `allow-same-origin` | `js/core/developer-created-runtime.js:341-343` | 来源不透明，读不到也写不了 Cookie / localStorage / IndexedDB |
-| 安装态 CSP `connect-src 'none'` | 同上 `:532-534` | App 内不能自己 fetch，必须走 `FluentOS.network.request` |
-| 桥接层 `credentials:'omit'` | 同上 `:734-735` | 桥接请求**不带任何 Cookie** |
-| 桥接层 `redirect:'error'` | 同上 `:734-735` | 任何 3xx 直接抛错，不能靠服务端 302 |
+| 安装态 CSP `connect-src 'none'`                  | 同上 `:532-534`                                | App 内不能自己 fetch，必须走 `FluentOS.network.request`      |
+| 桥接层 `credentials:'omit'`                      | 同上 `:734-735`                                | 桥接请求**不带任何 Cookie**                                  |
+| 桥接层 `redirect:'error'`                        | 同上 `:734-735`                                | 任何 3xx 直接抛错，不能靠服务端 302                          |
 
 而现有登录链路（`apps/web/app/auth/ldpass/callback/route.ts`）从头到尾依赖 Cookie：
 `yctAuthStateCookieName` 校验 state → 转发 `cookieHeader` 调 ldpass `client-session`（需 `ldpass_session` 共享 Cookie）→ 写 `yctSessionCookieName` → 302 回账号页。
@@ -129,8 +129,8 @@ Access-Control-Allow-Headers: Accept, Content-Type
 ```ts
 interface YctDeviceAuthorization {
   id: string;
-  deviceCodeHash: string;      // sha256，不存明文
-  userCode: string;            // 一次性，消费后置空或标记已用
+  deviceCodeHash: string; // sha256，不存明文
+  userCode: string; // 一次性，消费后置空或标记已用
   status: 'pending' | 'approved' | 'denied' | 'expired';
   ldpassUserId?: string;
   clientId: string;
@@ -143,7 +143,7 @@ interface YctDeviceAuthorization {
 
 interface YctApiToken {
   id: string;
-  tokenHash: string;           // sha256，不存明文
+  tokenHash: string; // sha256，不存明文
   refreshTokenHash?: string;
   ldpassUserId: string;
   clientId: string;
@@ -178,15 +178,15 @@ Authorization: Bearer <access_token>
 
 ## 6. 传输层限制（App 侧固定值，设计接口时请对齐）
 
-| 项 | 限制 | 出处 |
-| --- | --- | --- |
-| 请求超时 | 15 秒（宿主）/ 20 秒（iframe） | `_networkRequest` 的 `AbortController` |
-| 请求体上限 | 512 KiB | 同上 |
-| 响应体上限 | 2 MiB | `_readLimitedResponse(response, 2 * 1024 * 1024)` |
-| 请求头名 / 值 | ≤80 / ≤4096 字符 | 同上 |
-| 被禁请求头 | `cookie` `host` `origin` `referer` `connection` `content-length` `proxy-*` `sec-*` | 同上 |
-| 允许方法 | GET / HEAD / POST / PUT / PATCH / DELETE | 同上 |
-| 域名白名单 | 精确主机名，最多 20 个 | `network.connect` 声明 |
+| 项            | 限制                                                                               | 出处                                              |
+| ------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------- |
+| 请求超时      | 15 秒（宿主）/ 20 秒（iframe）                                                     | `_networkRequest` 的 `AbortController`            |
+| 请求体上限    | 512 KiB                                                                            | 同上                                              |
+| 响应体上限    | 2 MiB                                                                              | `_readLimitedResponse(response, 2 * 1024 * 1024)` |
+| 请求头名 / 值 | ≤80 / ≤4096 字符                                                                   | 同上                                              |
+| 被禁请求头    | `cookie` `host` `origin` `referer` `connection` `content-length` `proxy-*` `sec-*` | 同上                                              |
+| 允许方法      | GET / HEAD / POST / PUT / PATCH / DELETE                                           | 同上                                              |
+| 域名白名单    | 精确主机名，最多 20 个                                                             | `network.connect` 声明                            |
 
 ## 7. 验收用例
 

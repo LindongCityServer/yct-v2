@@ -120,7 +120,10 @@ function normalizeRule(rule: OperationsStrongReminderRule): OperationsStrongRemi
   };
 }
 
-function compareRules(left: OperationsStrongReminderRule, right: OperationsStrongReminderRule): number {
+function compareRules(
+  left: OperationsStrongReminderRule,
+  right: OperationsStrongReminderRule,
+): number {
   if (left.sortOrder !== right.sortOrder) {
     return left.sortOrder - right.sortOrder;
   }

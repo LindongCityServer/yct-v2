@@ -60,10 +60,8 @@
     try {
       const target = new URL(value, config.yctBaseUrl);
       const yctBase = new URL(config.yctBaseUrl);
-      const contentPathPrefix = new URL(
-        'operations/wordpress_content_',
-        config.yctBaseUrl,
-      ).pathname;
+      const contentPathPrefix = new URL('operations/wordpress_content_', config.yctBaseUrl)
+        .pathname;
       const postId = target.pathname.slice(contentPathPrefix.length);
       if (
         target.origin !== yctBase.origin ||

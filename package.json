@@ -66,6 +66,7 @@
     "qqbot:material:preview": "tsx scripts/preview-qq-bot-material-sampling.ts",
     "qqbot:material:check": "node --experimental-test-module-mocks --import tsx --test scripts/checks/verify-qq-bot-material-cache.test.mjs scripts/checks/verify-qq-bot-material-timeouts.test.ts",
     "qqbot:material:audit": "tsx scripts/audit-qq-bot-material-sampling.ts",
+    "qqbot:material:online:check": "node scripts/run-with-timeout.mjs --timeout 1200 -- pnpm exec tsx --test --test-force-exit scripts/checks/verify-qq-bot-materials.ts",
     "qqbot:package": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-qq-bot.ps1",
     "qqbot:card:assets": "node scripts/sync-qq-bot-card-assets.mjs",
     "qqbot:check": "node integrations/qq-bot/src/index.mjs --check",

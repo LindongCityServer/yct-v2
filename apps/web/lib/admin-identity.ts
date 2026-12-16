@@ -28,7 +28,9 @@ export async function resolveYctAdminMembershipForLdpassUser(
   };
 }
 
-export function resolveInheritedLdpassAdminRole(role: string | undefined): YctAdminRole | undefined {
+export function resolveInheritedLdpassAdminRole(
+  role: string | undefined,
+): YctAdminRole | undefined {
   if (role === 'super_admin') {
     return 'super_admin';
   }

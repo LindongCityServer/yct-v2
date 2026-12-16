@@ -240,7 +240,7 @@ const sampleModulePath = resolve(
 const sampleModuleSource = readFileSync(sampleModulePath, 'utf8');
 check(
   '示例线网改由 OpenMap 沈阳城市项目构建（不再有 RMP 示例 URL / fetch）',
-  sampleModuleSource.includes("loadOpenMapCityBundle('shenyang')") &&
+  /loadOpenMapCityBundle\(\s*'shenyang'/u.test(sampleModuleSource) &&
     !sampleModuleSource.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
     !/fetch\(/u.test(sampleModuleSource),
 );

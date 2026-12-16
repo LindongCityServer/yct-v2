@@ -2,18 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as opentypeModule from 'opentype.js';
 import type { Font } from 'opentype.js';
-import type {
-  MetroArrowIconAssetName,
-  MetroFacilityIconAssetName,
-} from './metro-wayfinding';
-import {
-  metroWayfindingIconOptions,
-} from './metro-wayfinding';
+import type { MetroArrowIconAssetName, MetroFacilityIconAssetName } from './metro-wayfinding';
+import { metroWayfindingIconOptions } from './metro-wayfinding';
 import { parseSvgMarkup, type MetroWayfindingSvgMarkup } from './metro-wayfinding-svg';
-import type {
-  MaterialGlyphAssets,
-  MaterialGlyphFontKey,
-} from './material-glyph-assets';
+import type { MaterialGlyphAssets, MaterialGlyphFontKey } from './material-glyph-assets';
 
 /** 服务端字形素材：字体与图标都从 `public` / `app/fonts` 读取。 */
 export function createServerMaterialGlyphAssets(): MaterialGlyphAssets {

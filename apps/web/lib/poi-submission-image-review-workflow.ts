@@ -18,7 +18,9 @@ export interface PoiSubmissionImageReviewUpdateResult {
   message?: string;
 }
 
-export async function listAdminPoiSubmissionImageReviews(): Promise<StoredPoiSubmissionImageReview[]> {
+export async function listAdminPoiSubmissionImageReviews(): Promise<
+  StoredPoiSubmissionImageReview[]
+> {
   return listPoiSubmissionImageReviews();
 }
 

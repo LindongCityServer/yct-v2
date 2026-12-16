@@ -12,7 +12,10 @@ export async function GET(request: NextRequest) {
 
   const markerId = request.nextUrl.searchParams.get('markerId')?.trim();
   if (!markerId) {
-    return NextResponse.json({ error: 'missing_marker_id', message: '缺少 markerId。' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'missing_marker_id', message: '缺少 markerId。' },
+      { status: 400 },
+    );
   }
 
   const snapshot = await readPublishedTransitEntitySnapshot();
@@ -38,11 +41,7 @@ export async function GET(request: NextRequest) {
       }));
 
     const details = lines.flatMap((line) => {
-      const detail = findTransitStationDetail(
-        snapshot.stationDetails,
-        line.name,
-        station.name,
-      );
+      const detail = findTransitStationDetail(snapshot.stationDetails, line.name, station.name);
       if (!detail) {
         return [];
       }

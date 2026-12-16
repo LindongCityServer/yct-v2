@@ -10,8 +10,9 @@ permissions:
   contents: read
 
 jobs:
+  # P0：阻断合并的门禁。必须快、确定、不依赖外网与生产数据。
   checks:
-    name: Design system & type checks
+    name: P0 · Design system & type checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -34,6 +35,9 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - name: Format check
+        run: pnpm format:check
 
       - name: POI volume regressions
         run: pnpm poi:volume:check
@@ -65,3 +69,33 @@ jobs:
       - name: UI plan summary
         if: always()
         run: node scripts/ui-plan.mjs --summary >> "$GITHUB_STEP_SUMMARY"
+
+  # P1：观测型门禁，不阻断合并。需要外网与生产数据，慢且不稳定，
+  # 只在 push 到 main 与手动触发时跑；失败只提示，用于发现真实回归。
+  material-online:
+    name: P1 · QQ bot material online check (non-blocking)
+    if: github.event_name != 'pull_request'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 脚本内部 1200 秒硬超时，超时按 124 退出；CI 侧再兜一层 25 分钟。
+      - name: QQ bot material online check
+        run: pnpm qqbot:material:online:check

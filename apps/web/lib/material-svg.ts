@@ -282,7 +282,8 @@ export function composeMaterialTemplateSvg(input: {
   }
   const resolved = markTemplateSpacingTexts(input.template.source).replace(
     /{{([^}]+)}}/g,
-    (_match, key: string) => (trustedContext.has(key) ? (context[key] ?? '') : escapeXml(context[key] ?? '')),
+    (_match, key: string) =>
+      trustedContext.has(key) ? (context[key] ?? '') : escapeXml(context[key] ?? ''),
   );
   const sourceOpenTag = resolved.match(/^<svg\b[^>]*>/i)?.[0];
   const sourceViewBox = sourceOpenTag?.match(/\bviewBox\s*=\s*["']([^"']+)["']/i)?.[1];

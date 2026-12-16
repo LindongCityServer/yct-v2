@@ -64,7 +64,8 @@ export function RouteModeToggleList({
     SELECT_ALL_WIDTH + CHIP_GAP + modeCount * CHIP_WIDTH + (modeCount - 1) * CHIP_GAP;
   const allFit = containerWidth > 0 && containerWidth >= allFitWidth;
 
-  const visibleOptions = expanded || allFit ? options : computeVisibleOptions(options, containerWidth);
+  const visibleOptions =
+    expanded || allFit ? options : computeVisibleOptions(options, containerWidth);
   const visibleCount = visibleOptions.length;
   const hiddenCount = modeCount - visibleCount;
   const hiddenEnabledCount = options
@@ -76,7 +77,9 @@ export function RouteModeToggleList({
     <div
       ref={containerRef}
       className={
-        expanded ? 'map-route-mode-toggle-list is-expanded' : 'map-route-mode-toggle-list is-collapsed'
+        expanded
+          ? 'map-route-mode-toggle-list is-expanded'
+          : 'map-route-mode-toggle-list is-collapsed'
       }
       aria-label={labels.groupAria}
     >
@@ -94,10 +97,7 @@ export function RouteModeToggleList({
       </button>
       {visibleOptions.map((option) => (
         <button
-          className={[
-            enabledModes[option.mode] ? 'is-active' : '',
-            option.taxi ? 'is-taxi' : '',
-          ]
+          className={[enabledModes[option.mode] ? 'is-active' : '', option.taxi ? 'is-taxi' : '']
             .filter(Boolean)
             .join(' ')}
           type="button"
@@ -146,8 +146,7 @@ function computeVisibleOptions(
   containerWidth: number,
 ): ReadonlyArray<RouteModeToggleOption> {
   if (containerWidth <= 0) return options;
-  const available =
-    containerWidth - SELECT_ALL_WIDTH - CHIP_GAP - MORE_BUTTON_WIDTH - CHIP_GAP;
+  const available = containerWidth - SELECT_ALL_WIDTH - CHIP_GAP - MORE_BUTTON_WIDTH - CHIP_GAP;
   const visibleCount = Math.max(0, Math.floor(available / (CHIP_WIDTH + CHIP_GAP)));
   return options.slice(0, Math.min(visibleCount, options.length));
 }

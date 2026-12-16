@@ -173,7 +173,6 @@
 
   document.addEventListener(eventNames.localeChanged, applyActiveHeroTranslation);
 
-
   for (const button of document.querySelectorAll('[data-copy-url]')) {
     button.addEventListener('click', () => {
       let targetUrl;
@@ -460,7 +459,6 @@
   if (searchForm instanceof HTMLFormElement && config.links.search) {
     searchForm.action = config.links.search;
   }
-
 
   initializeProgressiveImages();
 

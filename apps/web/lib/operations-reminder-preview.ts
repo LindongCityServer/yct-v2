@@ -5,10 +5,7 @@ import type {
   UserPushPreference,
 } from '@yct/contracts';
 import type { InternalTaskRunRecord } from './internal-task-run-store';
-import {
-  listRecentInternalTaskRuns,
-  readLatestInternalTaskRun,
-} from './internal-task-run-store';
+import { listRecentInternalTaskRuns, readLatestInternalTaskRun } from './internal-task-run-store';
 import { listPushDeliveries } from './notification-delivery-store';
 import { listPushPreferences } from './notification-preference-store';
 import { listOperationsReminderSourceStates } from './operations-reminder-source-state-store';
@@ -119,7 +116,9 @@ export async function readOperationsReminderPreview(): Promise<OperationsReminde
 
   const candidates = candidateResponse.items;
   const candidateRuleIds = new Set(candidates.map((candidate) => candidate.ruleId));
-  const currentDeliveries = deliveries.filter((delivery) => candidateRuleIds.has(delivery.sourceId));
+  const currentDeliveries = deliveries.filter((delivery) =>
+    candidateRuleIds.has(delivery.sourceId),
+  );
   const deliveriesBySourceId = groupDeliveriesBySourceId(currentDeliveries);
   const subscriptionsByUserId = groupSubscriptionsByUserId(subscriptions);
 
@@ -156,9 +155,11 @@ export async function readOperationsReminderPreview(): Promise<OperationsReminde
     taskRunHistory,
     summary: {
       candidateCount: previewCandidates.length,
-      activeCandidateCount: previewCandidates.filter((candidate) => candidate.phase === 'active').length,
-      scheduledCandidateCount: previewCandidates.filter((candidate) => candidate.phase === 'scheduled')
+      activeCandidateCount: previewCandidates.filter((candidate) => candidate.phase === 'active')
         .length,
+      scheduledCandidateCount: previewCandidates.filter(
+        (candidate) => candidate.phase === 'scheduled',
+      ).length,
       targetUserCount: previewUsers.filter((user) => user.operationsEnabled).length,
       subscribedTargetUserCount: previewUsers.filter(
         (user) => user.operationsEnabled && user.subscriptionCount > 0,
@@ -168,11 +169,14 @@ export async function readOperationsReminderPreview(): Promise<OperationsReminde
       sentCount: currentDeliveries.filter((delivery) => delivery.status === 'sent').length,
       failedCount: currentDeliveries.filter((delivery) => delivery.status === 'failed').length,
       deferredCount: currentDeliveries.filter((delivery) => delivery.status === 'deferred').length,
-      cancelledCount: currentDeliveries.filter((delivery) => delivery.status === 'cancelled').length,
+      cancelledCount: currentDeliveries.filter((delivery) => delivery.status === 'cancelled')
+        .length,
     },
     candidates: previewCandidates,
     users: previewUsers,
-    deliveries: currentDeliveries.sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
+    deliveries: currentDeliveries.sort((left, right) =>
+      right.createdAt.localeCompare(left.createdAt),
+    ),
   };
 }
 
@@ -206,7 +210,10 @@ function createPreviewSourceStates(
   });
 
   const additionalStates = sourceStates
-    .filter((state) => !expectedReminderSourceStates.some((expected) => expected.sourceKey === state.sourceKey))
+    .filter(
+      (state) =>
+        !expectedReminderSourceStates.some((expected) => expected.sourceKey === state.sourceKey),
+    )
     .map((state) => ({
       sourceKey: state.sourceKey,
       sourceStatus: state.sourceStatus,
@@ -217,7 +224,9 @@ function createPreviewSourceStates(
       lastRefreshRequestedAt: state.lastRefreshRequestedAt,
     }));
 
-  return [...merged, ...additionalStates].sort((left, right) => left.sourceKey.localeCompare(right.sourceKey));
+  return [...merged, ...additionalStates].sort((left, right) =>
+    left.sourceKey.localeCompare(right.sourceKey),
+  );
 }
 
 function createPreviewUser(input: {
@@ -277,9 +286,7 @@ function groupSubscriptionsByUserId(
   return groups;
 }
 
-function countDeliveriesByStatus(
-  deliveries: PushDelivery[],
-): Record<PushDeliveryStatus, number> {
+function countDeliveriesByStatus(deliveries: PushDelivery[]): Record<PushDeliveryStatus, number> {
   const counts = { ...emptyDeliveryCounts };
   for (const delivery of deliveries) {
     counts[delivery.status] += 1;

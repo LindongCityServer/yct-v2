@@ -59,17 +59,17 @@ export async function upsertPushDelivery(input: {
     skippedAt:
       status === 'skipped'
         ? existing?.status === 'skipped'
-          ? existing.skippedAt ?? now
+          ? (existing.skippedAt ?? now)
           : now
         : undefined,
     cancelledAt: status === 'cancelled' ? existing?.cancelledAt : undefined,
     lastErrorCode:
       status === 'skipped' || status === 'failed' || status === 'deferred'
-        ? input.lastErrorCode ?? existing?.lastErrorCode
+        ? (input.lastErrorCode ?? existing?.lastErrorCode)
         : undefined,
     lastErrorMessage:
       status === 'skipped' || status === 'failed' || status === 'deferred'
-        ? input.lastErrorMessage ?? existing?.lastErrorMessage
+        ? (input.lastErrorMessage ?? existing?.lastErrorMessage)
         : undefined,
   };
 

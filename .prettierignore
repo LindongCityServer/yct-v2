@@ -15,3 +15,8 @@ integrations/qq-bot/data/
 integrations/qq-bot/state/
 scripts/*.ps1
 *.tsbuildinfo
+# 由脚本生成或由包管理器写回，格式化只会制造无意义 diff
+pnpm-lock.yaml
+CHANGELOG.md
+apps/web/app/dev/controls/controls-inventory.json
+packages/*/data/

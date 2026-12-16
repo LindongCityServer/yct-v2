@@ -46,7 +46,6 @@ function normalizeFortuneTexts(lines) {
     });
 }
 
-
 const maximumMessageDays = 90;
 
 export function shanghaiDateKey(date = new Date()) {
@@ -97,9 +96,7 @@ export class CommunityStore {
       Array.isArray(customFortuneTexts) ? customFortuneTexts : [],
     );
     this.fortuneTexts =
-      customTexts.length > 0
-        ? customTexts
-        : loadFortuneTexts(fortuneTextsPath) ?? fortuneTexts;
+      customTexts.length > 0 ? customTexts : (loadFortuneTexts(fortuneTextsPath) ?? fortuneTexts);
     this.state = emptyState();
     this.saveTimer = null;
     this.writeChain = Promise.resolve();

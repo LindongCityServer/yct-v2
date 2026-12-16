@@ -19,9 +19,7 @@ for (const m of markers) {
     g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
   for (const rings of polys) {
     const contour = rings[0].map(([x, z]: number[]) => new THREE.Vector2(x, z));
-    const holes = rings
-      .slice(1)
-      .map((r: number[][]) => r.map(([x, z]) => new THREE.Vector2(x, z)));
+    const holes = rings.slice(1).map((r: number[][]) => r.map(([x, z]) => new THREE.Vector2(x, z)));
     const tris = THREE.ShapeUtils.triangulateShape(contour, holes);
     const pts = [contour, ...holes].flat();
     let maxEdge = 0;

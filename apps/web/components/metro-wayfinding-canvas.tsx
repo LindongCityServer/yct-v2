@@ -120,8 +120,7 @@ function buildTextBands(
     const fontSize = resolveMetroWayfindingTextRowFontSize(row, metrics);
     const rowHeight = resolveMetroWayfindingTextRowHeight(row, metrics);
     const band: CanvasLineBandGeometry = {
-      kind:
-        row.kind === 'main' ? 'text-main' : row.kind === 'mn' ? 'text-mn' : 'text-secondary',
+      kind: row.kind === 'main' ? 'text-main' : row.kind === 'mn' ? 'text-mn' : 'text-secondary',
       label: `第 ${index + 1} 行 · ${
         row.kind === 'main' ? '主文本' : row.kind === 'mn' ? '蒙文' : '副文本'
       }`,

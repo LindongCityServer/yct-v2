@@ -20,10 +20,10 @@
 
 uNmINeD Heightmap 有两个色带（导出设置里的 Heightmap 页可见）：
 
-| 色带 | 含义 | 像素 → 数值 |
-| --- | --- | --- |
-| Base style | 世界最低（黑）→ 最高（白） | 陆地 `v = (R+G+B)/3` |
-| Water style | Heightmap，黑 → `#0000FF` | 水域 `v = B` |
+| 色带        | 含义                       | 像素 → 数值          |
+| ----------- | -------------------------- | -------------------- |
+| Base style  | 世界最低（黑）→ 最高（白） | 陆地 `v = (R+G+B)/3` |
+| Water style | Heightmap，黑 → `#0000FF`  | 水域 `v = B`         |
 
 `v` 是 0..255 的归一化高度：
 
@@ -54,15 +54,15 @@ python scripts/heightmap/calibrate.py \
 
 产物：
 
-| 文件 | 内容 |
-| --- | --- |
-| `poi-heights.json` | 每个标记的 `groundY`/`medianY`/`roofY`、建议 `defaultY` 与原值差 |
-| `patches/legacy-marker-defaultY.json` | 旧标记点高度/体块补丁（远程批量格式，`dryRun: true`） |
-| `patches/poi-submission-defaultY.json` | 已发布 POI 高度/体块补丁（含必填字段） |
-| `water/water-areas.geojson` | 水域多边形，坐标顺序 `[x, z]` |
-| `water/water-poi-payload.json` | 可直接提交的 `categoryId=water` POI 载荷 |
-| `water/water-mask.png` / `water-overlay.png` | 掩膜与叠加预览 |
-| `report.md` | 汇总报告 |
+| 文件                                         | 内容                                                             |
+| -------------------------------------------- | ---------------------------------------------------------------- |
+| `poi-heights.json`                           | 每个标记的 `groundY`/`medianY`/`roofY`、建议 `defaultY` 与原值差 |
+| `patches/legacy-marker-defaultY.json`        | 旧标记点高度/体块补丁（远程批量格式，`dryRun: true`）            |
+| `patches/poi-submission-defaultY.json`       | 已发布 POI 高度/体块补丁（含必填字段）                           |
+| `water/water-areas.geojson`                  | 水域多边形，坐标顺序 `[x, z]`                                    |
+| `water/water-poi-payload.json`               | 可直接提交的 `categoryId=water` POI 载荷                         |
+| `water/water-mask.png` / `water-overlay.png` | 掩膜与叠加预览                                                   |
+| `report.md`                                  | 汇总报告                                                         |
 
 补丁会合并原有 `spatial`，只覆盖 `defaultY`，并在原本没有 `volume` 时按几何类型
 补 `ExtrudedRectangle` / `MultiExtrudedRectangle` / `ExtrudedPolygon` / `MultiExtrudedPolygon`。

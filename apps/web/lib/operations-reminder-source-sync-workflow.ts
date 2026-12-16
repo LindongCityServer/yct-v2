@@ -25,11 +25,13 @@ export interface OperationsReminderSourceSyncResult {
   message?: string;
 }
 
-export async function syncTransitServiceNoticeReminderSource(input: {
-  actorId?: string;
-  actorType?: 'admin' | 'system';
-  forceRefresh?: boolean;
-} = {}): Promise<OperationsReminderSourceSyncResult> {
+export async function syncTransitServiceNoticeReminderSource(
+  input: {
+    actorId?: string;
+    actorType?: 'admin' | 'system';
+    forceRefresh?: boolean;
+  } = {},
+): Promise<OperationsReminderSourceSyncResult> {
   const checkedAt = new Date().toISOString();
   const actorId = input.actorId?.trim() || 'internal_task';
   const actorType = input.actorType ?? (actorId === 'internal_task' ? 'system' : 'admin');

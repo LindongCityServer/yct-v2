@@ -15,7 +15,9 @@ export default async function TransitNetworkHealthPage() {
     <SecondaryShell
       title="公共交通网络健康度"
       titleKey="page.transitNetworkHealth"
-      backHref="/services" desktopBackHref="/services">
+      backHref="/services"
+      desktopBackHref="/services"
+    >
       <TransitNetworkHealthPanel report={report} />
     </SecondaryShell>
   );

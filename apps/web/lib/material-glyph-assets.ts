@@ -1,7 +1,4 @@
-import type {
-  MetroArrowIconAssetName,
-  MetroFacilityIconAssetName,
-} from './metro-wayfinding';
+import type { MetroArrowIconAssetName, MetroFacilityIconAssetName } from './metro-wayfinding';
 import type { MetroWayfindingSvgAssets, MetroWayfindingSvgMarkup } from './metro-wayfinding-svg';
 
 /** 字形渲染可能用到的字体：服务端读本地字体文件，浏览器用浏览器字体度量。 */

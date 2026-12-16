@@ -1,6 +1,9 @@
 import { SecondaryShell } from '../../../components/app-shell';
 import { getPageMetadata } from '../../../lib/site-metadata';
-import { TravelScheduleEmptyState, TravelScheduleQueryPanel } from '../../../components/travel-schedule-query-panel';
+import {
+  TravelScheduleEmptyState,
+  TravelScheduleQueryPanel,
+} from '../../../components/travel-schedule-query-panel';
 import { readTravelScheduleQuery } from '../../../lib/travel-schedules';
 
 export const dynamic = 'force-dynamic';

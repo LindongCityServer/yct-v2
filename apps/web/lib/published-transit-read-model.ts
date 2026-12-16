@@ -108,9 +108,7 @@ export function filterPublicOperatingTransitSnapshot(
 export function filterMapVisibleTransitSnapshot(
   snapshot: PublishedTransitEntitySnapshot,
 ): PublishedTransitEntitySnapshot {
-  const lines = snapshot.lines.filter(
-    (line) => (line.operationStatus ?? 'operating') !== 'closed',
-  );
+  const lines = snapshot.lines.filter((line) => (line.operationStatus ?? 'operating') !== 'closed');
   const referencedStationIds = new Set(lines.flatMap((line) => line.stationSourceIds));
   // 关闭站点仍需保留为线路几何锚点，是否公开由地图标记聚合层决定。
   const stations = snapshot.stations.filter((station) =>

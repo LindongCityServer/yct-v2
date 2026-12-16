@@ -235,9 +235,7 @@ function applyMultiToggle({ targets, unknown, enabled, groupId, context, store }
         recordFailure(result, commandLabel(target.commandId));
         continue;
       }
-      (result.changed ? changed : unchanged).push(
-        result.label ?? commandLabel(target.commandId),
-      );
+      (result.changed ? changed : unchanged).push(result.label ?? commandLabel(target.commandId));
       continue;
     }
     const moduleIds =

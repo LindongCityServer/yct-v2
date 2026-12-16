@@ -50,8 +50,9 @@ export const METRO_WAYFINDING_HOHHOT_MN_GLOSSARY: Readonly<Record<string, string
  * 需要母语者校订的词条清单（供校验脚本 / 交接文档引用，不含逻辑）。
  * 与 {@link METRO_WAYFINDING_HOHHOT_MN_GLOSSARY} 的键保持一致。
  */
-export const METRO_WAYFINDING_HOHHOT_MN_GLOSSARY_TERMS: readonly string[] =
-  Object.keys(METRO_WAYFINDING_HOHHOT_MN_GLOSSARY);
+export const METRO_WAYFINDING_HOHHOT_MN_GLOSSARY_TERMS: readonly string[] = Object.keys(
+  METRO_WAYFINDING_HOHHOT_MN_GLOSSARY,
+);
 
 /** 专名表条目：中文写法 → 蒙文写法。 */
 export interface MetroWayfindingMnName {

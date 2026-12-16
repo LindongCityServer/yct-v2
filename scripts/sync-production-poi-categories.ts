@@ -58,8 +58,7 @@ const defaultProductionUrl =
   process.env.YCT_PRODUCTION_POI_CATEGORIES_API_URL ??
   'https://yct.shangxiaoguan.top/api/map/poi-categories';
 /** 旧地图静态资源根：裸文件名（如 road.png）从这里取。 */
-const defaultIconBaseUrl =
-  process.env.YCT_UNMINED_MAP_BASE_URL ?? 'https://map.shangxiaoguan.top/';
+const defaultIconBaseUrl = process.env.YCT_UNMINED_MAP_BASE_URL ?? 'https://map.shangxiaoguan.top/';
 const defaultSnapshotPath = '.yct-data/production-poi-categories.json';
 
 /**
@@ -76,10 +75,18 @@ const categoryColorFallbacks: Record<
     source: 'derived',
     note: '由 metro-station 语义色推导，出入口与所属地铁站同色',
   },
-  'bus-stop': { color: '#2584E8', source: 'token', note: '语义色 secondary（与问一问卡片公交站色一致）' },
+  'bus-stop': {
+    color: '#2584E8',
+    source: 'token',
+    note: '语义色 secondary（与问一问卡片公交站色一致）',
+  },
   'ordinary-entrance': { color: '#168F78', source: 'token', note: '语义色 primary' },
   'tram-station': { color: '#C64255', source: 'token', note: '语义色 tram（有轨电车）' },
-  'pedestrian-path': { color: '#7A8684', source: 'token', note: '语义色 text-muted（步行路与道路同族）' },
+  'pedestrian-path': {
+    color: '#7A8684',
+    source: 'token',
+    note: '语义色 text-muted（步行路与道路同族）',
+  },
   residence: { color: '#7C8CA6', source: 'builtin', note: '内置地图分类色' },
   industry: { color: '#8B7863', source: 'builtin', note: '内置地图分类色' },
 };
@@ -200,7 +207,9 @@ async function main(): Promise<void> {
   console.log('生产端 POI 分类数据拉取完成');
   console.log(`  来源        ${args.url}`);
   console.log(`  输出        ${path.relative(process.cwd(), outDir)}`);
-  console.log(`  快照        ${path.relative(process.cwd(), path.resolve(args.snapshot ?? defaultSnapshotPath))}`);
+  console.log(
+    `  快照        ${path.relative(process.cwd(), path.resolve(args.snapshot ?? defaultSnapshotPath))}`,
+  );
   console.log(`  分类        ${semanticColors.length}`);
   console.log(`  生产语义色  ${manifest.colorsFromProduction}`);
   console.log(`  兜底语义色  ${manifest.colorsFilledByFallback}`);
@@ -248,7 +257,9 @@ function buildSemanticColorTable(items: ProductionPoiCategory[]): SemanticColorE
         color,
         colorSource,
         ...(productionColor || !fallback ? {} : { colorNote: fallback.note }),
-        defaultIconFileName: String(item.iconMapping?.defaultIconFileName ?? iconFileNames[0] ?? ''),
+        defaultIconFileName: String(
+          item.iconMapping?.defaultIconFileName ?? iconFileNames[0] ?? '',
+        ),
         iconFileNames,
       } satisfies SemanticColorEntry;
     })
@@ -279,7 +290,13 @@ function safeIconFileName(fileName: string): string {
 }
 
 function sniffImageMimeType(bytes: Uint8Array): string | undefined {
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
     return 'image/png';
   }
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {

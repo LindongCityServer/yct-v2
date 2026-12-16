@@ -7,17 +7,17 @@
 
 ## 已确认的口径
 
-| 项 | 结论 |
-| --- | --- |
-| 位置 | 蒙文在**最上**：蒙文 / 中文 / 英文（蒙汉顺序对调发生在两线开通之后，故先按蒙文在上） |
-| 字号 | 取**主文本字号**档（`mainFontSize`，2026-12-01 由副文本档上调） |
-| 列高 | 主文本行高的 **1.5 倍**；竖排超出列高时按 `scaleY` **上下压缩**，最多 3 轮收敛，不改字号、不断词 |
-| 列排布 | 按词分列，列自左向右，列间距 ≈ **0.54 个字号**（原 0.9 的 60%） |
-| 列长估算 | 每个蒙文字母 **0.30 个字号**（Baiti 连写实测 0.26、留 15% 余量；Noto 实测 0.47，见下方告警）；FVS/MVS/零宽连接符不占宽 |
-| 压缩阈值 | 列长超出列高 **8% 以内不压缩**（`METRO_WAYFINDING_MN_COMPRESS_TOLERANCE`），超过才按 scaleY 压到列高 |
-| 线路名 | **序数词词尾 + ᠱᠤᠭᠤᠮ**（`1号线 → ᠳ᠋ᠦᠭᠡᠷ ᠱᠤᠭᠤᠮ`、`2号线 → ᠳ᠋ᠤᠭᠠᠷ ᠱᠤᠭᠤᠮ`），数字由相邻的编号大文本负责，口径照 CGo hohhot 线路徽标 |
-| 字体 | 优先系统 **Mongolian Baiti**（`C:\Windows\Fonts\monbaiti.ttf`，不进货）；缺失回退仓库内 Noto Sans Mongolian |
-| 数据 | OpenMap `data_stations.js` 的 `mn` 字段（`OpenMapStationRecord.mn` → `MaterialTransitNetworkNode.mn` → `MetroWayfindingExampleStation.mn`） |
+| 项       | 结论                                                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 位置     | 蒙文在**最上**：蒙文 / 中文 / 英文（蒙汉顺序对调发生在两线开通之后，故先按蒙文在上）                                                        |
+| 字号     | 取**主文本字号**档（`mainFontSize`，2026-12-01 由副文本档上调）                                                                             |
+| 列高     | 主文本行高的 **1.5 倍**；竖排超出列高时按 `scaleY` **上下压缩**，最多 3 轮收敛，不改字号、不断词                                            |
+| 列排布   | 按词分列，列自左向右，列间距 ≈ **0.54 个字号**（原 0.9 的 60%）                                                                             |
+| 列长估算 | 每个蒙文字母 **0.30 个字号**（Baiti 连写实测 0.26、留 15% 余量；Noto 实测 0.47，见下方告警）；FVS/MVS/零宽连接符不占宽                      |
+| 压缩阈值 | 列长超出列高 **8% 以内不压缩**（`METRO_WAYFINDING_MN_COMPRESS_TOLERANCE`），超过才按 scaleY 压到列高                                        |
+| 线路名   | **序数词词尾 + ᠱᠤᠭᠤᠮ**（`1号线 → ᠳ᠋ᠦᠭᠡᠷ ᠱᠤᠭᠤᠮ`、`2号线 → ᠳ᠋ᠤᠭᠠᠷ ᠱᠤᠭᠤᠮ`），数字由相邻的编号大文本负责，口径照 CGo hohhot 线路徽标            |
+| 字体     | 优先系统 **Mongolian Baiti**（`C:\Windows\Fonts\monbaiti.ttf`，不进货）；缺失回退仓库内 Noto Sans Mongolian                                 |
+| 数据     | OpenMap `data_stations.js` 的 `mn` 字段（`OpenMapStationRecord.mn` → `MaterialTransitNetworkNode.mn` → `MetroWayfindingExampleStation.mn`） |
 
 > ⚠️ 字号上调到主文本档后，列高仍是 1.5×主行 = 1.5 个字号，部分 4 字母以上的词仍会触发
 > scaleY 压缩。按实测推进量标定后（原先高估近 2 倍，导致「压缩阈值还差些」），
@@ -64,17 +64,17 @@
 
 ## 代码地图
 
-| 关注点 | 位置 |
-| --- | --- |
+| 关注点                 | 位置                                                                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 行模型 / 度量 / 归一化 | `apps/web/lib/metro-wayfinding.ts`（`MetroWayfindingMnTextRow`、`resolveMetroWayfindingTextMetrics`、`withMetroWayfindingMnTextRow`、`sortMetroWayfindingTextRowsForLayout`） |
-| 渲染 | `apps/web/lib/metro-wayfinding-svg.ts`（`renderMetroMnColumns` 横排逐词分列、`renderMetroVerticalMnRun` 竖排单列） |
-| 插行策略 | `apps/web/lib/metro-wayfinding-city-style.ts`（`withHohhotMnTextRow`、`resolveHohhotRowLineNumber`） |
-| 蒙文词表（**待校订**） | `apps/web/lib/metro-wayfinding-hohhot-mn.ts`（含线路序数词表 `resolveMetroWayfindingHohhotMnLineText`） |
-| 数据透传 | `packages/contracts/src/domain.ts`、`apps/web/lib/openmap-transit-network.ts`、`apps/web/components/material-studio-panel.tsx`、`apps/web/lib/metro-wayfinding-examples.ts` |
-| 编辑器 | `metro-wayfinding-editor.tsx`（行标题 / 输入框 / 新增蒙文行按钮）、`metro-wayfinding-canvas.tsx`（行命中带） |
-| 校验 | `scripts/checks/verify-wayfinding-city-style.ts`（新增 20 项蒙文断言） |
-| 样张 | `tmp/render-hohhot.ts` → `tmp/hohhot-mn-*.png`；站名数据 `tmp/fetch-hohhot-mn.mjs` |
-| 字宽标定 | `tmp/render-mn-advance.ts`（出标定图）+ `tmp/measure-mn-rendered.py`（量墨迹长度） |
+| 渲染                   | `apps/web/lib/metro-wayfinding-svg.ts`（`renderMetroMnColumns` 横排逐词分列、`renderMetroVerticalMnRun` 竖排单列）                                                            |
+| 插行策略               | `apps/web/lib/metro-wayfinding-city-style.ts`（`withHohhotMnTextRow`、`resolveHohhotRowLineNumber`）                                                                          |
+| 蒙文词表（**待校订**） | `apps/web/lib/metro-wayfinding-hohhot-mn.ts`（含线路序数词表 `resolveMetroWayfindingHohhotMnLineText`）                                                                       |
+| 数据透传               | `packages/contracts/src/domain.ts`、`apps/web/lib/openmap-transit-network.ts`、`apps/web/components/material-studio-panel.tsx`、`apps/web/lib/metro-wayfinding-examples.ts`   |
+| 编辑器                 | `metro-wayfinding-editor.tsx`（行标题 / 输入框 / 新增蒙文行按钮）、`metro-wayfinding-canvas.tsx`（行命中带）                                                                  |
+| 校验                   | `scripts/checks/verify-wayfinding-city-style.ts`（新增 20 项蒙文断言）                                                                                                        |
+| 样张                   | `tmp/render-hohhot.ts` → `tmp/hohhot-mn-*.png`；站名数据 `tmp/fetch-hohhot-mn.mjs`                                                                                            |
+| 字宽标定               | `tmp/render-mn-advance.ts`（出标定图）+ `tmp/measure-mn-rendered.py`（量墨迹长度）                                                                                            |
 
 ## 遗留待办
 

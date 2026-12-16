@@ -50,8 +50,7 @@ export function ControlsCatalogNav() {
       }))
       .filter((group) => group.sections.length > 0)
       .sort(
-        (left, right) =>
-          (categoryOrder.get(left.id) ?? 0) - (categoryOrder.get(right.id) ?? 0),
+        (left, right) => (categoryOrder.get(left.id) ?? 0) - (categoryOrder.get(right.id) ?? 0),
       );
   }, [keyword]);
 
@@ -103,16 +102,17 @@ export function ControlsCatalogNav() {
                     aria-current={section.id === activeId ? 'location' : undefined}
                   >
                     <span>{section.text}</span>
-                    <span className={`controls-catalog-dot is-${section.status}`} aria-hidden="true" />
+                    <span
+                      className={`controls-catalog-dot is-${section.status}`}
+                      aria-hidden="true"
+                    />
                   </a>
                 </li>
               ))}
             </ul>
           </section>
         ))}
-        {groups.length === 0 ? (
-          <p className="controls-catalog-empty">没有匹配的组件</p>
-        ) : null}
+        {groups.length === 0 ? <p className="controls-catalog-empty">没有匹配的组件</p> : null}
       </div>
       <p className="controls-catalog-footer">
         {controlsSections.length} 个组件 · {controlsCategories.length} 个分类
@@ -203,10 +203,7 @@ export function ControlsDocTable({
   );
 }
 
-export function ControlsDocDos({
-  dos,
-  donts,
-}: Readonly<{ dos: string[]; donts: string[] }>) {
+export function ControlsDocDos({ dos, donts }: Readonly<{ dos: string[]; donts: string[] }>) {
   return (
     <div className="controls-doc-dos">
       <div className="controls-doc-do">

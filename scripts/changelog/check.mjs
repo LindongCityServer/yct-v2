@@ -36,8 +36,14 @@ function main() {
 
   const from = options.from
     ? resolveBoundary(options.from)
-    : { ref: null, date: new Date(latestRelease(notes).releasedAt), label: latestRelease(notes).releasedAt };
-  const to = options.to ? resolveBoundary(options.to) : { ref: null, date: new Date(), label: '当前时间' };
+    : {
+        ref: null,
+        date: new Date(latestRelease(notes).releasedAt),
+        label: latestRelease(notes).releasedAt,
+      };
+  const to = options.to
+    ? resolveBoundary(options.to)
+    : { ref: null, date: new Date(), label: '当前时间' };
 
   const sectionText = extractSection(readFileSync(file, 'utf8'), options.section);
   if (sectionText === null) {
@@ -56,8 +62,12 @@ function main() {
   }
 
   const expectedNumbers = new Set(expected.map((pr) => String(pr.number)));
-  const missingPullRequests = [...expectedNumbers].filter((number) => !coveredPullRequests.has(number));
-  const extraPullRequests = [...coveredPullRequests].filter((number) => !expectedNumbers.has(number));
+  const missingPullRequests = [...expectedNumbers].filter(
+    (number) => !coveredPullRequests.has(number),
+  );
+  const extraPullRequests = [...coveredPullRequests].filter(
+    (number) => !expectedNumbers.has(number),
+  );
   const missingIssues = [...expectedIssues].filter((number) => !coveredIssues.has(number));
   const extraIssues = [...coveredIssues].filter((number) => !expectedIssues.has(number));
 
@@ -76,11 +86,15 @@ function main() {
   }
   if (missingIssues.length > 0) {
     console.log('');
-    console.log(`警告：以下关联 issue 未在日志中出现（不计失败）：#${sortNumbers(missingIssues).join(' #')}`);
+    console.log(
+      `警告：以下关联 issue 未在日志中出现（不计失败）：#${sortNumbers(missingIssues).join(' #')}`,
+    );
   }
   if (extraPullRequests.length > 0) {
     console.log('');
-    console.log(`警告：日志中的 PR 不在本次区间（可能是手写条目或跨区间）：#${sortNumbers(extraPullRequests).join(' #')}`);
+    console.log(
+      `警告：日志中的 PR 不在本次区间（可能是手写条目或跨区间）：#${sortNumbers(extraPullRequests).join(' #')}`,
+    );
   }
   if (extraIssues.length > 0) {
     console.log('');
@@ -100,7 +114,10 @@ function main() {
 function extractSection(text, name) {
   const normalized = text.replace(/\r\n/gu, '\n');
   if (name === 'Unreleased') {
-    const marker = /<!-- changelog:unreleased:start -->([\s\S]*?)<!-- changelog:unreleased:end -->/u.exec(normalized);
+    const marker =
+      /<!-- changelog:unreleased:start -->([\s\S]*?)<!-- changelog:unreleased:end -->/u.exec(
+        normalized,
+      );
     if (marker) {
       return marker[1];
     }

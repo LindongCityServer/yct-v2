@@ -9,11 +9,11 @@
 依赖 `state` / `ldpass_session` / `yctSession` 三枚 Cookie。
 而 FluentOS 安装态沙箱有两条代码级硬约束：
 
-| 约束 | 出处 | 后果 |
-| --- | --- | --- |
-| `sandbox` 不含 `allow-same-origin` | `developer-created-runtime.js:341-343` | 不透明来源，无 Cookie / localStorage / IndexedDB |
-| CSP `connect-src 'none'`、`navigate-to 'none'`、`form-action 'none'` | 同上 `:532-534` | 不能自己发请求、不能跳转、不能提交表单 |
-| `credentials:'omit'` + `redirect:'error'` | 同上 `:734-735` | 桥接请求不带 Cookie，且 3xx 直接抛错 |
+| 约束                                                                 | 出处                                   | 后果                                             |
+| -------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------ |
+| `sandbox` 不含 `allow-same-origin`                                   | `developer-created-runtime.js:341-343` | 不透明来源，无 Cookie / localStorage / IndexedDB |
+| CSP `connect-src 'none'`、`navigate-to 'none'`、`form-action 'none'` | 同上 `:532-534`                        | 不能自己发请求、不能跳转、不能提交表单           |
+| `credentials:'omit'` + `redirect:'error'`                            | 同上 `:734-735`                        | 桥接请求不带 Cookie，且 3xx 直接抛错             |
 
 因此：**把现有网页直接嵌进去，登录必然失败**；要让 App 能登录，必须把登录态从 Cookie 换成 Token。
 方案是 RFC 8628 设备授权（`openExternal` 在真实浏览器完成登录 → 授权码 → 换令牌 → 存 `FluentOS.storage`）。
@@ -23,11 +23,11 @@
 
 ## 文件
 
-| 文件 | 用途 |
-| --- | --- |
-| `app.html` | Developer Center「HTML」字段 |
-| `app.css` | 「CSS」字段 |
-| `app.js` | 「JavaScript」字段 |
+| 文件                     | 用途                               |
+| ------------------------ | ---------------------------------- |
+| `app.html`               | Developer Center「HTML」字段       |
+| `app.css`                | 「CSS」字段                        |
+| `app.js`                 | 「JavaScript」字段                 |
 | `BACKEND_DEVICE_AUTH.md` | 需雨城通后端新增的接口与 CORS 改动 |
 
 ## 数据来源
@@ -38,13 +38,13 @@
 https://yct.shangxiaoguan.top/api/v1/public
 ```
 
-| 端点 | 体积 | 用途 |
-| --- | --- | --- |
-| `/transit/overview` | 249 KB | 线路网概览（82 条线路 + 汇总） |
-| `/transit/stations` | 31 KB | 站内设施详情（32 条） |
+| 端点                | 体积   | 用途                                 |
+| ------------------- | ------ | ------------------------------------ |
+| `/transit/overview` | 249 KB | 线路网概览（82 条线路 + 汇总）       |
+| `/transit/stations` | 31 KB  | 站内设施详情（32 条）                |
 | `/travel/schedules` | 480 KB | 班次查询（407 班次 + 站点/换乘选项） |
-| `/operations` | 88 KB | 运营公告（44 条） |
-| `/services` | 3.8 KB | 服务入口目录 |
+| `/operations`       | 88 KB  | 运营公告（44 条）                    |
+| `/services`         | 3.8 KB | 服务入口目录                         |
 
 > **注意路径不带 `/v2`。** 线上 `/v2/api/...` 会被 nginx **307** 到 `/api/...`，
 > 而桥接层是 `redirect:'error'`，带 `/v2` 会直接失败。规范地址以
@@ -66,13 +66,13 @@ https://yct.shangxiaoguan.top/api/v1/public
 
    权限归属（已核对 `developer-created-runtime.js` 的 `call` 分支）：
 
-   | 调用 | 所需权限 |
-   | --- | --- |
-   | `FluentOS.network.request` | `network.request` + 目标域在 `network.connect` |
-   | `FluentOS.storage.get/set/remove` | `storage.local` |
-   | `FluentOS.getLanguage()` / `getThemeMode()` 等读系统状态 | **不需要**（`system.*` 读分支不校验权限） |
-   | `FluentOS.openExternal(url)` | **不需要**，但**只接受 `https:`**（否则抛 `Only HTTPS links are allowed`） |
-   | `FluentOS.window.setTitle` | `window.manage`（本 App 不用，标题由窗口框架给） |
+   | 调用                                                     | 所需权限                                                                   |
+   | -------------------------------------------------------- | -------------------------------------------------------------------------- |
+   | `FluentOS.network.request`                               | `network.request` + 目标域在 `network.connect`                             |
+   | `FluentOS.storage.get/set/remove`                        | `storage.local`                                                            |
+   | `FluentOS.getLanguage()` / `getThemeMode()` 等读系统状态 | **不需要**（`system.*` 读分支不校验权限）                                  |
+   | `FluentOS.openExternal(url)`                             | **不需要**，但**只接受 `https:`**（否则抛 `Only HTTPS links are allowed`） |
+   | `FluentOS.window.setTitle`                               | `window.manage`（本 App 不用，标题由窗口框架给）                           |
 
    > ⚠️ **不要把这个 App 标成「只读校验」。** `_invokeApi` 里有
    > `if (profile.readOnly && !READONLY_METHODS.includes(method)) throw ...`，
@@ -83,14 +83,14 @@ https://yct.shangxiaoguan.top/api/v1/public
 
 ## 已实现页面
 
-| 页面 | 内容 |
-| --- | --- |
-| 首页 | 来源状态、各制式线路/站点统计、服务入口（外链打开）、最新公告 |
-| 线路 | 按制式筛选 → 线路详情（运营方、首末班、票价、途经站点序列） |
-| 站点 | 搜索 → 楼层结构、站内设施、换乘、出入口、周边站点 |
+| 页面 | 内容                                                                                  |
+| ---- | ------------------------------------------------------------------------------------- |
+| 首页 | 来源状态、各制式线路/站点统计、服务入口（外链打开）、最新公告                         |
+| 线路 | 按制式筛选 → 线路详情（运营方、首末班、票价、途经站点序列）                           |
+| 站点 | 搜索 → 楼层结构、站内设施、换乘、出入口、周边站点                                     |
 | 班次 | 出发/到达/日期查询 → 班次列表（时刻、线路、历时、票价、承运方、车型、进出站、运营日） |
-| 公告 | 按分类筛选 → 详情（内置极简 Markdown 渲染，全程 `textContent`，无 HTML 注入） |
-| 账户 | 设备授权登录 / 等待授权 / 已登录 / 各类失败态 |
+| 公告 | 按分类筛选 → 详情（内置极简 Markdown 渲染，全程 `textContent`，无 HTML 注入）         |
+| 账户 | 设备授权登录 / 等待授权 / 已登录 / 各类失败态                                         |
 
 中英双语完整覆盖（133 个键，中英一一对应），随系统语言实时切换且保留输入内容与滚动位置。
 
@@ -111,7 +111,7 @@ node <校验脚本>   # 语法 + i18n 键对齐 + 禁用 API 扫描 + 路径规�
    预览模式有两处额外放宽，安装后立即降级：
    - 预览态 iframe 额外给 `allow-same-origin`（源码注释写明是 developer-only）；
    - **预览态跳过全部权限校验**（`_ensurePermission` 里 `if (profile.preview === true) return true`）。
-   所以「预览里能拉数据」完全不能证明「安装后能拉数据」——必须实测授权弹窗与拒绝后的降级。
+     所以「预览里能拉数据」完全不能证明「安装后能拉数据」——必须实测授权弹窗与拒绝后的降级。
 2. **无 Cookie 依赖** —— 安装态下 `document.cookie` 为空、`localStorage` 访问抛异常，App 仍正常。
 3. **权限拒绝降级** —— 拒绝 `storage.local` 或 `network.request` 后，App 仍能打开，
    相关功能显示明确提示，且**不重复弹窗**（FluentOS 的拒绝是持久的）。

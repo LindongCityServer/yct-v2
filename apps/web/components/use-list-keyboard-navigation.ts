@@ -102,9 +102,8 @@ export function useListKeyboardNavigation({
       }
 
       if (event.key === ' ' && event.shiftKey) {
-        const selectTarget = items[currentIndex]?.querySelector<HTMLElement>(
-          '[data-keyboard-select]',
-        );
+        const selectTarget =
+          items[currentIndex]?.querySelector<HTMLElement>('[data-keyboard-select]');
         if (!selectTarget) {
           return;
         }

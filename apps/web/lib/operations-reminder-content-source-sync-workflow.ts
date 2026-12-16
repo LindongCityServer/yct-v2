@@ -25,18 +25,19 @@ export interface OperationsContentReminderSourceSyncResult {
   message: string;
 }
 
-export async function syncOperationsContentReminderRuleSource(input: {
-  actorId?: string;
-  actorType?: 'admin' | 'system';
-  forceRefresh?: boolean;
-  now?: string;
-} = {}): Promise<OperationsContentReminderSourceSyncResult> {
+export async function syncOperationsContentReminderRuleSource(
+  input: {
+    actorId?: string;
+    actorType?: 'admin' | 'system';
+    forceRefresh?: boolean;
+    now?: string;
+  } = {},
+): Promise<OperationsContentReminderSourceSyncResult> {
   const checkedAt = input.now ?? new Date().toISOString();
   const actorId = input.actorId?.trim() || 'internal_task';
   const actorType = input.actorType ?? (actorId === 'internal_task' ? 'system' : 'admin');
   const now = toTime(checkedAt);
-  const previousState =
-    await readOperationsReminderSourceState(operationsContentReminderSourceKey);
+  const previousState = await readOperationsReminderSourceState(operationsContentReminderSourceKey);
   const candidates = await listActiveContentReminderCandidates(now);
   const currentSignature = createActiveContentReminderSignature(candidates);
   const previousSignature = previousState?.signature;
@@ -70,7 +71,10 @@ export async function syncOperationsContentReminderRuleSource(input: {
     lastCheckedAt: checkedAt,
     lastChangedAt: changedAt,
     lastRefreshRequestedAt: refreshRequestedAt,
-    message: candidates.length > 0 ? `当前有 ${candidates.length} 条内容型运营提醒处于可见态。` : '当前没有处于可见态的内容型运营提醒。',
+    message:
+      candidates.length > 0
+        ? `当前有 ${candidates.length} 条内容型运营提醒处于可见态。`
+        : '当前没有处于可见态的内容型运营提醒。',
   });
 
   return {
@@ -83,12 +87,11 @@ export async function syncOperationsContentReminderRuleSource(input: {
     changedAt,
     refreshRequestedAt,
     refreshTriggered,
-    message:
-      refreshTriggered
-        ? changed
-          ? '内容型运营提醒可见性发生变化，已请求重算运营提醒投递。'
-          : '内容型运营提醒可见性未变化，但已按强制模式请求重算运营提醒投递。'
-        : '内容型运营提醒可见性未变化，无需重算运营提醒投递。',
+    message: refreshTriggered
+      ? changed
+        ? '内容型运营提醒可见性发生变化，已请求重算运营提醒投递。'
+        : '内容型运营提醒可见性未变化，但已按强制模式请求重算运营提醒投递。'
+      : '内容型运营提醒可见性未变化，无需重算运营提醒投递。',
   };
 }
 

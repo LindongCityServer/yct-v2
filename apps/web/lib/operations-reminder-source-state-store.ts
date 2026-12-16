@@ -30,7 +30,9 @@ export async function readOperationsReminderSourceState(
   return snapshot.sources.find((item) => item.sourceKey === sourceKey);
 }
 
-export async function listOperationsReminderSourceStates(): Promise<OperationsReminderSourceState[]> {
+export async function listOperationsReminderSourceStates(): Promise<
+  OperationsReminderSourceState[]
+> {
   const snapshot = await readSnapshot();
   return [...snapshot.sources].sort((left, right) => left.sourceKey.localeCompare(right.sourceKey));
 }
@@ -77,7 +79,9 @@ function normalizeState(state: OperationsReminderSourceState): OperationsReminde
   return {
     sourceKey: state.sourceKey.trim(),
     signature: normalizeOptionalText(state.signature),
-    candidateCount: Number.isFinite(state.candidateCount) ? Math.max(0, Math.trunc(state.candidateCount)) : 0,
+    candidateCount: Number.isFinite(state.candidateCount)
+      ? Math.max(0, Math.trunc(state.candidateCount))
+      : 0,
     sourceStatus: state.sourceStatus,
     message: normalizeOptionalText(state.message),
     lastCheckedAt: normalizeOptionalText(state.lastCheckedAt),
@@ -95,5 +99,8 @@ function resolveStorePath(): string {
   const config = readRuntimeConfig();
   return path.isAbsolute(config.operationsReminderSourceStateStorePath)
     ? config.operationsReminderSourceStateStorePath
-    : path.join(/*turbopackIgnore: true*/ process.cwd(), config.operationsReminderSourceStateStorePath);
+    : path.join(
+        /*turbopackIgnore: true*/ process.cwd(),
+        config.operationsReminderSourceStateStorePath,
+      );
 }

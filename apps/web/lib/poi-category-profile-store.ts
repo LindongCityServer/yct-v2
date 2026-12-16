@@ -18,7 +18,9 @@ export async function listPoiCategoryProfiles(): Promise<PoiCategory[]> {
   return [...snapshot.categories].sort(comparePoiCategories);
 }
 
-export async function replacePoiCategoryProfiles(categories: PoiCategory[]): Promise<PoiCategory[]> {
+export async function replacePoiCategoryProfiles(
+  categories: PoiCategory[],
+): Promise<PoiCategory[]> {
   const normalized = normalizeCategories(categories);
   await writeSnapshot({
     version: 1,

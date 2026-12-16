@@ -41,12 +41,16 @@ export async function readTravelJourneyTransferOptions(
   }
 
   const graph = mapSnapshot?.snapshot
-    ? buildVisualRoadGraph(mapSnapshot.snapshot.markers, spatialProfile.roadTiming.junctionSnapTolerance, {
-        defaultY: spatialProfile.defaultY,
-        defaultTravelMode: 'walk',
-        verticalTolerance: spatialProfile.verticalTolerance,
-        worldId: spatialProfile.worldId,
-      })
+    ? buildVisualRoadGraph(
+        mapSnapshot.snapshot.markers,
+        spatialProfile.roadTiming.junctionSnapTolerance,
+        {
+          defaultY: spatialProfile.defaultY,
+          defaultTravelMode: 'walk',
+          verticalTolerance: spatialProfile.verticalTolerance,
+          worldId: spatialProfile.worldId,
+        },
+      )
     : undefined;
   if (!graph) {
     return [];
@@ -131,9 +135,7 @@ function buildMapTransferOption(input: {
 function buildStationLocations(
   names: string[],
   mapSnapshot: MapMarkerSnapshot | undefined,
-  publishedTransit:
-    | Awaited<ReturnType<typeof readPublishedTransitEntitySnapshot>>
-    | undefined,
+  publishedTransit: Awaited<ReturnType<typeof readPublishedTransitEntitySnapshot>> | undefined,
 ): Map<string, StationLocation> {
   const coordinatesByName = new Map<string, StationLocation>();
   for (const station of publishedTransit?.stations ?? []) {
@@ -184,7 +186,10 @@ function countJunctions(
       .map((node) => roadCoordinateKey(node.coordinate)),
   );
   return new Set(
-    coordinates.slice(1, -1).map(roadCoordinateKey).filter((key) => junctions.has(key)),
+    coordinates
+      .slice(1, -1)
+      .map(roadCoordinateKey)
+      .filter((key) => junctions.has(key)),
   ).size;
 }
 

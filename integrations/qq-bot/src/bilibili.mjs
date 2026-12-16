@@ -76,11 +76,7 @@ export async function fetchBilibiliVideo(url, { fetchImpl = fetch, timeoutMs = 1
 }
 
 export function formatBilibiliVideo(video) {
-  return [
-    `B站视频：${video.title}`,
-    video.owner ? `UP：${video.owner}` : '',
-    video.url,
-  ]
+  return [`B站视频：${video.title}`, video.owner ? `UP：${video.owner}` : '', video.url]
     .filter(Boolean)
     .join('\n');
 }

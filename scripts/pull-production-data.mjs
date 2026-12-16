@@ -69,7 +69,9 @@ function parseArgs(argv) {
           .filter(Boolean);
         const unknown = scopes.filter((scope) => !allScopes.includes(scope));
         if (unknown.length > 0) {
-          throw new Error(`--only 不支持的取值：${unknown.join(', ')}（可选 ${allScopes.join('/')}）`);
+          throw new Error(
+            `--only 不支持的取值：${unknown.join(', ')}（可选 ${allScopes.join('/')}）`,
+          );
         }
         options.only = scopes;
         break;
@@ -296,7 +298,9 @@ function countBy(items, keyOf) {
 
 function sortCounts(counts) {
   return Object.fromEntries(
-    Object.entries(counts).sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0])),
+    Object.entries(counts).sort(
+      (left, right) => right[1] - left[1] || left[0].localeCompare(right[0]),
+    ),
   );
 }
 
@@ -371,9 +375,7 @@ function buildSummary({ scope, snapshots, normalized, warnings, tokenSource }) {
   const linesByMode = sortCounts(countBy(lines, (line) => line.mode));
   const tripsByKind = sortCounts(countBy(trips, (trip) => trip.serviceKind));
   const markersByCategory = sortCounts(countBy(markers, (marker) => marker.categoryId));
-  const linesWithDepartureTimes = timetables.filter(
-    (item) => countDepartureTimes(item) > 0,
-  ).length;
+  const linesWithDepartureTimes = timetables.filter((item) => countDepartureTimes(item) > 0).length;
   const totalDepartureTimes = timetables.reduce((sum, item) => sum + countDepartureTimes(item), 0);
 
   return {
@@ -437,7 +439,10 @@ function buildSummaryMarkdown(summary, publicCounts) {
     lines.push(`- ${kind}：${count}`);
   }
   lines.push('', '### 标记按分类', '');
-  for (const [category, count] of Object.entries(summary.breakdown.markersByCategory).slice(0, 30)) {
+  for (const [category, count] of Object.entries(summary.breakdown.markersByCategory).slice(
+    0,
+    30,
+  )) {
     lines.push(`- ${category}：${count}`);
   }
 
@@ -518,9 +523,16 @@ async function main() {
 
   if (token) {
     try {
-      const probe = await fetchJson(joinUrl(options.productionBase, '/api/admin/remote/batch'), token);
+      const probe = await fetchJson(
+        joinUrl(options.productionBase, '/api/admin/remote/batch'),
+        token,
+      );
       await writeJson(path.join(rawDir, 'admin-remote-batch-catalog.json'), probe.json);
-      requestLog.push({ path: '/api/admin/remote/batch', status: probe.status, bytes: probe.bytes });
+      requestLog.push({
+        path: '/api/admin/remote/batch',
+        status: probe.status,
+        bytes: probe.bytes,
+      });
       console.log(
         `Token 校验：OK（远程批量接口开放 ${probe.json?.resources?.length ?? '?'} 类资源）`,
       );
@@ -540,7 +552,11 @@ async function main() {
     { key: 'admin-poi-submissions', path: '/api/admin/map/poi-submissions', scope: 'pois' },
     { key: 'admin-poi-categories', path: '/api/admin/map/poi-categories', scope: 'categories' },
     { key: 'admin-transit-datasets', path: '/api/admin/transit/datasets', scope: 'routes' },
-    { key: 'admin-transit-mode-profiles', path: '/api/admin/transit/mode-profiles', scope: 'routes' },
+    {
+      key: 'admin-transit-mode-profiles',
+      path: '/api/admin/transit/mode-profiles',
+      scope: 'routes',
+    },
     {
       key: 'admin-travel-schedule-revisions',
       path: '/api/admin/travel/schedule-revisions',
@@ -718,7 +734,10 @@ async function main() {
       items: timetables,
     });
     if (raw['public-transit-overview']) {
-      await writeJson(path.join(dataDir, 'routes', 'public-overview.json'), raw['public-transit-overview']);
+      await writeJson(
+        path.join(dataDir, 'routes', 'public-overview.json'),
+        raw['public-transit-overview'],
+      );
     }
   }
 
@@ -782,7 +801,10 @@ async function main() {
       });
     }
     if (raw['public-travel-schedules']) {
-      await writeJson(path.join(dataDir, 'schedules', 'public-schedules.json'), raw['public-travel-schedules']);
+      await writeJson(
+        path.join(dataDir, 'schedules', 'public-schedules.json'),
+        raw['public-travel-schedules'],
+      );
     }
   }
 
@@ -827,10 +849,20 @@ async function main() {
   console.log(`  地图标记    ${summary.counts.markers}`);
   console.log(`  已发布 POI  ${summary.counts.publishedPois}`);
   console.log(`  分类        ${summary.counts.categories}`);
-  console.log(`  线路        ${summary.counts.lines}（${Object.entries(summary.breakdown.linesByMode).map(([mode, count]) => `${mode}=${count}`).join(' ')}）`);
+  console.log(
+    `  线路        ${summary.counts.lines}（${Object.entries(summary.breakdown.linesByMode)
+      .map(([mode, count]) => `${mode}=${count}`)
+      .join(' ')}）`,
+  );
   console.log(`  站点        ${summary.counts.stations}`);
-  console.log(`  线路内班次  ${summary.counts.totalDepartureTimes} 个时刻，覆盖 ${summary.counts.linesWithDepartureTimes} 条线路`);
-  console.log(`  班次行程    ${summary.counts.trips}（${Object.entries(summary.breakdown.tripsByKind).map(([kind, count]) => `${kind}=${count}`).join(' ')}）`);
+  console.log(
+    `  线路内班次  ${summary.counts.totalDepartureTimes} 个时刻，覆盖 ${summary.counts.linesWithDepartureTimes} 条线路`,
+  );
+  console.log(
+    `  班次行程    ${summary.counts.trips}（${Object.entries(summary.breakdown.tripsByKind)
+      .map(([kind, count]) => `${kind}=${count}`)
+      .join(' ')}）`,
+  );
   if (publicCounts) {
     console.log(
       `  公开核对    线路 ${publicCounts.lines} / 班次 ${publicCounts.trips} / 标记 ${publicCounts.markers} / 分类 ${publicCounts.categories}`,

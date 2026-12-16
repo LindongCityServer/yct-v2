@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  normalizeGroupNotices,
-  renderGroupNotice,
-  resolveGroupNotice,
-} from '../src/notices.mjs';
+import { normalizeGroupNotices, renderGroupNotice, resolveGroupNotice } from '../src/notices.mjs';
 
 test('按群选择入群、被踢和退群文案', () => {
   const notices = normalizeGroupNotices({
     groups: {
-      '1062878744': {
+      1062878744: {
         name: '临东茶话会',
         welcome: '欢迎 {name}（{id}）',
         kick: '{name} 被踢出',

@@ -427,163 +427,168 @@ function PoolDialog({
   };
 
   return (
-    <Modal labelledBy="transit-trip-label-pool-dialog-title" className="admin-transit-dialog transit-trip-label-pool-dialog" as="div" onBackdropClick={() => onCancel}>
-        <div className="section-heading">
-          <h2 id="transit-trip-label-pool-dialog-title">
-            {draft.isNew ? '新建标签池' : '编辑标签池'}
-          </h2>
-          <span className="muted">{`${labelCount} 个标签`}</span>
-        </div>
+    <Modal
+      labelledBy="transit-trip-label-pool-dialog-title"
+      className="admin-transit-dialog transit-trip-label-pool-dialog"
+      as="div"
+      onBackdropClick={() => onCancel}
+    >
+      <div className="section-heading">
+        <h2 id="transit-trip-label-pool-dialog-title">
+          {draft.isNew ? '新建标签池' : '编辑标签池'}
+        </h2>
+        <span className="muted">{`${labelCount} 个标签`}</span>
+      </div>
+      <label>
+        标题
+        <input
+          type="text"
+          maxLength={40}
+          value={draft.name}
+          autoFocus
+          onChange={(event) => onChange({ name: event.currentTarget.value })}
+        />
+      </label>
+      <label>
+        标签（每行一个）
+        <textarea
+          rows={8}
+          value={draft.labelsText}
+          onChange={(event) => onChange({ labelsText: event.currentTarget.value })}
+        />
+      </label>
+      <div className="transit-trip-label-batch">
         <label>
-          标题
-          <input
-            type="text"
-            maxLength={40}
-            value={draft.name}
-            autoFocus
-            onChange={(event) => onChange({ name: event.currentTarget.value })}
-          />
+          文本批量添加
+          <span className="transit-trip-label-batch-row">
+            <input
+              type="text"
+              value={batchText}
+              placeholder="例如：临东1-临东30，临东32"
+              onChange={(event) => setBatchText(event.currentTarget.value)}
+            />
+            <button type="button" disabled={busy} onClick={appendFromText}>
+              追加
+            </button>
+          </span>
         </label>
         <label>
-          标签（每行一个）
-          <textarea
-            rows={8}
-            value={draft.labelsText}
-            onChange={(event) => onChange({ labelsText: event.currentTarget.value })}
-          />
+          号段批量添加
+          <span className="transit-trip-label-range-row">
+            <input
+              type="text"
+              value={batch.rangePrefix}
+              placeholder="前缀"
+              maxLength={20}
+              onChange={(event) => {
+                // 事件对象在状态更新回调执行前会被置空，先取值再更新。
+                const value = event.currentTarget.value;
+                setBatch((current) => ({ ...current, rangePrefix: value }));
+              }}
+            />
+            <input
+              type="number"
+              min={0}
+              value={batch.rangeStart}
+              aria-label="起始号"
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setBatch((current) => ({ ...current, rangeStart: value }));
+              }}
+            />
+            <span>至</span>
+            <input
+              type="number"
+              min={0}
+              value={batch.rangeEnd}
+              aria-label="结束号"
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setBatch((current) => ({ ...current, rangeEnd: value }));
+              }}
+            />
+            <input
+              type="number"
+              min={0}
+              max={6}
+              value={batch.rangeWidth}
+              aria-label="位宽"
+              placeholder="位宽"
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setBatch((current) => ({ ...current, rangeWidth: value }));
+              }}
+            />
+            <button type="button" disabled={busy} onClick={appendFromRange}>
+              追加
+            </button>
+          </span>
         </label>
-        <div className="transit-trip-label-batch">
+        {batch.rangeError ? <small className="muted">{batch.rangeError}</small> : null}
+      </div>
+      <label>
+        标签规则
+        <input
+          type="text"
+          maxLength={120}
+          value={draft.ruleText}
+          placeholder="留空时列表显示“手动维护”"
+          onChange={(event) => onChange({ ruleText: event.currentTarget.value })}
+        />
+      </label>
+      <fieldset className="transit-trip-label-pool-limits">
+        <legend>排班约束</legend>
+        <p className="muted">
+          连续值乘累计各段运行时间与终点短等待，不含强制休息；达到任一上限后等待强制休息时长，再就近发出下一班。
+        </p>
+        <div>
           <label>
-            文本批量添加
-            <span className="transit-trip-label-batch-row">
-              <input
-                type="text"
-                value={batchText}
-                placeholder="例如：临东1-临东30，临东32"
-                onChange={(event) => setBatchText(event.currentTarget.value)}
-              />
-              <button type="button" disabled={busy} onClick={appendFromText}>
-                追加
-              </button>
-            </span>
+            最大连续班次数（0–999）
+            <input
+              type="number"
+              min={0}
+              max={999}
+              value={draft.maxConsecutiveTrips}
+              placeholder="不限制"
+              onChange={(event) => onChange({ maxConsecutiveTrips: event.currentTarget.value })}
+            />
           </label>
           <label>
-            号段批量添加
-            <span className="transit-trip-label-range-row">
-              <input
-                type="text"
-                value={batch.rangePrefix}
-                placeholder="前缀"
-                maxLength={20}
-                onChange={(event) => {
-                  // 事件对象在状态更新回调执行前会被置空，先取值再更新。
-                  const value = event.currentTarget.value;
-                  setBatch((current) => ({ ...current, rangePrefix: value }));
-                }}
-              />
-              <input
-                type="number"
-                min={0}
-                value={batch.rangeStart}
-                aria-label="起始号"
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setBatch((current) => ({ ...current, rangeStart: value }));
-                }}
-              />
-              <span>至</span>
-              <input
-                type="number"
-                min={0}
-                value={batch.rangeEnd}
-                aria-label="结束号"
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setBatch((current) => ({ ...current, rangeEnd: value }));
-                }}
-              />
-              <input
-                type="number"
-                min={0}
-                max={6}
-                value={batch.rangeWidth}
-                aria-label="位宽"
-                placeholder="位宽"
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setBatch((current) => ({ ...current, rangeWidth: value }));
-                }}
-              />
-              <button type="button" disabled={busy} onClick={appendFromRange}>
-                追加
-              </button>
-            </span>
+            最大连续值乘时长（分钟，0–1440）
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              value={draft.maxContinuousWorkMinutes}
+              placeholder="240"
+              onChange={(event) =>
+                onChange({ maxContinuousWorkMinutes: event.currentTarget.value })
+              }
+            />
           </label>
-          {batch.rangeError ? <small className="muted">{batch.rangeError}</small> : null}
+          <label>
+            强制休息时长（分钟，0–1440）
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              value={draft.mandatoryRestMinutes}
+              placeholder="120"
+              onChange={(event) => onChange({ mandatoryRestMinutes: event.currentTarget.value })}
+            />
+          </label>
         </div>
-        <label>
-          标签规则
-          <input
-            type="text"
-            maxLength={120}
-            value={draft.ruleText}
-            placeholder="留空时列表显示“手动维护”"
-            onChange={(event) => onChange({ ruleText: event.currentTarget.value })}
-          />
-        </label>
-        <fieldset className="transit-trip-label-pool-limits">
-          <legend>排班约束</legend>
-          <p className="muted">
-            连续值乘累计各段运行时间与终点短等待，不含强制休息；达到任一上限后等待强制休息时长，再就近发出下一班。
-          </p>
-          <div>
-            <label>
-              最大连续班次数（0–999）
-              <input
-                type="number"
-                min={0}
-                max={999}
-                value={draft.maxConsecutiveTrips}
-                placeholder="不限制"
-                onChange={(event) => onChange({ maxConsecutiveTrips: event.currentTarget.value })}
-              />
-            </label>
-            <label>
-              最大连续值乘时长（分钟，0–1440）
-              <input
-                type="number"
-                min={0}
-                max={1440}
-                value={draft.maxContinuousWorkMinutes}
-                placeholder="240"
-                onChange={(event) =>
-                  onChange({ maxContinuousWorkMinutes: event.currentTarget.value })
-                }
-              />
-            </label>
-            <label>
-              强制休息时长（分钟，0–1440）
-              <input
-                type="number"
-                min={0}
-                max={1440}
-                value={draft.mandatoryRestMinutes}
-                placeholder="120"
-                onChange={(event) => onChange({ mandatoryRestMinutes: event.currentTarget.value })}
-              />
-            </label>
-          </div>
-        </fieldset>
-        {error ? <p className="muted admin-poi-dialog-error">{error}</p> : null}
-        <div className="admin-content-actions">
-          <button type="button" disabled={busy} onClick={onCancel}>
-            取消
-          </button>
-          <button type="button" disabled={busy} onClick={() => onSubmit(draft)}>
-            {draft.isNew ? '创建标签池' : '保存标签池'}
-          </button>
-        </div>
-      </Modal>
+      </fieldset>
+      {error ? <p className="muted admin-poi-dialog-error">{error}</p> : null}
+      <div className="admin-content-actions">
+        <button type="button" disabled={busy} onClick={onCancel}>
+          取消
+        </button>
+        <button type="button" disabled={busy} onClick={() => onSubmit(draft)}>
+          {draft.isNew ? '创建标签池' : '保存标签池'}
+        </button>
+      </div>
+    </Modal>
   );
 }
 

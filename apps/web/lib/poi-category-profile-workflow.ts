@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoiCategory, YctEvent, YctEventPayloadMap, YctEventType } from '@yct/contracts';
 import { publishDomainEvent } from './app-event-bus';
-import {
-  listPoiCategoryProfiles,
-  replacePoiCategoryProfiles,
-} from './poi-category-profile-store';
+import { listPoiCategoryProfiles, replacePoiCategoryProfiles } from './poi-category-profile-store';
 import { clearPoiCategoryCache } from './poi-categories';
 
 export interface PoiCategoryProfileUpdateResult {

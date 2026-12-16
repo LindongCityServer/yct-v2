@@ -65,9 +65,11 @@ function comparePoiConflictDecisions(
   left: StoredPoiConflictDecision,
   right: StoredPoiConflictDecision,
 ): number {
-  return right.decidedAt.localeCompare(left.decidedAt)
-    || left.submissionId.localeCompare(right.submissionId)
-    || left.markerId.localeCompare(right.markerId);
+  return (
+    right.decidedAt.localeCompare(left.decidedAt) ||
+    left.submissionId.localeCompare(right.submissionId) ||
+    left.markerId.localeCompare(right.markerId)
+  );
 }
 
 async function readSnapshot(): Promise<PoiConflictDecisionSnapshot> {

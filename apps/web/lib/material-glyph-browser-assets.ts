@@ -1,7 +1,4 @@
-import type {
-  MetroArrowIconAssetName,
-  MetroFacilityIconAssetName,
-} from './metro-wayfinding';
+import type { MetroArrowIconAssetName, MetroFacilityIconAssetName } from './metro-wayfinding';
 import type { MetroWayfindingSvgAssets, MetroWayfindingSvgMarkup } from './metro-wayfinding-svg';
 import type { MaterialGlyphAssets } from './material-glyph-assets';
 

@@ -60,9 +60,13 @@ test('content-assets without an allowed origin are skipped instead of sending a 
 });
 
 test('whitelisted remote https images are optimized', () => {
-  const src = buildProgressiveImageOptimizerSrc('https://yct.shangxiaoguan.top/media/sample.jpg', 256, {
-    basePath: '',
-  });
+  const src = buildProgressiveImageOptimizerSrc(
+    'https://yct.shangxiaoguan.top/media/sample.jpg',
+    256,
+    {
+      basePath: '',
+    },
+  );
   assert.equal(decodeUrl(src), 'https://yct.shangxiaoguan.top/media/sample.jpg');
 });
 
@@ -74,9 +78,18 @@ test('remote images outside the whitelist are not sent to the optimizer', () => 
 });
 
 test('unsupported sources are skipped', () => {
-  assert.equal(buildProgressiveImageOptimizerSrc('/assets/icon.svg', 256, { basePath: '' }), undefined);
-  assert.equal(buildProgressiveImageOptimizerSrc('data:image/png;base64,AAAA', 256, { basePath: '' }), undefined);
-  assert.equal(buildProgressiveImageOptimizerSrc('blob:https://yct.example/abc', 256, { basePath: '' }), undefined);
+  assert.equal(
+    buildProgressiveImageOptimizerSrc('/assets/icon.svg', 256, { basePath: '' }),
+    undefined,
+  );
+  assert.equal(
+    buildProgressiveImageOptimizerSrc('data:image/png;base64,AAAA', 256, { basePath: '' }),
+    undefined,
+  );
+  assert.equal(
+    buildProgressiveImageOptimizerSrc('blob:https://yct.example/abc', 256, { basePath: '' }),
+    undefined,
+  );
   assert.equal(
     buildProgressiveImageOptimizerSrc('/_next/image?url=%2Fa&w=256&q=75', 256, { basePath: '' }),
     undefined,

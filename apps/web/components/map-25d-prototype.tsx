@@ -138,7 +138,8 @@ export function Map25DPrototype() {
         visible
       />
       <div className="map-25d-proto-note">
-        10 格网格；北侧两块在 z=-60，南侧裙房在 z=10，右侧两块相交。体块应贴合网格、南侧压北侧、相交块按深度遮挡。
+        10 格网格；北侧两块在 z=-60，南侧裙房在
+        z=10，右侧两块相交。体块应贴合网格、南侧压北侧、相交块按深度遮挡。
       </div>
     </div>
   );

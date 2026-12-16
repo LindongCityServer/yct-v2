@@ -38,8 +38,14 @@ function main() {
 
   const from = options.from
     ? resolveBoundary(options.from)
-    : { ref: null, date: new Date(latestRelease(notes).releasedAt), label: latestRelease(notes).releasedAt };
-  const to = options.to ? resolveBoundary(options.to) : { ref: null, date: new Date(), label: '当前时间' };
+    : {
+        ref: null,
+        date: new Date(latestRelease(notes).releasedAt),
+        label: latestRelease(notes).releasedAt,
+      };
+  const to = options.to
+    ? resolveBoundary(options.to)
+    : { ref: null, date: new Date(), label: '当前时间' };
   const unreleasedPullRequests = selectPullRequests(pullRequests, from, to);
 
   const windows = releases.map((release, index) => {
@@ -62,10 +68,18 @@ function main() {
   );
 
   const sections = [];
-  sections.push(renderSection('unreleased', 'Unreleased', renderUnreleased(unreleasedPullRequests, from, to)));
+  sections.push(
+    renderSection('unreleased', 'Unreleased', renderUnreleased(unreleasedPullRequests, from, to)),
+  );
   for (let index = 0; index <= newestIndexWithPullRequests; index += 1) {
     const window = windows[index];
-    sections.push(renderSection(`release:${window.release.version}`, `${window.release.version} — ${formatDate(window.release.releasedAt).slice(0, 10)}`, renderRelease(window)));
+    sections.push(
+      renderSection(
+        `release:${window.release.version}`,
+        `${window.release.version} — ${formatDate(window.release.releasedAt).slice(0, 10)}`,
+        renderRelease(window),
+      ),
+    );
   }
 
   const historicalReleases = windows.slice(newestIndexWithPullRequests + 1);

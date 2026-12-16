@@ -19,10 +19,7 @@ import {
   markPushDeliverySkipped,
   upsertPushDelivery,
 } from './notification-delivery-store';
-import {
-  findPushPreferenceByUserId,
-  listPushPreferences,
-} from './notification-preference-store';
+import { findPushPreferenceByUserId, listPushPreferences } from './notification-preference-store';
 import {
   listActivePushSubscriptions,
   listActivePushSubscriptionsForUser,
@@ -52,12 +49,7 @@ export async function queueTripReminderPushDelivery(
 
   if (!preference?.enabled || !preference.enabledTypes.includes('trip')) {
     const { delivery } = await upsertPushDelivery({
-      sourceKey: createSourceKey(
-        'trip_reminder',
-        userId,
-        event.payload.reminderId,
-        'preference',
-      ),
+      sourceKey: createSourceKey('trip_reminder', userId, event.payload.reminderId, 'preference'),
       sourceType: 'trip_reminder',
       sourceId: event.payload.reminderId,
       userId,

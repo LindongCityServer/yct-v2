@@ -51,10 +51,7 @@ import {
   resolveTransitLineMaterialInput,
   resolveTransitStationMaterialInput,
 } from './material-transit-source';
-import {
-  collectMetroWayfindingTexts,
-  parseMetroWayfindingLayout,
-} from './metro-wayfinding';
+import { collectMetroWayfindingTexts, parseMetroWayfindingLayout } from './metro-wayfinding';
 import { buildMaterialTemplateTextSignature } from './material-text-signature';
 import {
   describeMaterialCanvasLockError,

@@ -1,5 +1,8 @@
 import { SecondaryShell } from '../../../components/app-shell';
-import { TransitScreenDetailPanel, TransitScreenEmptyState } from '../../../components/transit-screen-detail-panel';
+import {
+  TransitScreenDetailPanel,
+  TransitScreenEmptyState,
+} from '../../../components/transit-screen-detail-panel';
 import { getPageMetadata } from '../../../lib/site-metadata';
 import { readTransitScreenSnapshot } from '../../../lib/transit-screen';
 

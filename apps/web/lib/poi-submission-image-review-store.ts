@@ -64,9 +64,11 @@ function compareImageReviews(
   left: StoredPoiSubmissionImageReview,
   right: StoredPoiSubmissionImageReview,
 ): number {
-  return right.reviewedAt.localeCompare(left.reviewedAt)
-    || left.submissionId.localeCompare(right.submissionId)
-    || left.imageUrl.localeCompare(right.imageUrl);
+  return (
+    right.reviewedAt.localeCompare(left.reviewedAt) ||
+    left.submissionId.localeCompare(right.submissionId) ||
+    left.imageUrl.localeCompare(right.imageUrl)
+  );
 }
 
 async function readSnapshot(): Promise<PoiSubmissionImageReviewSnapshot> {

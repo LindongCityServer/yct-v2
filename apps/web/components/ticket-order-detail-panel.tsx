@@ -231,11 +231,7 @@ export function TicketOrderDetailPanel({
         >
           {isCancelling ? t('ticketOrderDraft.canceling') : t('ticketOrderDraft.cancelDraft')}
         </Button>
-        <ButtonLink
-          variant="secondary"
-          href={appPath('/travel/schedules')}
-          icon="departure_board"
-        >
+        <ButtonLink variant="secondary" href={appPath('/travel/schedules')} icon="departure_board">
           {t('travel.schedules.action')}
         </ButtonLink>
         <ButtonLink variant="secondary" href={appPath('/account')} icon="manage_accounts">

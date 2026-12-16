@@ -59,87 +59,92 @@ export function MaterialSaveDownloadDialog({
   };
   return (
     <EditorDialogPortal>
-      <Modal labelledBy="material-save-download-title" backdropClassName="editor-dialog-backdrop" className="transit-wayfinding-export-dialog" onBackdropClick={() => onClose()}>
-          <header>
-            <div>
-              <span>保存与下载</span>
-              <h2 id="material-save-download-title">保存、审核与下载</h2>
-            </div>
-            <IconButton variant="icon" icon="close" label="关闭" onClick={onClose} />
-          </header>
-          {canvas && onCanvasSizeChange ? (
-            <div className="transit-wayfinding-export-canvas">
-              <Field label="画布宽度（米）">
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  min={0.25}
-                  max={64}
-                  step={0.25}
-                  value={canvas.widthM}
-                  disabled={busy || canvasLocks?.width}
-                  onChange={(event) => updateCanvasSide('widthM', event.currentTarget.value)}
-                />
-              </Field>
-              <Field label="画布高度（米）">
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  min={0.25}
-                  max={64}
-                  step={0.25}
-                  value={canvas.heightM}
-                  disabled={busy || canvasLocks?.height}
-                  onChange={(event) => updateCanvasSide('heightM', event.currentTarget.value)}
-                />
-              </Field>
-            </div>
-          ) : null}
-          {showPxPerMeter && pxPerMeter !== undefined && onPxPerMeterChange ? (
-            <Field
-              label="每格像素数"
-              className="transit-wayfinding-export-density"
-              hint={
-                <>
-                  输出尺寸：{outputWidthPx ?? '—'} × {outputHeightPx ?? '—'} px
-                  {maxPxPerMeter ? ` · 上限 ${maxPxPerMeter} px/米` : ''}
-                </>
-              }
-            >
+      <Modal
+        labelledBy="material-save-download-title"
+        backdropClassName="editor-dialog-backdrop"
+        className="transit-wayfinding-export-dialog"
+        onBackdropClick={() => onClose()}
+      >
+        <header>
+          <div>
+            <span>保存与下载</span>
+            <h2 id="material-save-download-title">保存、审核与下载</h2>
+          </div>
+          <IconButton variant="icon" icon="close" label="关闭" onClick={onClose} />
+        </header>
+        {canvas && onCanvasSizeChange ? (
+          <div className="transit-wayfinding-export-canvas">
+            <Field label="画布宽度（米）">
               <Input
                 type="number"
-                inputMode="numeric"
-                min={16}
-                max={maxPxPerMeter ?? 4096}
-                step={8}
-                value={pxPerMeter}
-                disabled={busy}
-                onChange={(event) => {
-                  const value = Number(event.currentTarget.value);
-                  if (Number.isFinite(value) && value > 0) {
-                    onPxPerMeterChange(Math.min(value, maxPxPerMeter ?? 4096));
-                  }
-                }}
+                inputMode="decimal"
+                min={0.25}
+                max={64}
+                step={0.25}
+                value={canvas.widthM}
+                disabled={busy || canvasLocks?.width}
+                onChange={(event) => updateCanvasSide('widthM', event.currentTarget.value)}
               />
             </Field>
-          ) : null}
-          <p className="transit-wayfinding-export-note">{downloadNote}</p>
-          <div className="transit-wayfinding-export-actions">
-            {canExportProject && onExportProject ? (
-              <Button variant="secondary" icon="save" disabled={busy} onClick={onExportProject}>
-                导出工程
-              </Button>
-            ) : null}
-            {onSubmitReview ? (
-              <Button variant="secondary" icon="publish" disabled={busy} onClick={onSubmitReview}>
-                提交审核
-              </Button>
-            ) : null}
-            <Button icon="download" disabled={busy} onClick={onDownload}>
-              下载图片
-            </Button>
+            <Field label="画布高度（米）">
+              <Input
+                type="number"
+                inputMode="decimal"
+                min={0.25}
+                max={64}
+                step={0.25}
+                value={canvas.heightM}
+                disabled={busy || canvasLocks?.height}
+                onChange={(event) => updateCanvasSide('heightM', event.currentTarget.value)}
+              />
+            </Field>
           </div>
-        </Modal>
+        ) : null}
+        {showPxPerMeter && pxPerMeter !== undefined && onPxPerMeterChange ? (
+          <Field
+            label="每格像素数"
+            className="transit-wayfinding-export-density"
+            hint={
+              <>
+                输出尺寸：{outputWidthPx ?? '—'} × {outputHeightPx ?? '—'} px
+                {maxPxPerMeter ? ` · 上限 ${maxPxPerMeter} px/米` : ''}
+              </>
+            }
+          >
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={16}
+              max={maxPxPerMeter ?? 4096}
+              step={8}
+              value={pxPerMeter}
+              disabled={busy}
+              onChange={(event) => {
+                const value = Number(event.currentTarget.value);
+                if (Number.isFinite(value) && value > 0) {
+                  onPxPerMeterChange(Math.min(value, maxPxPerMeter ?? 4096));
+                }
+              }}
+            />
+          </Field>
+        ) : null}
+        <p className="transit-wayfinding-export-note">{downloadNote}</p>
+        <div className="transit-wayfinding-export-actions">
+          {canExportProject && onExportProject ? (
+            <Button variant="secondary" icon="save" disabled={busy} onClick={onExportProject}>
+              导出工程
+            </Button>
+          ) : null}
+          {onSubmitReview ? (
+            <Button variant="secondary" icon="publish" disabled={busy} onClick={onSubmitReview}>
+              提交审核
+            </Button>
+          ) : null}
+          <Button icon="download" disabled={busy} onClick={onDownload}>
+            下载图片
+          </Button>
+        </div>
+      </Modal>
     </EditorDialogPortal>
   );
 }

@@ -22,7 +22,10 @@ const history = JSON.parse(readFileSync(historyPath, 'utf8'));
 const releases = [...(notes.releases ?? []), ...(history.releases ?? [])];
 
 const esc = (s) =>
-  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
 
 const categoryLabel = { feat: '新功能', fix: '修复', perf: '性能', style: '样式' };
 
@@ -53,7 +56,9 @@ const releaseCards = releases
         </li>`;
       })
       .join('\n');
-    const bump = release.bump ? `<span class="bump bump-${esc(release.bump)}">${esc(bumpLabel[release.bump] ?? release.bump)}</span>` : '';
+    const bump = release.bump
+      ? `<span class="bump bump-${esc(release.bump)}">${esc(bumpLabel[release.bump] ?? release.bump)}</span>`
+      : '';
     return `<details class="release"${open}>
       <summary>
         <span class="version">${esc(release.version)}</span>

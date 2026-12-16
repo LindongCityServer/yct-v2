@@ -1,6 +1,10 @@
 import QRCode from 'qrcode';
 import { NextResponse } from 'next/server';
-import { parseQqBotCardPayload, renderQqBotCardPng, type QqBotCard } from '../../../../lib/qq-bot-card';
+import {
+  parseQqBotCardPayload,
+  renderQqBotCardPng,
+  type QqBotCard,
+} from '../../../../lib/qq-bot-card';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
