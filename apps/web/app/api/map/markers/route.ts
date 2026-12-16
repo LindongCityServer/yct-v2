@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server';
 import { UnminedCustomMarkerProvider } from '@yct/adapters';
 import type { EntityTranslationRecord, MapMarkerSnapshot, MapSpatialProfile } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
-import { markResponsePubliclyCacheable } from '../../../../lib/http-cache';
+import {
+  markResponseNoStore,
+  markResponsePubliclyCacheable,
+} from '../../../../lib/http-cache';
 import {
   roadNameTranslationEntityId,
   mapMarkerLabelTranslationEntityId,
@@ -155,19 +158,21 @@ export async function GET() {
       return markResponsePubliclyCacheable(NextResponse.json(response), 30);
     }
 
-    return NextResponse.json(
-      {
-        meta: createApiMeta(
-          'unavailable',
-          error instanceof Error ? error.message : '标记点源暂不可用。',
-        ),
-        snapshot: {
-          fetchedAt: new Date().toISOString(),
-          markers: [],
-        } satisfies MapMarkerSnapshot,
-        iconBaseUrl,
-      },
-      { status: 502 },
+    return markResponseNoStore(
+      NextResponse.json(
+        {
+          meta: createApiMeta(
+            'unavailable',
+            error instanceof Error ? error.message : '标记点源暂不可用。',
+          ),
+          snapshot: {
+            fetchedAt: new Date().toISOString(),
+            markers: [],
+          } satisfies MapMarkerSnapshot,
+          iconBaseUrl,
+        },
+        { status: 502 },
+      ),
     );
   }
 }

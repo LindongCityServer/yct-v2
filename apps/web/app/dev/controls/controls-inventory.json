@@ -7,7 +7,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -43,7 +42,6 @@
         "apps/web/app/account/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/account-login-entry.tsx",
         "apps/web/components/account-logout-entry.tsx",
@@ -86,7 +84,6 @@
         "apps/web/app/admin/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-analytics-overview.tsx",
         "apps/web/components/admin-home-overview.tsx",
@@ -125,7 +122,6 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-api-token-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -163,7 +159,6 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-analytics-events-panel.tsx",
         "apps/web/components/admin-audit-events-panel.tsx",
@@ -204,7 +199,6 @@
         "apps/web/app/admin/map-areas/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-administrative-area-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -242,7 +236,6 @@
         "apps/web/app/admin/map-areas/editor/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-administrative-area-workbench.tsx",
         "apps/web/components/admin-poi-description.tsx",
@@ -302,7 +295,6 @@
         "apps/web/app/admin/map-poi/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-poi-description.tsx",
         "apps/web/components/admin-poi-panel.tsx",
@@ -360,7 +352,6 @@
         "apps/web/app/admin/map-poi/editor/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-poi-description.tsx",
         "apps/web/components/admin-poi-editor-page.tsx",
@@ -418,7 +409,6 @@
         "apps/web/app/admin/map-poi/intro-editor/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-poi-description.tsx",
         "apps/web/components/admin-poi-intro-editor-page.tsx",
@@ -476,7 +466,6 @@
         "apps/web/app/admin/map-settings/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-map-settings-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -514,7 +503,6 @@
         "apps/web/app/admin/materials/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-materials-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -557,7 +545,6 @@
         "apps/web/app/admin/memberships/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-membership-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -595,7 +582,6 @@
         "apps/web/app/admin/operations/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-operations-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -637,7 +623,6 @@
         "apps/web/app/admin/operations/editor/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-markdown-editor-page.tsx",
         "apps/web/components/admin-markdown-editor-workspace.tsx",
@@ -692,7 +677,6 @@
         "apps/web/app/admin/services/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -731,7 +715,6 @@
         "apps/web/app/admin/transit/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -779,7 +762,6 @@
         "apps/web/app/admin/transit/lines/[revisionId]/[lineSourceId]/edit/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-transit-line-map-editor.tsx",
@@ -840,7 +822,6 @@
         "apps/web/app/admin/transit/lines/[revisionId]/[lineSourceId]/schedule/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-transit-trip-workbench.tsx",
         "apps/web/components/app-shell.tsx",
@@ -891,7 +872,6 @@
         "apps/web/app/admin/translations/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-entity-translations-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -929,7 +909,6 @@
         "apps/web/app/ask/page.tsx",
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
@@ -962,7 +941,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/map/page.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-edit-link.tsx",
@@ -1009,7 +987,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/map/lines/[id]/page.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/admin-edit-link.tsx",
@@ -1046,7 +1023,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/map/navigate/page.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1085,7 +1061,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/offline/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1120,7 +1095,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/operations/[id]/page.tsx",
         "apps/web/components/admin-edit-link.tsx",
@@ -1158,7 +1132,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/search/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1194,7 +1167,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/services/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1229,7 +1201,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/services/changelog/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1264,7 +1235,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/services/faq/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1300,7 +1270,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/services/road-materials/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1359,7 +1328,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/services/telegraph/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1394,7 +1362,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/services/transit-materials/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1453,7 +1420,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/services/transit-network-health/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1490,7 +1456,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/travel/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1527,7 +1492,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/travel/schedules/page.tsx",
         "apps/web/components/admin-edit-link.tsx",
@@ -1565,7 +1529,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/travel/screen/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -1601,7 +1564,6 @@
       "files": [
         "apps/web/app/error.tsx",
         "apps/web/app/layout.tsx",
-        "apps/web/app/loading.tsx",
         "apps/web/app/not-found.tsx",
         "apps/web/app/travel/ticketing/orders/[orderId]/page.tsx",
         "apps/web/components/app-shell.tsx",
@@ -2778,83 +2740,6 @@
           "states": [],
           "lines": [
             114
-          ]
-        }
-      ]
-    },
-    {
-      "source": "apps/web/app/loading.tsx",
-      "routes": [
-        "/",
-        "/account",
-        "/admin",
-        "/admin/api-tokens",
-        "/admin/audit-events",
-        "/admin/map-areas",
-        "/admin/map-areas/editor",
-        "/admin/map-poi",
-        "/admin/map-poi/editor",
-        "/admin/map-poi/intro-editor",
-        "/admin/map-settings",
-        "/admin/materials",
-        "/admin/memberships",
-        "/admin/operations",
-        "/admin/operations/editor",
-        "/admin/services",
-        "/admin/transit",
-        "/admin/transit/lines/[revisionId]/[lineSourceId]/edit",
-        "/admin/transit/lines/[revisionId]/[lineSourceId]/schedule",
-        "/admin/translations",
-        "/ask",
-        "/map",
-        "/map/lines/[id]",
-        "/map/navigate",
-        "/offline",
-        "/operations/[id]",
-        "/search",
-        "/services",
-        "/services/changelog",
-        "/services/faq",
-        "/services/road-materials",
-        "/services/telegraph",
-        "/services/transit-materials",
-        "/services/transit-network-health",
-        "/travel",
-        "/travel/schedules",
-        "/travel/screen",
-        "/travel/ticketing/orders/[orderId]"
-      ],
-      "controls": [
-        {
-          "owner": "Loading",
-          "element": "div",
-          "kind": "surface",
-          "classes": [
-            "page-loading"
-          ],
-          "roles": [
-            "status"
-          ],
-          "types": [],
-          "states": [],
-          "lines": [
-            10
-          ]
-        },
-        {
-          "owner": "Loading",
-          "element": "span",
-          "kind": "surface",
-          "classes": [
-            "busy-state-indicator",
-            "material-symbols-outlined",
-            "page-loading-icon"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            11
           ]
         }
       ]

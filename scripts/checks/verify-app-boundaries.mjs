@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -9,11 +9,28 @@ async function read(relativePath) {
   return readFile(join(webRoot, relativePath), 'utf8');
 }
 
-test('App Router 约定边界文件齐备', async () => {
-  for (const file of ['error.tsx', 'global-error.tsx', 'not-found.tsx', 'loading.tsx']) {
+async function exists(relativePath) {
+  try {
+    await stat(join(webRoot, relativePath));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test('App Router 错误边界文件齐备，且根级 loading 不降级状态码', async () => {
+  for (const file of ['error.tsx', 'global-error.tsx', 'not-found.tsx']) {
     const source = await read(join('app', file));
     assert.match(source, /export default function/, `${file} 缺少默认导出`);
   }
+
+  // 根级 loading.tsx 会让首屏先输出 200 流，之后 notFound()/异常无法再改状态码；
+  // 404/500 回归要求它保持不存在（加载态改由页面/分组级承担）。
+  assert.equal(
+    await exists(join('app', 'loading.tsx')),
+    false,
+    '根级 app/loading.tsx 会让 404/500 首屏返回 200，请勿添加',
+  );
 });
 
 test('error.tsx 提供重试入口，global-error 自带 html/body', async () => {
@@ -36,15 +53,20 @@ test('公开只读接口从代理层 no-store 中豁免并自行声明缓存', a
     assert.ok(proxy.includes(`'${pathname}'`), `proxy 未登记可缓存路径 ${pathname}`);
   }
 
+  // HEAD 必须与 GET 一致：Next 直接用 GET 处理 HEAD，缓存语义不能一半 public 一半 no-store。
+  assert.match(proxy, /request\.method !== 'GET' && request\.method !== 'HEAD'/);
+
   const routes = {
-    'app/api/map/markers/route.ts': 2,
-    'app/api/map/poi-categories/route.ts': 1,
-    'app/api/travel/schedules/route.ts': 1,
+    'app/api/map/markers/route.ts': { public: 2, noStore: 1 },
+    'app/api/map/poi-categories/route.ts': { public: 1, noStore: 1 },
+    'app/api/travel/schedules/route.ts': { public: 1, noStore: 1 },
   };
   for (const [file, expected] of Object.entries(routes)) {
     const source = await read(file);
-    const calls = source.match(/markResponsePubliclyCacheable\(/g) ?? [];
-    assert.equal(calls.length, expected, `${file} 的缓存声明数量不符`);
+    const publicCalls = source.match(/markResponsePubliclyCacheable\(/g) ?? [];
+    const noStoreCalls = source.match(/markResponseNoStore\(/g) ?? [];
+    assert.equal(publicCalls.length, expected.public, `${file} 的成功响应缓存声明数量不符`);
+    assert.equal(noStoreCalls.length, expected.noStore, `${file} 缺少失败响应的 no-store 声明`);
   }
 });
 

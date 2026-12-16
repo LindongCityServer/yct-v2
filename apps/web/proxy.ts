@@ -41,7 +41,8 @@ export function proxy(request: NextRequest) {
 }
 
 function isPubliclyCacheableApiRequest(request: NextRequest): boolean {
-  if (request.method !== 'GET') {
+  // HEAD 与 GET 共享同一份缓存语义（Next 也直接用 GET 处理 HEAD），不能一个缓存一个 no-store。
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
     return false;
   }
 

@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import type { ApiListResponse, PoiCategory } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
-import { markResponsePubliclyCacheable } from '../../../../lib/http-cache';
+import {
+  markResponseNoStore,
+  markResponsePubliclyCacheable,
+} from '../../../../lib/http-cache';
 import { readPoiCategories } from '../../../../lib/poi-categories';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
 
@@ -15,16 +18,18 @@ export async function GET() {
   try {
     items = await readPoiCategories();
   } catch (error) {
-    return NextResponse.json(
-      {
-        meta: createApiMeta(
-          'unavailable',
-          error instanceof Error ? error.message : 'POI 分类源暂不可用。',
-        ),
-        items: [],
-        iconBaseUrl: config.unminedMapBaseUrl,
-      } satisfies PoiCategoryListResponse,
-      { status: 502 },
+    return markResponseNoStore(
+      NextResponse.json(
+        {
+          meta: createApiMeta(
+            'unavailable',
+            error instanceof Error ? error.message : 'POI 分类源暂不可用。',
+          ),
+          items: [],
+          iconBaseUrl: config.unminedMapBaseUrl,
+        } satisfies PoiCategoryListResponse,
+        { status: 502 },
+      ),
     );
   }
 
