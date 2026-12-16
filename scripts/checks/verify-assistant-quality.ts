@@ -47,6 +47,11 @@ import {
   reconcileDescriptionWithLines,
 } from '../../apps/web/lib/assistant/station-consistency';
 import {
+  buildOutcomeGuidance,
+  detectClarificationState,
+  findSimilarEntityNames,
+} from '../../apps/web/lib/assistant/retrieval-outcome';
+import {
   buildAssistantContextBlock,
   normalizeAssistantPageContext,
   type AssistantNavigationContext,
@@ -210,6 +215,7 @@ await test('上下文块包含上一轮指代且明确禁止复用旧引用编�
       contextText: '（没有可用资料）',
       sourceStatus: 'ready',
       generatedAt: new Date().toISOString(),
+      outcome: 'empty',
     },
     previousReferences: [{ source: '线路', title: '3路', snippet: '末班 22:00' }],
   });
@@ -1267,6 +1273,34 @@ await test('站点描述与结构化线路集合冲突时以实体为准', () =>
     checkStationDescriptionConsistency({ description: '3 号线和 10 号线', stations }).conflict,
     false,
   );
+});
+
+await test('零结果状态区分近名、澄清、降级与不可用', () => {
+  const clarification = detectClarificationState('那个广场几点关门', [
+    '市府广场',
+    '飞达广场',
+    '临东站',
+  ]);
+  assert.equal(clarification?.category, '广场');
+  assert.deepEqual(clarification?.candidates, ['市府广场', '飞达广场']);
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'clarification', clarification: clarification! }),
+    /先问用户具体指哪一个/,
+  );
+  assert.deepEqual(findSimilarEntityNames('万达广场', ['飞达广场', '临东站']), ['飞达广场']);
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'name_similar', similarNames: ['飞达广场'] }),
+    /不是同一对象/,
+  );
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'degraded', failedSources: ['Wiki'] }),
+    /不能说“站内没有收录”/,
+  );
+  assert.match(
+    buildOutcomeGuidance({ outcome: 'unavailable', failedSources: ['Wiki'] }),
+    /暂时无法检索/,
+  );
+  assert.match(buildOutcomeGuidance({ outcome: 'empty' }), /没有匹配/);
 });
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {

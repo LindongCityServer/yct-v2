@@ -395,6 +395,9 @@ export async function POST(request: NextRequest) {
         sourceStatus: retrieval.sourceStatus,
         asOf: retrieval.asOf,
         generatedAt: retrieval.generatedAt,
+        outcome: retrieval.outcome,
+        failedSources: retrieval.failedSources,
+        similarNames: retrieval.similarNames,
         provider: provider.id,
         model,
         routing: {
