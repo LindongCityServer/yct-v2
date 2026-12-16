@@ -441,7 +441,26 @@ Invoke-WebRequest -Uri "https://yct.shangxiaoguan.top/api/health?check=$(Get-Dat
 
 `/api/health` 还返回 `mapMarkerSnapshot` 新鲜度：`status` 为 `missing` / `stale` / `ready`，`ageSeconds` 超过 7200 即 `stale`；`lastRefresh` 记录上一次后台刷新是 `success` 还是 `failed`（含耗时与错误信息）。内部任务只调度后台刷新、不阻塞关键任务，刷新超时上限 120s，因此监控必须看 `stale/missing` 与 `lastRefresh.status = failed`，不能只看任务 HTTP 200。刷新状态文件 `.yct-data/map-marker-snapshot-refresh-status.json` 属于运行时数据，替换部署包时随 `.yct-data` 一起保留。
 
-交通数据存储 `.yct-data/transit-data-store.json` 损坏时，`/api/map/markers` 与 `/api/transit/overview` 按“暂无已发布线网”降级（静态标记 / legacy 数据），不会返回 500；修复文件后自动恢复。
+交通数据存储 `.yct-data/transit-data-store.json` 损坏时，`/api/map/markers` 与 `/api/transit/overview` 按“暂无已发布线网”降级（静态标记 / legacy 数据），不会返回 500；修复文件后自动恢复。读取时会逐字段校验 `lines/stations/stationDetails/summary` 等嵌套结构（站点序列、站点记录、坐标、路线节点），嵌套字段非法同样判为 `invalid`，不再出现 health 报 `ready` 但接口 500 的情况。
+
+### 发布门禁：`/api/readiness`
+
+`/api/health` 是 liveness（恒 200，只表示进程存活），不能当发布门禁。`/api/readiness` 是可判定的 readiness：
+
+- 全部通过返回 `200` + `{ "ok": true, "checks": { ... } }`；任一项失败返回 `503` + `"ok": false`。
+- `transitData` 必须为 `ready`（`missing/invalid` 阻断）。
+- `administrativeAreas` 仅 `invalid` 阻断（`missing/empty` 属可选图层，不阻断）。
+- `mapMarkerSnapshot` 必须为 `ready`（`stale/missing` 阻断）。
+- `internalTask` 必须为 `ready`：`YCT_INTERNAL_TASK_TOKEN` 已配置，且最近一次内部任务执行未超过 `YCT_INTERNAL_TASK_MAX_AGE_MINUTES`（默认 15 分钟）；`not_configured/never_run/stale` 都会阻断。
+
+`/api/health` 同步返回 `internalTask`（`status/tokenConfigured/lastRunAt/ageSeconds`）与 `transitData`（`status/revisionCount`），监控可直接采集。服务启动时 `instrumentation.ts` 会跑一次同样的自检，未通过时在日志打印 `[startup-self-check] 就绪自检未通过`，只告警不阻断启动。
+
+上线前还必须完成：
+
+1. 生产机只读数据审计：备份 `.yct-data/*.json` 后，用 `jq`/Node 只读脚本确认 `transit-data-store.json` 的每个 revision 都满足上述嵌套校验，避免升级后直接判 `invalid`。
+2. 确认内部任务配置与调度：`YCT_INTERNAL_TASK_TOKEN` 非空，计划任务按周期调用 `/api/internal/tasks/run`，`/api/readiness` 的 `internalTask` 为 `ready`。
+3. 字段级监控：采集 `readiness.checks.*.status`、`transitData.status`、`mapMarkerSnapshot.status/lastRefresh.status` 与 `internalTask.status`，而不仅是 HTTP 200。
+4. 代码+数据同步回滚：回滚代码时保留同一份 `.yct-data`；若新版本曾写入新结构，回滚前先备份该目录，回滚后再次调用 `/api/readiness` 确认 `transitData=ready`。
 
 部署包中还会附带一个现成的烟雾检查脚本，可把上面的几步合并成一次检查：
 

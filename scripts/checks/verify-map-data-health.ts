@@ -23,6 +23,9 @@ import * as transitOverviewRoute from '../../apps/web/app/api/v1/public/transit/
 import * as networkHealthRoute from '../../apps/web/app/api/transit/network-health/route.ts';
 import { clearTransitOverviewCache } from '../../apps/web/lib/transit-data.ts';
 import { readTransitDataStoreHealth } from '../../apps/web/lib/transit-data-store.ts';
+import { readInternalTaskHealth } from '../../apps/web/lib/internal-task-health.ts';
+import { runStartupReadinessSelfCheck } from '../../apps/web/lib/readiness.ts';
+import * as readinessRoute from '../../apps/web/app/api/readiness/route.ts';
 import {
   createTileProxyEmptyResponse,
   createTileProxySuccessHeaders,
@@ -415,10 +418,10 @@ test('交通存储损坏时 markers/overview 降级而不是 500', async () => {
   const previousFetch = globalThis.fetch;
   process.env.YCT_TRANSIT_DATA_STORE_PATH = storePath;
   globalThis.fetch = (async () =>
-    new Response(
-      `var UnminedCustomMarkers = { markers: [{ x: 1, z: 2, text: '降级标记' }] };`,
-      { status: 200, headers: { 'content-type': 'text/javascript' } },
-    )) as typeof fetch;
+    new Response(`var UnminedCustomMarkers = { markers: [{ x: 1, z: 2, text: '降级标记' }] };`, {
+      status: 200,
+      headers: { 'content-type': 'text/javascript' },
+    })) as typeof fetch;
   clearTransitOverviewCache();
 
   try {
@@ -560,4 +563,305 @@ test('缺图占位短缓存，上游故障 503 且 no-store', async () => {
   assert.equal(unavailable.headers.get('retry-after'), '30');
   assert.equal(unavailable.headers.get('x-yct-tile-empty'), 'upstream-unavailable');
   assert.match(await unavailable.text(), /^<svg/);
+});
+
+const nestedTransitNow = '2026-12-16T00:00:00.000Z';
+
+function nestedTransitRevision(overrides: Record<string, unknown>) {
+  return {
+    version: 1,
+    revisions: [
+      {
+        revisionId: 'r-nested',
+        datasetId: 'd1',
+        status: 'published',
+        importedAt: nestedTransitNow,
+        ...overrides,
+      },
+    ],
+  };
+}
+
+test('交通存储嵌套字段损坏时降级、health 不报 ready 且 readiness 为 503', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-nested-transit-'));
+  const storePath = path.join(directory, 'transit-store.json');
+  const previousStore = process.env.YCT_TRANSIT_DATA_STORE_PATH;
+  const previousFetch = globalThis.fetch;
+  process.env.YCT_TRANSIT_DATA_STORE_PATH = storePath;
+  globalThis.fetch = (async () =>
+    new Response(`var UnminedCustomMarkers = { markers: [{ x: 1, z: 2, text: '降级标记' }] };`, {
+      status: 200,
+      headers: { 'content-type': 'text/javascript' },
+    })) as typeof fetch;
+  clearTransitOverviewCache();
+
+  const brokenNestedCases: Array<Record<string, unknown>> = [
+    // line 缺 stationSourceIds / stops：会在读模型和 overview 构建时抛 TypeError。
+    { lines: [{ sourceId: 'line-1', mode: 'bus', name: '1路' }], stations: [] },
+    // line 的站点序列合法但 stops 里是 null。
+    {
+      lines: [
+        { sourceId: 'line-1', mode: 'bus', name: '1路', stationSourceIds: ['s1'], stops: [null] },
+      ],
+      stations: [],
+    },
+    { lines: [null], stations: [] },
+    // station 坐标类型错误、boundPoiRefs 条目为空。
+    {
+      lines: [],
+      stations: [{ sourceId: 's1', name: '站1', x: 'bad', boundPoiRefs: [null] }],
+    },
+    // routeNodes 缺少必填坐标。
+    {
+      lines: [
+        {
+          sourceId: 'line-1',
+          mode: 'bus',
+          name: '1路',
+          stationSourceIds: ['s1'],
+          stops: [{ stationSourceId: 's1', sequence: 0 }],
+          routeNodes: [{ kind: 'waypoint' }],
+        },
+      ],
+      stations: [],
+    },
+  ];
+
+  try {
+    for (const nested of brokenNestedCases) {
+      await writeFile(storePath, `${JSON.stringify(nestedTransitRevision(nested))}\n`, 'utf8');
+      clearTransitOverviewCache();
+
+      assert.equal(
+        (await readTransitDataStoreHealth()).status,
+        'invalid',
+        `health 必须识别嵌套损坏：${JSON.stringify(nested)}`,
+      );
+
+      const markers = await markersRoute.GET();
+      assert.equal(markers.status, 200, '嵌套损坏不能 500');
+
+      const overview = await transitOverviewRoute.GET(
+        new Request('https://yct.example/api/v1/public/transit/overview'),
+      );
+      assert.equal(overview.status, 200);
+
+      const networkHealth = await networkHealthRoute.GET();
+      assert.equal(networkHealth.status, 200);
+
+      const readiness = await readinessRoute.GET();
+      assert.equal(readiness.status, 503);
+      const readinessBody = (await readiness.json()) as {
+        ok: boolean;
+        checks: { transitData: { ok: boolean; status: string } };
+      };
+      assert.equal(readinessBody.ok, false);
+      assert.equal(readinessBody.checks.transitData.ok, false);
+      assert.equal(readinessBody.checks.transitData.status, 'invalid');
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousStore === undefined) {
+      delete process.env.YCT_TRANSIT_DATA_STORE_PATH;
+    } else {
+      process.env.YCT_TRANSIT_DATA_STORE_PATH = previousStore;
+    }
+    clearTransitOverviewCache();
+  }
+});
+
+function buildInternalTaskRunRecord(processedAt: string) {
+  return {
+    version: 1,
+    latest: {
+      processedAt,
+      actorType: 'system',
+      status: 'ok',
+      statusSummary: '本轮任务执行完成。',
+      operationsReminders: {
+        sourceKey: 'transit_service_notice',
+        status: 'unchanged',
+        candidateCount: 0,
+        checkedAt: processedAt,
+        refreshTriggered: false,
+      },
+      contentOperationsReminders: {
+        sourceKey: 'operations_content_rule_visibility',
+        status: 'unchanged',
+        candidateCount: 0,
+        checkedAt: processedAt,
+        refreshTriggered: false,
+      },
+      events: { processed: 0, dispatched: 0, failed: 0 },
+      notifications: { processed: 0, sent: 0, failed: 0, skipped: 0, deferred: 0 },
+      playerLocations: {
+        status: 'ready',
+        checkedAt: processedAt,
+        onlineCount: 0,
+        changed: false,
+        message: '玩家位置同步完成。',
+      },
+      ticketing: { processedAt, expiredOrderCount: 0, expiredHoldCount: 0 },
+    },
+    recent: [],
+  };
+}
+
+test('内部任务令牌缺失、无执行记录或停摆都能被 health 识别', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-internal-task-health-'));
+  const runStorePath = path.join(directory, 'internal-task-run-store.json');
+  const now = Date.parse('2026-12-16T12:00:00.000Z');
+
+  await withEnv('YCT_INTERNAL_TASK_RUN_STORE_PATH', runStorePath, async () => {
+    await withEnv('YCT_INTERNAL_TASK_TOKEN', undefined, async () => {
+      const notConfigured = await readInternalTaskHealth(now);
+      assert.equal(notConfigured.status, 'not_configured');
+      assert.equal(notConfigured.tokenConfigured, false);
+      assert.match(notConfigured.message, /YCT_INTERNAL_TASK_TOKEN/);
+    });
+
+    await withEnv('YCT_INTERNAL_TASK_TOKEN', 'test-token', async () => {
+      const neverRun = await readInternalTaskHealth(now);
+      assert.equal(neverRun.status, 'never_run');
+
+      await writeFile(
+        runStorePath,
+        `${JSON.stringify(buildInternalTaskRunRecord('2026-12-16T11:00:00.000Z'))}\n`,
+        'utf8',
+      );
+      const stale = await readInternalTaskHealth(now);
+      assert.equal(stale.status, 'stale');
+      assert.ok((stale.ageSeconds ?? 0) > stale.maxAgeSeconds);
+
+      await writeFile(
+        runStorePath,
+        `${JSON.stringify(buildInternalTaskRunRecord('2026-12-16T11:59:00.000Z'))}\n`,
+        'utf8',
+      );
+      const ready = await readInternalTaskHealth(now);
+      assert.equal(ready.status, 'ready');
+      assert.equal(ready.ageSeconds, 60);
+      assert.equal(JSON.stringify(ready).includes(directory), false);
+    });
+  });
+});
+
+test('/api/readiness 在数据与调度正常时 200，损坏时 503 并给出 ok:false', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-readiness-'));
+  const transitPath = path.join(directory, 'transit.json');
+  const snapshotPath = path.join(directory, 'markers.json');
+  const areasPath = path.join(directory, 'areas-missing.json');
+  const runStorePath = path.join(directory, 'internal-task-run-store.json');
+  const now = new Date().toISOString();
+
+  await writeFile(
+    transitPath,
+    `${JSON.stringify({
+      version: 1,
+      revisions: [
+        {
+          revisionId: 'r-ready',
+          datasetId: 'd1',
+          status: 'published',
+          importedAt: now,
+          lines: [
+            {
+              sourceId: 'line-1',
+              mode: 'bus',
+              name: '1路',
+              stationSourceIds: ['station-1'],
+              stops: [{ stationSourceId: 'station-1', sequence: 0 }],
+            },
+          ],
+          stations: [{ sourceId: 'station-1', name: '临东站', aliases: [], x: 1, z: 2 }],
+        },
+      ],
+    })}\n`,
+    'utf8',
+  );
+  await writeFile(
+    snapshotPath,
+    `${JSON.stringify({
+      version: 1,
+      refreshedAt: now,
+      meta: { generatedAt: now, sourceStatus: 'ready' },
+      snapshot: { fetchedAt: now, markers: [{ id: 'marker-1' }] },
+      iconBaseUrl: 'https://map.example.com/icons',
+    })}\n`,
+    'utf8',
+  );
+  await writeFile(runStorePath, `${JSON.stringify(buildInternalTaskRunRecord(now))}\n`, 'utf8');
+
+  await withEnv('YCT_TRANSIT_DATA_STORE_PATH', transitPath, async () => {
+    await withEnv('YCT_MAP_MARKER_PUBLIC_SNAPSHOT_STORE_PATH', snapshotPath, async () => {
+      await withEnv('YCT_ADMINISTRATIVE_AREA_STORE_PATH', areasPath, async () => {
+        await withEnv('YCT_INTERNAL_TASK_RUN_STORE_PATH', runStorePath, async () => {
+          await withEnv('YCT_INTERNAL_TASK_TOKEN', 'test-token', async () => {
+            const ready = await readinessRoute.GET();
+            assert.equal(ready.status, 200);
+            assert.equal(ready.headers.get('cache-control'), 'no-store');
+            const readyBody = (await ready.json()) as {
+              ok: boolean;
+              checks: Record<string, { ok: boolean }>;
+            };
+            assert.equal(readyBody.ok, true);
+            assert.equal(readyBody.checks.transitData?.ok, true);
+            assert.equal(readyBody.checks.internalTask?.ok, true);
+
+            await writeFile(transitPath, '{broken', 'utf8');
+            clearTransitOverviewCache();
+            const broken = await readinessRoute.GET();
+            assert.equal(broken.status, 503);
+            const brokenBody = (await broken.json()) as {
+              ok: boolean;
+              checks: { transitData: { ok: boolean; status: string } };
+            };
+            assert.equal(brokenBody.ok, false);
+            assert.equal(brokenBody.checks.transitData.ok, false);
+            assert.equal(brokenBody.checks.transitData.status, 'invalid');
+            assert.equal(JSON.stringify(brokenBody).includes(directory), false);
+
+            await withEnv('YCT_INTERNAL_TASK_TOKEN', undefined, async () => {
+              const noToken = await readinessRoute.GET();
+              assert.equal(noToken.status, 503);
+              const noTokenBody = (await noToken.json()) as {
+                checks: { internalTask: { ok: boolean; status: string } };
+              };
+              assert.equal(noTokenBody.checks.internalTask.ok, false);
+              assert.equal(noTokenBody.checks.internalTask.status, 'not_configured');
+            });
+          });
+        });
+      });
+    });
+  });
+});
+
+test('启动自检在 Node 运行时执行，health 与任务 summary 暴露内部任务状态', async () => {
+  const instrumentation = await readFile(
+    path.join(repositoryRoot, 'apps/web/instrumentation.ts'),
+    'utf8',
+  );
+  assert.match(instrumentation, /NEXT_RUNTIME !== 'nodejs'/);
+  assert.match(instrumentation, /runStartupReadinessSelfCheck/);
+
+  const healthRoute = await readFile(
+    path.join(repositoryRoot, 'apps/web/app/api/health/route.ts'),
+    'utf8',
+  );
+  assert.match(healthRoute, /internalTask/);
+
+  const internalTask = await readFile(
+    path.join(repositoryRoot, 'apps/web/lib/internal-task-runner.ts'),
+    'utf8',
+  );
+  assert.match(internalTask, /YCT_INTERNAL_TASK_TOKEN/);
+
+  // 自检失败时只记录日志，不能阻断服务启动或抛异常。
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-startup-self-check-'));
+  await withEnv('YCT_TRANSIT_DATA_STORE_PATH', path.join(directory, 'missing.json'), async () => {
+    await withEnv('YCT_INTERNAL_TASK_TOKEN', undefined, async () => {
+      await assert.doesNotReject(runStartupReadinessSelfCheck());
+    });
+  });
 });

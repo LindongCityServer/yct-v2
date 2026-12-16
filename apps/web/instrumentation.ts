@@ -9,5 +9,11 @@
  * 物料候选池仍由 `/api/qq-bot/materials/render` 首次请求惰性预热，不影响出图。
  */
 export async function register(): Promise<void> {
-  // 启动阶段不再做任何原生模块导入。
+  // 启动自检只在 Node 运行时执行：检查数据存储、快照新鲜度与内部任务配置，
+  // 避免“令牌缺失/调度停摆”时地图快照静默停更而没人发现。
+  if (process.env.NEXT_RUNTIME !== 'nodejs') {
+    return;
+  }
+  const { runStartupReadinessSelfCheck } = await import('./lib/readiness');
+  await runStartupReadinessSelfCheck();
 }

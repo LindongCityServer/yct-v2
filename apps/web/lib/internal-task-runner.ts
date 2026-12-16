@@ -14,6 +14,7 @@ import { syncTransitServiceNoticeReminderSource } from './operations-reminder-so
 import { processExpiredTicketOrders } from './ticket-order-workflow';
 import { ensureRideCodeListenersRegistered } from './ride-code-workflow';
 import { ensureRoutingTopologyInvalidationListenersRegistered } from './routing-topology-invalidation-listeners';
+import { readRuntimeConfig } from './runtime-config';
 
 export interface InternalTaskRunResult {
   processedAt: string;
@@ -210,6 +211,10 @@ function buildInternalTaskRunStatusSummary(input: {
         ? `上次地图标记快照刷新失败（${lastRefresh.completedAt}）：${lastRefresh.message}`
         : `上次地图标记快照刷新成功（${lastRefresh.completedAt}，${lastRefresh.markerCount} 个标记）`,
     );
+  }
+  if (!readRuntimeConfig().internalTaskToken) {
+    // 没有令牌时计划任务无法调用统一入口，地图快照只能靠人工触发，必须显式提示。
+    parts.push('未配置 YCT_INTERNAL_TASK_TOKEN：计划任务无法自动触发本任务与地图快照刷新。');
   }
   if (input.ticketing.expiredOrderCount > 0 || input.ticketing.expiredHoldCount > 0) {
     parts.push(

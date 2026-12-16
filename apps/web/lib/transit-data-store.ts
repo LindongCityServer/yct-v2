@@ -83,30 +83,30 @@ export async function createTransitDataRevision(input: {
   validation: TransitDataRevision['validation'];
 }): Promise<TransitDataRevision> {
   return withStoreLock(async () => {
-  const storeSnapshot = await readSnapshot();
-  const now = new Date().toISOString();
-  const revision: TransitDataRevision = {
-    revisionId: `transit_revision_${randomUUID()}`,
-    datasetId,
-    profileId: 'default',
-    status: input.validation.errorCount > 0 ? 'validation_failed' : 'imported',
-    sourceProviderId: input.snapshot.sourceProviderId,
-    sourcePath: input.snapshot.sourcePath,
-    sourceFiles: input.snapshot.sourceFiles,
-    summary: input.snapshot.summary,
-    lines: input.snapshot.lines,
-    stations: input.snapshot.stations,
-    stationDetails: input.snapshot.stationDetails,
-    validation: input.validation,
-    importedBy: input.actorId,
-    importedAt: now,
-  };
+    const storeSnapshot = await readSnapshot();
+    const now = new Date().toISOString();
+    const revision: TransitDataRevision = {
+      revisionId: `transit_revision_${randomUUID()}`,
+      datasetId,
+      profileId: 'default',
+      status: input.validation.errorCount > 0 ? 'validation_failed' : 'imported',
+      sourceProviderId: input.snapshot.sourceProviderId,
+      sourcePath: input.snapshot.sourcePath,
+      sourceFiles: input.snapshot.sourceFiles,
+      summary: input.snapshot.summary,
+      lines: input.snapshot.lines,
+      stations: input.snapshot.stations,
+      stationDetails: input.snapshot.stationDetails,
+      validation: input.validation,
+      importedBy: input.actorId,
+      importedAt: now,
+    };
 
-  await writeSnapshot({
-    ...storeSnapshot,
-    revisions: [revision, ...storeSnapshot.revisions],
-  });
-  return revision;
+    await writeSnapshot({
+      ...storeSnapshot,
+      revisions: [revision, ...storeSnapshot.revisions],
+    });
+    return revision;
   });
 }
 
@@ -144,33 +144,33 @@ export async function publishTransitDataRevisionAtomically(
   options: { expectedStatus?: TransitDataRevisionStatus } = {},
 ): Promise<TransitDataRevision | undefined> {
   return withStoreLock(async () => {
-  const snapshot = await readSnapshot();
-  const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
-  if (!existing) {
-    return undefined;
-  }
-  // 读-改-写之间状态可能已被归档；调用方传入期望状态后，避免把已归档版本直接写成发布态。
-  if (options.expectedStatus && existing.status !== options.expectedStatus) {
-    return undefined;
-  }
+    const snapshot = await readSnapshot();
+    const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
+    if (!existing) {
+      return undefined;
+    }
+    // 读-改-写之间状态可能已被归档；调用方传入期望状态后，避免把已归档版本直接写成发布态。
+    if (options.expectedStatus && existing.status !== options.expectedStatus) {
+      return undefined;
+    }
 
-  const updated = updater(existing);
-  const supersededAt = updated.publishedAt ?? new Date().toISOString();
-  await writeSnapshot({
-    ...snapshot,
-    revisions: snapshot.revisions.map((revision) => {
-      if (revision.revisionId === revisionId) {
-        return updated;
-      }
+    const updated = updater(existing);
+    const supersededAt = updated.publishedAt ?? new Date().toISOString();
+    await writeSnapshot({
+      ...snapshot,
+      revisions: snapshot.revisions.map((revision) => {
+        if (revision.revisionId === revisionId) {
+          return updated;
+        }
 
-      if (revision.datasetId === updated.datasetId && revision.status === 'published') {
-        return withTransitDataRevisionStatus(revision, 'superseded', { supersededAt });
-      }
+        if (revision.datasetId === updated.datasetId && revision.status === 'published') {
+          return withTransitDataRevisionStatus(revision, 'superseded', { supersededAt });
+        }
 
-      return revision;
-    }),
-  });
-  return updated;
+        return revision;
+      }),
+    });
+    return updated;
   });
 }
 
@@ -220,13 +220,203 @@ function isValidTransitRevisionRecord(value: unknown): value is TransitDataRevis
   }
   const revision = value as Partial<TransitDataRevision>;
   return Boolean(
-    typeof revision.revisionId === 'string' &&
-    revision.revisionId.length > 0 &&
+    isNonEmptyString(revision.revisionId) &&
     typeof revision.datasetId === 'string' &&
+    typeof revision.importedAt === 'string' &&
     transitRevisionStatuses.includes(revision.status as TransitDataRevisionStatus) &&
     Array.isArray(revision.lines) &&
-    Array.isArray(revision.stations),
+    revision.lines.every(isTransitLineRecord) &&
+    Array.isArray(revision.stations) &&
+    revision.stations.every(isTransitStationRecord) &&
+    (revision.stationDetails === undefined ||
+      (Array.isArray(revision.stationDetails) &&
+        revision.stationDetails.every(isTransitStationDetailRecord))) &&
+    (revision.summary === undefined ||
+      (Array.isArray(revision.summary) && revision.summary.every(isTransitModeSummaryRecord))),
   );
+}
+
+const transitLineModes = ['metro', 'tram', 'bus', 'coach', 'ferry', 'railway', 'custom'] as const;
+const transitOperationStatuses = ['operating', 'planned', 'closed'] as const;
+const transitApprovalStatuses = [
+  'imported',
+  'pending_review',
+  'approved',
+  'rejected',
+  'published',
+  'archived',
+] as const;
+
+/**
+ * 交通数据是嵌套结构，只校验顶层 revisions 会让坏 line/station 进入读模型，
+ * 在 marker 聚合和 overview 构建时抛 TypeError 变成 500。
+ * 这里逐字段校验消费侧真正会解引用的字段，未知结构直接判为 invalid。
+ */
+function isTransitLineRecord(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const line = value as Partial<TransitDataRevision['lines'][number]>;
+  if (!isNonEmptyString(line.sourceId) || typeof line.name !== 'string') {
+    return false;
+  }
+  if (!(transitLineModes as readonly string[]).includes(String(line.mode))) {
+    return false;
+  }
+  if (!isStringArray(line.stationSourceIds)) {
+    return false;
+  }
+  if (!Array.isArray(line.stops) || !line.stops.every(isTransitStopRecord)) {
+    return false;
+  }
+  if (
+    line.operationStatus !== undefined &&
+    !(transitOperationStatuses as readonly string[]).includes(String(line.operationStatus))
+  ) {
+    return false;
+  }
+  if (
+    line.approvalStatus !== undefined &&
+    !(transitApprovalStatuses as readonly string[]).includes(String(line.approvalStatus))
+  ) {
+    return false;
+  }
+  if (
+    line.routeNodes !== undefined &&
+    (!Array.isArray(line.routeNodes) || !line.routeNodes.every(isTransitRouteNodeRecord))
+  ) {
+    return false;
+  }
+  if (
+    line.segmentPaths !== undefined &&
+    (!Array.isArray(line.segmentPaths) || !line.segmentPaths.every(isTransitSegmentPathRecord))
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function isTransitStopRecord(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const stop = value as Partial<TransitDataRevision['lines'][number]['stops'][number]>;
+  return typeof stop.stationSourceId === 'string';
+}
+
+function isTransitRouteNodeRecord(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const node = value as { kind?: unknown; stationSourceId?: unknown; x?: unknown; z?: unknown };
+  if (node.kind === 'station') {
+    return typeof node.stationSourceId === 'string';
+  }
+  if (node.kind === 'waypoint') {
+    return isFiniteNumber(node.x) && isFiniteNumber(node.z);
+  }
+  return false;
+}
+
+function isTransitSegmentPathRecord(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const segment = value as Partial<
+    NonNullable<TransitDataRevision['lines'][number]['segmentPaths']>[number]
+  >;
+  return Boolean(
+    typeof segment.fromStationSourceId === 'string' &&
+    typeof segment.toStationSourceId === 'string' &&
+    Array.isArray(segment.waypoints) &&
+    segment.waypoints.every(
+      (waypoint) => waypoint && isFiniteNumber(waypoint.x) && isFiniteNumber(waypoint.z),
+    ),
+  );
+}
+
+function isTransitStationRecord(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const station = value as Partial<TransitDataRevision['stations'][number]>;
+  if (!isNonEmptyString(station.sourceId) || typeof station.name !== 'string') {
+    return false;
+  }
+  if (station.aliases !== undefined && !isStringArray(station.aliases)) {
+    return false;
+  }
+  if (
+    station.operationStatus !== undefined &&
+    !(transitOperationStatuses as readonly string[]).includes(String(station.operationStatus))
+  ) {
+    return false;
+  }
+  for (const coordinate of [station.x, station.y, station.z]) {
+    if (coordinate !== undefined && !isFiniteNumber(coordinate)) {
+      return false;
+    }
+  }
+  if (station.boundPoiMarkerId !== undefined && typeof station.boundPoiMarkerId !== 'string') {
+    return false;
+  }
+  if (
+    station.boundPoiRefs !== undefined &&
+    (!Array.isArray(station.boundPoiRefs) ||
+      !station.boundPoiRefs.every((ref) => ref && typeof ref.markerId === 'string'))
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function isTransitStationDetailRecord(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const detail = value as Partial<NonNullable<TransitDataRevision['stationDetails']>[number]>;
+  if (typeof detail.sourceId !== 'string' || typeof detail.stationName !== 'string') {
+    return false;
+  }
+  for (const key of [
+    'layers',
+    'facilities',
+    'transfers',
+    'exits',
+    'surroundingStationNames',
+  ] as const) {
+    if (detail[key] !== undefined && !Array.isArray(detail[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isTransitModeSummaryRecord(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const summary = value as Partial<TransitDataRevision['summary'][number]>;
+  return Boolean(
+    (transitLineModes as readonly string[]).includes(String(summary.mode)) &&
+    typeof summary.label === 'string' &&
+    isFiniteNumber(summary.lineCount) &&
+    isFiniteNumber(summary.stationCount),
+  );
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
 async function writeSnapshot(snapshot: TransitDataStoreSnapshot): Promise<void> {
