@@ -1,0 +1,14 @@
+# 仓库统一 LF：CRLF 会让 prettier 把整份文件判成未格式化，
+# 也会让 release-notes 的源码指纹在 Windows 检出与 CI 之间漂移。
+* text=auto eol=lf
+
+# 二进制资源不要做换行转换。
+*.7z binary
+*.gif binary
+*.ico binary
+*.jpeg binary
+*.jpg binary
+*.png binary
+*.webp binary
+*.woff binary
+*.woff2 binary

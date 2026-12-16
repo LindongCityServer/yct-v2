@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sortFingerprintPaths } from '../release-manifest.mjs';
 import { decideFingerprintGate } from './verify-release-fingerprint.mjs';
 
 const stored = 'a'.repeat(64);
@@ -35,4 +36,18 @@ test('--force 在未改发布清单时也强制校验', () => {
 test('缺少 sourceFingerprint 时失败而不是跳过', () => {
   const result = decideFingerprintGate({ stored: null, actual, releaseNotesChanged: true });
   assert.equal(result.status, 'failed');
+});
+
+test('源码指纹路径排序固定为码点序，不依赖运行环境 locale', () => {
+  const paths = ['a/b.ts', 'A/c.ts', 'a-c.ts', 'Z.ts', 'ä.ts'];
+  // 码点序：A(65) < Z(90) < a-c(97,45) < a/b(97,47) < ä(228)。
+  assert.deepEqual(sortFingerprintPaths(paths), [
+    'A/c.ts',
+    'Z.ts',
+    'a-c.ts',
+    'a/b.ts',
+    'ä.ts',
+  ]);
+  // 同一输入重复排序结果稳定（指纹计算依赖它保持确定性）。
+  assert.deepEqual(sortFingerprintPaths(paths), sortFingerprintPaths([...paths]));
 });
