@@ -18,7 +18,7 @@ export async function POST(
     return admin.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = transitItemApprovalActionSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -61,7 +61,7 @@ export async function PATCH(
     return admin.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = travelScheduleTripUpdateSchema.safeParse(body);
   if (!parsed.success) {
     const operatingCalendarIssue = parsed.error.issues.find(

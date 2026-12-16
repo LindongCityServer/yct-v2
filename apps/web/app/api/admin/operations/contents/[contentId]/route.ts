@@ -17,7 +17,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
   }
 
   const { contentId } = await context.params;
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = adminContentDraftSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

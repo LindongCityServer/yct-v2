@@ -17,7 +17,7 @@ export async function POST(
     return admin.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = travelScheduleTripDraftSchema.safeParse(body);
   if (!parsed.success) {
     const operatingCalendarIssue = parsed.error.issues.find(
@@ -62,7 +62,7 @@ export async function PATCH(
     return admin.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = travelScheduleTripBatchMutationSchema.safeParse(body);
   if (!parsed.success) {
     const operatingCalendarIssue = parsed.error.issues.find(

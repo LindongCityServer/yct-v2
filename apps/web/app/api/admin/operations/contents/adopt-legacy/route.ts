@@ -14,7 +14,7 @@ export async function POST(request: NextRequest) {
     return admin.response;
   }
 
-  const parsed = adoptLegacyContentSchema.safeParse(await request.json());
+  const parsed = adoptLegacyContentSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {
