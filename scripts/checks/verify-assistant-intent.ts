@@ -9,6 +9,8 @@
 import {
   buildAssistantIntentPrecheck,
   classifyAssistantIntent,
+  isNearbyIntent,
+  resolveAssistantNearbyAnchor,
   shouldEnableTools,
   shouldInjectCurrentLocation,
   shouldInjectPageContext,
@@ -17,7 +19,9 @@ import {
   type AssistantIntentInput,
   type AssistantIntentResult,
 } from '../../apps/web/lib/assistant/intent';
+import { scopeForIntent } from '../../apps/web/lib/assistant/scope';
 import { assistantTools, buildOpenAiToolDefinitions } from '../../apps/web/lib/assistant/tools';
+import type { AssistantPageContext } from '../../apps/web/lib/assistant/chat';
 
 let passed = 0;
 let failed = 0;
@@ -462,6 +466,532 @@ console.log('── 5. toolHints 与注册工具一致 ────────�
     '排序不裁剪工具能力',
     definitions.length === assistantTools.length,
     `${definitions.length}/${assistantTools.length}`,
+  );
+}
+
+console.log('── 6. 导航页问句（page.navigation）────────────────');
+
+const baseNavigation = {
+  phase: 'running' as const,
+  simulated: false,
+  mode: 'walk' as const,
+  title: '步行 · 从当前位置到市政府',
+  summary: '全程约 1.2 公里 · 约 18 分钟',
+  roadLabels: ['中山路', '人民路'],
+  currentRoadLabel: '中山路',
+  origin: { label: '当前位置', coordinate: [10, 20] as [number, number] },
+  destination: { label: '市政府', coordinate: [300, 400] as [number, number] },
+  progress: {
+    distance: 300,
+    totalDistance: 1200,
+    remainingDistance: 900,
+    remainingMinutes: 14,
+    legIndex: 0,
+    legCount: 1,
+    stepIndex: 2,
+    stepCount: 8,
+  },
+  nextAction: {
+    label: '左转进入人民路',
+    roadLabel: '人民路',
+    distance: 30,
+    followingLabel: '直行进入市政府',
+    followingDistance: 80,
+  },
+  voiceMode: 'standard' as const,
+  position: {
+    x: 120,
+    z: 160,
+    observedAt: '2026-12-15T23:50:00.000Z',
+    ageSeconds: 4,
+    presence: 'online' as const,
+    stale: false,
+    source: 'live' as const,
+  },
+};
+
+const liveNavigationPage: AssistantPageContext = {
+  pathname: '/map/navigate',
+  title: '路线导航',
+  search: '?tm=walk',
+  highlights: [{ kind: 'route', title: '步行 从A到B', detail: '当前第 3/8 步' }],
+  navigation: baseNavigation,
+};
+const simulatedNavigationPage: AssistantPageContext = {
+  ...liveNavigationPage,
+  navigation: {
+    ...baseNavigation,
+    simulated: true,
+    position: { ...baseNavigation.position, source: 'simulated' as const },
+  },
+};
+const liveNavigationWithoutPositionPage: AssistantPageContext = {
+  ...liveNavigationPage,
+  navigation: { ...baseNavigation, position: undefined },
+};
+const simulatedPreparePage: AssistantPageContext = {
+  ...simulatedNavigationPage,
+  navigation: { ...baseNavigation, phase: 'prepare', simulated: true, position: undefined },
+};
+const navigationPageWithoutContext: AssistantPageContext = {
+  pathname: '/map/navigate',
+  title: '路线导航',
+  search: '',
+};
+
+function navIntent(
+  query: string,
+  page: AssistantPageContext,
+  overrides: Partial<AssistantIntentInput> = {},
+): AssistantIntentResult {
+  return classifyAssistantIntent({ query, hasAccountContext: true, page, ...overrides });
+}
+
+function navPrecheck(
+  result: AssistantIntentResult,
+  overrides: Partial<Parameters<typeof buildAssistantIntentPrecheck>[0]> = {},
+) {
+  return buildAssistantIntentPrecheck({
+    result,
+    hasAccountContext: false,
+    hasVerifiedAccount: false,
+    hasLocation: false,
+    ...overrides,
+  });
+}
+
+{
+  const liveStatusQueries = [
+    '我走到哪了',
+    '到哪了',
+    '还剩多远',
+    '还有多远',
+    '还要多久',
+    '还要多久能到',
+    '多久能到',
+    '下一段怎么走',
+    '下个路口怎么走',
+    '下一个路口往哪转',
+    '往哪转',
+    '我是不是走反了',
+    '走错了吗',
+    '偏航了吗',
+    '方向对吗',
+    '终点在哪',
+    '目的地是哪',
+    '离我多远',
+    '现在播报关了吗',
+    '播报模式是什么',
+    '快到了吗',
+    '怎么还没到',
+    '导航到哪了',
+    '下一步是什么',
+  ];
+  const failures: string[] = [];
+  for (const query of liveStatusQueries) {
+    const result = navIntent(query, liveNavigationPage);
+    const ok =
+      result.intent === 'navigation_status' &&
+      result.reasonCode === 'navigation_status.live' &&
+      result.confidence === 'high' &&
+      !result.needsAccount &&
+      result.needsLocation &&
+      !result.privateOnly &&
+      result.toolHints.length === 0 &&
+      shouldInjectCurrentLocation(result) &&
+      !shouldEnableTools(result) &&
+      !shouldRunAssistantRetrieval(result) &&
+      shouldInjectPageContext(result) &&
+      !isNearbyIntent(result) &&
+      scopeForIntent(result) === 'map' &&
+      navPrecheck(result) === undefined;
+    if (!ok) {
+      failures.push(`${query} → ${JSON.stringify(result)}`);
+    }
+  }
+  check(
+    '实时导航状态问句命中 navigation_status.live：不调用工具/检索、不被预检拦截',
+    failures.length === 0,
+    failures.join('；'),
+  );
+}
+
+{
+  const simulatedStatusQueries = [
+    '我走到哪了',
+    '还剩多远',
+    '还要多久能到',
+    '下个路口怎么走',
+    '是不是走反了',
+    '终点在哪',
+    '现在播报关了吗',
+  ];
+  const failures: string[] = [];
+  for (const query of simulatedStatusQueries) {
+    const result = navIntent(query, simulatedNavigationPage);
+    const ok =
+      result.intent === 'navigation_status' &&
+      result.reasonCode === 'navigation_status.simulated' &&
+      !result.needsAccount &&
+      !result.needsLocation &&
+      !result.privateOnly &&
+      result.toolHints.length === 0 &&
+      !shouldInjectCurrentLocation(result) &&
+      !shouldEnableTools(result) &&
+      !shouldRunAssistantRetrieval(result) &&
+      shouldInjectPageContext(result) &&
+      scopeForIntent(result) === 'map' &&
+      navPrecheck(result) === undefined;
+    if (!ok) {
+      failures.push(`${query} → ${JSON.stringify(result)}`);
+    }
+  }
+  check(
+    '模拟导航状态问句命中 navigation_status.simulated：不注入真实位置、不因未登录/无位置被拦',
+    failures.length === 0,
+    failures.join('；'),
+  );
+}
+
+{
+  const noPosition = navIntent('还剩多远', liveNavigationWithoutPositionPage);
+  check(
+    '实时导航但尚无位置时 needsLocation 为假，预检不报错',
+    noPosition.intent === 'navigation_status' &&
+      noPosition.reasonCode === 'navigation_status.live' &&
+      !noPosition.needsLocation &&
+      !shouldInjectCurrentLocation(noPosition) &&
+      navPrecheck(noPosition) === undefined,
+    JSON.stringify(noPosition),
+  );
+
+  const prepare = navIntent('还有多远', simulatedPreparePage);
+  check(
+    '准备态模拟导航的状态问句也可答且不注入真实位置',
+    prepare.intent === 'navigation_status' &&
+      prepare.reasonCode === 'navigation_status.simulated' &&
+      !prepare.needsLocation &&
+      navPrecheck(prepare) === undefined,
+    JSON.stringify(prepare),
+  );
+}
+
+{
+  const noNavQueries = ['我走到哪了', '还剩多远', '现在播报关了吗', '偏航了吗'];
+  const leaked = noNavQueries.filter(
+    (query) => navIntent(query, navigationPageWithoutContext).intent === 'navigation_status',
+  );
+  check(
+    '没有 page.navigation 的 /map/navigate 不启用导航状态意图',
+    leaked.length === 0,
+    leaked.join('、'),
+  );
+
+  const route = navIntent('下个路口怎么走', navigationPageWithoutContext);
+  check(
+    '无导航上下文时“下个路口怎么走”保持原 route 分类与逐向导航提示',
+    route.intent === 'route' && route.toolHints.includes('plan_navigation'),
+    JSON.stringify(route),
+  );
+
+  const explicitRoute = navIntent('从这去临东站怎么走', navigationPageWithoutContext);
+  check(
+    '导航页上显式起终点路线仍走 route.explicit_endpoints',
+    explicitRoute.intent === 'route' && explicitRoute.reasonCode === 'route.explicit_endpoints',
+    JSON.stringify(explicitRoute),
+  );
+
+  const qq = navIntent('还剩多远', simulatedNavigationPage, {
+    channel: 'qq-group',
+    hasAccountContext: false,
+  });
+  check('QQ 渠道不接入 navigation 上下文', qq.intent !== 'navigation_status', JSON.stringify(qq));
+}
+
+{
+  const cases: Array<[string, 'navigation' | 'route' | 'other']> = [
+    ['去临东站还有多远', 'other'],
+    ['到临东站还有多久', 'other'],
+    ['临东站还有多远', 'other'],
+    ['去临东站怎么走', 'route'],
+    ['从这去临东站怎么走', 'route'],
+    ['从终点附近怎么去临东站', 'route'],
+    ['下个路口附近有厕所吗', 'other'],
+    ['这条路线经过哪些路', 'other'],
+    ['去市政府还有多远', 'navigation'],
+    ['到终点还有多久', 'navigation'],
+    ['离终点还有多远', 'navigation'],
+  ];
+  const failures: string[] = [];
+  for (const [query, expected] of cases) {
+    const result = navIntent(query, simulatedNavigationPage);
+    const ok =
+      expected === 'navigation'
+        ? result.intent === 'navigation_status'
+        : expected === 'route'
+          ? result.intent === 'route'
+          : result.intent !== 'navigation_status';
+    if (!ok) {
+      failures.push(`${query} → ${result.intent}/${result.reasonCode}`);
+    }
+  }
+  check(
+    '含明确其他地点/路线的问法不被误判为当前导航状态',
+    failures.length === 0,
+    failures.join('；'),
+  );
+}
+
+{
+  const simNearby = navIntent('我附近有什么', simulatedNavigationPage);
+  check(
+    '模拟导航“我附近”= nearby.navigation_anchor：不要求账号位置、不退回真实位置',
+    simNearby.intent === 'nearby' &&
+      simNearby.reasonCode === 'nearby.navigation_anchor' &&
+      !simNearby.needsAccount &&
+      !simNearby.needsLocation &&
+      !simNearby.privateOnly &&
+      simNearby.toolHints.includes('nearby_places') &&
+      resolveAssistantNearbyAnchor(simNearby) === 'navigation-current' &&
+      isNearbyIntent(simNearby) &&
+      shouldInjectCurrentLocation(simNearby) === false &&
+      navPrecheck(simNearby) === undefined,
+    JSON.stringify(simNearby),
+  );
+
+  const simImplicit = navIntent('附近有什么', simulatedNavigationPage);
+  check(
+    '模拟导航“附近有什么”同样以导航位置为锚点',
+    simImplicit.intent === 'nearby' &&
+      simImplicit.reasonCode === 'nearby.navigation_anchor' &&
+      resolveAssistantNearbyAnchor(simImplicit) === 'navigation-current' &&
+      navPrecheck(simImplicit) === undefined,
+    JSON.stringify(simImplicit),
+  );
+
+  const simNearest = navIntent('离我最近的公交站', simulatedNavigationPage);
+  check(
+    '模拟导航“离我最近”走导航位置锚点而不是账号位置',
+    simNearest.intent === 'nearby' &&
+      simNearest.reasonCode === 'nearby.navigation_anchor' &&
+      !simNearest.needsLocation &&
+      resolveAssistantNearbyAnchor(simNearest) === 'navigation-current',
+    JSON.stringify(simNearest),
+  );
+
+  const liveNearby = navIntent('我附近有什么', liveNavigationPage);
+  check(
+    '实时导航“我附近”= nearby.navigation_anchor 且 needsLocation 为真（不因无账号位置被拦）',
+    liveNearby.intent === 'nearby' &&
+      liveNearby.reasonCode === 'nearby.navigation_anchor' &&
+      liveNearby.needsLocation &&
+      shouldInjectCurrentLocation(liveNearby) &&
+      navPrecheck(liveNearby) === undefined,
+    JSON.stringify(liveNearby),
+  );
+
+  const simDest = navIntent('终点附近有什么', simulatedNavigationPage);
+  check(
+    '“终点附近”= public_info.navigation_destination_nearby：不需要账号位置、不预检报错',
+    simDest.intent === 'public_info' &&
+      simDest.reasonCode === 'public_info.navigation_destination_nearby' &&
+      !simDest.needsAccount &&
+      !simDest.needsLocation &&
+      simDest.toolHints.includes('nearby_places') &&
+      resolveAssistantNearbyAnchor(simDest) === 'navigation-destination' &&
+      isNearbyIntent(simDest) &&
+      navPrecheck(simDest) === undefined,
+    JSON.stringify(simDest),
+  );
+
+  const liveDest = navIntent('终点周边有什么', liveNavigationPage);
+  check(
+    '实时导航“终点周边”同样使用导航终点锚点',
+    liveDest.intent === 'public_info' &&
+      liveDest.reasonCode === 'public_info.navigation_destination_nearby' &&
+      resolveAssistantNearbyAnchor(liveDest) === 'navigation-destination',
+    JSON.stringify(liveDest),
+  );
+
+  const destByLabel = navIntent('市政府附近有什么', simulatedNavigationPage);
+  check(
+    '直接说终点地名“市政府附近”也映射到导航终点锚点',
+    destByLabel.intent === 'public_info' &&
+      destByLabel.reasonCode === 'public_info.navigation_destination_nearby' &&
+      resolveAssistantNearbyAnchor(destByLabel) === 'navigation-destination',
+    JSON.stringify(destByLabel),
+  );
+
+  const explicitOther = navIntent('临东站附近有什么', simulatedNavigationPage);
+  check(
+    '导航页显式其他地点仍走 place_nearby，不改成导航终点锚点',
+    explicitOther.intent === 'public_info' &&
+      explicitOther.reasonCode === 'public_info.place_nearby' &&
+      resolveAssistantNearbyAnchor(explicitOther) === undefined,
+    JSON.stringify(explicitOther),
+  );
+
+  const runningNoPosition = navIntent('我附近有什么', liveNavigationWithoutPositionPage);
+  check(
+    '实时导航暂未拿到位置时“我附近”不退回账号位置、不预检报错',
+    runningNoPosition.intent === 'nearby' &&
+      runningNoPosition.reasonCode === 'nearby.navigation_anchor_unavailable' &&
+      !runningNoPosition.needsLocation &&
+      !runningNoPosition.needsAccount &&
+      resolveAssistantNearbyAnchor(runningNoPosition) === 'navigation-current' &&
+      navPrecheck(runningNoPosition) === undefined,
+    JSON.stringify(runningNoPosition),
+  );
+
+  const prepareNearby = navIntent('我附近有什么', simulatedPreparePage);
+  check(
+    '准备态“我附近”按路线起点锚点（不要求账号位置）',
+    prepareNearby.intent === 'nearby' &&
+      prepareNearby.reasonCode === 'nearby.navigation_anchor' &&
+      !prepareNearby.needsLocation &&
+      navPrecheck(prepareNearby) === undefined,
+    JSON.stringify(prepareNearby),
+  );
+
+  const selfLocation = navIntent('我在哪', simulatedNavigationPage);
+  check(
+    '导航页“我在哪”保持原 self_location 语义（模拟说明交给提示词/本地回答）',
+    selfLocation.intent === 'self_location' && selfLocation.needsLocation,
+    JSON.stringify(selfLocation),
+  );
+}
+
+{
+  const actionQueries = [
+    '把目的地改成临东站',
+    '目的地换成临东站',
+    '改一下目的地',
+    '重新规划路线',
+    '重新规划一下',
+    '帮我重新规划路线',
+    '把播报关掉',
+    '关闭播报',
+    '播报调成简洁',
+    '切换播报',
+    '暂停导航',
+    '退出导航',
+    '开始导航',
+    '重新开始导航',
+    '导航到临东站',
+    '带我去临东站',
+    '换一条路线',
+    '切换实时导航',
+    '关掉自动重新规划',
+    '返回地图',
+    '关闭导航',
+    '退出',
+    '开始',
+    '结束',
+    '把导航停了',
+    '关闭语音',
+  ];
+  const failures: string[] = [];
+  for (const query of actionQueries) {
+    const result = navIntent(query, simulatedNavigationPage);
+    const ok =
+      result.intent === 'navigation_status' &&
+      result.reasonCode === 'navigation_status.action_request' &&
+      !result.needsAccount &&
+      !result.needsLocation &&
+      result.toolHints.length === 0 &&
+      !shouldEnableTools(result) &&
+      !shouldRunAssistantRetrieval(result) &&
+      !isNearbyIntent(result) &&
+      navPrecheck(result) === undefined;
+    if (!ok) {
+      failures.push(`${query} → ${JSON.stringify(result)}`);
+    }
+  }
+  check(
+    '导航页动作请求只做一句话说明：不注入位置、不调工具、不触发预检',
+    failures.length === 0,
+    failures.join('；'),
+  );
+
+  const helpQueries = [
+    '怎么重新规划',
+    '怎么切换播报',
+    '能重新规划吗',
+    '能换路线吗',
+    '怎么退出导航',
+    '导航怎么开了',
+    '怎么换路线',
+    '怎么切换模式',
+    '怎么关掉自动重新规划',
+    '怎么关闭语音',
+    '播报怎么关了',
+    '为什么播报关了',
+    '怎么用语音问一问',
+    '导航页怎么用',
+  ];
+  const helpFailures = helpQueries.filter(
+    (query) =>
+      navIntent(query, simulatedNavigationPage).reasonCode === 'navigation_status.action_request',
+  );
+  check('导航帮助问法不被误判为动作请求', helpFailures.length === 0, helpFailures.join('、'));
+
+  const expectedHelpQueries = [
+    '怎么重新规划',
+    '能重新规划吗',
+    '能换路线吗',
+    '怎么切换播报',
+    '播报怎么关了',
+    '怎么退出导航',
+    '怎么换路线',
+    '怎么关掉自动重新规划',
+    '怎么关闭语音',
+    '怎么用语音问一问',
+    '导航页怎么用',
+    '实时导航和模拟导航有什么区别',
+  ];
+  const helpResults: string[] = [];
+  for (const query of expectedHelpQueries) {
+    const result = navIntent(query, simulatedNavigationPage);
+    const ok =
+      result.intent === 'site_help' &&
+      result.reasonCode === 'site_help.navigation_help' &&
+      !result.needsAccount &&
+      !result.needsLocation &&
+      result.toolHints.includes('search_site_content') &&
+      !shouldEnableTools(result) &&
+      shouldRunAssistantRetrieval(result) &&
+      shouldInjectPageContext(result) &&
+      !isNearbyIntent(result) &&
+      navPrecheck(result) === undefined;
+    if (!ok) {
+      helpResults.push(`${query} → ${result.intent}/${result.reasonCode}`);
+    }
+  }
+  check(
+    '导航帮助问法走页面指南/站内说明：不调工具、不预检报错、不被状态/动作规则抢走',
+    helpResults.length === 0,
+    helpResults.join('；'),
+  );
+
+  const statusNotActionQueries = [
+    '重新规划了吗',
+    '导航到终点了吗',
+    '导航到了吗',
+    '把播报关了吗',
+    '开始导航了吗',
+    '自动重新规划开了吗',
+  ];
+  const statusFailures: string[] = [];
+  for (const query of statusNotActionQueries) {
+    const result = navIntent(query, liveNavigationPage);
+    if (result.intent !== 'navigation_status' || result.reasonCode !== 'navigation_status.live') {
+      statusFailures.push(`${query} → ${result.intent}/${result.reasonCode}`);
+    }
+  }
+  check(
+    '播报/重算/到达状态问句不被误判为动作请求',
+    statusFailures.length === 0,
+    statusFailures.join('；'),
   );
 }
 

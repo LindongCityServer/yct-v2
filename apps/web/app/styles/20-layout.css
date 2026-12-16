@@ -2521,6 +2521,47 @@
   line-height: 1.45;
 }
 
+.account-local-admin-token-login {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-width: 460px;
+  margin-top: var(--yct-space-2);
+}
+
+.account-local-admin-token-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--yct-space-2);
+  align-items: stretch;
+}
+
+.account-local-admin-token-row input {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: var(--yct-field-height);
+  padding: 0 var(--yct-space-3);
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+  color: var(--yct-color-text);
+  font: inherit;
+  transition:
+    border-color var(--yct-motion-duration-fast) var(--yct-motion-easing-standard),
+    box-shadow var(--yct-motion-duration-fast) var(--yct-motion-easing-standard);
+}
+
+.account-local-admin-token-row input:focus-visible {
+  border-color: var(--yct-color-primary);
+  outline: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--yct-color-primary) 18%, transparent);
+}
+
+.account-local-admin-token-login small {
+  max-width: 460px;
+  line-height: 1.45;
+}
+
 .admin-operations-panel {
   display: grid;
   gap: var(--yct-space-4);

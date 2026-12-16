@@ -991,6 +991,7 @@
         "apps/web/components/map-navigation-parts.tsx",
         "apps/web/components/map-navigation-stage.tsx",
         "apps/web/components/markdown-blocks.tsx",
+        "apps/web/components/navigation-ask-overlay.tsx",
         "apps/web/components/progressive-image.tsx",
         "apps/web/components/smart-qa-icon.tsx",
         "apps/web/components/title-with-breaks.tsx",
@@ -1000,7 +1001,8 @@
         "apps/web/components/ui/material-symbol.tsx",
         "apps/web/components/ui/modal.tsx",
         "apps/web/components/ui/segmented-control.tsx",
-        "apps/web/components/ui/status.tsx"
+        "apps/web/components/ui/status.tsx",
+        "apps/web/components/ui/switch.tsx"
       ]
     },
     {
@@ -2355,7 +2357,7 @@
           "types": [],
           "states": [],
           "lines": [
-            103
+            104
           ]
         },
         {
@@ -2367,7 +2369,7 @@
           "types": [],
           "states": [],
           "lines": [
-            104
+            105
           ]
         },
         {
@@ -2379,7 +2381,7 @@
           "types": [],
           "states": [],
           "lines": [
-            105
+            106
           ]
         },
         {
@@ -2391,7 +2393,7 @@
           "types": [],
           "states": [],
           "lines": [
-            106
+            107
           ]
         },
         {
@@ -2403,7 +2405,7 @@
           "types": [],
           "states": [],
           "lines": [
-            107
+            108
           ]
         },
         {
@@ -2415,7 +2417,7 @@
           "types": [],
           "states": [],
           "lines": [
-            108
+            109
           ]
         },
         {
@@ -2427,7 +2429,7 @@
           "types": [],
           "states": [],
           "lines": [
-            109
+            110
           ]
         },
         {
@@ -2439,7 +2441,7 @@
           "types": [],
           "states": [],
           "lines": [
-            110
+            111
           ]
         },
         {
@@ -2451,7 +2453,7 @@
           "types": [],
           "states": [],
           "lines": [
-            111
+            112
           ]
         },
         {
@@ -2463,7 +2465,7 @@
           "types": [],
           "states": [],
           "lines": [
-            112
+            113
           ]
         },
         {
@@ -2475,7 +2477,7 @@
           "types": [],
           "states": [],
           "lines": [
-            113
+            114
           ]
         },
         {
@@ -2487,7 +2489,7 @@
           "types": [],
           "states": [],
           "lines": [
-            114
+            115
           ]
         }
       ]
@@ -3329,7 +3331,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1176
+            1181
           ]
         },
         {
@@ -3343,9 +3345,9 @@
           "types": [],
           "states": [],
           "lines": [
-            1177,
-            1748,
-            1853
+            1182,
+            1753,
+            1858
           ]
         },
         {
@@ -3359,7 +3361,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1178
+            1183
           ]
         },
         {
@@ -3373,12 +3375,12 @@
           "types": [],
           "states": [],
           "lines": [
-            1181,
-            1492,
-            1573,
-            1656,
-            1751,
-            1856
+            1186,
+            1497,
+            1578,
+            1661,
+            1756,
+            1861
           ]
         },
         {
@@ -3390,7 +3392,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1189
+            1194
           ]
         },
         {
@@ -3404,7 +3406,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1190
+            1195
           ]
         },
         {
@@ -3419,16 +3421,16 @@
           "types": [],
           "states": [],
           "lines": [
-            1191,
-            1229,
-            1291,
-            1309,
-            1369,
-            1433,
-            1498,
-            1576,
-            1600,
-            1713
+            1196,
+            1234,
+            1296,
+            1314,
+            1374,
+            1438,
+            1503,
+            1581,
+            1605,
+            1718
           ]
         },
         {
@@ -3442,16 +3444,16 @@
           "types": [],
           "states": [],
           "lines": [
-            1192,
-            1233,
-            1295,
-            1313,
-            1373,
-            1437,
-            1502,
-            1580,
-            1604,
-            1714
+            1197,
+            1238,
+            1300,
+            1318,
+            1378,
+            1442,
+            1507,
+            1585,
+            1609,
+            1719
           ]
         },
         {
@@ -3465,16 +3467,16 @@
           "types": [],
           "states": [],
           "lines": [
-            1193,
-            1234,
-            1296,
-            1314,
-            1438,
-            1481,
-            1503,
-            1581,
-            1605,
-            1715
+            1198,
+            1239,
+            1301,
+            1319,
+            1443,
+            1486,
+            1508,
+            1586,
+            1610,
+            1720
           ]
         },
         {
@@ -3488,13 +3490,13 @@
           "types": [],
           "states": [],
           "lines": [
-            1198,
-            1320,
-            1378,
-            1442,
-            1507,
-            1585,
-            1609
+            1203,
+            1325,
+            1383,
+            1447,
+            1512,
+            1590,
+            1614
           ]
         },
         {
@@ -3508,8 +3510,8 @@
           "types": [],
           "states": [],
           "lines": [
-            1201,
-            1760
+            1206,
+            1765
           ]
         },
         {
@@ -3521,12 +3523,12 @@
           "types": [],
           "states": [],
           "lines": [
-            1202,
-            1208,
-            1214,
-            1220,
-            1239,
-            1301
+            1207,
+            1213,
+            1219,
+            1225,
+            1244,
+            1306
           ]
         },
         {
@@ -3541,8 +3543,8 @@
           "types": [],
           "states": [],
           "lines": [
-            1245,
-            1340
+            1250,
+            1345
           ]
         },
         {
@@ -3556,8 +3558,8 @@
             "disabled"
           ],
           "lines": [
-            1260,
-            1355
+            1265,
+            1360
           ]
         },
         {
@@ -3572,7 +3574,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1270
+            1275
           ]
         },
         {
@@ -3586,7 +3588,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1277
+            1282
           ]
         },
         {
@@ -3600,7 +3602,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1279
+            1284
           ]
         },
         {
@@ -3615,9 +3617,9 @@
             "disabled"
           ],
           "lines": [
-            1281,
-            1400,
-            1415
+            1286,
+            1405,
+            1420
           ]
         },
         {
@@ -3631,8 +3633,8 @@
             "checked"
           ],
           "lines": [
-            1325,
-            1386
+            1330,
+            1391
           ]
         },
         {
@@ -3646,16 +3648,16 @@
           "types": [],
           "states": [],
           "lines": [
-            1332,
-            1451,
-            1611,
-            1615,
-            1720,
-            1798,
-            1799,
-            1800,
-            1801,
-            1819
+            1337,
+            1456,
+            1616,
+            1620,
+            1725,
+            1803,
+            1804,
+            1805,
+            1806,
+            1824
           ]
         },
         {
@@ -3669,7 +3671,7 @@
             "disabled"
           ],
           "lines": [
-            1333
+            1338
           ]
         },
         {
@@ -3683,7 +3685,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1374
+            1379
           ]
         },
         {
@@ -3695,7 +3697,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1375
+            1380
           ]
         },
         {
@@ -3709,7 +3711,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1380
+            1385
           ]
         },
         {
@@ -3723,9 +3725,9 @@
           "types": [],
           "states": [],
           "lines": [
-            1381,
-            1395,
-            1410
+            1386,
+            1400,
+            1415
           ]
         },
         {
@@ -3739,11 +3741,11 @@
           "types": [],
           "states": [],
           "lines": [
-            1426,
-            1531,
-            1616,
-            1725,
-            1802
+            1431,
+            1536,
+            1621,
+            1730,
+            1807
           ]
         },
         {
@@ -3755,12 +3757,12 @@
           "types": [],
           "states": [],
           "lines": [
-            1427,
-            1569,
-            1625,
-            1628,
-            1631,
-            1811
+            1432,
+            1574,
+            1630,
+            1633,
+            1636,
+            1816
           ]
         },
         {
@@ -3776,7 +3778,7 @@
             "checked"
           ],
           "lines": [
-            1443
+            1448
           ]
         },
         {
@@ -3790,7 +3792,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1452
+            1457
           ]
         },
         {
@@ -3804,8 +3806,8 @@
           ],
           "states": [],
           "lines": [
-            1455,
-            1463
+            1460,
+            1468
           ]
         },
         {
@@ -3819,7 +3821,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1470
+            1475
           ]
         },
         {
@@ -3833,7 +3835,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1472
+            1477
           ]
         },
         {
@@ -3850,7 +3852,7 @@
             "disabled"
           ],
           "lines": [
-            1473
+            1478
           ]
         },
         {
@@ -3864,7 +3866,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1516
+            1521
           ]
         },
         {
@@ -3876,11 +3878,11 @@
           "types": [],
           "states": [],
           "lines": [
-            1532,
-            1535,
-            1542,
-            1726,
-            1729
+            1537,
+            1540,
+            1547,
+            1731,
+            1734
           ]
         },
         {
@@ -3894,12 +3896,12 @@
             "disabled"
           ],
           "lines": [
-            1545,
-            1558,
-            1617,
-            1686,
-            1803,
-            1822
+            1550,
+            1563,
+            1622,
+            1691,
+            1808,
+            1827
           ]
         },
         {
@@ -3911,7 +3913,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1591
+            1596
           ]
         },
         {
@@ -3925,7 +3927,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1639
+            1644
           ]
         },
         {
@@ -3939,7 +3941,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1661
+            1666
           ]
         },
         {
@@ -3953,7 +3955,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1664
+            1669
           ]
         },
         {
@@ -3967,7 +3969,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1665
+            1670
           ]
         },
         {
@@ -3982,7 +3984,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1668
+            1673
           ]
         },
         {
@@ -3996,7 +3998,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1685
+            1690
           ]
         },
         {
@@ -4008,9 +4010,9 @@
           "types": [],
           "states": [],
           "lines": [
-            1697,
-            1753,
-            1858
+            1702,
+            1758,
+            1863
           ]
         },
         {
@@ -4024,7 +4026,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1708
+            1713
           ]
         },
         {
@@ -4038,7 +4040,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1743
+            1748
           ]
         },
         {
@@ -4050,8 +4052,8 @@
           "types": [],
           "states": [],
           "lines": [
-            1761,
-            1773
+            1766,
+            1778
           ]
         },
         {
@@ -4063,7 +4065,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1762
+            1767
           ]
         },
         {
@@ -4075,7 +4077,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1774
+            1779
           ]
         },
         {
@@ -4089,7 +4091,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1787
+            1792
           ]
         },
         {
@@ -4103,7 +4105,7 @@
           ],
           "states": [],
           "lines": [
-            1788
+            1793
           ]
         },
         {
@@ -4117,7 +4119,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1817
+            1822
           ]
         },
         {
@@ -4131,7 +4133,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1820
+            1825
           ]
         },
         {
@@ -4145,7 +4147,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1831
+            1836
           ]
         },
         {
@@ -4159,7 +4161,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1848
+            1853
           ]
         },
         {
@@ -4173,7 +4175,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1864
+            1869
           ]
         },
         {
@@ -4187,7 +4189,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1869
+            1874
           ]
         },
         {
@@ -4199,11 +4201,11 @@
           "types": [],
           "states": [],
           "lines": [
-            1871,
-            1880,
-            1888,
-            1896,
-            1904
+            1876,
+            1885,
+            1893,
+            1901,
+            1909
           ]
         },
         {
@@ -4215,7 +4217,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1911
+            1916
           ]
         },
         {
@@ -4229,7 +4231,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1912
+            1917
           ]
         },
         {
@@ -4243,7 +4245,7 @@
           ],
           "states": [],
           "lines": [
-            1913
+            1918
           ]
         },
         {
@@ -4257,7 +4259,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1941
+            1946
           ]
         },
         {
@@ -4271,7 +4273,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1942
+            1947
           ]
         },
         {
@@ -4285,7 +4287,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1943
+            1948
           ]
         },
         {
@@ -4297,7 +4299,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1945
+            1950
           ]
         },
         {
@@ -4311,7 +4313,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1951
+            1956
           ]
         },
         {
@@ -4325,9 +4327,9 @@
           "types": [],
           "states": [],
           "lines": [
-            1961,
-            1971,
-            1975
+            1966,
+            1976,
+            1980
           ]
         },
         {
@@ -4342,7 +4344,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1985
+            1990
           ]
         },
         {
@@ -4356,7 +4358,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1990
+            1995
           ]
         },
         {
@@ -4368,8 +4370,8 @@
           "types": [],
           "states": [],
           "lines": [
-            1993,
-            1997
+            1998,
+            2002
           ]
         },
         {
@@ -4381,7 +4383,7 @@
           "types": [],
           "states": [],
           "lines": [
-            2007
+            2012
           ]
         },
         {
@@ -4393,7 +4395,7 @@
           "types": [],
           "states": [],
           "lines": [
-            2011
+            2016
           ]
         },
         {
@@ -4407,7 +4409,7 @@
           "types": [],
           "states": [],
           "lines": [
-            2017
+            2022
           ]
         },
         {
@@ -4421,7 +4423,8 @@
           ],
           "states": [],
           "lines": [
-            2022
+            2027,
+            2056
           ]
         },
         {
@@ -4435,7 +4438,66 @@
           "types": [],
           "states": [],
           "lines": [
-            2025
+            2030,
+            2060
+          ]
+        },
+        {
+          "owner": "AccountAuthPanel",
+          "element": "form",
+          "kind": "surface",
+          "classes": [
+            "account-local-admin-token-login"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            2038
+          ]
+        },
+        {
+          "owner": "AccountAuthPanel",
+          "element": "label",
+          "kind": "surface",
+          "classes": [
+            "sr-only"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            2043
+          ]
+        },
+        {
+          "owner": "AccountAuthPanel",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "account-local-admin-token-row"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            2046
+          ]
+        },
+        {
+          "owner": "AccountAuthPanel",
+          "element": "input",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [
+            "password"
+          ],
+          "states": [
+            "required"
+          ],
+          "lines": [
+            2047
           ]
         },
         {
@@ -4449,7 +4511,7 @@
             "disabled"
           ],
           "lines": [
-            2085
+            2122
           ]
         },
         {
@@ -4463,7 +4525,7 @@
           "types": [],
           "states": [],
           "lines": [
-            2090
+            2127
           ]
         }
       ]
@@ -30401,7 +30463,7 @@
           "types": [],
           "states": [],
           "lines": [
-            17
+            25
           ]
         }
       ]
@@ -32536,7 +32598,7 @@
             "aria-busy"
           ],
           "lines": [
-            7225
+            7256
           ]
         },
         {
@@ -32550,7 +32612,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7231
+            7262
           ]
         }
       ]
@@ -33111,15 +33173,17 @@
           "element": "div",
           "kind": "surface",
           "classes": [
+            "is-readonly",
             "map-navigation-progress-rail"
           ],
           "roles": [
+            "progressbar",
             "slider"
           ],
           "types": [],
           "states": [],
           "lines": [
-            90
+            94
           ]
         },
         {
@@ -33133,7 +33197,7 @@
           "types": [],
           "states": [],
           "lines": [
-            107
+            111
           ]
         },
         {
@@ -33147,7 +33211,7 @@
           "types": [],
           "states": [],
           "lines": [
-            109
+            113
           ]
         },
         {
@@ -33161,7 +33225,7 @@
           "types": [],
           "states": [],
           "lines": [
-            117
+            121
           ]
         },
         {
@@ -33175,7 +33239,7 @@
           "types": [],
           "states": [],
           "lines": [
-            124
+            128
           ]
         },
         {
@@ -33190,7 +33254,7 @@
           "types": [],
           "states": [],
           "lines": [
-            161
+            165
           ]
         },
         {
@@ -33204,7 +33268,7 @@
           "types": [],
           "states": [],
           "lines": [
-            166
+            170
           ]
         },
         {
@@ -33218,7 +33282,7 @@
           "types": [],
           "states": [],
           "lines": [
-            168
+            172
           ]
         },
         {
@@ -33232,7 +33296,7 @@
             "disabled"
           ],
           "lines": [
-            169
+            173
           ]
         },
         {
@@ -33244,7 +33308,7 @@
           "types": [],
           "states": [],
           "lines": [
-            175
+            179
           ]
         },
         {
@@ -33258,7 +33322,7 @@
           "types": [],
           "states": [],
           "lines": [
-            178
+            182
           ]
         },
         {
@@ -33272,7 +33336,7 @@
           "types": [],
           "states": [],
           "lines": [
-            187
+            191
           ]
         },
         {
@@ -33286,7 +33350,7 @@
           "types": [],
           "states": [],
           "lines": [
-            188
+            192
           ]
         },
         {
@@ -33300,7 +33364,7 @@
           "types": [],
           "states": [],
           "lines": [
-            189
+            193
           ]
         },
         {
@@ -33314,7 +33378,7 @@
           "types": [],
           "states": [],
           "lines": [
-            201
+            205
           ]
         },
         {
@@ -33329,7 +33393,7 @@
           "types": [],
           "states": [],
           "lines": [
-            216
+            220
           ]
         },
         {
@@ -33344,7 +33408,7 @@
           "types": [],
           "states": [],
           "lines": [
-            222
+            226
           ]
         },
         {
@@ -33358,7 +33422,7 @@
           "types": [],
           "states": [],
           "lines": [
-            228
+            232
           ]
         },
         {
@@ -33372,7 +33436,7 @@
           "types": [],
           "states": [],
           "lines": [
-            229
+            233
           ]
         },
         {
@@ -33386,7 +33450,7 @@
           "types": [],
           "states": [],
           "lines": [
-            230
+            234
           ]
         },
         {
@@ -33400,7 +33464,7 @@
           "types": [],
           "states": [],
           "lines": [
-            233
+            237
           ]
         },
         {
@@ -33414,7 +33478,7 @@
           "types": [],
           "states": [],
           "lines": [
-            271
+            281
           ]
         },
         {
@@ -33428,7 +33492,7 @@
           "types": [],
           "states": [],
           "lines": [
-            272
+            282
           ]
         },
         {
@@ -33443,7 +33507,7 @@
           "types": [],
           "states": [],
           "lines": [
-            333
+            349
           ]
         },
         {
@@ -33457,7 +33521,7 @@
           "types": [],
           "states": [],
           "lines": [
-            338
+            354
           ]
         },
         {
@@ -33469,7 +33533,7 @@
           "types": [],
           "states": [],
           "lines": [
-            340
+            356
           ]
         },
         {
@@ -33483,12 +33547,13 @@
           "types": [],
           "states": [],
           "lines": [
-            342,
-            387,
-            425,
-            441,
-            474,
-            500
+            358,
+            421,
+            459,
+            475,
+            508,
+            535,
+            552
           ]
         },
         {
@@ -33502,12 +33567,14 @@
           "types": [],
           "states": [],
           "lines": [
-            343,
-            388,
-            426,
-            442,
-            475,
-            501
+            359,
+            407,
+            422,
+            460,
+            476,
+            509,
+            538,
+            553
           ]
         },
         {
@@ -33519,12 +33586,12 @@
           "types": [],
           "states": [],
           "lines": [
-            344,
-            389,
-            429,
-            446,
-            476,
-            502
+            360,
+            423,
+            463,
+            480,
+            510,
+            554
           ]
         },
         {
@@ -33536,18 +33603,48 @@
           "types": [],
           "states": [],
           "lines": [
-            353,
-            360,
-            370,
-            380,
-            398,
-            408,
-            418,
-            455,
-            461,
-            467,
-            484,
-            490
+            369,
+            376,
+            386,
+            396,
+            432,
+            442,
+            452,
+            489,
+            495,
+            501,
+            518,
+            524
+          ]
+        },
+        {
+          "owner": "NavigationMoreModal",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-ask-reminder-switches",
+            "map-navigation-more-section"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            404
+          ]
+        },
+        {
+          "owner": "NavigationMoreModal",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-more-switch-row"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            405,
+            536
           ]
         },
         {
@@ -33561,7 +33658,24 @@
           "types": [],
           "states": [],
           "lines": [
-            444
+            410,
+            478,
+            541
+          ]
+        },
+        {
+          "owner": "NavigationMoreModal",
+          "element": "SwitchControl",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [
+            "checked"
+          ],
+          "lines": [
+            412,
+            543
           ]
         },
         {
@@ -33575,7 +33689,7 @@
           "types": [],
           "states": [],
           "lines": [
-            515
+            568
           ]
         },
         {
@@ -33587,7 +33701,7 @@
           "types": [],
           "states": [],
           "lines": [
-            516
+            569
           ]
         },
         {
@@ -33599,8 +33713,8 @@
           "types": [],
           "states": [],
           "lines": [
-            519,
-            522
+            572,
+            575
           ]
         },
         {
@@ -33614,7 +33728,7 @@
           "types": [],
           "states": [],
           "lines": [
-            526
+            579
           ]
         },
         {
@@ -33626,8 +33740,8 @@
           "types": [],
           "states": [],
           "lines": [
-            530,
-            533
+            583,
+            586
           ]
         }
       ]
@@ -33649,7 +33763,7 @@
           "types": [],
           "states": [],
           "lines": [
-            80
+            126
           ]
         },
         {
@@ -33664,8 +33778,8 @@
           "types": [],
           "states": [],
           "lines": [
-            257,
-            271
+            428,
+            442
           ]
         },
         {
@@ -33681,7 +33795,7 @@
           "types": [],
           "states": [],
           "lines": [
-            258
+            429
           ]
         },
         {
@@ -33695,7 +33809,7 @@
           "types": [],
           "states": [],
           "lines": [
-            259
+            430
           ]
         },
         {
@@ -33711,7 +33825,7 @@
           "types": [],
           "states": [],
           "lines": [
-            272
+            443
           ]
         },
         {
@@ -33726,7 +33840,7 @@
           "types": [],
           "states": [],
           "lines": [
-            273
+            444
           ]
         },
         {
@@ -33740,7 +33854,7 @@
           "types": [],
           "states": [],
           "lines": [
-            278
+            449
           ]
         },
         {
@@ -33752,8 +33866,8 @@
           "types": [],
           "states": [],
           "lines": [
-            280,
-            290
+            451,
+            461
           ]
         },
         {
@@ -33765,7 +33879,7 @@
           "types": [],
           "states": [],
           "lines": [
-            299
+            470
           ]
         },
         {
@@ -33779,7 +33893,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1437
+            3159
           ]
         },
         {
@@ -33793,7 +33907,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1443
+            3166
           ]
         },
         {
@@ -33809,7 +33923,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1444
+            3167
           ]
         },
         {
@@ -33823,7 +33937,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1448
+            3171
           ]
         },
         {
@@ -33835,7 +33949,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1449
+            3172
           ]
         },
         {
@@ -33849,7 +33963,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1486
+            3209
           ]
         },
         {
@@ -33863,7 +33977,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1497
+            3220
           ]
         },
         {
@@ -33877,7 +33991,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1502
+            3225
           ]
         },
         {
@@ -33891,7 +34005,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1503
+            3226
           ]
         },
         {
@@ -33905,10 +34019,12 @@
           "types": [],
           "states": [],
           "lines": [
-            1504,
-            1514,
-            1598,
-            1653
+            3227,
+            3237,
+            3367,
+            3385,
+            3430,
+            3488
           ]
         },
         {
@@ -33922,7 +34038,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1511
+            3234
           ]
         },
         {
@@ -33937,7 +34053,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1512
+            3235
           ]
         },
         {
@@ -33952,7 +34068,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1517
+            3240
           ]
         },
         {
@@ -33966,7 +34082,97 @@
           "types": [],
           "states": [],
           "lines": [
-            1520
+            3243
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "p",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-prepare-live"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3250
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "span",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-prepare-live-dot"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3251,
+            3258,
+            3266
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "p",
+          "kind": "surface",
+          "classes": [
+            "is-warning",
+            "map-navigation-prepare-live"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3255
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "p",
+          "kind": "surface",
+          "classes": [
+            "is-blocked",
+            "map-navigation-prepare-live"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3265
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "a",
+          "kind": "control",
+          "classes": [
+            "map-navigation-prepare-live-link"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3269
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "button",
+          "kind": "control",
+          "classes": [
+            "map-navigation-live-banner-action"
+          ],
+          "roles": [],
+          "types": [
+            "button"
+          ],
+          "states": [],
+          "lines": [
+            3273
           ]
         },
         {
@@ -33980,7 +34186,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1526
+            3283
           ]
         },
         {
@@ -33994,7 +34200,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1527
+            3284
           ]
         },
         {
@@ -34008,8 +34214,8 @@
           "types": [],
           "states": [],
           "lines": [
-            1528,
-            1537
+            3285,
+            3307
           ]
         },
         {
@@ -34021,9 +34227,23 @@
           "types": [],
           "states": [],
           "lines": [
-            1534,
-            1682,
-            1685
+            3291,
+            3520,
+            3524
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "Button",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [
+            "disabled"
+          ],
+          "lines": [
+            3298
           ]
         },
         {
@@ -34037,7 +34257,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1548
+            3318
           ]
         },
         {
@@ -34053,7 +34273,7 @@
           ],
           "states": [],
           "lines": [
-            1549
+            3319
           ]
         },
         {
@@ -34068,7 +34288,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1556
+            3326
           ]
         },
         {
@@ -34082,7 +34302,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1562
+            3332
           ]
         },
         {
@@ -34096,7 +34316,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1563
+            3333
           ]
         },
         {
@@ -34110,7 +34330,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1564
+            3334
           ]
         },
         {
@@ -34124,7 +34344,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1567
+            3337
           ]
         },
         {
@@ -34138,7 +34358,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1570
+            3340
           ]
         },
         {
@@ -34152,7 +34372,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1572
+            3342
           ]
         },
         {
@@ -34167,7 +34387,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1575
+            3345
           ]
         },
         {
@@ -34182,7 +34402,104 @@
           "types": [],
           "states": [],
           "lines": [
-            1585
+            3355
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "is-danger",
+            "map-navigation-live-banner"
+          ],
+          "roles": [
+            "status"
+          ],
+          "types": [],
+          "states": [],
+          "lines": [
+            3363
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "span",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-live-banner-text"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3370,
+            3388
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-live-banner-actions"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3372,
+            3397
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "a",
+          "kind": "control",
+          "classes": [
+            "is-primary",
+            "map-navigation-live-banner-action"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3373
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-live-banner"
+          ],
+          "roles": [
+            "status"
+          ],
+          "types": [],
+          "states": [],
+          "lines": [
+            3384
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "button",
+          "kind": "control",
+          "classes": [
+            "is-primary",
+            "map-navigation-live-banner-action"
+          ],
+          "roles": [],
+          "types": [
+            "button"
+          ],
+          "states": [
+            "disabled"
+          ],
+          "lines": [
+            3398
           ]
         },
         {
@@ -34198,7 +34515,37 @@
           "types": [],
           "states": [],
           "lines": [
-            1592
+            3409
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "span",
+          "kind": "surface",
+          "classes": [
+            "is-danger",
+            "is-warning",
+            "map-navigation-live-chip"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3415
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "span",
+          "kind": "surface",
+          "classes": [
+            "map-navigation-live-chip-dot"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3424
           ]
         },
         {
@@ -34212,7 +34559,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1597
+            3429
           ]
         },
         {
@@ -34226,7 +34573,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1603
+            3435
           ]
         },
         {
@@ -34242,7 +34589,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1611
+            3444
           ]
         },
         {
@@ -34256,7 +34603,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1616
+            3449
           ]
         },
         {
@@ -34270,7 +34617,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1617
+            3450
           ]
         },
         {
@@ -34280,9 +34627,11 @@
           "classes": [],
           "roles": [],
           "types": [],
-          "states": [],
+          "states": [
+            "readOnly"
+          ],
           "lines": [
-            1623
+            3457
           ]
         },
         {
@@ -34298,7 +34647,7 @@
           ],
           "states": [],
           "lines": [
-            1634
+            3469
           ]
         },
         {
@@ -34312,7 +34661,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1641
+            3476
           ]
         },
         {
@@ -34326,7 +34675,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1642
+            3477
           ]
         },
         {
@@ -34340,7 +34689,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1651
+            3486
           ]
         },
         {
@@ -34354,7 +34703,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1652
+            3487
           ]
         },
         {
@@ -34368,7 +34717,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1662
+            3497
           ]
         },
         {
@@ -34383,7 +34732,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1666
+            3501
           ]
         },
         {
@@ -34397,7 +34746,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1672
+            3507
           ]
         },
         {
@@ -34411,7 +34760,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1681
+            3518
           ]
         },
         {
@@ -34425,7 +34774,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1693
+            3536
           ]
         },
         {
@@ -34440,7 +34789,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1694
+            3537
           ]
         },
         {
@@ -34452,8 +34801,8 @@
           "types": [],
           "states": [],
           "lines": [
-            1695,
-            1715
+            3538,
+            3558
           ]
         },
         {
@@ -34469,7 +34818,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1698
+            3541
           ]
         },
         {
@@ -34483,7 +34832,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1703
+            3546
           ]
         },
         {
@@ -34498,7 +34847,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1706
+            3549
           ]
         },
         {
@@ -34512,7 +34861,19 @@
           "types": [],
           "states": [],
           "lines": [
-            1708
+            3551
+          ]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "NavigationAskOverlay",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            3567
           ]
         },
         {
@@ -34524,7 +34885,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1724
+            3569
           ]
         },
         {
@@ -34536,7 +34897,7 @@
           "types": [],
           "states": [],
           "lines": [
-            1730
+            3575
           ]
         }
       ]
@@ -34679,7 +35040,7 @@
           "types": [],
           "states": [],
           "lines": [
-            5937
+            5941
           ]
         },
         {
@@ -34695,7 +35056,7 @@
           ],
           "states": [],
           "lines": [
-            5938
+            5942
           ]
         },
         {
@@ -34711,7 +35072,7 @@
           ],
           "states": [],
           "lines": [
-            5951
+            5955
           ]
         },
         {
@@ -34725,25 +35086,25 @@
           "types": [],
           "states": [],
           "lines": [
-            5958,
-            5973,
-            5992,
-            6019,
-            6133,
-            6250,
-            6572,
-            6630,
-            6777,
-            7712,
-            7773,
-            7786,
-            7813,
-            7830,
-            7843,
-            7862,
-            7893,
-            7904,
-            7930
+            5962,
+            5977,
+            5996,
+            6023,
+            6137,
+            6254,
+            6576,
+            6634,
+            6781,
+            7716,
+            7777,
+            7790,
+            7817,
+            7834,
+            7847,
+            7866,
+            7897,
+            7908,
+            7934
           ]
         },
         {
@@ -34763,7 +35124,7 @@
             "disabled"
           ],
           "lines": [
-            5962
+            5966
           ]
         },
         {
@@ -34778,7 +35139,7 @@
           "types": [],
           "states": [],
           "lines": [
-            5982
+            5986
           ]
         },
         {
@@ -34792,7 +35153,7 @@
           "types": [],
           "states": [],
           "lines": [
-            5985
+            5989
           ]
         },
         {
@@ -34810,7 +35171,7 @@
             "aria-expanded"
           ],
           "lines": [
-            5986
+            5990
           ]
         },
         {
@@ -34824,8 +35185,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6009,
-            6181
+            6013,
+            6185
           ]
         },
         {
@@ -34839,7 +35200,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6018
+            6022
           ]
         },
         {
@@ -34855,7 +35216,7 @@
           ],
           "states": [],
           "lines": [
-            6030
+            6034
           ]
         },
         {
@@ -34869,7 +35230,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6039
+            6043
           ]
         },
         {
@@ -34883,7 +35244,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6040
+            6044
           ]
         },
         {
@@ -34895,7 +35256,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6049
+            6053
           ]
         },
         {
@@ -34909,7 +35270,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6065
+            6069
           ]
         },
         {
@@ -34927,8 +35288,8 @@
             "aria-pressed"
           ],
           "lines": [
-            6070,
-            6308
+            6074,
+            6312
           ]
         },
         {
@@ -34942,11 +35303,11 @@
           "types": [],
           "states": [],
           "lines": [
-            6082,
-            6117,
-            6315,
-            6548,
-            6607
+            6086,
+            6121,
+            6319,
+            6552,
+            6611
           ]
         },
         {
@@ -34961,9 +35322,9 @@
           "types": [],
           "states": [],
           "lines": [
-            6095,
-            6525,
-            6584
+            6099,
+            6529,
+            6588
           ]
         },
         {
@@ -34977,9 +35338,9 @@
           "types": [],
           "states": [],
           "lines": [
-            6102,
-            6532,
-            6591
+            6106,
+            6536,
+            6595
           ]
         },
         {
@@ -34996,9 +35357,9 @@
           ],
           "states": [],
           "lines": [
-            6107,
-            6538,
-            6597
+            6111,
+            6542,
+            6601
           ]
         },
         {
@@ -35016,9 +35377,9 @@
             "aria-expanded"
           ],
           "lines": [
-            6122,
-            6559,
-            6617
+            6126,
+            6563,
+            6621
           ]
         },
         {
@@ -35032,7 +35393,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6143
+            6147
           ]
         },
         {
@@ -35044,11 +35405,11 @@
           "types": [],
           "states": [],
           "lines": [
-            6166,
-            6243,
-            6660,
-            6695,
-            7413
+            6170,
+            6247,
+            6664,
+            6699,
+            7417
           ]
         },
         {
@@ -35062,7 +35423,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6168
+            6172
           ]
         },
         {
@@ -35074,7 +35435,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6170
+            6174
           ]
         },
         {
@@ -35095,7 +35456,7 @@
             "disabled"
           ],
           "lines": [
-            6187
+            6191
           ]
         },
         {
@@ -35109,7 +35470,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6208
+            6212
           ]
         },
         {
@@ -35123,13 +35484,13 @@
           ],
           "states": [],
           "lines": [
-            6218,
-            6781,
-            7763,
-            7777,
-            7792,
-            7821,
-            7834
+            6222,
+            6785,
+            7767,
+            7781,
+            7796,
+            7825,
+            7838
           ]
         },
         {
@@ -35144,7 +35505,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6236
+            6240
           ]
         },
         {
@@ -35158,7 +35519,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6242
+            6246
           ]
         },
         {
@@ -35173,7 +35534,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6247
+            6251
           ]
         },
         {
@@ -35185,7 +35546,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6268
+            6272
           ]
         },
         {
@@ -35199,7 +35560,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6279
+            6283
           ]
         },
         {
@@ -35213,7 +35574,7 @@
             "aria-expanded"
           ],
           "lines": [
-            6286
+            6290
           ]
         },
         {
@@ -35225,12 +35586,12 @@
           "types": [],
           "states": [],
           "lines": [
-            6292,
-            7666,
-            7672,
-            7678,
-            8106,
-            8160
+            6296,
+            7670,
+            7676,
+            7682,
+            8110,
+            8164
           ]
         },
         {
@@ -35244,7 +35605,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6302
+            6306
           ]
         },
         {
@@ -35258,7 +35619,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6320
+            6324
           ]
         },
         {
@@ -35270,7 +35631,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6322
+            6326
           ]
         },
         {
@@ -35282,7 +35643,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6345
+            6349
           ]
         },
         {
@@ -35296,7 +35657,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6349
+            6353
           ]
         },
         {
@@ -35310,7 +35671,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6350
+            6354
           ]
         },
         {
@@ -35322,7 +35683,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6372
+            6376
           ]
         },
         {
@@ -35338,7 +35699,7 @@
           ],
           "states": [],
           "lines": [
-            6418
+            6422
           ]
         },
         {
@@ -35352,8 +35713,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6432,
-            6451
+            6436,
+            6455
           ]
         },
         {
@@ -35365,8 +35726,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6434,
-            6453
+            6438,
+            6457
           ]
         },
         {
@@ -35378,7 +35739,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6471
+            6475
           ]
         },
         {
@@ -35390,7 +35751,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6486
+            6490
           ]
         },
         {
@@ -35404,7 +35765,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6494
+            6498
           ]
         },
         {
@@ -35418,7 +35779,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6496
+            6500
           ]
         },
         {
@@ -35430,8 +35791,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6500,
-            7612
+            6504,
+            7616
           ]
         },
         {
@@ -35445,8 +35806,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6507,
-            6683
+            6511,
+            6687
           ]
         },
         {
@@ -35460,7 +35821,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6511
+            6515
           ]
         },
         {
@@ -35474,7 +35835,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6512
+            6516
           ]
         },
         {
@@ -35488,7 +35849,7 @@
           ],
           "states": [],
           "lines": [
-            6514
+            6518
           ]
         },
         {
@@ -35502,8 +35863,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6523,
-            6582
+            6527,
+            6586
           ]
         },
         {
@@ -35517,8 +35878,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6645,
-            6684
+            6649,
+            6688
           ]
         },
         {
@@ -35532,8 +35893,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6652,
-            6689
+            6656,
+            6693
           ]
         },
         {
@@ -35549,8 +35910,8 @@
           ],
           "states": [],
           "lines": [
-            6654,
-            6690
+            6658,
+            6694
           ]
         },
         {
@@ -35562,7 +35923,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6725
+            6729
           ]
         },
         {
@@ -35574,7 +35935,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6734
+            6738
           ]
         },
         {
@@ -35588,7 +35949,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6752
+            6756
           ]
         },
         {
@@ -35602,7 +35963,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6764
+            6768
           ]
         },
         {
@@ -35616,7 +35977,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6765
+            6769
           ]
         },
         {
@@ -35632,7 +35993,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6776
+            6780
           ]
         },
         {
@@ -35646,7 +36007,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6795
+            6799
           ]
         },
         {
@@ -35660,7 +36021,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6796
+            6800
           ]
         },
         {
@@ -35674,7 +36035,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6797
+            6801
           ]
         },
         {
@@ -35688,7 +36049,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6804
+            6808
           ]
         },
         {
@@ -35700,8 +36061,8 @@
           "types": [],
           "states": [],
           "lines": [
-            6805,
-            6858
+            6809,
+            6862
           ]
         },
         {
@@ -35715,9 +36076,9 @@
           "types": [],
           "states": [],
           "lines": [
-            6829,
-            6839,
-            6849
+            6833,
+            6843,
+            6853
           ]
         },
         {
@@ -35729,7 +36090,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6869
+            6873
           ]
         },
         {
@@ -35743,7 +36104,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6928
+            6932
           ]
         },
         {
@@ -35757,7 +36118,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6930
+            6934
           ]
         },
         {
@@ -35769,10 +36130,10 @@
           "types": [],
           "states": [],
           "lines": [
-            6941,
-            7006,
-            7176,
-            7266
+            6945,
+            7010,
+            7180,
+            7270
           ]
         },
         {
@@ -35786,7 +36147,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6948
+            6952
           ]
         },
         {
@@ -35805,7 +36166,7 @@
             "aria-pressed"
           ],
           "lines": [
-            6970
+            6974
           ]
         },
         {
@@ -35820,7 +36181,7 @@
           "types": [],
           "states": [],
           "lines": [
-            6997
+            7001
           ]
         },
         {
@@ -35836,7 +36197,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7013
+            7017
           ]
         },
         {
@@ -35850,7 +36211,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7037
+            7041
           ]
         },
         {
@@ -35862,9 +36223,9 @@
           "types": [],
           "states": [],
           "lines": [
-            7039,
-            7054,
-            7118
+            7043,
+            7058,
+            7122
           ]
         },
         {
@@ -35878,7 +36239,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7052
+            7056
           ]
         },
         {
@@ -35892,7 +36253,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7067
+            7071
           ]
         },
         {
@@ -35907,7 +36268,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7068
+            7072
           ]
         },
         {
@@ -35921,7 +36282,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7081
+            7085
           ]
         },
         {
@@ -35935,7 +36296,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7082
+            7086
           ]
         },
         {
@@ -35949,8 +36310,8 @@
           "types": [],
           "states": [],
           "lines": [
-            7083,
-            7089
+            7087,
+            7093
           ]
         },
         {
@@ -35965,7 +36326,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7096
+            7100
           ]
         },
         {
@@ -35980,7 +36341,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7105
+            7109
           ]
         },
         {
@@ -35994,7 +36355,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7117
+            7121
           ]
         },
         {
@@ -36009,7 +36370,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7126
+            7130
           ]
         },
         {
@@ -36025,7 +36386,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7148
+            7152
           ]
         },
         {
@@ -36039,8 +36400,8 @@
           "types": [],
           "states": [],
           "lines": [
-            7172,
-            7262
+            7176,
+            7266
           ]
         },
         {
@@ -36054,10 +36415,10 @@
           "types": [],
           "states": [],
           "lines": [
-            7185,
-            7195,
-            7303,
-            7313
+            7189,
+            7199,
+            7307,
+            7317
           ]
         },
         {
@@ -36076,7 +36437,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7208
+            7212
           ]
         },
         {
@@ -36091,7 +36452,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7274
+            7278
           ]
         },
         {
@@ -36109,7 +36470,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7326
+            7330
           ]
         },
         {
@@ -36131,7 +36492,7 @@
           ],
           "states": [],
           "lines": [
-            7375
+            7379
           ]
         },
         {
@@ -36145,9 +36506,9 @@
           "types": [],
           "states": [],
           "lines": [
-            7416,
-            7539,
-            7616
+            7420,
+            7543,
+            7620
           ]
         },
         {
@@ -36162,7 +36523,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7425
+            7429
           ]
         },
         {
@@ -36176,7 +36537,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7438
+            7442
           ]
         },
         {
@@ -36190,7 +36551,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7440
+            7444
           ]
         },
         {
@@ -36205,7 +36566,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7441
+            7445
           ]
         },
         {
@@ -36219,7 +36580,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7447
+            7451
           ]
         },
         {
@@ -36234,7 +36595,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7460
+            7464
           ]
         },
         {
@@ -36250,7 +36611,7 @@
           ],
           "states": [],
           "lines": [
-            7465
+            7469
           ]
         },
         {
@@ -36273,7 +36634,7 @@
           ],
           "states": [],
           "lines": [
-            7483
+            7487
           ]
         },
         {
@@ -36285,8 +36646,8 @@
           "types": [],
           "states": [],
           "lines": [
-            7528,
-            7608
+            7532,
+            7612
           ]
         },
         {
@@ -36300,7 +36661,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7532
+            7536
           ]
         },
         {
@@ -36327,7 +36688,7 @@
           ],
           "states": [],
           "lines": [
-            7549
+            7553
           ]
         },
         {
@@ -36341,7 +36702,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7606
+            7610
           ]
         },
         {
@@ -36355,7 +36716,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7623
+            7627
           ]
         },
         {
@@ -36367,7 +36728,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7631
+            7635
           ]
         },
         {
@@ -36379,7 +36740,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7647
+            7651
           ]
         },
         {
@@ -36393,7 +36754,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7665
+            7669
           ]
         },
         {
@@ -36410,7 +36771,7 @@
             "disabled"
           ],
           "lines": [
-            7685
+            7689
           ]
         },
         {
@@ -36430,7 +36791,7 @@
             "disabled"
           ],
           "lines": [
-            7696
+            7700
           ]
         },
         {
@@ -36446,7 +36807,7 @@
             "aria-expanded"
           ],
           "lines": [
-            7714
+            7718
           ]
         },
         {
@@ -36463,7 +36824,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7726
+            7730
           ]
         },
         {
@@ -36479,7 +36840,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7745
+            7749
           ]
         },
         {
@@ -36494,7 +36855,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7756
+            7760
           ]
         },
         {
@@ -36508,7 +36869,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7760
+            7764
           ]
         },
         {
@@ -36522,7 +36883,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7801
+            7805
           ]
         },
         {
@@ -36536,7 +36897,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7802
+            7806
           ]
         },
         {
@@ -36550,7 +36911,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7811
+            7815
           ]
         },
         {
@@ -36564,7 +36925,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7812
+            7816
           ]
         },
         {
@@ -36582,7 +36943,7 @@
             "aria-expanded"
           ],
           "lines": [
-            7849
+            7853
           ]
         },
         {
@@ -36596,7 +36957,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7870
+            7874
           ]
         },
         {
@@ -36611,7 +36972,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7871
+            7875
           ]
         },
         {
@@ -36627,7 +36988,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7880
+            7884
           ]
         },
         {
@@ -36641,7 +37002,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7903
+            7907
           ]
         },
         {
@@ -36653,8 +37014,8 @@
           "types": [],
           "states": [],
           "lines": [
-            7909,
-            8179
+            7913,
+            8183
           ]
         },
         {
@@ -36668,7 +37029,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7924
+            7928
           ]
         },
         {
@@ -36682,8 +37043,8 @@
           "types": [],
           "states": [],
           "lines": [
-            7926,
-            7988
+            7930,
+            7992
           ]
         },
         {
@@ -36698,7 +37059,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7929
+            7933
           ]
         },
         {
@@ -36712,7 +37073,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7935
+            7939
           ]
         },
         {
@@ -36726,7 +37087,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7953
+            7957
           ]
         },
         {
@@ -36740,9 +37101,9 @@
             "disabled"
           ],
           "lines": [
-            7954,
-            7974,
-            8083
+            7958,
+            7978,
+            8087
           ]
         },
         {
@@ -36756,7 +37117,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7964
+            7968
           ]
         },
         {
@@ -36770,7 +37131,7 @@
           "types": [],
           "states": [],
           "lines": [
-            7991
+            7995
           ]
         },
         {
@@ -36786,7 +37147,7 @@
             "checked"
           ],
           "lines": [
-            7992
+            7996
           ]
         },
         {
@@ -36800,7 +37161,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8006
+            8010
           ]
         },
         {
@@ -36814,7 +37175,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8008
+            8012
           ]
         },
         {
@@ -36826,8 +37187,8 @@
           "types": [],
           "states": [],
           "lines": [
-            8009,
-            8305
+            8013,
+            8309
           ]
         },
         {
@@ -36843,7 +37204,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8018
+            8022
           ]
         },
         {
@@ -36859,7 +37220,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8028
+            8032
           ]
         },
         {
@@ -36873,7 +37234,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8034
+            8038
           ]
         },
         {
@@ -36887,7 +37248,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8049
+            8053
           ]
         },
         {
@@ -36901,9 +37262,9 @@
             "checked"
           ],
           "lines": [
-            8050,
-            8059,
-            8068
+            8054,
+            8063,
+            8072
           ]
         },
         {
@@ -36917,8 +37278,8 @@
           "types": [],
           "states": [],
           "lines": [
-            8091,
-            8310
+            8095,
+            8314
           ]
         },
         {
@@ -36932,7 +37293,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8097
+            8101
           ]
         },
         {
@@ -36946,8 +37307,8 @@
           "types": [],
           "states": [],
           "lines": [
-            8102,
-            8158
+            8106,
+            8162
           ]
         },
         {
@@ -36961,7 +37322,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8112
+            8116
           ]
         },
         {
@@ -36973,7 +37334,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8120
+            8124
           ]
         },
         {
@@ -36987,7 +37348,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8153
+            8157
           ]
         },
         {
@@ -37001,7 +37362,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8166
+            8170
           ]
         },
         {
@@ -37013,10 +37374,10 @@
           "types": [],
           "states": [],
           "lines": [
-            8169,
-            8203,
-            8213,
-            8223
+            8173,
+            8207,
+            8217,
+            8227
           ]
         },
         {
@@ -37028,7 +37389,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8193
+            8197
           ]
         },
         {
@@ -37042,7 +37403,7 @@
             "disabled"
           ],
           "lines": [
-            8233
+            8237
           ]
         },
         {
@@ -37054,7 +37415,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8247
+            8251
           ]
         },
         {
@@ -37068,8 +37429,8 @@
           ],
           "states": [],
           "lines": [
-            8250,
-            8276
+            8254,
+            8280
           ]
         },
         {
@@ -37083,7 +37444,7 @@
           ],
           "states": [],
           "lines": [
-            8260
+            8264
           ]
         },
         {
@@ -37097,7 +37458,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8284
+            8288
           ]
         },
         {
@@ -37111,8 +37472,8 @@
           ],
           "states": [],
           "lines": [
-            8287,
-            8297
+            8291,
+            8301
           ]
         },
         {
@@ -37126,7 +37487,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8311
+            8315
           ]
         },
         {
@@ -37142,7 +37503,7 @@
             "disabled"
           ],
           "lines": [
-            8312
+            8316
           ]
         },
         {
@@ -37154,7 +37515,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8325
+            8329
           ]
         },
         {
@@ -37166,7 +37527,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8340
+            8344
           ]
         },
         {
@@ -37178,7 +37539,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8348
+            8352
           ]
         },
         {
@@ -37192,7 +37553,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8519
+            8523
           ]
         },
         {
@@ -37206,7 +37567,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8525
+            8529
           ]
         },
         {
@@ -37218,7 +37579,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8527
+            8531
           ]
         },
         {
@@ -37232,7 +37593,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8529
+            8533
           ]
         },
         {
@@ -37246,7 +37607,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8535
+            8539
           ]
         },
         {
@@ -37260,7 +37621,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8545
+            8549
           ]
         },
         {
@@ -37275,7 +37636,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8547
+            8551
           ]
         },
         {
@@ -37290,7 +37651,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8558
+            8562
           ]
         },
         {
@@ -37304,7 +37665,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8568
+            8572
           ]
         },
         {
@@ -37318,7 +37679,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8575
+            8579
           ]
         },
         {
@@ -37333,7 +37694,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8578
+            8582
           ]
         },
         {
@@ -37347,7 +37708,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8583
+            8587
           ]
         },
         {
@@ -37361,7 +37722,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8588
+            8592
           ]
         },
         {
@@ -37375,8 +37736,8 @@
           "types": [],
           "states": [],
           "lines": [
-            8590,
-            8654
+            8594,
+            8658
           ]
         },
         {
@@ -37390,7 +37751,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8595
+            8599
           ]
         },
         {
@@ -37404,7 +37765,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8596
+            8600
           ]
         },
         {
@@ -37418,7 +37779,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8597
+            8601
           ]
         },
         {
@@ -37432,7 +37793,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8600
+            8604
           ]
         },
         {
@@ -37447,7 +37808,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8603
+            8607
           ]
         },
         {
@@ -37462,7 +37823,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8609
+            8613
           ]
         },
         {
@@ -37476,7 +37837,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8629
+            8633
           ]
         },
         {
@@ -37490,7 +37851,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8630
+            8634
           ]
         },
         {
@@ -37502,7 +37863,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8633
+            8637
           ]
         },
         {
@@ -37516,7 +37877,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8635
+            8639
           ]
         },
         {
@@ -37528,7 +37889,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8636
+            8640
           ]
         },
         {
@@ -37542,7 +37903,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8643
+            8647
           ]
         },
         {
@@ -37556,7 +37917,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8645
+            8649
           ]
         },
         {
@@ -37570,7 +37931,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8648
+            8652
           ]
         },
         {
@@ -37584,7 +37945,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8650
+            8654
           ]
         },
         {
@@ -37598,7 +37959,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8652
+            8656
           ]
         },
         {
@@ -37612,7 +37973,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8653
+            8657
           ]
         },
         {
@@ -37626,7 +37987,7 @@
             "disabled"
           ],
           "lines": [
-            8659
+            8663
           ]
         },
         {
@@ -37640,8 +38001,8 @@
             "disabled"
           ],
           "lines": [
-            8673,
-            8692
+            8677,
+            8696
           ]
         },
         {
@@ -37655,7 +38016,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8736
+            8740
           ]
         },
         {
@@ -37667,8 +38028,8 @@
           "types": [],
           "states": [],
           "lines": [
-            8739,
-            8742
+            8743,
+            8746
           ]
         },
         {
@@ -37680,7 +38041,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8815
+            8819
           ]
         },
         {
@@ -37694,7 +38055,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8826
+            8830
           ]
         },
         {
@@ -37709,7 +38070,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8858
+            8862
           ]
         },
         {
@@ -37723,7 +38084,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8869
+            8873
           ]
         },
         {
@@ -37737,7 +38098,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8909
+            8913
           ]
         },
         {
@@ -37751,7 +38112,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8927
+            8931
           ]
         },
         {
@@ -37765,7 +38126,7 @@
           "types": [],
           "states": [],
           "lines": [
-            8958
+            8962
           ]
         },
         {
@@ -37779,7 +38140,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9149
+            9153
           ]
         },
         {
@@ -37793,7 +38154,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9157
+            9161
           ]
         },
         {
@@ -37809,7 +38170,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9158
+            9162
           ]
         },
         {
@@ -37823,7 +38184,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9172
+            9176
           ]
         },
         {
@@ -37839,7 +38200,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9179
+            9183
           ]
         },
         {
@@ -37851,7 +38212,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9183
+            9187
           ]
         },
         {
@@ -37865,7 +38226,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9199
+            9203
           ]
         },
         {
@@ -37879,7 +38240,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9214
+            9218
           ]
         },
         {
@@ -37893,7 +38254,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9218
+            9222
           ]
         },
         {
@@ -37905,8 +38266,8 @@
           "types": [],
           "states": [],
           "lines": [
-            9220,
-            9227
+            9224,
+            9231
           ]
         },
         {
@@ -37920,7 +38281,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9234
+            9238
           ]
         },
         {
@@ -37934,7 +38295,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9235
+            9239
           ]
         },
         {
@@ -37952,7 +38313,7 @@
             "aria-pressed"
           ],
           "lines": [
-            9236
+            9240
           ]
         },
         {
@@ -37968,7 +38329,7 @@
           ],
           "states": [],
           "lines": [
-            9251
+            9255
           ]
         },
         {
@@ -37982,7 +38343,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9258
+            9262
           ]
         },
         {
@@ -38000,7 +38361,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9302
+            9306
           ]
         },
         {
@@ -38014,7 +38375,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9319
+            9323
           ]
         },
         {
@@ -38028,7 +38389,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9394
+            9398
           ]
         },
         {
@@ -38042,7 +38403,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9395
+            9399
           ]
         },
         {
@@ -38056,8 +38417,8 @@
           "types": [],
           "states": [],
           "lines": [
-            9397,
-            9465
+            9401,
+            9469
           ]
         },
         {
@@ -38071,7 +38432,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9402
+            9406
           ]
         },
         {
@@ -38085,7 +38446,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9416
+            9420
           ]
         },
         {
@@ -38099,11 +38460,11 @@
           "types": [],
           "states": [],
           "lines": [
-            9421,
-            9423,
             9425,
             9427,
-            9436
+            9429,
+            9431,
+            9440
           ]
         },
         {
@@ -38118,7 +38479,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9439
+            9443
           ]
         },
         {
@@ -38134,7 +38495,7 @@
           ],
           "states": [],
           "lines": [
-            9442
+            9446
           ]
         },
         {
@@ -38148,8 +38509,8 @@
           "types": [],
           "states": [],
           "lines": [
-            9447,
-            9513
+            9451,
+            9517
           ]
         },
         {
@@ -38163,7 +38524,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9459
+            9463
           ]
         },
         {
@@ -38179,7 +38540,7 @@
           ],
           "states": [],
           "lines": [
-            9460
+            9464
           ]
         },
         {
@@ -38193,7 +38554,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9475
+            9479
           ]
         },
         {
@@ -38207,8 +38568,8 @@
           "types": [],
           "states": [],
           "lines": [
-            9481,
-            9532
+            9485,
+            9536
           ]
         },
         {
@@ -38220,8 +38581,8 @@
           "types": [],
           "states": [],
           "lines": [
-            9483,
-            9547
+            9487,
+            9551
           ]
         },
         {
@@ -38235,7 +38596,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9489
+            9493
           ]
         },
         {
@@ -38250,7 +38611,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9490
+            9494
           ]
         },
         {
@@ -38266,7 +38627,7 @@
           ],
           "states": [],
           "lines": [
-            9493
+            9497
           ]
         },
         {
@@ -38280,7 +38641,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9501
+            9505
           ]
         },
         {
@@ -38294,7 +38655,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9527
+            9531
           ]
         },
         {
@@ -38308,7 +38669,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9553
+            9557
           ]
         },
         {
@@ -38322,7 +38683,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9681
+            9685
           ]
         },
         {
@@ -38334,7 +38695,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9683
+            9687
           ]
         },
         {
@@ -38346,7 +38707,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9735
+            9739
           ]
         },
         {
@@ -38360,7 +38721,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9935
+            9943
           ]
         },
         {
@@ -38374,7 +38735,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9936
+            9944
           ]
         },
         {
@@ -38388,8 +38749,8 @@
           "types": [],
           "states": [],
           "lines": [
-            9937,
-            9965
+            9945,
+            9973
           ]
         },
         {
@@ -38405,7 +38766,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9938
+            9946
           ]
         },
         {
@@ -38417,8 +38778,8 @@
           "types": [],
           "states": [],
           "lines": [
-            9945,
-            9973
+            9953,
+            9981
           ]
         },
         {
@@ -38434,8 +38795,8 @@
           ],
           "states": [],
           "lines": [
-            9953,
-            9981
+            9961,
+            9989
           ]
         },
         {
@@ -38449,12 +38810,12 @@
           ],
           "states": [],
           "lines": [
-            9961,
-            9989,
-            10005,
-            10010,
-            10015,
-            10106
+            9969,
+            9997,
+            10013,
+            10018,
+            10023,
+            10114
           ]
         },
         {
@@ -38470,7 +38831,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9966
+            9974
           ]
         },
         {
@@ -38484,7 +38845,7 @@
           "types": [],
           "states": [],
           "lines": [
-            9994
+            10002
           ]
         },
         {
@@ -38500,7 +38861,7 @@
             "aria-expanded"
           ],
           "lines": [
-            9995
+            10003
           ]
         },
         {
@@ -38514,24 +38875,24 @@
           "types": [],
           "states": [],
           "lines": [
-            10001,
-            10006,
-            10011,
-            10016,
-            10033,
-            10046,
-            10055,
-            10087,
-            10147,
-            10215,
-            10231,
-            10263,
-            10275,
-            10315,
-            10335,
-            10350,
-            10384,
-            10391
+            10009,
+            10014,
+            10019,
+            10024,
+            10041,
+            10054,
+            10063,
+            10095,
+            10155,
+            10223,
+            10239,
+            10271,
+            10283,
+            10323,
+            10343,
+            10358,
+            10392,
+            10399
           ]
         },
         {
@@ -38545,7 +38906,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10023
+            10031
           ]
         },
         {
@@ -38559,8 +38920,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10027,
-            10206
+            10035,
+            10214
           ]
         },
         {
@@ -38575,8 +38936,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10028,
-            10207
+            10036,
+            10215
           ]
         },
         {
@@ -38590,8 +38951,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10032,
-            10214
+            10040,
+            10222
           ]
         },
         {
@@ -38605,8 +38966,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10042,
-            10228
+            10050,
+            10236
           ]
         },
         {
@@ -38620,7 +38981,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10044
+            10052
           ]
         },
         {
@@ -38634,8 +38995,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10054,
-            10230
+            10062,
+            10238
           ]
         },
         {
@@ -38649,8 +39010,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10062,
-            10238
+            10070,
+            10246
           ]
         },
         {
@@ -38662,8 +39023,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10064,
-            10243
+            10072,
+            10251
           ]
         },
         {
@@ -38677,8 +39038,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10070,
-            10249
+            10078,
+            10257
           ]
         },
         {
@@ -38693,8 +39054,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10071,
-            10250
+            10079,
+            10258
           ]
         },
         {
@@ -38710,7 +39071,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10086
+            10094
           ]
         },
         {
@@ -38724,7 +39085,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10095
+            10103
           ]
         },
         {
@@ -38738,7 +39099,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10099
+            10107
           ]
         },
         {
@@ -38752,7 +39113,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10111
+            10119
           ]
         },
         {
@@ -38768,7 +39129,7 @@
           ],
           "states": [],
           "lines": [
-            10114
+            10122
           ]
         },
         {
@@ -38780,7 +39141,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10120
+            10128
           ]
         },
         {
@@ -38794,11 +39155,11 @@
           "types": [],
           "states": [],
           "lines": [
-            10132,
-            10166,
-            10168,
-            10407,
-            10413
+            10140,
+            10174,
+            10176,
+            10415,
+            10421
           ]
         },
         {
@@ -38812,7 +39173,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10139
+            10147
           ]
         },
         {
@@ -38828,7 +39189,7 @@
           ],
           "states": [],
           "lines": [
-            10140
+            10148
           ]
         },
         {
@@ -38842,7 +39203,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10150
+            10158
           ]
         },
         {
@@ -38856,7 +39217,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10151
+            10159
           ]
         },
         {
@@ -38871,7 +39232,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10154
+            10162
           ]
         },
         {
@@ -38886,7 +39247,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10155
+            10163
           ]
         },
         {
@@ -38898,7 +39259,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10162
+            10170
           ]
         },
         {
@@ -38912,7 +39273,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10164
+            10172
           ]
         },
         {
@@ -38931,7 +39292,7 @@
             "aria-expanded"
           ],
           "lines": [
-            10174
+            10182
           ]
         },
         {
@@ -38946,7 +39307,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10220
+            10228
           ]
         },
         {
@@ -38960,7 +39321,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10261
+            10269
           ]
         },
         {
@@ -38974,7 +39335,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10284
+            10292
           ]
         },
         {
@@ -38988,7 +39349,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10313
+            10321
           ]
         },
         {
@@ -39002,7 +39363,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10320
+            10328
           ]
         },
         {
@@ -39016,7 +39377,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10321
+            10329
           ]
         },
         {
@@ -39030,7 +39391,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10322
+            10330
           ]
         },
         {
@@ -39048,7 +39409,7 @@
             "aria-expanded"
           ],
           "lines": [
-            10324
+            10332
           ]
         },
         {
@@ -39062,7 +39423,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10347
+            10355
           ]
         },
         {
@@ -39077,7 +39438,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10356
+            10364
           ]
         },
         {
@@ -39091,7 +39452,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10377
+            10385
           ]
         },
         {
@@ -39105,7 +39466,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10378
+            10386
           ]
         },
         {
@@ -39121,7 +39482,7 @@
           ],
           "states": [],
           "lines": [
-            10379
+            10387
           ]
         },
         {
@@ -39135,7 +39496,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10390
+            10398
           ]
         },
         {
@@ -39149,7 +39510,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10399
+            10407
           ]
         },
         {
@@ -39163,7 +39524,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10455
+            10463
           ]
         },
         {
@@ -39177,7 +39538,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10460
+            10468
           ]
         },
         {
@@ -39189,7 +39550,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10462
+            10470
           ]
         },
         {
@@ -39203,8 +39564,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10464,
-            10498
+            10472,
+            10506
           ]
         },
         {
@@ -39216,7 +39577,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10466
+            10474
           ]
         },
         {
@@ -39230,7 +39591,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10496
+            10504
           ]
         },
         {
@@ -39244,7 +39605,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10500
+            10508
           ]
         },
         {
@@ -39258,7 +39619,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10501
+            10509
           ]
         },
         {
@@ -39272,7 +39633,7 @@
           ],
           "states": [],
           "lines": [
-            10515
+            10523
           ]
         },
         {
@@ -39288,7 +39649,7 @@
           ],
           "states": [],
           "lines": [
-            10522
+            10530
           ]
         },
         {
@@ -39302,7 +39663,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10532
+            10540
           ]
         },
         {
@@ -39314,8 +39675,8 @@
           "types": [],
           "states": [],
           "lines": [
-            10533,
-            10536
+            10541,
+            10544
           ]
         },
         {
@@ -39329,7 +39690,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10615
+            10623
           ]
         },
         {
@@ -39347,7 +39708,7 @@
             "aria-pressed"
           ],
           "lines": [
-            10619
+            10627
           ]
         },
         {
@@ -39361,7 +39722,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10628
+            10636
           ]
         },
         {
@@ -39375,7 +39736,7 @@
           "types": [],
           "states": [],
           "lines": [
-            10631
+            10639
           ]
         },
         {
@@ -39389,7 +39750,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11415
+            11423
           ]
         },
         {
@@ -39403,7 +39764,7 @@
             "disabled"
           ],
           "lines": [
-            11416
+            11424
           ]
         },
         {
@@ -39415,8 +39776,8 @@
           "types": [],
           "states": [],
           "lines": [
-            11424,
-            11441
+            11432,
+            11449
           ]
         },
         {
@@ -39432,7 +39793,7 @@
             "aria-pressed"
           ],
           "lines": [
-            11432
+            11440
           ]
         },
         {
@@ -39446,7 +39807,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11447
+            11455
           ]
         },
         {
@@ -39460,7 +39821,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11793
+            11801
           ]
         },
         {
@@ -39474,7 +39835,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11802
+            11810
           ]
         },
         {
@@ -39488,7 +39849,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11803
+            11811
           ]
         },
         {
@@ -39502,7 +39863,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11807
+            11815
           ]
         },
         {
@@ -39518,7 +39879,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11808
+            11816
           ]
         },
         {
@@ -39538,7 +39899,7 @@
             "aria-selected"
           ],
           "lines": [
-            11814
+            11822
           ]
         },
         {
@@ -39553,7 +39914,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11828
+            11836
           ]
         },
         {
@@ -39567,7 +39928,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11831
+            11839
           ]
         },
         {
@@ -39579,7 +39940,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11838
+            11846
           ]
         },
         {
@@ -39594,7 +39955,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11904
+            11912
           ]
         },
         {
@@ -39608,7 +39969,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11905
+            11913
           ]
         },
         {
@@ -39620,7 +39981,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11917
+            11925
           ]
         },
         {
@@ -39632,7 +39993,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11927
+            11935
           ]
         },
         {
@@ -39646,7 +40007,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11930
+            11938
           ]
         },
         {
@@ -39664,7 +40025,7 @@
             "disabled"
           ],
           "lines": [
-            11941
+            11949
           ]
         },
         {
@@ -39678,7 +40039,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11971
+            11979
           ]
         },
         {
@@ -39692,7 +40053,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11993
+            12001
           ]
         },
         {
@@ -39706,7 +40067,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11994
+            12002
           ]
         },
         {
@@ -39720,7 +40081,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11995
+            12003
           ]
         },
         {
@@ -39734,7 +40095,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11996
+            12004
           ]
         },
         {
@@ -39748,7 +40109,7 @@
           "types": [],
           "states": [],
           "lines": [
-            11998
+            12006
           ]
         },
         {
@@ -39760,8 +40121,8 @@
           "types": [],
           "states": [],
           "lines": [
-            11999,
-            12000
+            12007,
+            12008
           ]
         },
         {
@@ -39777,7 +40138,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12016
+            12024
           ]
         },
         {
@@ -39791,7 +40152,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12017
+            12025
           ]
         },
         {
@@ -39805,7 +40166,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12020
+            12028
           ]
         },
         {
@@ -39819,7 +40180,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12024
+            12032
           ]
         },
         {
@@ -39833,8 +40194,8 @@
           "types": [],
           "states": [],
           "lines": [
-            12027,
-            12037
+            12035,
+            12045
           ]
         },
         {
@@ -39848,8 +40209,8 @@
           "types": [],
           "states": [],
           "lines": [
-            12028,
-            12034
+            12036,
+            12042
           ]
         },
         {
@@ -39863,7 +40224,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12074
+            12082
           ]
         },
         {
@@ -39877,7 +40238,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12075
+            12083
           ]
         },
         {
@@ -39889,7 +40250,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12080
+            12088
           ]
         },
         {
@@ -39904,7 +40265,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12089
+            12097
           ]
         },
         {
@@ -39918,7 +40279,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12098
+            12106
           ]
         },
         {
@@ -39932,7 +40293,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12130
+            12138
           ]
         },
         {
@@ -39946,7 +40307,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12138
+            12146
           ]
         },
         {
@@ -39961,7 +40322,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12163
+            12171
           ]
         },
         {
@@ -39975,7 +40336,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12173
+            12181
           ]
         },
         {
@@ -39989,7 +40350,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12185
+            12193
           ]
         },
         {
@@ -40004,7 +40365,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12617
+            12625
           ]
         },
         {
@@ -40016,7 +40377,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12633
+            12641
           ]
         },
         {
@@ -40030,7 +40391,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12641
+            12649
           ]
         },
         {
@@ -40046,7 +40407,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12658
+            12666
           ]
         },
         {
@@ -40060,7 +40421,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12676
+            12684
           ]
         },
         {
@@ -40074,7 +40435,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12677
+            12685
           ]
         },
         {
@@ -40089,7 +40450,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12752
+            12760
           ]
         },
         {
@@ -40103,7 +40464,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12766
+            12774
           ]
         },
         {
@@ -40120,7 +40481,7 @@
           ],
           "states": [],
           "lines": [
-            12776
+            12784
           ]
         },
         {
@@ -40134,8 +40495,8 @@
           "types": [],
           "states": [],
           "lines": [
-            12782,
-            12792
+            12790,
+            12800
           ]
         },
         {
@@ -40152,7 +40513,7 @@
           ],
           "states": [],
           "lines": [
-            12786
+            12794
           ]
         },
         {
@@ -40166,7 +40527,7 @@
           "types": [],
           "states": [],
           "lines": [
-            12796
+            12804
           ]
         },
         {
@@ -40181,8 +40542,8 @@
           "types": [],
           "states": [],
           "lines": [
-            16071,
-            16075
+            16079,
+            16083
           ]
         },
         {
@@ -40196,7 +40557,7 @@
           "types": [],
           "states": [],
           "lines": [
-            16079
+            16087
           ]
         },
         {
@@ -40208,7 +40569,7 @@
           "types": [],
           "states": [],
           "lines": [
-            16081
+            16089
           ]
         },
         {
@@ -40222,8 +40583,8 @@
           "types": [],
           "states": [],
           "lines": [
-            16082,
-            16090
+            16090,
+            16098
           ]
         }
       ]
@@ -49199,6 +49560,72 @@
           ],
           "lines": [
             508
+          ]
+        }
+      ]
+    },
+    {
+      "source": "apps/web/components/navigation-ask-overlay.tsx",
+      "routes": [
+        "/map/navigate"
+      ],
+      "controls": [
+        {
+          "owner": "NavigationAskOverlay",
+          "element": "span",
+          "kind": "surface",
+          "classes": [
+            "navigation-ask-overlay-edge"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            104
+          ]
+        },
+        {
+          "owner": "NavigationAskOverlay",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "navigation-ask-overlay-main"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            105
+          ]
+        },
+        {
+          "owner": "NavigationAskOverlay",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "navigation-ask-overlay-live"
+          ],
+          "roles": [
+            "status"
+          ],
+          "types": [],
+          "states": [],
+          "lines": [
+            106
+          ]
+        },
+        {
+          "owner": "NavigationAskOverlay",
+          "element": "p",
+          "kind": "surface",
+          "classes": [
+            "navigation-ask-overlay-text"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            112
           ]
         }
       ]
@@ -63935,6 +64362,7 @@
       "source": "apps/web/components/ui/switch.tsx",
       "routes": [
         "/account",
+        "/map/navigate",
         "/services/transit-network-health"
       ],
       "controls": [

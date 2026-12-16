@@ -17,11 +17,17 @@ import {
   toEntityPinyinKey,
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
-import { buildAssistantContextBlock } from '../../apps/web/lib/assistant/chat';
+import {
+  buildAssistantContextBlock,
+  normalizeAssistantPageContext,
+  type AssistantNavigationContext,
+} from '../../apps/web/lib/assistant/chat';
+import { buildOpenAiToolDefinitions } from '../../apps/web/lib/assistant/tools';
 import { getTransitLineMatchScore } from '../../apps/web/lib/assistant/tools/transit';
 import {
   buildEmptyRetrievalGuidance,
   rankSearchMatches,
+  resolveNavigationNearbyAnchor,
 } from '../../apps/web/lib/assistant/retrieval';
 import {
   buildLineTimetableReference,
@@ -486,6 +492,466 @@ await test('强制班次轮不再绕过降级路径（route.ts 无 round===0 残
   // 强制调用入口必须经过 shouldForceScheduleTool 的槽位/意图判断。
   assert.match(source, /shouldForceScheduleTool\(/u);
   assert.doesNotMatch(source, /forcedScheduleToolPending = scheduleIntent !== undefined/u);
+});
+
+// ── 导航页问一问（page.navigation）─────────────────────────────────────────
+
+function navigationFixture(
+  overrides: Partial<AssistantNavigationContext> = {},
+): AssistantNavigationContext {
+  return {
+    phase: 'running',
+    simulated: false,
+    mode: 'walk',
+    optionId: 'walk-option-1',
+    title: '步行 · 从当前位置到市政府',
+    summary: '全程约 1.2 公里 · 约 18 分钟',
+    roadLabels: ['中山路', '人民路'],
+    currentRoadLabel: '中山路',
+    origin: { label: '当前位置', coordinate: [10, 20] },
+    destination: { label: '市政府', coordinate: [300, 400] },
+    progress: {
+      distance: 300,
+      totalDistance: 1200,
+      remainingDistance: 900,
+      remainingMinutes: 14,
+      legIndex: 0,
+      legCount: 1,
+      stepIndex: 2,
+      stepCount: 8,
+    },
+    nextAction: {
+      label: '左转进入人民路',
+      roadLabel: '人民路',
+      distance: 30,
+      followingLabel: '直行进入市政府',
+      followingDistance: 80,
+    },
+    voiceMode: 'standard',
+    position: {
+      x: 120,
+      z: 160,
+      observedAt: '2026-12-15T23:50:00.000Z',
+      ageSeconds: 4,
+      presence: 'online',
+      stale: false,
+      source: 'live',
+    },
+    offRoute: { distance: 18, suspectedWrongWay: true },
+    routeEvent: 'replanned',
+    ...overrides,
+  };
+}
+
+function navigationPage(overrides: Partial<AssistantNavigationContext> = {}) {
+  return {
+    pathname: '/map/navigate',
+    title: '路线导航',
+    search: '?tm=walk&live=1',
+    navigation: navigationFixture(overrides),
+  };
+}
+
+function emptyRetrieval() {
+  return {
+    references: [],
+    contextText: '（没有可用资料）',
+    sourceStatus: 'ready' as const,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+await test('page.navigation 白名单：丢弃未知字段、截断超长内容、收敛数字范围', () => {
+  const normalized = normalizeAssistantPageContext({
+    pathname: '/map/navigate',
+    title: '路线导航',
+    search: '?tm=walk',
+    extra: 'drop',
+    highlights: [
+      { kind: 'route', title: '路线', detail: '当前第 3/8 步', extra: 'drop' },
+      { kind: 'route', title: '2' },
+      { kind: 'route', title: '3' },
+      { kind: 'route', title: '4' },
+      { kind: 'route', title: '5' },
+    ],
+    navigation: {
+      ...navigationFixture(),
+      optionId: 'o'.repeat(300),
+      title: 't'.repeat(300),
+      summary: 's'.repeat(500),
+      currentRoadLabel: 'r'.repeat(100),
+      roadLabels: ['a'.repeat(100), 'b', 'c', 'd', 'e', 'f', 'g', 'h'],
+      origin: { label: 'o'.repeat(200), coordinate: [10, 20], extra: 'drop' },
+      destination: { label: 'd'.repeat(200), coordinate: [30, 40] },
+      progress: {
+        distance: -5,
+        totalDistance: 1200,
+        remainingDistance: 9_999_999,
+        remainingMinutes: 12.345,
+        legIndex: 9,
+        legCount: 2,
+        stepIndex: 99,
+        stepCount: 8,
+      },
+      nextAction: { label: '左转', distance: 30, extra: 'drop' },
+      position: {
+        x: 1.23456,
+        z: 2,
+        observedAt: '2026-12-15T23:50:00.000Z',
+        ageSeconds: 4.6,
+        source: 'live',
+        extra: 'drop',
+      },
+      offRoute: { distance: 18, suspectedWrongWay: true, extra: 'drop' },
+      extra: 'drop',
+    },
+  });
+
+  assert.ok(normalized?.navigation, '合法导航上下文应保留');
+  const nav = normalized.navigation;
+  assert.equal('extra' in normalized, false);
+  assert.equal('extra' in (nav as unknown as Record<string, unknown>), false);
+  assert.equal(normalized.highlights?.length, 4);
+  assert.equal('extra' in (normalized.highlights?.[0] ?? {}), false);
+  assert.equal(nav.optionId?.length, 160);
+  assert.equal(nav.title?.length, 160);
+  assert.equal(nav.summary?.length, 300);
+  assert.equal(nav.currentRoadLabel?.length, 60);
+  assert.equal(nav.roadLabels?.length, 6);
+  assert.equal(nav.roadLabels?.[0]?.length, 60);
+  assert.equal(nav.origin.label.length, 80);
+  assert.equal(nav.destination.label.length, 80);
+  assert.equal('extra' in (nav.origin as unknown as Record<string, unknown>), false);
+  assert.equal(nav.progress.distance, 0);
+  assert.equal(nav.progress.remainingDistance, 1_000_000);
+  assert.equal(nav.progress.remainingMinutes, 12.35);
+  // 0 基下标越界时收敛到 valid 范围：legIndex 5 → 1（legCount=2），stepIndex 99 → 7。
+  assert.equal(nav.progress.legIndex, 1);
+  assert.equal(nav.progress.stepIndex, 7);
+  assert.equal(nav.nextAction?.label, '左转');
+  assert.equal('extra' in (nav.nextAction ?? {}), false);
+  assert.equal(nav.position?.x, 1.23);
+  assert.equal(nav.position?.ageSeconds, 5);
+  assert.equal(nav.position?.source, 'live');
+  assert.equal('extra' in (nav.position ?? {}), false);
+  assert.equal('extra' in (nav.offRoute ?? {}), false);
+  assert.equal(nav.routeEvent, 'replanned');
+  assert.equal(nav.phase, 'running');
+  assert.equal(nav.voiceMode, 'standard');
+  assert.equal(normalized.search, '?tm=walk');
+});
+
+await test('page.navigation 白名单：非法核心字段整体丢弃，损坏的可选字段只丢该字段', () => {
+  const base = navigationFixture();
+  const invalidCases: Array<[string, unknown]> = [
+    ['未知阶段', { ...base, phase: 'flying' }],
+    ['缺少 simulated', { ...base, simulated: undefined }],
+    ['未知模式', { ...base, mode: 'bus' }],
+    ['未知播报模式', { ...base, voiceMode: 'loud' }],
+    ['进度含 NaN', { ...base, progress: { ...base.progress, totalDistance: Number.NaN } }],
+    ['缺少段数', { ...base, progress: { ...base.progress, legCount: undefined } }],
+    ['坐标越界', { ...base, destination: { label: '终点', coordinate: [999_999, 0] } }],
+    ['缺少起终点', { ...base, origin: undefined }],
+  ];
+  for (const [label, navigation] of invalidCases) {
+    const page = normalizeAssistantPageContext({
+      pathname: '/map/navigate',
+      title: '路线导航',
+      search: '',
+      navigation,
+    });
+    assert.equal(page?.navigation, undefined, label);
+  }
+
+  const partial = normalizeAssistantPageContext({
+    pathname: '/map/navigate',
+    title: '路线导航',
+    search: '',
+    navigation: {
+      ...base,
+      position: { x: 1, z: 2, observedAt: 'not-a-date', ageSeconds: 3, source: 'live' },
+      offRoute: { distance: -1 },
+      routeEvent: 'other',
+      roadLabels: '中山路',
+      nextAction: { label: '', distance: 3 },
+    },
+  });
+  assert.ok(partial?.navigation, '可选字段损坏不应丢掉整个导航上下文');
+  assert.equal(partial.navigation.position, undefined);
+  assert.equal(partial.navigation.offRoute, undefined);
+  assert.equal(partial.navigation.routeEvent, undefined);
+  assert.equal(partial.navigation.roadLabels, undefined);
+  assert.equal(partial.navigation.nextAction, undefined);
+  assert.equal(partial.navigation.destination.label, '市政府');
+});
+
+await test('page.navigation 只在网页 /map/navigate 保留，并与 simulated 口径一致', () => {
+  const base = {
+    pathname: '/map/navigate',
+    title: '路线导航',
+    search: '',
+    navigation: navigationFixture(),
+  };
+  assert.ok(normalizeAssistantPageContext(base)?.navigation);
+  assert.ok(normalizeAssistantPageContext({ ...base, pathname: '/map/navigate/' })?.navigation);
+  assert.equal(normalizeAssistantPageContext({ ...base, pathname: '/map' })?.navigation, undefined);
+  assert.equal(normalizeAssistantPageContext({ ...base, pathname: '/ask' })?.navigation, undefined);
+  assert.equal(
+    normalizeAssistantPageContext(base, { allowNavigation: false })?.navigation,
+    undefined,
+  );
+  assert.equal(
+    normalizeAssistantPageContext({
+      ...base,
+      navigation: {
+        ...navigationFixture(),
+        simulated: true,
+        position: { ...navigationFixture().position!, source: 'live' },
+      },
+    })?.navigation?.position?.source,
+    'simulated',
+  );
+  assert.equal(normalizeAssistantPageContext({}), undefined);
+  assert.equal(
+    normalizeAssistantPageContext({ pathname: '/map/navigate', title: '', search: '' })?.pathname,
+    '/map/navigate',
+  );
+});
+
+await test('导航上下文块包含路线/进度/下一动作/位置/偏航/重算/播报与短答规则', () => {
+  const block = buildAssistantContextBlock({
+    retrieval: emptyRetrieval(),
+    page: navigationPage({
+      position: {
+        x: 120,
+        z: 160,
+        observedAt: '2026-12-15T23:50:00.000Z',
+        ageSeconds: 45,
+        presence: 'offline',
+        stale: true,
+        source: 'live',
+      },
+    }),
+  });
+
+  assert.match(block, /当前导航（本轮上下文/);
+  assert.match(block, /实时导航（跟随玩家实时位置）/);
+  assert.match(block, /路线：步行 · 从当前位置到市政府；全程约 1\.2 公里 · 约 18 分钟/);
+  assert.match(block, /起点：当前位置；终点：市政府/);
+  assert.match(block, /当前所在道路：中山路/);
+  assert.match(block, /沿途道路：中山路、人民路/);
+  assert.match(
+    block,
+    /已走约 300 格 \/ 全程约 1200 格；距终点约 900 格、约 14 分钟；当前第 1\/1 段、第 3\/8 步/,
+  );
+  assert.match(block, /下一动作：约 30 格后左转进入人民路；随后直行进入市政府（约 80 格后）/);
+  assert.match(block, /位置：实时位置 X 120，Z 160/);
+  assert.match(block, /玩家状态：离线/);
+  assert.match(block, /位置状态：已过期/);
+  assert.match(block, /已偏离路线约 18 格/);
+  assert.match(block, /疑似方向相反/);
+  assert.match(block, /routeEvent=replanned/);
+  assert.match(block, /播报：标准/);
+  // 导航规则必须明确覆盖系统提示里的引用/Markdown/卡片/追问与长度要求。
+  assert.match(block, /覆盖前面的引用编号、Markdown、卡片、追问与长度要求/);
+  assert.match(block, /历史对话中的旧进度、旧位置已过期/);
+  assert.match(block, /不要编造/);
+  assert.match(block, /1 句、约 60–80 字/);
+  assert.match(block, /分号分成两小句/);
+  assert.match(block, /不要 Markdown、列表、标题、粗体、代码块、引用编号 \[1\]/);
+  assert.match(block, /不执行任何动作/);
+  assert.match(block, /当前不支持由问一问代为操作/);
+  assert.match(block, /自动重新规划/);
+  assert.match(block, /若同时给出“账号最后记录位置”，它仅供参考，一律以本轮导航位置为准/);
+  assert.match(block, /偏航时先说明已偏离约多少格并建议重新规划或回到路线/);
+  assert.match(block, /不要因为“下个路口\/下一段”调用 plan_route、plan_navigation 重新规划/);
+  assert.match(block, /不要用账号最后记录位置代替模拟进度/);
+  assert.match(block, /不要主动复述 X\/Z 坐标/);
+});
+
+await test('导航上下文块明确标注模拟/无位置，且不在非导航页注入', () => {
+  const base = navigationFixture();
+  const simBlock = buildAssistantContextBlock({
+    retrieval: emptyRetrieval(),
+    page: navigationPage({
+      simulated: true,
+      position: { ...base.position!, source: 'simulated' },
+      offRoute: undefined,
+      routeEvent: undefined,
+    }),
+  });
+  assert.match(simBlock, /模拟导航（按估算速度演示，不代表玩家真实位置）/);
+  assert.match(simBlock, /位置：模拟位置 X 120，Z 160（模拟进度，不是玩家真实位置/);
+  assert.doesNotMatch(simBlock, /位置：实时位置/);
+  assert.match(simBlock, /模拟导航必须明确说“模拟”/);
+
+  const prepareBlock = buildAssistantContextBlock({
+    retrieval: emptyRetrieval(),
+    page: navigationPage({
+      phase: 'prepare',
+      simulated: true,
+      position: undefined,
+      nextAction: undefined,
+      offRoute: undefined,
+      routeEvent: undefined,
+    }),
+  });
+  assert.match(prepareBlock, /准备中（导航尚未开始）/);
+  assert.match(prepareBlock, /位置：未提供当前位置（导航尚未开始）/);
+  assert.match(prepareBlock, /下一动作：未提供/);
+
+  // 准备态还没有步骤时（前端允许 count=0），保留导航上下文且不展示“第 1/0 段/步”。
+  const zeroStepsPage = normalizeAssistantPageContext({
+    pathname: '/map/navigate',
+    title: '路线导航',
+    search: '',
+    navigation: {
+      ...base,
+      phase: 'prepare',
+      simulated: true,
+      position: undefined,
+      nextAction: undefined,
+      offRoute: undefined,
+      routeEvent: undefined,
+      progress: {
+        ...base.progress,
+        distance: 0,
+        remainingDistance: 1200,
+        legIndex: 0,
+        legCount: 0,
+        stepIndex: 0,
+        stepCount: 0,
+      },
+    },
+  });
+  assert.ok(zeroStepsPage?.navigation, 'count=0 的准备态导航不应被丢弃');
+  const zeroStepsBlock = buildAssistantContextBlock({
+    retrieval: emptyRetrieval(),
+    page: zeroStepsPage,
+  });
+  assert.doesNotMatch(zeroStepsBlock, /第 1\/0/);
+  assert.match(zeroStepsBlock, /已走约 0 格 \/ 全程约 1200 格；距终点约 1200 格/);
+
+  const offNavPage = buildAssistantContextBlock({
+    retrieval: emptyRetrieval(),
+    page: { ...navigationPage(), pathname: '/map' },
+  });
+  assert.doesNotMatch(offNavPage, /当前导航（本轮上下文/);
+  assert.doesNotMatch(offNavPage, /导航作答规则/);
+
+  const noNavigation = buildAssistantContextBlock({
+    retrieval: emptyRetrieval(),
+    page: { pathname: '/map/navigate', title: '路线导航', search: '' },
+  });
+  assert.doesNotMatch(noNavigation, /导航作答规则/);
+});
+
+await test('导航状态下路线工具描述提醒先答当前导航、不要重新规划', () => {
+  const definitions = buildOpenAiToolDefinitions();
+  const planRoute = definitions.find((item) => item.function.name === 'plan_route');
+  const planNavigation = definitions.find((item) => item.function.name === 'plan_navigation');
+  const nearby = definitions.find((item) => item.function.name === 'nearby_places');
+  const searchPlaces = definitions.find((item) => item.function.name === 'search_places');
+  assert.match(planRoute?.function.description ?? '', /先依据当前导航上下文回答/);
+  assert.match(planRoute?.function.description ?? '', /不要用本工具重新规划/);
+  assert.match(planNavigation?.function.description ?? '', /先依据当前导航上下文回答/);
+  assert.match(nearby?.function.description ?? '', /anchor="current"/);
+  assert.match(nearby?.function.description ?? '', /anchor="destination"/);
+  assert.match(nearby?.function.description ?? '', /坐标型目的地/);
+  assert.doesNotMatch(searchPlaces?.function.description ?? '', /当前导航上下文/);
+});
+
+await test('导航附近锚点：模拟位置/实时过期离线/准备态起点/已到达终点/坐标型终点', () => {
+  const base = navigationFixture();
+  const simulated = resolveNavigationNearbyAnchor(
+    navigationFixture({ simulated: true, position: { ...base.position!, source: 'simulated' } }),
+    'current',
+  );
+  assert.equal(simulated?.label, '模拟当前位置');
+  assert.match(simulated?.note ?? '', /模拟导航位置，非真实定位/);
+  assert.equal(simulated?.marker.id, 'navigation-current');
+  assert.deepEqual(
+    (simulated?.marker.geometry as { coordinates: [number, number] }).coordinates,
+    [120, 160],
+  );
+  assert.equal(simulated?.simulated, true);
+
+  const stale = resolveNavigationNearbyAnchor(
+    navigationFixture({
+      position: { ...base.position!, ageSeconds: 45, stale: true, presence: 'offline' },
+    }),
+    'current',
+  );
+  assert.equal(stale?.label, '当前位置');
+  assert.match(stale?.note ?? '', /已过期/);
+  assert.match(stale?.note ?? '', /离线/);
+  assert.equal(stale?.stale, true);
+  assert.equal(stale?.offline, true);
+
+  const fresh = resolveNavigationNearbyAnchor(navigationFixture(), 'current');
+  assert.equal(fresh?.label, '当前位置');
+  assert.equal(fresh?.note, '导航实时位置');
+  assert.equal(fresh?.stale, false);
+
+  const prepare = resolveNavigationNearbyAnchor(
+    navigationFixture({
+      phase: 'prepare',
+      simulated: true,
+      position: undefined,
+      origin: { label: '临东站', coordinate: [10, 20] },
+    }),
+    'current',
+  );
+  assert.equal(prepare?.kind, 'origin');
+  assert.equal(prepare?.label, '临东站（起点）');
+  assert.match(prepare?.note ?? '', /尚未开始/);
+
+  const arrived = resolveNavigationNearbyAnchor(
+    navigationFixture({ phase: 'arrived', simulated: true, position: undefined }),
+    'current',
+  );
+  assert.equal(arrived?.kind, 'arrived');
+  assert.equal(arrived?.label, '终点（市政府）');
+  assert.match(arrived?.note ?? '', /已到达/);
+
+  assert.equal(
+    resolveNavigationNearbyAnchor(
+      navigationFixture({ phase: 'running', position: undefined }),
+      'current',
+    ),
+    undefined,
+  );
+
+  const destination = resolveNavigationNearbyAnchor(
+    navigationFixture({ simulated: true }),
+    'destination',
+  );
+  assert.equal(destination?.label, '终点（市政府）');
+  assert.match(destination?.note ?? '', /模拟导航的终点/);
+  assert.deepEqual(
+    (destination?.marker.geometry as { coordinates: [number, number] }).coordinates,
+    [300, 400],
+  );
+
+  // 终点为坐标型目的地（没有可解析的名称）时也能直接按坐标算周边。
+  const coordinateOnly = resolveNavigationNearbyAnchor(
+    navigationFixture({ destination: { label: '终点', coordinate: [500, 600] } }),
+    'destination',
+  );
+  assert.equal(coordinateOnly?.label, '终点');
+  assert.equal(coordinateOnly?.note, '导航终点');
+  assert.deepEqual(
+    (coordinateOnly?.marker.geometry as { coordinates: [number, number] }).coordinates,
+    [500, 600],
+  );
+
+  // simulated 是权威口径：position.source 写成 live 也按模拟位置处理。
+  const forced = resolveNavigationNearbyAnchor(
+    navigationFixture({ simulated: true, position: { ...base.position!, source: 'live' } }),
+    'current',
+  );
+  assert.equal(forced?.label, '模拟当前位置');
+  assert.equal(forced?.simulated, true);
 });
 
 console.log(`\n${passed} 项问一问质量检查通过。`);

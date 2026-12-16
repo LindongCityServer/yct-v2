@@ -2,6 +2,7 @@ import type { LocaleCode, MapMarkerSnapshot, TransitFareQuote } from '@yct/contr
 import { readPublicMapMarkerSnapshot } from '../map-marker-public-snapshot-store';
 import { readMapSpatialProfile } from '../map-spatial-profile-store';
 import { getMapRoadMarkerKind } from '../map-road-geometry';
+import { getNavigationModeForRouteOption } from '../map-navigation/eligibility';
 import { buildMapNavigationOptionPath } from '../map-navigation/route-intent';
 import { readTransitRealtimeOverview } from '../transit-data';
 import { getBeijingClockMinutes } from '../transit-realtime';
@@ -34,8 +35,8 @@ export interface MapRouteEndpointInput {
   markerId?: string;
   name?: string;
   /**
-   * 直接给坐标的起点（目前用于“从我的位置出发”）。
-   * 坐标会构造成一个临时 Point 标记参与路网接入，但不会写进地图深链的 oi 参数。
+   * 直接给坐标的端点：起点用于“从我的位置出发”，终点用于坐标型目的地（如重规划/地图取点）。
+   * 坐标会构造成一个临时 Point 标记参与路网接入，但不会写进地图深链的 oi/di 参数。
    */
   coordinate?: [number, number];
   label?: string;
@@ -129,6 +130,17 @@ export interface MapNavigationPlanRequest {
   time?: string;
 }
 
+export interface MapNavigationReplanRequest {
+  /** 当前位置坐标（由服务端包装成临时起点，不写进 URL）。 */
+  origin: MapRouteEndpointInput;
+  /** 原终点；有 markerId 时优先沿用标记以保留 POI 出入口，否则使用坐标。 */
+  destination: MapRouteEndpointInput;
+  mode: 'walk' | 'taxi';
+  /** 原方案 ID；本次结果中仍可导航时优先沿用，否则按引擎顺序回退。 */
+  optionId?: string;
+  locale?: LocaleCode;
+}
+
 /**
  * 导航页消费的完整方案。与 /map 的方案摘要不同，这里保留整条道路几何、
  * 子段边界、动作点高度和可做语音调度的累计时长。
@@ -217,18 +229,98 @@ export async function planMapNavigation(
   if (!option) {
     throw new MapRoutePlanError('这条路线方案已经不存在，请返回地图重新选择。', [], 'not_found');
   }
+  return buildNavigationPlanResult(
+    prepared,
+    option,
+    input.mode,
+    resolveNavigableNavigationPlan(option, input.mode),
+  );
+}
+
+/**
+ * 实时导航重新规划：起点为当前位置坐标，终点优先保留原 markerId 以解析 POI 出入口。
+ * 旧 optionId 仍存在且可导航时沿用；否则在同 mode 下按引擎顺序回退到第一条可导航方案。
+ */
+export async function planMapNavigationReplan(
+  input: MapNavigationReplanRequest,
+): Promise<MapNavigationPlanResult> {
+  const prepared = await prepareMapRoutePlanning(
+    {
+      origin: input.origin,
+      destination: input.destination,
+      modes: [input.mode],
+      locale: input.locale,
+    },
+    { includeTransit: false },
+  );
+  const option = selectMapNavigationReplanOption(prepared.plannedOptions, {
+    mode: input.mode,
+    optionId: input.optionId,
+  });
+  return buildNavigationPlanResult(
+    prepared,
+    option,
+    input.mode,
+    resolveNavigableNavigationPlan(option, input.mode),
+  );
+}
+
+/**
+ * 重规划方案选择策略（纯函数，便于单测）：
+ * 1. 原 optionId 在本次结果中且可导航 → 优先沿用；
+ * 2. 否则在同 mode 下按引擎排序选第一条可导航方案（有 navigation、无 direct leg、有 road leg）；
+ * 3. 一条都没有 → 抛出 not_navigable。
+ *
+ * 原方案仍存在但已不可导航（例如退化成直线估算）时也走回退，而不是让重规划直接失败。
+ */
+export function selectMapNavigationReplanOption(
+  options: readonly RoutePlanOption[],
+  input: { mode: 'walk' | 'taxi'; optionId?: string },
+): RoutePlanOption {
+  const navigableOptions = options.filter(
+    (option) => getNavigationModeForRouteOption(option) === input.mode,
+  );
+  const preferredId = input.optionId?.trim();
+  const preferred = preferredId
+    ? navigableOptions.find((option) => option.id === preferredId)
+    : undefined;
+  const selected = preferred ?? navigableOptions[0];
+  if (!selected) {
+    throw new MapRoutePlanError(
+      '当前没有可用的逐向导航方案，请返回地图重新选择路线。',
+      [],
+      'not_navigable',
+    );
+  }
+  return selected;
+}
+
+/** 严格导航路径的可导航校验；保留原有错误文案与 not_navigable 语义。 */
+function resolveNavigableNavigationPlan(
+  option: RoutePlanOption,
+  mode: 'walk' | 'taxi',
+): RouteNavigationPlan {
   const navigation = option.navigation;
   const hasDirectLeg = Boolean(navigation?.legs.some((leg) => leg.quality === 'direct'));
   const hasRoadLeg = Boolean(
-    navigation?.legs.some((leg) => leg.quality === 'road' && leg.mode === input.mode),
+    navigation?.legs.some((leg) => leg.quality === 'road' && leg.mode === mode),
   );
   if (!navigation || hasDirectLeg || !hasRoadLeg) {
     throw new MapRoutePlanError('该方案依赖直线估算，暂时无法提供逐向导航。', [], 'not_navigable');
   }
+  return navigation;
+}
+
+function buildNavigationPlanResult(
+  prepared: PreparedMapRoutePlanning,
+  option: RoutePlanOption,
+  mode: 'walk' | 'taxi',
+  navigation: RouteNavigationPlan,
+): MapNavigationPlanResult {
   return {
     origin: prepared.origin,
     destination: prepared.destination,
-    mode: input.mode,
+    mode,
     optionId: option.id,
     title: option.title,
     summary: option.summary,
@@ -266,16 +358,35 @@ async function prepareMapRoutePlanning(
 
   const locale = input.locale ?? 'zh-CN';
   const markers = snapshotRecord.snapshot.markers.map((marker) => localizeMarker(marker, locale));
-  const coordinateMarker = input.origin.coordinate
-    ? createCoordinateMarker(input.origin.coordinate, input.origin.label)
+  const originCoordinateMarker = input.origin.coordinate
+    ? createCoordinateMarker(input.origin.coordinate, input.origin.label, {
+        markerId: currentLocationCoordinateMarkerId,
+        fallbackLabel: '我的位置',
+      })
     : undefined;
-  if (coordinateMarker) {
-    markers.push(coordinateMarker);
+  if (originCoordinateMarker) {
+    markers.push(originCoordinateMarker);
   }
-  const originMarker = coordinateMarker ?? resolveEndpoint(input.origin, markers);
-  const destinationMarker = resolveEndpoint(input.destination, markers);
-  const origin = describeEndpoint(originMarker, { omitId: Boolean(coordinateMarker) });
-  const destination = describeEndpoint(destinationMarker);
+  // 终点与起点对称：只给坐标（无 markerId/name）时也构造临时 Point 标记参与路网接入，
+  // 供坐标型目的地（地图取点、实时重规划）生成逐向导航；有 markerId 时仍优先按 POI 解析出入口。
+  const destinationCoordinate = input.destination.coordinate;
+  const destinationCoordinateMarker =
+    !input.destination.markerId?.trim() && !input.destination.name?.trim() && destinationCoordinate
+      ? createCoordinateMarker(destinationCoordinate, input.destination.label, {
+          markerId: destinationCoordinateMarkerId,
+          fallbackLabel: '终点',
+        })
+      : undefined;
+  if (destinationCoordinateMarker) {
+    markers.push(destinationCoordinateMarker);
+  }
+  const originMarker = originCoordinateMarker ?? resolveEndpoint(input.origin, markers);
+  const destinationMarker =
+    destinationCoordinateMarker ?? resolveEndpoint(input.destination, markers);
+  const origin = describeEndpoint(originMarker, { omitId: Boolean(originCoordinateMarker) });
+  const destination = describeEndpoint(destinationMarker, {
+    omitId: Boolean(destinationCoordinateMarker),
+  });
 
   const [spatialProfile, transitOverview] = await Promise.all([
     readMapSpatialProfile(),
@@ -600,19 +711,22 @@ function describeEndpoint(
   };
 }
 
-const coordinateEndpointMarkerId = '__yct_current_location__';
+const currentLocationCoordinateMarkerId = '__yct_current_location__';
+const destinationCoordinateMarkerId = '__yct_destination_location__';
 
 /**
- * 把“我的位置”坐标包装成临时 Point 标记，让路网接入、公交站点和步行段都走现有引擎。
- * 它只存在于本次规划，不写入地图快照；地图深链也只用 o 坐标，不带 oi 标记 ID。
+ * 把坐标端点包装成临时 Point 标记，让路网接入、公交站点和步行段都走现有引擎。
+ * 它只存在于本次规划，不写入地图快照；地图深链也只用 o/d 坐标，不带 oi/di 标记 ID。
+ * 起点与终点使用不同临时 ID，避免两端都是坐标时在路网/地点索引里互相覆盖。
  */
 function createCoordinateMarker(
   coordinate: [number, number],
   label: string | undefined,
+  options: { markerId: string; fallbackLabel: string },
 ): LocalizedMapMarker {
-  const markerLabel = label?.trim() || '我的位置';
+  const markerLabel = label?.trim() || options.fallbackLabel;
   return {
-    id: coordinateEndpointMarkerId,
+    id: options.markerId,
     label: markerLabel,
     sourceLabel: markerLabel,
     categoryId: 'player',

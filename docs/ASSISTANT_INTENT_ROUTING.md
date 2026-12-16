@@ -1,6 +1,6 @@
 # 问一问意图路由（第 0 轮）
 
-更新时间：2026-11-19
+更新时间：2026-12-16
 
 这份文档说明 `/ask` 与 QQ 机器人 `/api/assistant/chat` 在进入主模型之前的确定性意图分类：
 它判断一句话需不需要本人账号、当前位置、Wiki 玩家资料或某个工具，并决定注入哪些上下文。
@@ -63,21 +63,21 @@ interface AssistantIntentResult {
 
 ## 3. 意图矩阵
 
-| 意图            | 典型问法                                 | 需要账号 | 需要位置 | 需要 Wiki 资料 | privateOnly | 工具提示                                                                      | 说明                                          |
-| --------------- | ---------------------------------------- | -------- | -------- | -------------- | ----------- | ----------------------------------------------------------------------------- | --------------------------------------------- |
-| `self_location` | 我在哪、我现在在哪里、我的位置、我的坐标 | 是       | 是       | 否             | 是          | 无                                                                            | 用最后记录位置回答，并说明不是实时定位        |
-| `nearby`        | 离我最近、我附近、我这附近、附近有什么   | 是       | 是       | 否             | 是          | 无                                                                            | 以本人位置为锚点复用地图周边计算              |
-| `route`         | 从我这去临东站、我的位置怎么去临东站     | 是       | 是       | 否             | 是          | `plan_route`（步行/打车时加 `plan_navigation`，涉及班次时加 `plan_journey`）  | 起点是“我”时才需要账号位置                    |
-| `route`         | 从临东站到市政府、临东站到市政府怎么走   | 否       | 否       | 否             | 否          | `plan_route`（步行/打车时加 `plan_navigation`，涉及班次时加 `plan_journey`）  | 起终点明确，公开信息即可                      |
-| `identity`      | 我是谁、我的 Wiki 身份、我的服务器账号   | 是       | 否       | 是             | 是          | 无                                                                            | 用 viewer prompt 里的服务器账号 / Wiki 名回答 |
-| `account_data`  | 我的票、我的订单、我的乘车码、我的收藏   | 是       | 否       | 否             | 是          | 无                                                                            | 当前没有工具，预检直接回答“暂未接入”          |
-| `public_info`   | 临东站有哪些线路、临东站在哪、运营公告   | 否       | 否       | 否             | 否          | `search_transit` / `search_places` / `search_site_content` / `wiki_search` 等 | 显式地点、线路、班次、公告、Wiki 都是公开信息 |
-| `server_status` | 服务器在线吗、现在几个人、谁在线         | 否       | 否       | 否             | 否          | `get_server_status`                                                           | 返回在线人数与在线玩家名单，不注入位置        |
-| `site_help`     | 怎么绑定、账号设置在哪、问一问怎么用     | 否       | 否       | 否             | 否          | `search_site_content`                                                         | 可用身份提示判断是否已经绑定                  |
-| `site_help`     | 最近更新了什么、版本更新日志、新版本功能 | 否       | 否       | 否             | 否          | `search_release_notes`                                                        | 归到常开的站内帮助范围，不随通用问答关闭      |
-| `smalltalk`     | 你好、谢谢、你是谁                       | 否       | 否       | 否             | 否          | 无                                                                            | 不检索、不注入位置和身份、不开工具            |
-| `feedback`      | 打不开、报错、建议、bug                  | 否       | 否       | 否             | 否          | 无                                                                            | 保留现有 Issue 入口检索                       |
-| `unknown`       | 规则没有命中                             | 否       | 否       | 否             | 否          | 无                                                                            | 保持现有行为，交回通用检索和主模型            |
+| 意图                | 典型问法                                                                            | 需要账号 | 需要位置                                                                   | 需要 Wiki 资料 | privateOnly | 工具提示                                                                      | 说明                                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------------- | -------------- | ----------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `self_location`     | 我在哪、我现在在哪里、我的位置、我的坐标                                            | 是       | 是                                                                         | 否             | 是          | 无                                                                            | 用最后记录位置回答，并说明不是实时定位                                                                                           |
+| `nearby`            | 离我最近、我附近、我这附近、附近有什么                                              | 是       | 是                                                                         | 否             | 是          | 无                                                                            | 以本人位置为锚点复用地图周边计算                                                                                                 |
+| `route`             | 从我这去临东站、我的位置怎么去临东站                                                | 是       | 是                                                                         | 否             | 是          | `plan_route`（步行/打车时加 `plan_navigation`，涉及班次时加 `plan_journey`）  | 起点是“我”时才需要账号位置                                                                                                       |
+| `route`             | 从临东站到市政府、临东站到市政府怎么走                                              | 否       | 否                                                                         | 否             | 否          | `plan_route`（步行/打车时加 `plan_navigation`，涉及班次时加 `plan_journey`）  | 起终点明确，公开信息即可                                                                                                         |
+| `navigation_status` | 我走到哪了、还有多远、下个路口怎么走、偏航了吗、到了吗、播报关了吗、改目的地/重规划 | 否       | 实时且带位置时为真（位置来自 `page.navigation`，不要求账号位置）；模拟为否 | 否             | 否          | 无（状态/动作问题不调路线工具）                                               | 仅 `/map/navigate` 且带 `page.navigation` 时启用；先依据当前导航上下文短答；动作请求只说明不支持，不执行；模拟/过期/离线必须明说 |
+| `account_data`      | 我的票、我的订单、我的乘车码、我的收藏                                              | 是       | 否                                                                         | 否             | 是          | 无                                                                            | 当前没有工具，预检直接回答“暂未接入”                                                                                             |
+| `public_info`       | 临东站有哪些线路、临东站在哪、运营公告                                              | 否       | 否                                                                         | 否             | 否          | `search_transit` / `search_places` / `search_site_content` / `wiki_search` 等 | 显式地点、线路、班次、公告、Wiki 都是公开信息                                                                                    |
+| `server_status`     | 服务器在线吗、现在几个人、谁在线                                                    | 否       | 否                                                                         | 否             | 否          | `get_server_status`                                                           | 返回在线人数与在线玩家名单，不注入位置                                                                                           |
+| `site_help`         | 怎么绑定、账号设置在哪、问一问怎么用                                                | 否       | 否                                                                         | 否             | 否          | `search_site_content`                                                         | 可用身份提示判断是否已经绑定                                                                                                     |
+| `site_help`         | 最近更新了什么、版本更新日志、新版本功能                                            | 否       | 否                                                                         | 否             | 否          | `search_release_notes`                                                        | 归到常开的站内帮助范围，不随通用问答关闭                                                                                         |
+| `smalltalk`         | 你好、谢谢、你是谁                                                                  | 否       | 否                                                                         | 否             | 否          | 无                                                                            | 不检索、不注入位置和身份、不开工具                                                                                               |
+| `feedback`          | 打不开、报错、建议、bug                                                             | 否       | 否                                                                         | 否             | 否          | 无                                                                            | 保留现有 Issue 入口检索                                                                                                          |
+| `unknown`           | 规则没有命中                                                                        | 否       | 否                                                                         | 否             | 否          | 无                                                                            | 保持现有行为，交回通用检索和主模型                                                                                               |
 
 ## 4. 关键区分
 
@@ -127,14 +127,15 @@ interface AssistantIntentResult {
 
 ## 7. 上下文注入规则
 
-| 上下文            | 注入条件                                                                 |
-| ----------------- | ------------------------------------------------------------------------ |
-| `currentLocation` | `intent.needsLocation`；群聊只在检索层做模糊化，不输出坐标               |
-| 位置提示词        | 同上；群聊提示词明确要求“只用附近地名，不给坐标/精确距离”                |
-| viewer profile    | 除 `smalltalk`、`server_status` 外注入；`identity` 依赖它回答            |
-| 页面上下文        | 除 `smalltalk`、`server_status`、`identity` 外注入                       |
-| 预检索            | 除 `smalltalk`、`server_status`、`identity` 外执行；彩蛋问法保留彩蛋资料 |
-| 工具              | `smalltalk` 关闭工具；其他意图保留全部工具，`toolHints` 只调整顺序不裁剪 |
+| 上下文            | 注入条件                                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `currentLocation` | `intent.needsLocation`；群聊只在检索层做模糊化，不输出坐标                                                                                                       |
+| 位置提示词        | 同上；群聊提示词明确要求“只用附近地名，不给坐标/精确距离”                                                                                                        |
+| viewer profile    | 除 `smalltalk`、`server_status` 外注入；`identity` 依赖它回答                                                                                                    |
+| 页面上下文        | 除 `smalltalk`、`server_status`、`identity` 外注入；`/map/navigate` 额外带 `page.navigation` 白名单上下文                                                        |
+| 预检索            | 除 `smalltalk`、`server_status`、`identity`、`navigation_status` 外执行；彩蛋问法保留彩蛋资料                                                                    |
+| 工具              | `smalltalk`、`navigation_status` 与导航页帮助问法（`site_help.navigation_help`）关闭工具；其他意图保留全部工具，`toolHints` 只调整顺序不裁剪                     |
+| 导航位置锚点      | 导航页「我附近」用 `page.navigation.position`（模拟为模拟位置；过期/离线不估算且不退回账号位置）；「终点附近」用 `page.navigation.destination`；准备态用路线起点 |
 
 `retrieval.ts` 不再用正则二次判断“要不要位置”：调用方确认 `needsLocation` 后同时传入
 `currentLocation` 与 `currentLocationIntent: true`，检索层才生成当前位置资料。
@@ -149,6 +150,29 @@ interface AssistantIntentResult {
 彩蛋资料有两条触发路径：真正问来历/身份时用 `isEasterEggQuery`；用户拿回答质量开玩笑
 （“你不太聪明”“你答错了”）时用 `isAssistantTeasingQuery`。两者都只影响服务端上下文，
 其中只有前者会触发网页的“关于问一问”卡片；后者注入守门员段子的自嘲说明和纠错边界。
+
+### 7.1 导航页 `page.navigation`（2026-12-16）
+
+导航页 `/map/navigate` 在每次状态变化时上报只读 `page.navigation`，由
+`normalizeAssistantNavigationContext`（`apps/web/lib/assistant/chat.ts`）做白名单与截断：
+
+- 结构：`phase`、`simulated`、`mode`、`optionId`、`title`、`summary`、`roadLabels`、
+  `currentRoadLabel`、`origin`、`destination`、`progress`（含 0 基 `legIndex` / `stepIndex`）、
+  `nextAction`、`voiceMode`、`position`、`offRoute`、`routeEvent`。
+- 仅当 `pathname` 是 `/map/navigate` 且来自网页端时保留；QQ 与其它页面丢弃；不进入
+  URL、日志或公开缓存，也不作为登录、权限、计费依据。
+- 模拟导航的 `position.source` 必须是 `simulated`；实时导航只有拿到新鲜位置时才带
+  `position`，过期/离线时保留旧位置仅用于展示并标 `stale`（模型必须说明，不据此估算距离）。
+- 导航状态问题（`navigation_status`）不跑全站检索、不启用工具，避免调用
+  `plan_route` / `plan_navigation` 重新规划或因缺少账号位置而失败；动作请求只回一句
+  “导航页不支持该操作”，自动重规划仍由导航页策略触发。
+- 导航页帮助问法（`site_help.navigation_help`）由页面指南直接回答，不调用工具。
+- 短答要求：先给结论、只输出 1 句约 60–80 字（必要时分号两小句）、不编造路名/距离/
+  转向、不使用 Markdown/列表/标题/引用编号、工具结果只输出短结论。导航页前端还会
+  按句号截断，只显示第一句；不展示引用/卡片/历史。
+
+实现与验收细节见 [MAP_NAVIGATION_LIVE_AND_ASK_PLAN.md](./MAP_NAVIGATION_LIVE_AND_ASK_PLAN.md)，
+能力边界见 [ASK_COVERAGE_GAPS.md](./ASK_COVERAGE_GAPS.md)。
 
 ## 8. 仍然没有工具的账号能力
 

@@ -59,6 +59,8 @@ import { withDeadline, isRetrievalTimeoutReason } from './retrieval-deadline';
 import { matchEntityNames, normalizeLineName } from './entity-normalize';
 import { parseServiceDate } from './service-date';
 import type { ScheduleIntent } from './schedule-intent';
+import type { AssistantNavigationContext } from './chat';
+import { isAssistantNavigationPagePath } from './intent';
 
 export interface AssistantReference {
   id: number;
@@ -116,8 +118,136 @@ export interface AssistantRetrievalOptions {
   locationPrivacy?: 'exact' | 'fuzzy';
   /** 调用方已确认这是“我附近/离我最近”类问题，即使问句里没有“附近”也按周边检索。 */
   nearbyIntent?: boolean;
+  /** 意图层确认的附近锚点来源；导航页的“我附近/终点附近”优先用导航位置或终点。 */
+  nearbyAnchor?: 'self' | 'navigation-current' | 'navigation-destination';
+  /**
+   * 仅 `/map/navigate` 导航页提供；只用于“我附近/终点附近”的锚点与页面指南，
+   * 不用于授权。模拟导航的位置永远不会被账号最后位置替代。
+   */
+  navigation?: AssistantNavigationContext;
   /** 确定性班次槽位；存在时预检索使用结构化 OD/日期，而不是整句 includes。 */
   scheduleIntent?: ScheduleIntent;
+}
+
+/** 导航页附近锚点解析结果：合成一个临时地图锚点，复用现有周边计算。 */
+export interface NavigationNearbyAnchor {
+  kind: 'position' | 'origin' | 'destination' | 'arrived';
+  marker: SpatialMarker;
+  label: string;
+  /** 给模型/引用看的来源与新鲜度说明；模拟、过期、离线必须写明。 */
+  note: string;
+  simulated: boolean;
+  stale: boolean;
+  offline: boolean;
+}
+
+/** 只读工具上下文里也能提供的导航锚点子集（完整 page.navigation 同样兼容）。 */
+export type NavigationAnchorSource = Pick<
+  AssistantNavigationContext,
+  'phase' | 'simulated' | 'origin' | 'destination' | 'position'
+>;
+
+/**
+ * 把导航上下文里的当前位置/终点解析成周边搜索锚点。
+ *
+ * - `current`：优先用 navigation.position（实时/模拟），没有时准备态按起点、已到达按终点；
+ * - `destination`：用导航终点坐标，支持坐标型目的地（不要求地图里有同名地点）。
+ * 只使用本人当前导航与路线终点，不读取他人位置。
+ */
+export function resolveNavigationNearbyAnchor(
+  navigation: NavigationAnchorSource,
+  kind: 'current' | 'destination',
+): NavigationNearbyAnchor | undefined {
+  const destinationLabel = navigation.destination.label.trim() || '终点';
+  const destinationAnchorLabel =
+    destinationLabel === '终点' ? '终点' : `终点（${destinationLabel}）`;
+  const makeMarker = (id: string, label: string, coordinate: [number, number]): SpatialMarker => ({
+    id,
+    label,
+    categoryId: 'navigation-anchor',
+    geometry: { type: 'Point', coordinates: [coordinate[0], coordinate[1]] },
+  });
+
+  if (kind === 'destination') {
+    return {
+      kind: 'destination',
+      marker: makeMarker(
+        'navigation-destination',
+        destinationAnchorLabel,
+        navigation.destination.coordinate,
+      ),
+      label: destinationAnchorLabel,
+      note: navigation.simulated ? '模拟导航的终点（计划目的地）' : '导航终点',
+      simulated: navigation.simulated,
+      stale: false,
+      offline: false,
+    };
+  }
+
+  const position = navigation.position;
+  if (position) {
+    const simulated = navigation.simulated || position.source === 'simulated';
+    const stale = !simulated && (position.stale === true || position.ageSeconds > 30);
+    const offline = !simulated && position.presence === 'offline';
+    const label = simulated ? '模拟当前位置' : '当前位置';
+    const notes: string[] = [];
+    if (simulated) {
+      notes.push('模拟导航位置，非真实定位');
+    } else if (stale || offline) {
+      if (stale) {
+        notes.push(
+          `导航位置已过期（约 ${Math.max(0, Math.round(position.ageSeconds))} 秒前），按最后位置计算`,
+        );
+      }
+      if (offline) {
+        notes.push('玩家已离线，按最后位置计算');
+      }
+    } else {
+      notes.push('导航实时位置');
+    }
+    return {
+      kind: 'position',
+      marker: makeMarker('navigation-current', label, [position.x, position.z]),
+      label,
+      note: notes.join('；'),
+      simulated,
+      stale,
+      offline,
+    };
+  }
+
+  if (navigation.phase === 'prepare') {
+    const label = `${navigation.origin.label.trim() || '路线起点'}（起点）`;
+    return {
+      kind: 'origin',
+      marker: makeMarker('navigation-origin', label, navigation.origin.coordinate),
+      label,
+      note: navigation.simulated
+        ? '模拟导航尚未开始，按路线起点计算（非实时定位）'
+        : '导航尚未开始，按路线起点计算',
+      simulated: navigation.simulated,
+      stale: false,
+      offline: false,
+    };
+  }
+
+  if (navigation.phase === 'arrived') {
+    return {
+      kind: 'arrived',
+      marker: makeMarker(
+        'navigation-destination',
+        destinationAnchorLabel,
+        navigation.destination.coordinate,
+      ),
+      label: destinationAnchorLabel,
+      note: navigation.simulated ? '已到达，按模拟导航终点计算' : '已到达，按导航终点计算',
+      simulated: navigation.simulated,
+      stale: false,
+      offline: false,
+    };
+  }
+
+  return undefined;
 }
 
 const maximumReferences = 10;
@@ -138,6 +268,10 @@ const genericPlaceTokenPattern =
 /** 地图已有的空间检索能力：周边按距离、沿线按里程。 */
 const spatialNearbyPattern = /(附近|周边)/u;
 const spatialAlongLinePattern = /(沿线|沿途|沿路)/u;
+
+/** 导航页帮助/说明类问法：带上 /map/navigate 页面指南，不依赖“这个页面”字样。 */
+const navigationPageHelpPattern =
+  /导航|实时|模拟|重新规划|播报|语音|声音|步骤|长按|问一问|怎么用|如何使用|区别|退出|暂停|开始|切换|换路线|改路线|改目的地|改终点|模式|路线规划/u;
 
 /** 用户是否在问“当前页面/当前查看的内容”。 */
 const pageReferencePattern =
@@ -170,6 +304,28 @@ export async function buildAssistantRetrieval(
       generatedAt: new Date().toISOString(),
     };
   }
+
+  // 只有 /map/navigate 的 page.navigation 才参与检索锚点；其它页面/渠道一律忽略。
+  const navigationContext =
+    options.navigation && options.pathname && isAssistantNavigationPagePath(options.pathname)
+      ? options.navigation
+      : undefined;
+  const navigationNearbyKind =
+    navigationContext &&
+    (options.nearbyAnchor === 'navigation-current' ||
+      options.nearbyAnchor === 'navigation-destination')
+      ? options.nearbyAnchor
+      : undefined;
+  const navigationNearbyAnchor =
+    navigationContext && navigationNearbyKind
+      ? resolveNavigationNearbyAnchor(
+          navigationContext,
+          navigationNearbyKind === 'navigation-current' ? 'current' : 'destination',
+        )
+      : undefined;
+  // 导航页的“我附近/终点附近”：有导航锚点时不再用账号最后位置兜底，
+  // 模拟导航也绝不会拿账号位置冒充模拟进度。
+  const suppressAccountLocation = Boolean(navigationNearbyKind);
 
   const addReference = (reference: Omit<AssistantReference, 'id'>) => {
     if (references.length >= maximumReferences) {
@@ -331,8 +487,13 @@ export async function buildAssistantRetrieval(
     referencesPage ||
     highlightReferencePattern.test(query) ||
     highlights.some((highlight) => query.includes(highlight.title));
+  // 导航页帮助类问法（实时/模拟区别、怎么重新规划、怎么切换播报等）也带上页面指南，
+  // 避免因为问句里没有“这个页面/怎么用”而答不到导航页能力。
+  const referencesNavigationPageGuide =
+    Boolean(navigationContext) && navigationPageHelpPattern.test(query);
+  const includePageGuide = referencesPage || referencesNavigationPageGuide;
 
-  if (options.pathname && referencesPage) {
+  if (options.pathname && includePageGuide) {
     const guide = buildPageGuide(options.pathname, locale);
     if (guide) {
       addReference({
@@ -438,7 +599,9 @@ export async function buildAssistantRetrieval(
   // 当前账号绑定的玩家位置：是否注入由问一问意图层决定，这里只负责生成资料。
   // 没有位置记录时，只有意图层确认是本人位置问题才给手动定位入口。
   const currentLocation = options.currentLocation;
-  const wantsCurrentLocation = Boolean(currentLocation && options.currentLocationIntent);
+  const wantsCurrentLocation = Boolean(
+    currentLocation && options.currentLocationIntent && !suppressAccountLocation,
+  );
   const markerPoints =
     markersResult.status === 'fulfilled' && markersResult.value
       ? markersResult.value.snapshot.markers
@@ -479,7 +642,7 @@ export async function buildAssistantRetrieval(
     for (const reference of buildDestinationRouteReference(query, markerPoints)) {
       addReference(reference);
     }
-    if (options.currentLocationIntent) {
+    if (options.currentLocationIntent && !suppressAccountLocation) {
       addReference({
         title: '在地图上查看当前位置',
         source: '当前位置',
@@ -707,8 +870,10 @@ export async function buildAssistantRetrieval(
       : undefined;
     // “离我最近/我附近”的锚点就是本人最后记录位置。意图层已确认这是本人位置问题，
     // 这里把坐标转成一个临时锚点，复用地图同一套周边计算；它不会写回任何数据。
+    // 导航页的“我附近/终点附近”改用 navigation.position / destination（见上方），
+    // 不用账号最后位置兜底，避免模拟进度与真实位置冲突。
     const currentLocationAnchor: SpatialMarker | undefined =
-      wantsNearby && currentLocation && options.currentLocationIntent
+      wantsNearby && currentLocation && options.currentLocationIntent && !suppressAccountLocation
         ? {
             id: 'current-location',
             label: '我的位置',
@@ -719,11 +884,17 @@ export async function buildAssistantRetrieval(
             },
           }
         : undefined;
-    // 分类为 nearby 时以本人位置为准，避免多轮上下文里的旧地名抢走锚点。
-    const anchor =
-      options.nearbyIntent && currentLocationAnchor
-        ? currentLocationAnchor
-        : (explicitNearbyAnchor ?? currentLocationAnchor);
+    // 锚点优先级：导航位置/终点 > 导航页显式地点 > 本人位置（原有 nearby）> 显式地点。
+    let anchor: SpatialMarker | undefined;
+    if (navigationNearbyAnchor) {
+      anchor = navigationNearbyAnchor.marker;
+    } else if (navigationContext && explicitNearbyAnchor) {
+      anchor = explicitNearbyAnchor;
+    } else if (options.nearbyIntent && currentLocationAnchor) {
+      anchor = currentLocationAnchor;
+    } else {
+      anchor = explicitNearbyAnchor ?? currentLocationAnchor;
+    }
     // 锚点名称本身可能带“超市/医院”等词，判断分类前先把它去掉。
     const anchorLabel = alongTarget?.label ?? anchor?.label;
     const placeCategories = buildPlaceQueryCandidates(
@@ -797,9 +968,19 @@ export async function buildAssistantRetrieval(
       if (nearby) {
         spatialApplied = true;
         // 临时锚点不是站内 POI，不能拿它去查地点公告。
-        if (anchor.id && anchor.id !== 'current-location') {
+        if (
+          anchor.id &&
+          ![
+            'current-location',
+            'navigation-current',
+            'navigation-origin',
+            'navigation-destination',
+          ].includes(anchor.id)
+        ) {
           focusPlace = { id: anchor.id, label: anchor.label };
         }
+        // 导航锚点写明来源：模拟位置、过期/离线位置或导航终点，避免被当成实时定位。
+        const anchorNote = navigationNearbyAnchor?.note;
         addReference({
           title: `${anchor.label}周边`,
           source: '周边',
@@ -808,6 +989,7 @@ export async function buildAssistantRetrieval(
             Number.isFinite(radius)
               ? `半径 ${radius} 格内共 ${nearby.items.length} 个地点`
               : `共 ${nearby.items.length} 个最近地点`,
+            anchorNote,
             '按距离排序',
           ]
             .filter(Boolean)

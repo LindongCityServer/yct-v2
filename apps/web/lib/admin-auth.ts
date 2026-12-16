@@ -161,7 +161,7 @@ async function requireAdminApiToken(request: NextRequest): Promise<AdminAuthResu
       ),
     };
   }
-  const membership = await resolveMembershipForApiToken(record);
+  const membership = await resolveAdminApiTokenMembership(record);
   if (!membership) {
     return {
       ok: false,
@@ -203,7 +203,12 @@ function buildGlobalApiTokenAuthResult(): AdminAuthResult {
   };
 }
 
-async function resolveMembershipForApiToken(
+/**
+ * 解析个人管理员 Token 所有者的当前权限（供远程接口与本地 Token 登录共用）。
+ * - 有本地成员记录时以其状态/角色为准（停用即失效）；
+ * - 仅 ldpass 继承管理员没有本地成员文件时，沿用 Token 创建时的角色快照。
+ */
+export async function resolveAdminApiTokenMembership(
   record: AdminApiTokenRecord,
 ): Promise<YctAdminMembership | undefined> {
   const localMembership = (await listAdminMemberships()).find(

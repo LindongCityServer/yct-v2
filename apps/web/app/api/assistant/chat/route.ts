@@ -5,6 +5,8 @@ import {
   buildAssistantChannelPrompt,
   buildAssistantContextBlock,
   buildAssistantSystemPrompt,
+  normalizeAssistantPageContext,
+  resolveAssistantNavigationContext,
   streamAssistantReply,
   type AssistantChannel,
   type AssistantChatMessage,
@@ -23,6 +25,7 @@ import {
   buildAssistantIntentPrecheck,
   classifyAssistantIntent,
   isNearbyIntent,
+  resolveAssistantNearbyAnchor,
   shouldEnableTools,
   shouldInjectCurrentLocation,
   shouldInjectPageContext,
@@ -189,7 +192,8 @@ export async function POST(request: NextRequest) {
     return errorResponse(400, 'invalid_request', '请先输入问题。');
   }
 
-  const page = normalizePageContext(body.page);
+  // 页面上下文严格白名单归一；page.navigation 只在网页 /map/navigate 保留，QQ 渠道不接入。
+  const page = normalizePageContext(body.page, { allowNavigation: !isBotChannel });
   const channel = gateChannel;
   // 按群范围只来自 QQ 机器人；网页端不传，等于所有范围开启。
   const capabilities = normalizeAssistantCapabilities(body.capabilities);
@@ -259,6 +263,11 @@ export async function POST(request: NextRequest) {
   const actionableScheduleIntent = scheduleIntent?.actionable ? scheduleIntent : undefined;
   const includeCurrentLocation = shouldInjectCurrentLocation(intent);
   const includePageContext = shouldInjectPageContext(intent);
+  // 只有本意图会注入页面上下文时，才把归一后的导航快照交给检索与只读工具；
+  // 寒暄/服务器状态等不拿导航资料，QQ 渠道的 page.navigation 已在归一阶段丢弃。
+  const navigationContext = includePageContext
+    ? resolveAssistantNavigationContext(page)
+    : undefined;
   const locationPrivacy = isGroupChannel ? 'fuzzy' : 'exact';
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
   const runRetrieval =
@@ -271,6 +280,8 @@ export async function POST(request: NextRequest) {
         currentLocationIntent: includeCurrentLocation,
         locationPrivacy,
         nearbyIntent: isNearbyIntent(intent),
+        nearbyAnchor: resolveAssistantNearbyAnchor(intent),
+        navigation: navigationContext,
         scheduleIntent,
       })
     : createEmptyAssistantRetrieval();
@@ -433,6 +444,7 @@ export async function POST(request: NextRequest) {
               locale,
               pathname: page?.pathname,
               currentLocation: includeCurrentLocation ? currentLocation : undefined,
+              navigation: navigationContext,
               allowedScopes,
               authenticated,
             });
@@ -588,6 +600,7 @@ export async function POST(request: NextRequest) {
                 locale,
                 pathname: page?.pathname,
                 currentLocation: includeCurrentLocation ? currentLocation : undefined,
+                navigation: navigationContext,
                 allowedScopes,
                 authenticated,
               },
@@ -728,62 +741,15 @@ function normalizeLocale(value: unknown): LocaleCode {
   return value === 'zh-Hant' || value === 'en' ? value : 'zh-CN';
 }
 
-function normalizePageContext(value: unknown): AssistantPageContext | undefined {
-  if (!value || typeof value !== 'object') {
-    return undefined;
-  }
-
-  const candidate = value as Partial<AssistantPageContext>;
-  const pathname = sanitizeString(candidate.pathname, 200);
-  const title = sanitizeString(candidate.title, 200);
-  const search = sanitizeString(candidate.search, 500);
-  const highlights = normalizeHighlights(candidate.highlights);
-  if (!pathname && !title && !search && highlights.length === 0) {
-    return undefined;
-  }
-
-  return {
-    pathname,
-    title,
-    search,
-    ...(highlights.length > 0 ? { highlights } : {}),
-  };
-}
-
-function normalizeHighlights(value: unknown): NonNullable<AssistantPageContext['highlights']> {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const highlights: NonNullable<AssistantPageContext['highlights']> = [];
-  for (const item of value.slice(0, 4)) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-
-    const kind = sanitizeString((item as { kind?: unknown }).kind, 24);
-    const highlightTitle = sanitizeString((item as { title?: unknown }).title, 120);
-    if (!highlightTitle) {
-      continue;
-    }
-
-    highlights.push({
-      kind: kind || 'unknown',
-      title: highlightTitle,
-      detail: sanitizeString((item as { detail?: unknown }).detail, 600) || undefined,
-    });
-  }
-
-  return highlights;
-}
-
-function sanitizeString(value: unknown, maximumLength: number): string {
-  return typeof value === 'string'
-    ? value
-        .replace(/[\u0000-\u001f\u007f]/g, '')
-        .trim()
-        .slice(0, maximumLength)
-    : '';
+/**
+ * 页面上下文白名单归一：实现放在 chat.ts 的纯函数里（便于单测），
+ * 这里保留原函数名并显式传入是否允许 navigation（QQ 渠道一律不允许）。
+ */
+function normalizePageContext(
+  value: unknown,
+  options: { allowNavigation?: boolean } = {},
+): AssistantPageContext | undefined {
+  return normalizeAssistantPageContext(value, options);
 }
 
 function parseToolArguments(value: string): unknown {

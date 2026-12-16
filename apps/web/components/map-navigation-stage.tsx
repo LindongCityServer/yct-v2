@@ -24,6 +24,32 @@ import {
   getNavigationFollowCamera,
   type NavigationViewMode,
 } from '../lib/map-navigation/camera';
+import { LIVE_NAVIGATION_CONFIG } from '../lib/map-navigation/live-config';
+import {
+  fetchLiveNavigationLocation,
+  fetchNavigationReplan,
+  type LiveLocationFetchResult,
+  type LiveNavigationLocation,
+} from '../lib/map-navigation/live-fetch';
+import { getLiveLocationFreshnessLevel } from '../lib/map-navigation/live-location';
+import {
+  createLiveProgressState,
+  evaluateLiveProgress,
+  getLiveRemainingMinutes,
+  getLiveVoiceSpeedRate,
+  pickLiveReplanMode,
+  projectLivePosition,
+  type LiveProgressState,
+} from '../lib/map-navigation/live-progress';
+import {
+  canTriggerLiveReplan,
+  createLiveReplanState,
+  recordLiveReplanAttempt,
+  recordLiveReplanFailure,
+  recordLiveReplanSuccess,
+  setLiveReplanning,
+  type LiveReplanState,
+} from '../lib/map-navigation/live-replan';
 import {
   readNavigationPreferences,
   writeNavigationPreferences,
@@ -50,6 +76,8 @@ import {
 } from '../lib/map-navigation/route-intent';
 import {
   advanceNavigationVoice,
+  buildLiveNavigationStartPrompt,
+  buildNavigationCatchUpPrompt,
   buildNavigationStartPrompt,
   createNavigationVoiceState,
   isCantoneseNavigationVoice,
@@ -61,6 +89,7 @@ import {
   type NavigationVoiceGender,
   type NavigationVoiceLanguage,
   type NavigationVoiceMode,
+  type NavigationVoicePrompt,
   type NavigationVoiceState,
 } from '../lib/map-navigation/voice';
 import { resolveLocalizedLabel } from '../lib/map-route-plan/helpers';
@@ -73,6 +102,23 @@ import {
   NavigationStepsModal,
   speedOptions,
 } from './map-navigation-parts';
+import { NavigationAskOverlay } from './navigation-ask-overlay';
+import {
+  navigationAskCues,
+  resolveNavigationAskCueKind,
+  type NavigationAskCueKind,
+  type NavigationAskCueStatus,
+} from '../lib/navigation-ask/cues';
+import { navigationAskReminderFirstDelayMs } from '../lib/navigation-ask/press';
+import {
+  decideNavigationAskPromptDuringAnswer,
+  splitNavigationAskAnswerSentences,
+} from '../lib/navigation-ask/speech';
+import {
+  useNavigationAsk,
+  type NavigationAskAnswerEvent,
+} from '../lib/navigation-ask/use-navigation-ask';
+import type { NavigationAskSnapshot } from '../lib/navigation-ask/types';
 import { Button, IconButton } from './ui/button';
 
 const LazyMap3DView = dynamic(() => import('./map-3d-scene').then((module) => module.Map3DView), {
@@ -137,6 +183,7 @@ function getNavigationActionDisplayLabel(action: RouteNavigationAction): string 
 type MapMarker = MapMarkerSnapshot['markers'][number];
 type NavigationSpeed = (typeof speedOptions)[number];
 type NavigationPhase = 'prepare' | 'running' | 'paused' | 'arrived';
+type NavigationSource = 'simulation' | 'live';
 type LoadErrorCode =
   | 'invalidIntent'
   | 'unsupportedWebgl'
@@ -151,6 +198,130 @@ interface NavigationReadyData {
   iconBaseUrl?: string;
   markers: MapMarker[];
   plan: MapNavigationPlanResult;
+}
+
+type LiveBlockedReason =
+  | 'login_required'
+  | 'binding_required'
+  | 'offline'
+  | 'stale'
+  | 'no_record'
+  | 'unavailable'
+  | 'error';
+
+type LiveAvailabilityState =
+  | { status: 'checking' }
+  | { status: 'ready'; live: LiveNavigationLocation; receivedAt: number }
+  | {
+      status: 'blocked';
+      reason: LiveBlockedReason;
+      live?: LiveNavigationLocation;
+      receivedAt?: number;
+      message?: string;
+    };
+
+interface LiveHudState {
+  status: 'ready' | 'stale' | 'offline' | 'unavailable' | 'blocked' | 'error';
+  ageMs: number;
+  receivedAt: number;
+  warnAfterMs: number;
+  staleAfterMs: number;
+  playerName?: string;
+  presence?: 'online' | 'offline';
+  offRoute: boolean;
+  offRouteDistance: number;
+  suspectedWrongWay: boolean;
+}
+
+interface LiveFixSnapshot {
+  ageMs: number;
+  observedAt?: string;
+  receivedAt: number;
+  x: number;
+  z: number;
+}
+
+type LiveReplanStatus = 'idle' | 'replanning' | 'replanned' | 'failed';
+
+function resolveLiveBlockedReason(live: LiveNavigationLocation): LiveBlockedReason {
+  switch (live.status) {
+    case 'offline':
+      return 'offline';
+    case 'stale':
+      return 'stale';
+    case 'no_record':
+      return 'no_record';
+    case 'unavailable':
+      return 'unavailable';
+    default:
+      return 'error';
+  }
+}
+
+type NavigationTranslate = (
+  key: CommonMessageKey,
+  values?: Record<string, string | number>,
+) => string;
+
+function formatLiveAge(ageMs: number, t: NavigationTranslate): string {
+  const seconds = Math.max(0, Math.round(ageMs / 1000));
+  if (seconds < 60) {
+    return t('map.navigation.live.age.seconds', { seconds });
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return t('map.navigation.live.age.minutes', { minutes });
+  }
+  return t('map.navigation.live.age.hours', { hours: Math.floor(minutes / 60) });
+}
+
+function effectiveLiveAgeMs(
+  live: Pick<LiveNavigationLocation, 'ageMs'> | undefined,
+  receivedAt: number,
+  nowMs: number,
+): number {
+  if (typeof live?.ageMs !== 'number' || !Number.isFinite(live.ageMs)) {
+    return 0;
+  }
+  return Math.max(0, live.ageMs + Math.max(0, nowMs - receivedAt));
+}
+
+function liveAvailabilityFromResult(
+  result: LiveLocationFetchResult,
+  nowMs = Date.now(),
+): LiveAvailabilityState {
+  if (!result.ok) {
+    return {
+      status: 'blocked',
+      reason:
+        result.code === 'login_required'
+          ? 'login_required'
+          : result.code === 'binding_required'
+            ? 'binding_required'
+            : 'error',
+      message: result.message,
+    };
+  }
+  const live = result.live;
+  const staleAfterMs =
+    live.freshness?.staleAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.staleAfterMs;
+  if (
+    live.status === 'ready' &&
+    typeof live.x === 'number' &&
+    typeof live.z === 'number' &&
+    effectiveLiveAgeMs(live, result.receivedAt, nowMs) <= staleAfterMs
+  ) {
+    return { status: 'ready', live, receivedAt: result.receivedAt };
+  }
+  const reason: LiveBlockedReason =
+    live.status === 'ready' ? 'stale' : resolveLiveBlockedReason(live);
+  return {
+    status: 'blocked',
+    reason,
+    live,
+    receivedAt: result.receivedAt,
+    message: live.message,
+  };
 }
 
 type NavigationLoadState =
@@ -296,13 +467,22 @@ export function MapNavigationStage() {
     );
   }
 
-  return <NavigationSimulationStage data={loadState.data} />;
+  return <NavigationSimulationStage data={loadState.data} liveIntent={Boolean(intent?.live)} />;
 }
 
-function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
+function NavigationSimulationStage({
+  data,
+  liveIntent = false,
+}: {
+  data: NavigationReadyData;
+  liveIntent?: boolean;
+}) {
   const router = useRouter();
   const { t, locale } = useI18n();
-  const plan = data.plan;
+  const initialPlan = data.plan;
+  const [plan, setPlan] = useState<MapNavigationPlanResult>(initialPlan);
+  const planRef = useRef(plan);
+  planRef.current = plan;
   const index = useMemo(() => buildNavigationIndex(plan.navigation), [plan]);
   const totalDistance = index.totalDistance;
   const totalDurationSeconds = index.totalElapsedSeconds;
@@ -312,6 +492,9 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
   const [phase, setPhase] = useState<NavigationPhase>('prepare');
   const phaseRef = useRef<NavigationPhase>('prepare');
   phaseRef.current = phase;
+  const [source, setSource] = useState<NavigationSource>('simulation');
+  const sourceRef = useRef<NavigationSource>('simulation');
+  sourceRef.current = source;
   const [viewMode, setViewMode] = useState<NavigationViewMode>('2d-route');
   const viewModeRef = useRef<NavigationViewMode>('2d-route');
   viewModeRef.current = viewMode;
@@ -337,8 +520,24 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
 
   const [stepsOpen, setStepsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const stepsOpenRef = useRef(false);
+  stepsOpenRef.current = stepsOpen;
+  const moreOpenRef = useRef(false);
+  moreOpenRef.current = moreOpen;
+  const [askReminderEnabled, setAskReminderEnabled] = useState(true);
+  const askReminderEnabledRef = useRef(true);
+  askReminderEnabledRef.current = askReminderEnabled;
+  /** 问一问录音期间冻结相机跟随，避免地图看起来仍在响应拖动。 */
+  const askCameraFrozenRef = useRef(false);
+  const askReminderBaselineRef = useRef(0);
+  const askReminderShownRef = useRef(false);
+  const navigationAskRef = useRef<ReturnType<typeof useNavigationAsk> | null>(null);
+  const reminderSpeakRef = useRef<(() => boolean) | null>(null);
+  const previousAskStatusRef = useRef<NavigationAskCueStatus>('idle');
 
   const [voiceMode, setVoiceMode] = useState<NavigationVoiceMode>('standard');
+  const voiceModeRef = useRef<NavigationVoiceMode>('standard');
+  voiceModeRef.current = voiceMode;
   const [voiceGender, setVoiceGender] = useState<NavigationVoiceGender>('auto');
   const [voiceLanguage, setVoiceLanguage] = useState<NavigationVoiceLanguage>('auto');
   const effectiveVoiceLanguage = normalizeNavigationVoiceLanguage(locale, voiceLanguage);
@@ -367,12 +566,58 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     text: string;
   } | null>(null);
 
+  type NavigationSpeechOwner = 'nav' | 'answer' | 'near' | 'reminder';
+  const speechOwnerRef = useRef<NavigationSpeechOwner | null>(null);
+  const activeNavSpeechTextRef = useRef('');
+  const answerSpeechRef = useRef<{ chunks: string[]; index: number } | null>(null);
+  const deferredNavigationSpeechRef = useRef<{ text: string; cue: boolean } | null>(null);
+  const hadDeferredNavigationSpeechRef = useRef(false);
+  const answerNarrationActionsRef = useRef<{
+    start: (text: string) => void;
+    stop: (catchUp: boolean) => void;
+    handlePrompt: (prompt: NavigationVoicePrompt, options: { near: boolean }) => void;
+  }>({
+    start: () => undefined,
+    stop: () => undefined,
+    handlePrompt: () => undefined,
+  });
+
   const [compactViewport, setCompactViewport] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 720,
   );
   const preparePanelRef = useRef<HTMLElement | null>(null);
   const [preparePanelInsetBottom, setPreparePanelInsetBottom] = useState<number | null>(null);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+
+  const [liveAvailability, setLiveAvailability] = useState<LiveAvailabilityState>({
+    status: 'checking',
+  });
+  const liveAvailabilityRef = useRef<LiveAvailabilityState>(liveAvailability);
+  liveAvailabilityRef.current = liveAvailability;
+  const [liveHud, setLiveHud] = useState<LiveHudState | null>(null);
+  const liveHudRef = useRef<LiveHudState | null>(null);
+  liveHudRef.current = liveHud;
+  const liveFixRef = useRef<{
+    ageMs: number;
+    observedAt?: string;
+    receivedAt: number;
+    x: number;
+    z: number;
+  } | null>(null);
+  const liveDistanceRef = useRef(0);
+  const liveHeadingRef = useRef(0);
+  const liveEvalRef = useRef<LiveProgressState | undefined>(undefined);
+  const liveReplanStateRef = useRef<LiveReplanState>(createLiveReplanState());
+  const liveReplanningRef = useRef(false);
+  const [liveReplanStatus, setLiveReplanStatus] = useState<LiveReplanStatus>('idle');
+  const [autoReplan, setAutoReplan] = useState(true);
+  const autoReplanRef = useRef(true);
+  autoReplanRef.current = autoReplan;
+  const [liveStartBusy, setLiveStartBusy] = useState(false);
+  const [liveClock, setLiveClock] = useState(() => Date.now());
+  const [liveRetryToken, setLiveRetryToken] = useState(0);
+  const askVoiceMutedRef = useRef(false);
+  const [askRouteEvent, setAskRouteEvent] = useState<'replanned' | undefined>(undefined);
 
   const elapsedRef = useRef(0);
   const anchorRef = useRef<{ elapsed: number; speed: number; wallMs: number } | null>(null);
@@ -463,20 +708,26 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     };
   }, [index, markerData.forceLabelMarkerIds, plan]);
 
-  const returnIntent = useMemo<MapNavigationRouteIntent>(
-    () => ({
-      destination: plan.destination.coordinate,
-      destinationId: plan.destination.id,
-      destinationLabel: plan.destination.label,
-      mode: plan.mode,
-      optionId: plan.optionId,
-      origin: plan.origin.coordinate,
-      originId: plan.origin.id,
-      originLabel: plan.origin.label,
-    }),
-    [plan],
+  /**
+   * 退出导航回到 /map 时沿用最初载入的路线意图：实时重算后的起点是玩家当前位置，
+   * 不应借返回链接写进 URL/历史（见设计文档 §3.4）。
+   */
+  const routeReturnPath = useMemo(
+    () =>
+      appPath(
+        buildMapRoutePlanPath({
+          destination: initialPlan.destination.coordinate,
+          destinationId: initialPlan.destination.id,
+          destinationLabel: initialPlan.destination.label,
+          mode: initialPlan.mode,
+          optionId: initialPlan.optionId,
+          origin: initialPlan.origin.coordinate,
+          originId: initialPlan.origin.id,
+          originLabel: initialPlan.origin.label,
+        }),
+      ),
+    [initialPlan],
   );
-  const routeReturnPath = appPath(buildMapRoutePlanPath(returnIntent));
 
   /** 首次进入导航时由用户点击解锁 Web Audio，后续近播报提示音才不会被自动播放策略拦截。 */
   const getNavigationAudioContext = useCallback((): AudioContext | null => {
@@ -546,6 +797,48 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     schedule();
   }, [getNavigationAudioContext]);
 
+  /**
+   * 问一问状态提示音：与导航近播报钟声（C5）区分开，全部为短音、低峰值。
+   * 独立于导航语音播报开关；回答/提醒语音由独立 TTS 播放，提示音只作状态反馈。
+   */
+  const playAskCue = useCallback(
+    (kind: NavigationAskCueKind) => {
+      const context = getNavigationAudioContext();
+      if (!context) return;
+      const schedule = () => {
+        try {
+          const base = context.currentTime + 0.01;
+          for (const tone of navigationAskCues[kind]) {
+            const oscillator = context.createOscillator();
+            const gain = context.createGain();
+            oscillator.type = tone.type ?? 'sine';
+            oscillator.frequency.value = tone.frequency;
+            const startAt = base + tone.offsetMs / 1000;
+            const endAt = startAt + tone.durationMs / 1000;
+            gain.gain.setValueAtTime(0.0001, startAt);
+            gain.gain.exponentialRampToValueAtTime(tone.peak, startAt + 0.008);
+            gain.gain.exponentialRampToValueAtTime(0.0001, endAt);
+            oscillator.connect(gain);
+            gain.connect(context.destination);
+            oscillator.start(startAt);
+            oscillator.stop(endAt + 0.015);
+          }
+        } catch {
+          // 音频设备不可用时静默降级，不影响录音/回答展示。
+        }
+      };
+      if (context.state === 'suspended') {
+        void context
+          .resume()
+          .then(schedule)
+          .catch(() => undefined);
+        return;
+      }
+      schedule();
+    },
+    [getNavigationAudioContext],
+  );
+
   const clearSpeechStartTimer = useCallback(() => {
     if (speechStartTimerRef.current !== null) {
       window.clearTimeout(speechStartTimerRef.current);
@@ -598,12 +891,14 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     }
   }, [getNavigationAudioContext, reportAudioOutputProblem]);
 
-  const cancelSpeech = useCallback(() => {
+  const cancelCurrentSpeech = useCallback(() => {
     pendingSpeechRef.current = null;
     clearSpeechStartTimer();
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       speakingRef.current = false;
       currentUtteranceRef.current = null;
+      speechOwnerRef.current = null;
+      activeNavSpeechTextRef.current = '';
       return;
     }
     try {
@@ -613,14 +908,43 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     }
     speakingRef.current = false;
     currentUtteranceRef.current = null;
+    speechOwnerRef.current = null;
+    activeNavSpeechTextRef.current = '';
   }, [clearSpeechStartTimer]);
 
-  const speakText = useCallback(
-    (text: string, options: { cue?: boolean; urgent?: boolean } = {}) => {
-      if (!voiceEnabledRef.current || !speechSupportedRef.current) return;
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      if (!text.trim()) return;
-      if (speakingRef.current && !options.urgent) return;
+  /** 取消所有播报并中止回答/补播状态；关闭浮层、开始录音、切路线时使用。 */
+  const cancelSpeech = useCallback(() => {
+    cancelCurrentSpeech();
+    answerSpeechRef.current = null;
+    deferredNavigationSpeechRef.current = null;
+    hadDeferredNavigationSpeechRef.current = false;
+  }, [cancelCurrentSpeech]);
+
+  /**
+   * 统一的语音出口（导航/回答/近提醒/手势提醒共用同一套音色与语言选择）。
+   * - `ignoreVoiceMode`：回答与提醒语音独立于导航播报开关；
+   * - `ignoreAskMute`：回答/近提醒/提醒不受录音静音标志影响；
+   * - `urgent`：强制打断当前播报（先清空当前 utterance 引用，旧 onend 不会误触发续播）；
+   * - `onEnd`：当前句正常结束或出错后回调（回答续句、近提醒后续播回答、补播等）。
+   */
+  const startSpeech = useCallback(
+    (
+      text: string,
+      options: {
+        owner: NavigationSpeechOwner;
+        cue?: boolean;
+        urgent?: boolean;
+        ignoreAskMute?: boolean;
+        ignoreVoiceMode?: boolean;
+        onEnd?: () => void;
+      },
+    ): boolean => {
+      if (!speechSupportedRef.current) return false;
+      if (!options.ignoreAskMute && askVoiceMutedRef.current) return false;
+      if (!options.ignoreVoiceMode && !voiceEnabledRef.current) return false;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+      if (!text.trim()) return false;
+      if (speakingRef.current && !options.urgent) return false;
       const synth = window.speechSynthesis;
       clearSpeechStartTimer();
       if (options.urgent) {
@@ -631,6 +955,8 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
         }
         speakingRef.current = false;
         currentUtteranceRef.current = null;
+        speechOwnerRef.current = null;
+        activeNavSpeechTextRef.current = '';
       }
       try {
         // 部分浏览器在页面加载后异步补齐语音列表；真正开口前再取一次，确保选到自然语音。
@@ -657,6 +983,24 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
         utterance.volume = 1;
         currentUtteranceRef.current = utterance;
         speakingRef.current = true;
+        speechOwnerRef.current = options.owner;
+        activeNavSpeechTextRef.current =
+          options.owner === 'nav' || options.owner === 'near' ? text : '';
+        const finishUtterance = () => {
+          clearSpeechStartTimer();
+          if (currentUtteranceRef.current !== utterance) {
+            return;
+          }
+          currentUtteranceRef.current = null;
+          speakingRef.current = false;
+          speechOwnerRef.current = null;
+          activeNavSpeechTextRef.current = '';
+          try {
+            options.onEnd?.();
+          } catch {
+            // 播报回调异常不应影响后续语音队列。
+          }
+        };
         // 提示音跟随语音真正开口的瞬间播放；既不被 TTS 启动延迟拉开，也不会在
         // 语音被取消/无法播出时单独响一声。
         utterance.onstart = () => {
@@ -665,20 +1009,8 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
             playNavigationCue();
           }
         };
-        utterance.onend = () => {
-          clearSpeechStartTimer();
-          if (currentUtteranceRef.current === utterance) {
-            currentUtteranceRef.current = null;
-            speakingRef.current = false;
-          }
-        };
-        utterance.onerror = () => {
-          clearSpeechStartTimer();
-          if (currentUtteranceRef.current === utterance) {
-            currentUtteranceRef.current = null;
-            speakingRef.current = false;
-          }
-        };
+        utterance.onend = finishUtterance;
+        utterance.onerror = finishUtterance;
         // 语音引擎有音色却迟迟不开口时，多半是输出被设备静音/系统策略拦住，提示检查音量。
         if (voicesRef.current.length > 0) {
           speechStartTimerRef.current = window.setTimeout(() => {
@@ -689,19 +1021,425 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
           }, 2600);
         }
         synth.speak(utterance);
+        return true;
       } catch {
         clearSpeechStartTimer();
         speakingRef.current = false;
         currentUtteranceRef.current = null;
+        speechOwnerRef.current = null;
+        activeNavSpeechTextRef.current = '';
+        return false;
       }
     },
     [clearSpeechStartTimer, playNavigationCue, reportAudioOutputProblem],
+  );
+
+  const speakText = useCallback(
+    (text: string, options: { cue?: boolean; urgent?: boolean } = {}) => {
+      // 回答（或近提醒打断前后）期间，普通导航播报不抢话；等回答结束后按最新情况补播一次。
+      if (answerSpeechRef.current) {
+        if (voiceEnabledRef.current) {
+          deferredNavigationSpeechRef.current = { text, cue: Boolean(options.cue) };
+          hadDeferredNavigationSpeechRef.current = true;
+        }
+        return;
+      }
+      startSpeech(text, { owner: 'nav', cue: options.cue, urgent: options.urgent });
+    },
+    [startSpeech],
   );
 
   const handleExit = useCallback(() => {
     cancelSpeech();
     router.push(routeReturnPath);
   }, [cancelSpeech, routeReturnPath, router]);
+
+  /**
+   * 实时导航重算：把当前位置作为新起点、原终点不变，按 remaining mode 重新取一条可导航方案。
+   * auto=true 时计入冷却/5 分钟次数；手动/开始时不计次，但同样标注重算中并走失败退避。
+   */
+  const requestLiveReplan = useCallback(
+    async (input: {
+      auto: boolean;
+      fix: LiveFixSnapshot;
+      mode: 'walk' | 'taxi';
+      planForReplan: MapNavigationPlanResult;
+    }): Promise<{ index: NavigationIndex; plan: MapNavigationPlanResult } | null> => {
+      const nowMs = Date.now();
+      liveReplanStateRef.current = input.auto
+        ? recordLiveReplanAttempt(liveReplanStateRef.current, nowMs)
+        : setLiveReplanning(liveReplanStateRef.current, true);
+      liveReplanningRef.current = true;
+      setLiveReplanStatus('replanning');
+      cancelSpeech();
+      pendingSpeechRef.current = null;
+      voiceStateRef.current = null;
+
+      const controller = new AbortController();
+      const timeout = window.setTimeout(
+        () => controller.abort(),
+        LIVE_NAVIGATION_CONFIG.replan.requestTimeoutMs,
+      );
+      let result: Awaited<ReturnType<typeof fetchNavigationReplan>>;
+      try {
+        result = await fetchNavigationReplan(
+          {
+            destination: {
+              coordinate: input.planForReplan.destination.coordinate,
+              label: input.planForReplan.destination.label,
+              markerId: input.planForReplan.destination.id,
+            },
+            locale,
+            mode: input.mode,
+            optionId: input.planForReplan.optionId,
+            origin: {
+              coordinate: [input.fix.x, input.fix.z],
+              label: t('map.navigation.live.originLabel'),
+            },
+          },
+          { signal: controller.signal },
+        );
+      } catch {
+        result = { ok: false, code: 'network' };
+      } finally {
+        window.clearTimeout(timeout);
+      }
+
+      liveReplanningRef.current = false;
+      if (result.ok) {
+        liveReplanStateRef.current = recordLiveReplanSuccess(
+          liveReplanStateRef.current,
+          Date.now(),
+        );
+        return {
+          index: buildNavigationIndex(result.plan.navigation),
+          plan: result.plan,
+        };
+      }
+      liveReplanStateRef.current = recordLiveReplanFailure(liveReplanStateRef.current, Date.now());
+      setLiveReplanStatus('failed');
+      return null;
+    },
+    [cancelSpeech, locale, t],
+  );
+
+  const finishLiveArrival = useCallback(
+    (arrivalIndex: NavigationIndex) => {
+      if (phaseRef.current === 'arrived') return;
+      cancelSpeech();
+      phaseRef.current = 'arrived';
+      setPhase('arrived');
+      followingRef.current = true;
+      setFollowing(true);
+      voiceStateRef.current = null;
+      pendingSpeechRef.current = null;
+      liveDistanceRef.current = arrivalIndex.totalDistance;
+      elapsedRef.current = arrivalIndex.totalElapsedSeconds;
+      setDisplayElapsed(arrivalIndex.totalElapsedSeconds);
+      setLiveReplanStatus('idle');
+      setLiveHud((current) =>
+        current
+          ? { ...current, offRoute: false, offRouteDistance: 0, suspectedWrongWay: false }
+          : current,
+      );
+    },
+    [cancelSpeech],
+  );
+
+  /** 重算成功后原地换方案：不刷新页面，重建进度/相机/步骤/语音基线。 */
+  const applyReplannedPlan = useCallback(
+    (nextPlan: MapNavigationPlanResult, nextIndex: NavigationIndex, fix: LiveFixSnapshot) => {
+      const nowMs = Date.now();
+      const effectiveAge = Math.max(0, fix.ageMs + Math.max(0, nowMs - fix.receivedAt));
+      const evalResult = evaluateLiveProgress(
+        undefined,
+        nextIndex,
+        { ageMs: effectiveAge, observedAt: fix.observedAt, x: fix.x, z: fix.z },
+        { mode: nextPlan.mode, nowMs },
+      );
+      planRef.current = nextPlan;
+      setPlan(nextPlan);
+      indexRef.current = nextIndex;
+      liveEvalRef.current = evalResult.state;
+      liveHeadingRef.current = evalResult.heading;
+      liveDistanceRef.current = evalResult.distance;
+      const elapsed = getNavigationElapsedAtDistance(nextIndex, evalResult.distance);
+      elapsedRef.current = elapsed;
+      setDisplayElapsed(elapsed);
+      setLiveHud((current) =>
+        current
+          ? {
+              ...current,
+              ageMs: effectiveAge,
+              offRoute: evalResult.offRoute,
+              offRouteDistance: evalResult.offRouteDistance,
+              receivedAt: nowMs,
+              status: 'ready',
+              suspectedWrongWay: evalResult.suspectedWrongWay,
+            }
+          : current,
+      );
+      setLiveReplanStatus('idle');
+      setAskRouteEvent('replanned');
+      pendingSpeechRef.current = null;
+      voiceStateRef.current = evalResult.offRoute
+        ? null
+        : createNavigationVoiceState(
+            nextIndex,
+            evalResult.distance,
+            elapsed,
+            getLiveVoiceSpeedRate(nextIndex, evalResult.distance, evalResult.speedKmh),
+          );
+      voiceSkipUntilRef.current = performance.now() + 800;
+      followingRef.current = true;
+      setFollowing(true);
+      publishToastRequested({
+        dedupeKey: 'navigation-live-replanned',
+        message: t('map.navigation.live.replanned'),
+        tone: 'info',
+      });
+      if (evalResult.arrived) {
+        finishLiveArrival(nextIndex);
+      }
+    },
+    [finishLiveArrival, t],
+  );
+
+  /** 启动实时导航：位置驱动播放头，复用现有模拟导航的 HUD/相机/语音/步骤。 */
+  const activateLiveNavigation = useCallback(
+    (
+      startPlan: MapNavigationPlanResult,
+      startIndex: NavigationIndex,
+      live: LiveNavigationLocation,
+      receivedAt: number,
+    ) => {
+      if (typeof live.x !== 'number' || typeof live.z !== 'number') return;
+      const nowMs = Date.now();
+      const effectiveAge = effectiveLiveAgeMs(live, receivedAt, nowMs);
+      const warnAfterMs =
+        live.freshness?.warnAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.warnAfterMs;
+      const staleAfterMs =
+        live.freshness?.staleAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.staleAfterMs;
+      cancelSpeech();
+      primeNavigationAudio();
+
+      planRef.current = startPlan;
+      setPlan(startPlan);
+      indexRef.current = startIndex;
+      liveReplanStateRef.current = createLiveReplanState();
+      liveReplanningRef.current = false;
+      setLiveReplanStatus('idle');
+      setAskRouteEvent(undefined);
+      autoReplanRef.current = true;
+      setAutoReplan(true);
+
+      const evalResult = evaluateLiveProgress(
+        undefined,
+        startIndex,
+        { ageMs: effectiveAge, observedAt: live.observedAt, x: live.x, z: live.z },
+        { mode: startPlan.mode, nowMs, staleAfterMs, warnAfterMs },
+      );
+      const fix: LiveFixSnapshot = {
+        ageMs: effectiveAge,
+        observedAt: live.observedAt,
+        receivedAt: nowMs,
+        x: live.x,
+        z: live.z,
+      };
+      liveFixRef.current = fix;
+      liveEvalRef.current = evalResult.state;
+      liveHeadingRef.current = evalResult.heading;
+      liveDistanceRef.current = evalResult.distance;
+      const elapsed = getNavigationElapsedAtDistance(startIndex, evalResult.distance);
+      elapsedRef.current = elapsed;
+      setDisplayElapsed(elapsed);
+      setLiveHud({
+        ageMs: effectiveAge,
+        offRoute: evalResult.offRoute,
+        offRouteDistance: evalResult.offRouteDistance,
+        playerName: live.playerName,
+        presence: live.presence,
+        receivedAt: nowMs,
+        staleAfterMs,
+        status: 'ready',
+        suspectedWrongWay: evalResult.suspectedWrongWay,
+        warnAfterMs,
+      });
+      setLiveClock(nowMs);
+      sourceRef.current = 'live';
+      setSource('live');
+      phaseRef.current = 'running';
+      setPhase('running');
+      setStepsOpen(false);
+      setMoreOpen(false);
+      followingRef.current = true;
+      setFollowing(true);
+      endingAnnouncedRef.current = false;
+      arrivalAnnouncedRef.current = false;
+      pendingSpeechRef.current = null;
+
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const freshVoices = window.speechSynthesis.getVoices();
+        if (freshVoices.length > 0) voicesRef.current = freshVoices;
+      }
+      if (voiceEnabledRef.current && !speechSupportedRef.current) {
+        publishToastRequested({
+          dedupeKey: 'navigation-speech-unsupported',
+          message: t('map.navigation.sound.unsupported'),
+          tone: 'info',
+        });
+      } else if (voiceEnabledRef.current && voicesRef.current.length === 0) {
+        publishToastRequested({
+          dedupeKey: 'navigation-speech-no-voices',
+          message: t('map.navigation.sound.noVoice'),
+          tone: 'info',
+        });
+      }
+      if (voiceEnabledRef.current) {
+        void checkNavigationAudioOutput();
+      }
+
+      const voiceSpeedRate = getLiveVoiceSpeedRate(
+        startIndex,
+        evalResult.distance,
+        evalResult.speedKmh,
+      );
+      voiceStateRef.current = createNavigationVoiceState(
+        startIndex,
+        evalResult.distance,
+        elapsed,
+        voiceSpeedRate,
+      );
+      voiceSkipUntilRef.current = performance.now() + 800;
+      if (evalResult.arrived) {
+        finishLiveArrival(startIndex);
+        return;
+      }
+      const remainingMinutes = getLiveRemainingMinutes(
+        startIndex,
+        evalResult.distance,
+        Math.max(1, Math.round(startPlan.estimatedMinutes)),
+      );
+      const startPrompt = buildLiveNavigationStartPrompt({
+        density: voiceDensityRef.current,
+        distance: evalResult.distance,
+        elapsedSeconds: elapsed,
+        index: startIndex,
+        remainingDistance: Math.max(0, startIndex.totalDistance - evalResult.distance),
+        remainingMinutes,
+        speed: voiceSpeedRate,
+        t,
+      });
+      speakText(startPrompt.text, { cue: startPrompt.cue === 'near', urgent: true });
+    },
+    [
+      cancelSpeech,
+      checkNavigationAudioOutput,
+      finishLiveArrival,
+      primeNavigationAudio,
+      speakText,
+      t,
+    ],
+  );
+
+  const startLiveNavigation = useCallback(async () => {
+    if (liveStartBusy || phaseRef.current !== 'prepare') return;
+    setLiveStartBusy(true);
+    try {
+      const result = await fetchLiveNavigationLocation();
+      if (!result.ok) {
+        const reason: LiveBlockedReason =
+          result.code === 'login_required'
+            ? 'login_required'
+            : result.code === 'binding_required'
+              ? 'binding_required'
+              : 'error';
+        setLiveAvailability({ status: 'blocked', reason, message: result.message });
+        publishToastRequested({
+          dedupeKey: 'navigation-live-start-failed',
+          message: t('map.navigation.live.startFailed'),
+          tone: 'error',
+        });
+        return;
+      }
+      const live = result.live;
+      const nowMs = Date.now();
+      const effectiveAge = effectiveLiveAgeMs(live, result.receivedAt, nowMs);
+      const staleAfterMs =
+        live.freshness?.staleAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.staleAfterMs;
+      if (
+        live.status !== 'ready' ||
+        typeof live.x !== 'number' ||
+        typeof live.z !== 'number' ||
+        effectiveAge > staleAfterMs
+      ) {
+        const reason: LiveBlockedReason =
+          live.status === 'ready' ? 'stale' : resolveLiveBlockedReason(live);
+        setLiveAvailability({
+          status: 'blocked',
+          reason,
+          live,
+          receivedAt: result.receivedAt,
+          message: live.message,
+        });
+        publishToastRequested({
+          dedupeKey: 'navigation-live-start-failed',
+          message: t('map.navigation.live.startFailed'),
+          tone: 'error',
+        });
+        return;
+      }
+      setLiveAvailability({ status: 'ready', live, receivedAt: result.receivedAt });
+      cancelSpeech();
+      primeNavigationAudio();
+
+      const fix: LiveFixSnapshot = {
+        ageMs: effectiveAge,
+        observedAt: live.observedAt,
+        receivedAt: result.receivedAt,
+        x: live.x,
+        z: live.z,
+      };
+      let planForStart = planRef.current;
+      let indexForStart = indexRef.current;
+      const projection = projectLivePosition(indexForStart, fix, { mode: planForStart.mode });
+      const originDistance = Math.hypot(
+        live.x - planForStart.origin.coordinate[0],
+        live.z - planForStart.origin.coordinate[1],
+      );
+      // 起点落在路线走廊内且离计划起点不远时直接投影；否则先按当前位置重算再开始，
+      // 避免刚起步就因偏航触发自动重算。
+      const needsReplan = !projection || !projection.onRoute || originDistance > 30;
+      if (needsReplan) {
+        const replanned = await requestLiveReplan({
+          auto: false,
+          fix,
+          mode: planForStart.mode,
+          planForReplan: planForStart,
+        });
+        if (!replanned) {
+          publishToastRequested({
+            dedupeKey: 'navigation-live-replan-failed',
+            message: t('map.navigation.live.startFailed'),
+            tone: 'error',
+          });
+          return;
+        }
+        planForStart = replanned.plan;
+        indexForStart = replanned.index;
+      }
+      activateLiveNavigation(planForStart, indexForStart, live, result.receivedAt);
+    } finally {
+      setLiveStartBusy(false);
+    }
+  }, [
+    activateLiveNavigation,
+    cancelSpeech,
+    liveStartBusy,
+    primeNavigationAudio,
+    requestLiveReplan,
+    t,
+  ]);
 
   const readElapsedNow = useCallback(() => {
     if (phaseRef.current === 'running' && anchorRef.current) {
@@ -717,6 +1455,14 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
   const startSimulation = useCallback(() => {
     cancelSpeech();
     primeNavigationAudio();
+    sourceRef.current = 'simulation';
+    setSource('simulation');
+    setLiveHud(null);
+    liveEvalRef.current = undefined;
+    liveDistanceRef.current = 0;
+    pendingSpeechRef.current = null;
+    setLiveReplanStatus('idle');
+    setAskRouteEvent(undefined);
     const now = performance.now();
     elapsedRef.current = 0;
     const startSpeed = getNavigationEffectiveSpeedRate(index, 0, speedRef.current);
@@ -773,8 +1519,304 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     totalMinutes,
   ]);
 
+  // 准备态检查本人实时位置可用性（登录、绑定、在线、新鲜度）。
+  useEffect(() => {
+    if (phase !== 'prepare') return undefined;
+    let cancelled = false;
+    const controller = new AbortController();
+    setLiveAvailability({ status: 'checking' });
+    void fetchLiveNavigationLocation({ signal: controller.signal }).then((result) => {
+      if (cancelled) return;
+      setLiveAvailability(liveAvailabilityFromResult(result));
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [phase, liveRetryToken]);
+
+  // 1s 时钟只用于“X 秒前”和实时新鲜度展示，不驱动任何逻辑判定。
+  useEffect(() => {
+    if (source !== 'live' && phase !== 'prepare') return undefined;
+    setLiveClock(Date.now());
+    const timer = window.setInterval(() => setLiveClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [source, phase]);
+
+  // 实时导航轮询：可见时按 live-config.pollMs 拉本人位置；隐藏暂停、恢复可见/网络恢复立即刷新。
+  useEffect(() => {
+    if (source !== 'live' || (phase !== 'running' && phase !== 'paused')) return undefined;
+    let disposed = false;
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+    let failureCount = 0;
+    let inFlight = false;
+
+    const schedule = (delay: number) => {
+      if (disposed) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => {
+          timer = null;
+          void poll();
+        },
+        Math.max(0, delay),
+      );
+    };
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const poll = async () => {
+      if (disposed || inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        schedule(LIVE_NAVIGATION_CONFIG.pollMs);
+        return;
+      }
+      inFlight = true;
+      const localController = new AbortController();
+      controller = localController;
+      let result: LiveLocationFetchResult;
+      try {
+        result = await fetchLiveNavigationLocation({ signal: localController.signal });
+      } catch {
+        result = { ok: false, code: 'network' };
+      } finally {
+        inFlight = false;
+      }
+      if (disposed) return;
+
+      if (!result.ok) {
+        failureCount += 1;
+        if (result.code === 'login_required' || result.code === 'binding_required') {
+          const reason: LiveBlockedReason =
+            result.code === 'login_required' ? 'login_required' : 'binding_required';
+          setLiveAvailability({ status: 'blocked', reason, message: result.message });
+          setLiveHud((current) => (current ? { ...current, status: 'blocked' } : current));
+        } else {
+          setLiveHud((current) => (current ? { ...current, status: 'error' } : current));
+        }
+        if (speakingRef.current || pendingSpeechRef.current || voiceStateRef.current) {
+          cancelSpeech();
+          voiceStateRef.current = null;
+          pendingSpeechRef.current = null;
+        }
+        const backoff = Math.min(
+          LIVE_NAVIGATION_CONFIG.pollMs * 2 ** Math.min(failureCount, 2),
+          12_000,
+        );
+        schedule(backoff);
+        return;
+      }
+
+      failureCount = 0;
+      const live = result.live;
+      const nowMs = Date.now();
+      const effectiveAge = effectiveLiveAgeMs(live, result.receivedAt, nowMs);
+      const warnAfterMs =
+        live.freshness?.warnAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.warnAfterMs;
+      const staleAfterMs =
+        live.freshness?.staleAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.staleAfterMs;
+      const fresh =
+        live.status === 'ready' &&
+        typeof live.x === 'number' &&
+        typeof live.z === 'number' &&
+        effectiveAge <= staleAfterMs;
+
+      if (!fresh) {
+        const status: LiveHudState['status'] =
+          live.status === 'offline'
+            ? 'offline'
+            : live.status === 'unavailable'
+              ? 'unavailable'
+              : 'stale';
+        setLiveHud((current) => ({
+          ageMs: effectiveAge,
+          offRoute: current?.offRoute ?? false,
+          offRouteDistance: current?.offRouteDistance ?? 0,
+          playerName: live.playerName ?? current?.playerName,
+          presence: live.presence ?? current?.presence,
+          receivedAt: nowMs,
+          staleAfterMs,
+          status,
+          suspectedWrongWay: false,
+          warnAfterMs,
+        }));
+        if (speakingRef.current || pendingSpeechRef.current || voiceStateRef.current) {
+          cancelSpeech();
+          voiceStateRef.current = null;
+          pendingSpeechRef.current = null;
+        }
+        schedule(LIVE_NAVIGATION_CONFIG.pollMs);
+        return;
+      }
+
+      const x = live.x as number;
+      const z = live.z as number;
+      const currentIndex = indexRef.current;
+      const currentPlan = planRef.current;
+      liveFixRef.current = {
+        ageMs: effectiveAge,
+        observedAt: live.observedAt,
+        receivedAt: result.receivedAt,
+        x,
+        z,
+      };
+      if (liveAvailabilityRef.current.status === 'blocked') {
+        setLiveAvailability({ status: 'ready', live, receivedAt: result.receivedAt });
+      }
+      const previousHud = liveHudRef.current;
+      const evalResult = evaluateLiveProgress(
+        liveEvalRef.current,
+        currentIndex,
+        { ageMs: effectiveAge, observedAt: live.observedAt, x, z },
+        { mode: currentPlan.mode, nowMs, staleAfterMs, warnAfterMs },
+      );
+      liveEvalRef.current = evalResult.state;
+      liveHeadingRef.current = evalResult.heading;
+      setLiveClock(nowMs);
+
+      if (evalResult.arrived) {
+        setLiveHud({
+          ageMs: effectiveAge,
+          offRoute: false,
+          offRouteDistance: 0,
+          playerName: live.playerName ?? previousHud?.playerName,
+          presence: live.presence ?? previousHud?.presence,
+          receivedAt: nowMs,
+          staleAfterMs,
+          status: 'ready',
+          suspectedWrongWay: false,
+          warnAfterMs,
+        });
+        finishLiveArrival(currentIndex);
+        return;
+      }
+
+      liveDistanceRef.current = evalResult.distance;
+      const elapsed = getNavigationElapsedAtDistance(currentIndex, evalResult.distance);
+      elapsedRef.current = elapsed;
+      setDisplayElapsed(elapsed);
+      setLiveHud({
+        ageMs: effectiveAge,
+        offRoute: evalResult.offRoute,
+        offRouteDistance: evalResult.offRouteDistance,
+        playerName: live.playerName ?? previousHud?.playerName,
+        presence: live.presence ?? previousHud?.presence,
+        receivedAt: nowMs,
+        staleAfterMs,
+        status: 'ready',
+        suspectedWrongWay: evalResult.suspectedWrongWay,
+        warnAfterMs,
+      });
+
+      const speedRate = getLiveVoiceSpeedRate(
+        currentIndex,
+        evalResult.distance,
+        evalResult.speedKmh,
+      );
+      const voiceWasInactive =
+        !previousHud ||
+        previousHud.status !== 'ready' ||
+        previousHud.offRoute ||
+        !voiceStateRef.current;
+      if (evalResult.offRoute) {
+        if (voiceStateRef.current || speakingRef.current || pendingSpeechRef.current) {
+          cancelSpeech();
+          pendingSpeechRef.current = null;
+        }
+        voiceStateRef.current = null;
+      } else if (evalResult.jumped || evalResult.leftOffRoute || voiceWasInactive) {
+        // 大跳（载具）/回到路线/从过期恢复：直接 seek 并重建基线，不补播中间动作。
+        voiceStateRef.current = createNavigationVoiceState(
+          currentIndex,
+          evalResult.distance,
+          elapsed,
+          speedRate,
+        );
+        voiceSkipUntilRef.current = performance.now() + 800;
+      }
+
+      if (
+        evalResult.offRoute &&
+        !liveReplanningRef.current &&
+        autoReplanRef.current &&
+        phaseRef.current === 'running'
+      ) {
+        const gate = canTriggerLiveReplan(liveReplanStateRef.current, { nowMs: Date.now() });
+        if (gate.allowed) {
+          // 偏航时 state.distance 保留上次有效进度；按几何投影所在 leg 判断是否还在车程/已下车。
+          const mode = pickLiveReplanMode(
+            currentIndex,
+            evalResult.projection?.distance ?? evalResult.distance,
+            currentPlan.mode,
+          );
+          const fixForReplan: LiveFixSnapshot = {
+            ageMs: effectiveAge,
+            observedAt: live.observedAt,
+            receivedAt: result.receivedAt,
+            x,
+            z,
+          };
+          void requestLiveReplan({
+            auto: true,
+            fix: fixForReplan,
+            mode,
+            planForReplan: currentPlan,
+          }).then((replanned) => {
+            if (sourceRef.current !== 'live' || phaseRef.current === 'arrived') return;
+            if (!replanned) {
+              publishToastRequested({
+                dedupeKey: 'navigation-live-replan-failed',
+                message: t('map.navigation.live.replanFailed'),
+                tone: 'error',
+              });
+              return;
+            }
+            applyReplannedPlan(replanned.plan, replanned.index, fixForReplan);
+          });
+        }
+      }
+      schedule(LIVE_NAVIGATION_CONFIG.pollMs);
+    };
+
+    const handleVisibility = () => {
+      if (disposed || document.visibilityState !== 'visible') return;
+      clearTimer();
+      void poll();
+    };
+    const handleOnline = () => {
+      if (disposed) return;
+      clearTimer();
+      void poll();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+    void poll();
+
+    return () => {
+      disposed = true;
+      clearTimer();
+      controller?.abort();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [applyReplannedPlan, finishLiveArrival, phase, requestLiveReplan, source, t]);
+
   const pauseSimulation = useCallback(() => {
     if (phaseRef.current !== 'running') return;
+    if (sourceRef.current === 'live') {
+      phaseRef.current = 'paused';
+      setPhase('paused');
+      cancelSpeech();
+      pendingSpeechRef.current = null;
+      return;
+    }
     const elapsed = readElapsedNow();
     elapsedRef.current = elapsed;
     anchorRef.current = null;
@@ -787,6 +1829,21 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
   const resumeSimulation = useCallback(() => {
     if (phaseRef.current !== 'paused') return;
     primeNavigationAudio();
+    if (sourceRef.current === 'live') {
+      const activeIndex = indexRef.current;
+      const distance = liveDistanceRef.current;
+      const elapsed = getNavigationElapsedAtDistance(activeIndex, distance);
+      voiceStateRef.current = createNavigationVoiceState(
+        activeIndex,
+        distance,
+        elapsed,
+        getLiveVoiceSpeedRate(activeIndex, distance, liveEvalRef.current?.speedKmh),
+      );
+      voiceSkipUntilRef.current = performance.now() + 800;
+      phaseRef.current = 'running';
+      setPhase('running');
+      return;
+    }
     anchorRef.current = {
       elapsed: elapsedRef.current,
       speed: Math.max(
@@ -805,6 +1862,7 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
 
   const changeSpeed = useCallback(
     (nextSpeed: NavigationSpeed) => {
+      if (sourceRef.current === 'live') return;
       const elapsed = readElapsedNow();
       elapsedRef.current = elapsed;
       speedRef.current = nextSpeed;
@@ -830,6 +1888,7 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
 
   const seekToDistance = useCallback(
     (distance: number) => {
+      if (sourceRef.current === 'live') return;
       const clamped = Math.min(totalDistance, Math.max(0, distance));
       const elapsed = getNavigationElapsedAtDistance(index, clamped);
       elapsedRef.current = elapsed;
@@ -1036,6 +2095,7 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     setVoiceMode(preferences.voiceMode);
     setVoiceGender(preferences.voiceGender);
     setVoiceLanguage(preferences.voiceLanguage);
+    setAskReminderEnabled(preferences.askReminderEnabled);
     setPreferencesLoaded(true);
   }, []);
 
@@ -1047,8 +2107,17 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
       voiceGender,
       voiceLanguage,
       voiceMode,
+      askReminderEnabled,
     });
-  }, [preferencesLoaded, satelliteEnabled, viewMode, voiceGender, voiceLanguage, voiceMode]);
+  }, [
+    preferencesLoaded,
+    satelliteEnabled,
+    viewMode,
+    voiceGender,
+    voiceLanguage,
+    voiceMode,
+    askReminderEnabled,
+  ]);
 
   useEffect(() => {
     // 瓦片源只服务卫星底图，单独加载，不能拖慢路线导航首屏。
@@ -1119,7 +2188,12 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
 
   useEffect(() => {
     if (!voiceEnabled) {
-      cancelSpeech();
+      const owner = speechOwnerRef.current;
+      if (owner === 'nav') {
+        cancelSpeech();
+      } else if (!answerSpeechRef.current && owner !== 'near' && owner !== 'reminder') {
+        pendingSpeechRef.current = null;
+      }
     }
   }, [cancelSpeech, voiceEnabled]);
 
@@ -1151,14 +2225,25 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible') return;
       if (phaseRef.current === 'running' && indexRef.current) {
-        const elapsed = readElapsedNow();
-        const distance = getNavigationDistanceAtElapsed(indexRef.current, elapsed);
-        voiceStateRef.current = createNavigationVoiceState(
-          indexRef.current,
-          distance,
-          elapsed,
-          getNavigationEffectiveSpeedRate(indexRef.current, distance, speedRef.current),
-        );
+        if (sourceRef.current === 'live') {
+          const distance = liveDistanceRef.current;
+          const elapsed = getNavigationElapsedAtDistance(indexRef.current, distance);
+          voiceStateRef.current = createNavigationVoiceState(
+            indexRef.current,
+            distance,
+            elapsed,
+            getLiveVoiceSpeedRate(indexRef.current, distance, liveEvalRef.current?.speedKmh),
+          );
+        } else {
+          const elapsed = readElapsedNow();
+          const distance = getNavigationDistanceAtElapsed(indexRef.current, elapsed);
+          voiceStateRef.current = createNavigationVoiceState(
+            indexRef.current,
+            distance,
+            elapsed,
+            getNavigationEffectiveSpeedRate(indexRef.current, distance, speedRef.current),
+          );
+        }
         voiceSkipUntilRef.current = performance.now() + 800;
       }
     };
@@ -1221,49 +2306,80 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
 
     const tick = () => {
       const now = performance.now();
-      let elapsed = readElapsedNow();
-      if (phaseRef.current === 'running' && elapsed >= totalDurationSeconds - 1e-4) {
-        elapsedRef.current = totalDurationSeconds;
-        anchorRef.current = null;
-        phaseRef.current = 'arrived';
-        setDisplayElapsed(totalDurationSeconds);
-        setPhase('arrived');
-        followingRef.current = true;
-        setFollowing(true);
-        elapsed = totalDurationSeconds;
-      }
+      const liveMode = sourceRef.current === 'live';
+      let elapsed: number;
+      let distance: number;
+      let effectiveRate: number;
 
-      const distance = getNavigationDistanceAtElapsed(index, elapsed);
-      // 按物理车速（起步加速、路口减速、90% 限速巡航）换算路线时钟，形成自然的加减速过程。
-      const effectiveRate = getNavigationEffectiveSpeedRate(index, distance, speedRef.current);
-      if (phaseRef.current === 'running' && anchorRef.current) {
-        anchorRef.current = {
-          elapsed,
-          speed: Math.max(0.05, effectiveRate),
-          wallMs: now,
-        };
-      }
-      const point = getNavigationPointAtDistance(index, distance);
-      const controller = controllerRef.current;
-      if (controller) {
-        controller.setNavigationCursor({
-          label: '',
-          x: point.x,
-          y: 8 + (point.y - (plan.navigation.referenceY ?? 64)),
-          z: point.z,
-          heading: getNavigationHeadingAtDistance(index, distance),
-        });
-        if (followingRef.current) {
-          const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-          controller.setNavigationView(
-            phaseRef.current === 'arrived'
-              ? getNavigationArrivalCamera(index, viewModeRef.current, aspect)
-              : getNavigationFollowCamera(index, distance, viewModeRef.current, aspect),
-          );
+      if (liveMode) {
+        // 实时导航：进度由玩家位置驱动（位置驱动 seek），不再用路线时钟推进。
+        distance = liveDistanceRef.current;
+        elapsed = getNavigationElapsedAtDistance(index, distance);
+        effectiveRate = getLiveVoiceSpeedRate(index, distance, liveEvalRef.current?.speedKmh);
+      } else {
+        elapsed = readElapsedNow();
+        if (phaseRef.current === 'running' && elapsed >= totalDurationSeconds - 1e-4) {
+          elapsedRef.current = totalDurationSeconds;
+          anchorRef.current = null;
+          phaseRef.current = 'arrived';
+          setDisplayElapsed(totalDurationSeconds);
+          setPhase('arrived');
+          followingRef.current = true;
+          setFollowing(true);
+          elapsed = totalDurationSeconds;
+        }
+        distance = getNavigationDistanceAtElapsed(index, elapsed);
+        // 按物理车速（起步加速、路口减速、90% 限速巡航）换算路线时钟，形成自然的加减速过程。
+        effectiveRate = getNavigationEffectiveSpeedRate(index, distance, speedRef.current);
+        if (phaseRef.current === 'running' && anchorRef.current) {
+          anchorRef.current = {
+            elapsed,
+            speed: Math.max(0.05, effectiveRate),
+            wallMs: now,
+          };
         }
       }
 
-      if (phaseRef.current === 'running' && now - lastHudAt >= 90) {
+      const point = getNavigationPointAtDistance(index, distance);
+      const controller = controllerRef.current;
+      if (controller) {
+        const liveFix = liveMode ? liveFixRef.current : null;
+        controller.setNavigationCursor({
+          label: '',
+          x: liveFix?.x ?? point.x,
+          y: 8 + (point.y - (plan.navigation.referenceY ?? 64)),
+          z: liveFix?.z ?? point.z,
+          heading: liveMode
+            ? liveHeadingRef.current
+            : getNavigationHeadingAtDistance(index, distance),
+        });
+        if (followingRef.current && !askCameraFrozenRef.current) {
+          const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+          if (liveMode && liveHudRef.current?.offRoute && liveFix) {
+            // 偏航时相机跟随玩家真实位置，而不是继续盯着路线投影点。
+            const baseCamera = getNavigationFollowCamera(
+              index,
+              distance,
+              viewModeRef.current,
+              aspect,
+            );
+            controller.setNavigationView({
+              ...baseCamera,
+              heading: liveHeadingRef.current || baseCamera.heading,
+              x: liveFix.x,
+              z: liveFix.z,
+            });
+          } else {
+            controller.setNavigationView(
+              phaseRef.current === 'arrived'
+                ? getNavigationArrivalCamera(index, viewModeRef.current, aspect)
+                : getNavigationFollowCamera(index, distance, viewModeRef.current, aspect),
+            );
+          }
+        }
+      }
+
+      if (!liveMode && phaseRef.current === 'running' && now - lastHudAt >= 90) {
         lastHudAt = now;
         setDisplayElapsed(elapsed);
       }
@@ -1280,11 +2396,19 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
         pendingSpeechRef.current = null;
       }
 
+      const liveVoiceAllowed =
+        !liveMode ||
+        (phaseRef.current === 'running' &&
+          liveHudRef.current?.status === 'ready' &&
+          !liveHudRef.current?.offRoute &&
+          !liveReplanningRef.current);
       if (
         phaseRef.current === 'running' &&
         document.visibilityState === 'visible' &&
+        !askVoiceMutedRef.current &&
         now >= voiceSkipUntilRef.current &&
-        now - lastVoiceAt >= 100
+        now - lastVoiceAt >= 100 &&
+        liveVoiceAllowed
       ) {
         lastVoiceAt = now;
         const state = voiceStateRef.current;
@@ -1303,7 +2427,11 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
             const urgent = prompt.kind === 'transition';
             const isNear = prompt.cue === 'near';
             const queued = pendingSpeechRef.current;
-            if (queued) {
+            if (answerSpeechRef.current) {
+              // 回答播报期间：普通导航播报延后到回答结束按最新情况补播一次；
+              // 近提醒则打断回答，节目播完后从被打断那句的开头继续。
+              answerNarrationActionsRef.current.handlePrompt(prompt, { near: isNear });
+            } else if (queued) {
               // 当前正在播报，且已有一条近播报在等待：把新指令并入同一条，
               // 等语音空闲后一次播出，避免近提醒被吞掉或连续抢话。
               const combinedText = `${queued.text} ${prompt.text}`;
@@ -1334,8 +2462,8 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
             } else {
               speakText(prompt.text, { cue: prompt.cue === 'near', urgent });
             }
-            if (prompt.endNavigation) {
-              // 导航结束语音一响即结束导航：不再模拟最后一段无路段步行，到达态也不重复播报。
+            if (prompt.endNavigation && !liveMode) {
+              // 模拟导航：终点前提前结束语音一响即结束。实时到达只看位置围栏，不能被语音提前结束。
               endingAnnouncedRef.current = true;
               voiceStateRef.current = null;
               elapsedRef.current = totalDurationSeconds;
@@ -1354,8 +2482,10 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
       const remainingPending = pendingSpeechRef.current;
       if (
         remainingPending &&
+        !answerSpeechRef.current &&
         phaseRef.current === 'running' &&
         document.visibilityState === 'visible' &&
+        !askVoiceMutedRef.current &&
         canDeliverSpeech &&
         !speakingRef.current
       ) {
@@ -1384,7 +2514,9 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
   const liveActionLabel = nextAction?.action.label ?? '';
   useEffect(() => {
     if (phase === 'arrived') {
-      setLiveAnnouncement(t('map.navigation.arrived'));
+      setLiveAnnouncement(
+        t(source === 'live' ? 'map.navigation.arrivedLive' : 'map.navigation.arrived'),
+      );
       return;
     }
     if (phase !== 'running') {
@@ -1392,16 +2524,19 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
       return;
     }
     setLiveAnnouncement(liveActionLabel);
-  }, [liveActionLabel, phase, t]);
+  }, [liveActionLabel, phase, source, t]);
 
   const formattedTotalDistance = t('map.route.distance.blocks', {
     count: Math.round(totalDistance),
   });
-  // 剩余时间按同一规划时长在演示行程中的比例换算。
-  const remainingMinutes = Math.max(
-    1,
-    Math.ceil((remainingElapsedSeconds / Math.max(1, totalDurationSeconds)) * totalMinutes),
-  );
+  // 剩余时间：模拟按演示行程比例；实时按剩余路线进度比例（与 HUD 现有口径一致）。
+  const remainingMinutes =
+    source === 'live'
+      ? getLiveRemainingMinutes(index, currentDistance, totalMinutes)
+      : Math.max(
+          1,
+          Math.ceil((remainingElapsedSeconds / Math.max(1, totalDurationSeconds)) * totalMinutes),
+        );
   const modeIcon = activeMode === 'taxi' ? 'local_taxi' : 'directions_walk';
   const modeLabel = t(activeMode === 'taxi' ? 'map.route.mode.taxi' : 'map.route.mode.walk');
 
@@ -1426,17 +2561,605 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
   const recenterVisible = phase !== 'prepare' && phase !== 'arrived' && !following;
   // 速度表显示物理车速：打车按限速 90% 巡航并随加减速变化；演示倍速只影响时间流逝。
   const estimatedSpeed = Math.round(getNavigationPhysicalSpeedKmh(index, currentDistance));
-  // 当前道路 chip 只在虚线的“不沿路”轨迹段隐藏，回到道路后重新显示。
-  const onOffRoad = isNavigationOffRoadAtDistance(index, currentDistance);
+  // 当前道路 chip 只在虚线的“不沿路”轨迹段隐藏，回到道路后重新显示；实时偏航时同样隐藏。
+  const onOffRoad =
+    source === 'live'
+      ? Boolean(liveHud?.offRoute)
+      : isNavigationOffRoadAtDistance(index, currentDistance);
   const primaryActionLabel = nextAction ? getNavigationActionDisplayLabel(nextAction.action) : '';
   const followingActionLabel = followingAction
     ? getNavigationActionDisplayLabel(followingAction.action)
     : '';
+  const liveNowMs = liveClock || Date.now();
+  const liveEffectiveAgeMs = liveHud
+    ? Math.max(0, liveHud.ageMs + Math.max(0, liveNowMs - liveHud.receivedAt))
+    : 0;
+  const liveChipWarning =
+    Boolean(liveHud) &&
+    liveHud?.status === 'ready' &&
+    liveEffectiveAgeMs > (liveHud?.warnAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.warnAfterMs);
+  const liveUnavailable =
+    source === 'live' &&
+    (!liveHud ||
+      liveHud.status !== 'ready' ||
+      liveEffectiveAgeMs > (liveHud.staleAfterMs ?? LIVE_NAVIGATION_CONFIG.freshness.staleAfterMs));
+  const liveChipTone = liveUnavailable ? 'danger' : liveChipWarning ? 'warning' : 'normal';
+  const showLivePausedBanner = source === 'live' && liveUnavailable;
+  const showOffRouteBanner =
+    source === 'live' && phase !== 'arrived' && Boolean(liveHud?.offRoute) && !liveUnavailable;
+  const liveBlockedAvailability =
+    liveAvailability.status === 'blocked' ? liveAvailability : undefined;
+  const liveBlockedAgeMs = liveBlockedAvailability?.live
+    ? effectiveLiveAgeMs(
+        liveBlockedAvailability.live,
+        liveBlockedAvailability.receivedAt ?? liveNowMs,
+        liveNowMs,
+      )
+    : 0;
+  const livePreparePrimary = Boolean(liveIntent && liveAvailability.status === 'ready');
+  const livePrepareAge =
+    liveAvailability.status === 'ready'
+      ? effectiveLiveAgeMs(liveAvailability.live, liveAvailability.receivedAt, liveNowMs)
+      : liveBlockedAgeMs;
+  const livePrepareFreshness =
+    liveAvailability.status === 'ready'
+      ? getLiveLocationFreshnessLevel(
+          livePrepareAge,
+          liveAvailability.live.freshness ?? LIVE_NAVIGATION_CONFIG.freshness,
+        )
+      : 'stale';
+
+  const prepareLiveBlockedText =
+    liveAvailability.status !== 'blocked'
+      ? ''
+      : liveAvailability.reason === 'login_required'
+        ? t('map.navigation.live.blocked.login')
+        : liveAvailability.reason === 'binding_required'
+          ? t('map.navigation.live.blocked.binding')
+          : liveAvailability.reason === 'offline'
+            ? t('map.navigation.live.offline')
+            : liveAvailability.reason === 'stale'
+              ? t('map.navigation.live.stale', {
+                  age: formatLiveAge(liveBlockedAgeMs, t),
+                })
+              : liveAvailability.reason === 'no_record'
+                ? t('map.navigation.live.noRecord')
+                : liveAvailability.reason === 'unavailable'
+                  ? t('map.navigation.live.unavailable')
+                  : t('map.navigation.live.unknownError');
+  const prepareNeedsLogin =
+    liveAvailability.status === 'blocked' &&
+    (liveAvailability.reason === 'login_required' ||
+      liveAvailability.reason === 'binding_required');
+
+  const livePausedBanner = (() => {
+    if (!showLivePausedBanner) return null;
+    if (liveBlockedAvailability) {
+      const loginBlocked =
+        liveBlockedAvailability.reason === 'login_required' ||
+        liveBlockedAvailability.reason === 'binding_required';
+      return {
+        icon: loginBlocked ? 'login' : 'wifi_off',
+        danger: liveBlockedAvailability.reason !== 'stale',
+        text: loginBlocked
+          ? t(
+              liveBlockedAvailability.reason === 'login_required'
+                ? 'map.navigation.live.blocked.login'
+                : 'map.navigation.live.blocked.binding',
+            )
+          : `${t('map.navigation.live.unavailable')} · ${t('map.navigation.live.pausedHint')}`,
+        showLogin: loginBlocked,
+      };
+    }
+    if (liveHud?.status === 'offline') {
+      return {
+        icon: 'wifi_off',
+        danger: true,
+        text: `${t('map.navigation.live.offline')} · ${t('map.navigation.live.pausedHint')}`,
+        showLogin: false,
+      };
+    }
+    if (liveHud?.status === 'error' || liveHud?.status === 'unavailable') {
+      return {
+        icon: 'wifi_off',
+        danger: true,
+        text: `${t('map.navigation.live.unavailable')} · ${t('map.navigation.live.pausedHint')}`,
+        showLogin: false,
+      };
+    }
+    return {
+      icon: 'schedule',
+      danger: false,
+      text: `${t('map.navigation.live.stale', {
+        age: formatLiveAge(liveEffectiveAgeMs, t),
+      })} · ${t('map.navigation.live.pausedHint')}`,
+      showLogin: false,
+    };
+  })();
+
+  const handleManualLiveReplan = useCallback(() => {
+    const fix = liveFixRef.current;
+    if (!fix || liveReplanningRef.current || phaseRef.current === 'arrived') return;
+    const currentIndex = indexRef.current;
+    const currentPlan = planRef.current;
+    if (sourceRef.current !== 'live' || !currentPlan) return;
+    const projection = projectLivePosition(currentIndex, fix, {
+      mode: currentPlan.mode,
+      previousDistance: liveDistanceRef.current,
+    });
+    const mode = pickLiveReplanMode(
+      currentIndex,
+      projection?.distance ?? liveDistanceRef.current,
+      currentPlan.mode,
+    );
+    void requestLiveReplan({
+      auto: false,
+      fix,
+      mode,
+      planForReplan: currentPlan,
+    }).then((replanned) => {
+      if (sourceRef.current !== 'live' || phaseRef.current === 'arrived') return;
+      if (!replanned) {
+        publishToastRequested({
+          dedupeKey: 'navigation-live-replan-failed',
+          message: t('map.navigation.live.replanFailed'),
+          tone: 'error',
+        });
+        return;
+      }
+      applyReplannedPlan(replanned.plan, replanned.index, fix);
+    });
+  }, [applyReplannedPlan, requestLiveReplan, t]);
+
+  const navigationAskRoadLabels = useMemo(() => {
+    const labels: string[] = [];
+    const seen = new Set<string>();
+    const add = (value: string | undefined) => {
+      const label = value?.trim();
+      if (!label || seen.has(label) || labels.length >= 6) return;
+      seen.add(label);
+      labels.push(label);
+    };
+    for (const leg of index.legs) add(leg.leg.initialRoadLabel);
+    for (const entry of index.actions) add(entry.action.roadLabel);
+    return labels;
+  }, [index]);
+
+  const navigationAskPassedSteps = index.actions.filter(
+    (entry) => entry.globalDistance <= currentDistance + 0.01,
+  ).length;
+  const navigationAskStepIndex = Math.min(
+    Math.max(0, navigationAskPassedSteps),
+    Math.max(0, index.actions.length - 1),
+  );
+  const navigationAskLiveFix = source === 'live' ? liveFixRef.current : null;
+  const navigationAskSimulatedPoint =
+    source === 'simulation' ? getNavigationPointAtDistance(index, currentDistance) : null;
+  const navigationAskSnapshot: NavigationAskSnapshot = {
+    phase,
+    simulated: source !== 'live',
+    mode: plan.mode,
+    optionId: plan.optionId,
+    title: plan.title,
+    summary: plan.summary,
+    roadLabels: navigationAskRoadLabels,
+    origin: { coordinate: plan.origin.coordinate, label: plan.origin.label },
+    destination: { coordinate: plan.destination.coordinate, label: plan.destination.label },
+    progress: {
+      distance: currentDistance,
+      totalDistance,
+      remainingDistance,
+      remainingMinutes,
+      legIndex: navigationView.activeLegIndex,
+      legCount: index.legs.length,
+      stepIndex: navigationAskStepIndex,
+      stepCount: index.actions.length,
+    },
+    ...(nextAction
+      ? {
+          nextAction: {
+            label: nextAction.action.baseLabel ?? nextAction.action.label,
+            roadLabel: nextAction.action.roadLabel,
+            distance: nextDistance,
+            ...(followingAction
+              ? {
+                  followingLabel: followingAction.action.baseLabel ?? followingAction.action.label,
+                  followingDistance,
+                }
+              : {}),
+          },
+        }
+      : {}),
+    voiceMode,
+    currentRoadLabel: navigationView.roadLabel,
+    ...(source === 'live' && navigationAskLiveFix
+      ? {
+          position: {
+            x: navigationAskLiveFix.x,
+            z: navigationAskLiveFix.z,
+            observedAt:
+              navigationAskLiveFix.observedAt ??
+              new Date(navigationAskLiveFix.receivedAt).toISOString(),
+            ageSeconds: Math.max(0, Math.round(liveEffectiveAgeMs / 1000)),
+            ...(liveHud?.presence ? { presence: liveHud.presence } : {}),
+            stale: liveUnavailable,
+            source: 'live' as const,
+          },
+        }
+      : source === 'simulation' && navigationAskSimulatedPoint
+        ? {
+            position: {
+              x: navigationAskSimulatedPoint.x,
+              z: navigationAskSimulatedPoint.z,
+              observedAt: new Date(liveNowMs).toISOString(),
+              ageSeconds: 0,
+              stale: false,
+              source: 'simulated' as const,
+            },
+          }
+        : {}),
+    ...(source === 'live' && liveHud?.offRoute
+      ? {
+          offRoute: {
+            distance: liveHud.offRouteDistance,
+            suspectedWrongWay: liveHud.suspectedWrongWay,
+          },
+        }
+      : {}),
+    ...(askRouteEvent ? { routeEvent: askRouteEvent } : {}),
+  };
+
+  function buildCatchUpPromptNow(): NavigationVoicePrompt | undefined {
+    const activeIndex = indexRef.current;
+    if (!activeIndex) {
+      return undefined;
+    }
+    const density = voiceDensityRef.current;
+    if (sourceRef.current === 'live') {
+      if (
+        liveHudRef.current?.offRoute ||
+        liveHudRef.current?.status !== 'ready' ||
+        liveReplanningRef.current
+      ) {
+        return undefined;
+      }
+      const distance = liveDistanceRef.current;
+      return buildNavigationCatchUpPrompt({
+        density,
+        distance,
+        elapsedSeconds: getNavigationElapsedAtDistance(activeIndex, distance),
+        index: activeIndex,
+        speed: getLiveVoiceSpeedRate(activeIndex, distance, liveEvalRef.current?.speedKmh),
+        t: tRef.current,
+      });
+    }
+    const elapsed = readElapsedNow();
+    const distance = getNavigationDistanceAtElapsed(activeIndex, elapsed);
+    return buildNavigationCatchUpPrompt({
+      density,
+      distance,
+      elapsedSeconds: elapsed,
+      index: activeIndex,
+      speed: getNavigationEffectiveSpeedRate(activeIndex, distance, speedRef.current),
+      t: tRef.current,
+    });
+  }
+
+  function speakCatchUpNavigationAfterAnswer() {
+    if (!hadDeferredNavigationSpeechRef.current) {
+      return;
+    }
+    hadDeferredNavigationSpeechRef.current = false;
+    const deferred = deferredNavigationSpeechRef.current;
+    deferredNavigationSpeechRef.current = null;
+    if (!voiceEnabledRef.current || askVoiceMutedRef.current) {
+      return;
+    }
+    // 以最新导航状态为准：优先按当前位置重新组织“下一动作”播报，取不到再回退到
+    // 回答期间缓存的那条指令。
+    const catchUp = buildCatchUpPromptNow();
+    const text = catchUp?.text ?? deferred?.text;
+    if (!text) {
+      return;
+    }
+    startSpeech(text, {
+      owner: 'nav',
+      cue: catchUp ? catchUp.cue === 'near' : Boolean(deferred?.cue),
+      urgent: true,
+    });
+  }
+
+  function speakAnswerChunk(index: number) {
+    const state = answerSpeechRef.current;
+    if (!state) {
+      return;
+    }
+    if (index >= state.chunks.length) {
+      finishAnswerNarration();
+      return;
+    }
+    state.index = index;
+    const chunksRef = state.chunks;
+    const started = startSpeech(state.chunks[index] ?? '', {
+      owner: 'answer',
+      ignoreAskMute: true,
+      ignoreVoiceMode: true,
+      urgent: true,
+      onEnd: () => {
+        const current = answerSpeechRef.current;
+        if (!current || current.chunks !== chunksRef) {
+          return;
+        }
+        speakAnswerChunk(current.index + 1);
+      },
+    });
+    if (!started) {
+      finishAnswerNarration();
+    }
+  }
+
+  function finishAnswerNarration() {
+    answerSpeechRef.current = null;
+    speakCatchUpNavigationAfterAnswer();
+  }
+
+  function resumeAnswerAfterNear(resumeIndex: number, chunksRef: string[]) {
+    const current = answerSpeechRef.current;
+    if (!current || current.chunks !== chunksRef) {
+      return;
+    }
+    speakAnswerChunk(Math.min(resumeIndex, current.chunks.length - 1));
+  }
+
+  function interruptAnswerForNear(nearText: string) {
+    const state = answerSpeechRef.current;
+    if (!state) {
+      return;
+    }
+    const resumeIndex = state.index;
+    const chunksRef = state.chunks;
+    cancelCurrentSpeech();
+    const started = startSpeech(nearText, {
+      owner: 'near',
+      cue: true,
+      urgent: true,
+      ignoreAskMute: true,
+      ignoreVoiceMode: false,
+      onEnd: () => resumeAnswerAfterNear(resumeIndex, chunksRef),
+    });
+    if (!started) {
+      resumeAnswerAfterNear(resumeIndex, chunksRef);
+    }
+  }
+
+  function startAnswerNarration(text: string) {
+    if (!speechSupportedRef.current) {
+      return;
+    }
+    // 回答开始时若正在播报导航/近提醒，先记下；回答结束后按最新导航状态补播一次。
+    const currentOwner = speechOwnerRef.current;
+    if (
+      voiceEnabledRef.current &&
+      (currentOwner === 'nav' || currentOwner === 'near') &&
+      activeNavSpeechTextRef.current
+    ) {
+      deferredNavigationSpeechRef.current = {
+        text: activeNavSpeechTextRef.current,
+        cue: currentOwner === 'near',
+      };
+      hadDeferredNavigationSpeechRef.current = true;
+    } else if (voiceEnabledRef.current && pendingSpeechRef.current) {
+      deferredNavigationSpeechRef.current = {
+        text: pendingSpeechRef.current.text,
+        cue: pendingSpeechRef.current.cue,
+      };
+      hadDeferredNavigationSpeechRef.current = true;
+    }
+    cancelCurrentSpeech();
+    const chunks = splitNavigationAskAnswerSentences(text);
+    if (chunks.length === 0) {
+      return;
+    }
+    answerSpeechRef.current = { chunks, index: 0 };
+    speakAnswerChunk(0);
+  }
+
+  function stopAnswerNarration(catchUp: boolean) {
+    if (!answerSpeechRef.current) {
+      return;
+    }
+    cancelCurrentSpeech();
+    answerSpeechRef.current = null;
+    if (catchUp) {
+      speakCatchUpNavigationAfterAnswer();
+      return;
+    }
+    deferredNavigationSpeechRef.current = null;
+    hadDeferredNavigationSpeechRef.current = false;
+  }
+
+  function handleAnswerPromptDuringAnswer(prompt: NavigationVoicePrompt, near: boolean) {
+    const policy = decideNavigationAskPromptDuringAnswer({
+      answerNarrationActive: Boolean(answerSpeechRef.current),
+      near,
+    });
+    if (policy === 'speak') {
+      return;
+    }
+    if (!voiceEnabledRef.current) {
+      return;
+    }
+    if (policy === 'interrupt') {
+      interruptAnswerForNear(prompt.text);
+      return;
+    }
+    deferredNavigationSpeechRef.current = { text: prompt.text, cue: false };
+    hadDeferredNavigationSpeechRef.current = true;
+  }
+
+  function speakReminder(): boolean {
+    return startSpeech(tRef.current('navigationAsk.reminder.spoken'), {
+      owner: 'reminder',
+      ignoreAskMute: true,
+      ignoreVoiceMode: true,
+      urgent: false,
+    });
+  }
+
+  answerNarrationActionsRef.current = {
+    start: startAnswerNarration,
+    stop: stopAnswerNarration,
+    handlePrompt: (prompt, options) => handleAnswerPromptDuringAnswer(prompt, options.near),
+  };
+  reminderSpeakRef.current = speakReminder;
+
+  const handleAskRecordingChange = useCallback(
+    (recording: boolean) => {
+      askVoiceMutedRef.current = recording;
+      if (recording) {
+        cancelSpeech();
+        pendingSpeechRef.current = null;
+        return;
+      }
+      if (phaseRef.current !== 'running') return;
+      const activeIndex = indexRef.current;
+      if (sourceRef.current === 'live') {
+        if (
+          liveHudRef.current?.offRoute ||
+          liveHudRef.current?.status !== 'ready' ||
+          liveReplanningRef.current
+        ) {
+          return;
+        }
+        const distance = liveDistanceRef.current;
+        const elapsed = getNavigationElapsedAtDistance(activeIndex, distance);
+        voiceStateRef.current = createNavigationVoiceState(
+          activeIndex,
+          distance,
+          elapsed,
+          getLiveVoiceSpeedRate(activeIndex, distance, liveEvalRef.current?.speedKmh),
+        );
+      } else {
+        const elapsed = readElapsedNow();
+        const distance = getNavigationDistanceAtElapsed(activeIndex, elapsed);
+        voiceStateRef.current = createNavigationVoiceState(
+          activeIndex,
+          distance,
+          elapsed,
+          getNavigationEffectiveSpeedRate(activeIndex, distance, speedRef.current),
+        );
+      }
+      voiceSkipUntilRef.current = performance.now() + 800;
+    },
+    [cancelSpeech, readElapsedNow],
+  );
+
+  const handleAskAnswer = useCallback((event: NavigationAskAnswerEvent) => {
+    answerNarrationActionsRef.current.start(event.text);
+  }, []);
+
+  const navigationAsk = useNavigationAsk({
+    snapshot: navigationAskSnapshot,
+    onRecordingChange: handleAskRecordingChange,
+    onInteractionStart: primeNavigationAudio,
+    onAnswer: handleAskAnswer,
+    interactionsDisabled: stepsOpen || moreOpen,
+  });
+  navigationAskRef.current = navigationAsk;
+  // 录音期间不再自动跟随位置，避免地图看起来仍在响应拖动/自动移动；松手后恢复跟随。
+  askCameraFrozenRef.current = navigationAsk.recording;
+
+  useEffect(() => {
+    if (!askRouteEvent) return undefined;
+    // 重算成功后关闭旧回答/中止在途请求；12s 后清掉事件标记，避免一直作为“刚重算”上下文。
+    navigationAsk.cancel();
+    const timer = window.setTimeout(() => setAskRouteEvent(undefined), 12_000);
+    return () => window.clearTimeout(timer);
+    // 只在 routeEvent 变化时触发；navigationAsk 的 cancel 不是稳定引用，故意不放入依赖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askRouteEvent]);
+
+  // 状态提示音：开始录音（进入聆听）、结束/转写、回答就绪、错误、手势提醒。
+  useEffect(() => {
+    const previous = previousAskStatusRef.current;
+    previousAskStatusRef.current = navigationAsk.status;
+    const cue = resolveNavigationAskCueKind(previous, navigationAsk.status);
+    if (cue) {
+      playAskCue(cue);
+    }
+  }, [navigationAsk.status, playAskCue]);
+
+  // 回答被关闭 / 自动消失 / 被新一轮询问替换时，停止回答播报，并在合适时机按最新情况补播导航。
+  useEffect(() => {
+    if (!answerSpeechRef.current) {
+      return;
+    }
+    if (navigationAsk.status === 'answer') {
+      return;
+    }
+    const catchUp =
+      navigationAsk.status === 'idle' ||
+      navigationAsk.status === 'hint' ||
+      navigationAsk.status === 'error';
+    answerNarrationActionsRef.current.stop(catchUp);
+  }, [navigationAsk.status, navigationAsk.overlayVisible]);
+
+  // 手势提醒：
+  // - 准备页/到达页不提示，只在运行/暂停态计时与触发；
+  // - 从真正开始导航（running/paused）起约 20s 后提醒一次；
+  // - 每次导航只提醒一次（本会话提醒过后不再重复）；用户操作过问一问也不再提醒；
+  // - 「更多 → 问一问手势提醒」关闭、全局 enabled/allPages 关闭时取消。
+  useEffect(() => {
+    if (!preferencesLoaded) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      const ask = navigationAskRef.current;
+      if (!ask || !ask.available || ask.used || !askReminderEnabledRef.current) {
+        askReminderBaselineRef.current = 0;
+        return;
+      }
+      if (askReminderShownRef.current) {
+        return;
+      }
+      if (phaseRef.current !== 'running' && phaseRef.current !== 'paused') {
+        // 准备页与到达页不计时、不提示；开始导航后重新计 20s。
+        askReminderBaselineRef.current = 0;
+        return;
+      }
+      if (askReminderBaselineRef.current === 0) {
+        askReminderBaselineRef.current = Date.now();
+        return;
+      }
+      if (ask.overlayVisible || stepsOpenRef.current || moreOpenRef.current) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      if (
+        askVoiceMutedRef.current ||
+        speakingRef.current ||
+        pendingSpeechRef.current ||
+        answerSpeechRef.current
+      ) {
+        return;
+      }
+      if (Date.now() - askReminderBaselineRef.current < navigationAskReminderFirstDelayMs) {
+        return;
+      }
+      askReminderShownRef.current = true;
+      ask.showReminder();
+      reminderSpeakRef.current?.();
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [preferencesLoaded]);
 
   return (
     <main
       className="map-navigation-stage"
       data-phase={phase}
+      data-source={source}
       data-view-mode={viewMode}
       data-mode={activeMode}
     >
@@ -1523,6 +3246,40 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
               minutes: totalMinutes,
             })}
           </p>
+          {liveAvailability.status === 'checking' ? (
+            <p className="map-navigation-prepare-live">
+              <span className="map-navigation-prepare-live-dot" aria-hidden="true" />
+              {t('map.navigation.live.checking')}
+            </p>
+          ) : liveAvailability.status === 'ready' ? (
+            <p
+              className={`map-navigation-prepare-live${livePrepareFreshness === 'warn' ? ' is-warning' : ''}`}
+            >
+              <span className="map-navigation-prepare-live-dot" aria-hidden="true" />
+              {t('map.navigation.live.ready', {
+                name: liveAvailability.live.playerName ?? plan.origin.label,
+                age: formatLiveAge(livePrepareAge, t),
+              })}
+            </p>
+          ) : (
+            <p className="map-navigation-prepare-live is-blocked">
+              <span className="map-navigation-prepare-live-dot" aria-hidden="true" />
+              <span>{prepareLiveBlockedText}</span>
+              {prepareNeedsLogin ? (
+                <a className="map-navigation-prepare-live-link" href={appPath('/account')}>
+                  {t('map.navigation.live.loginAction')}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="map-navigation-live-banner-action"
+                  onClick={() => setLiveRetryToken((value) => value + 1)}
+                >
+                  {t('map.navigation.live.retry')}
+                </button>
+              )}
+            </p>
+          )}
           <p className="map-navigation-prepare-note">{t('map.navigation.prepare.note')}</p>
           <div className="map-navigation-prepare-actions">
             <IconButton
@@ -1531,8 +3288,21 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
               label={t('map.navigation.exit')}
               onClick={handleExit}
             />
-            <Button variant="primary" icon="navigation" onClick={startSimulation}>
-              {t('map.navigation.start')}
+            <Button
+              variant={livePreparePrimary ? 'secondary' : 'primary'}
+              icon="play_arrow"
+              onClick={startSimulation}
+            >
+              {t('map.navigation.startSimulation')}
+            </Button>
+            <Button
+              variant={livePreparePrimary ? 'primary' : 'secondary'}
+              icon="my_location"
+              loading={liveStartBusy}
+              disabled={liveAvailability.status !== 'ready' || liveStartBusy}
+              onClick={() => void startLiveNavigation()}
+            >
+              {t('map.navigation.startLive')}
             </Button>
             <IconButton
               className="map-navigation-prepare-icon-button"
@@ -1589,11 +3359,73 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
               format_list_bulleted
             </span>
           </button>
+          {livePausedBanner ? (
+            <div
+              className={`map-navigation-live-banner${livePausedBanner.danger ? ' is-danger' : ''}`}
+              role="status"
+            >
+              <span className="material-symbols-outlined" aria-hidden="true">
+                {livePausedBanner.icon}
+              </span>
+              <span className="map-navigation-live-banner-text">{livePausedBanner.text}</span>
+              {livePausedBanner.showLogin ? (
+                <div className="map-navigation-live-banner-actions">
+                  <a
+                    className="map-navigation-live-banner-action is-primary"
+                    href={appPath('/account')}
+                  >
+                    {t('map.navigation.live.loginAction')}
+                  </a>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {showOffRouteBanner ? (
+            <div className="map-navigation-live-banner" role="status">
+              <span className="material-symbols-outlined" aria-hidden="true">
+                alt_route
+              </span>
+              <span className="map-navigation-live-banner-text">
+                {liveReplanStatus === 'replanning'
+                  ? t('map.navigation.live.replanning')
+                  : liveReplanStatus === 'failed'
+                    ? t('map.navigation.live.replanFailed')
+                    : t('map.navigation.live.offRoute', {
+                        distance: Math.round(liveHud?.offRouteDistance ?? 0),
+                      })}
+              </span>
+              <div className="map-navigation-live-banner-actions">
+                <button
+                  type="button"
+                  className="map-navigation-live-banner-action is-primary"
+                  disabled={liveReplanStatus === 'replanning'}
+                  onClick={handleManualLiveReplan}
+                >
+                  {t('map.navigation.live.replan')}
+                </button>
+              </div>
+            </div>
+          ) : null}
           <div
             className="map-navigation-overview"
             role="group"
             aria-label={t('map.navigation.overview')}
           >
+            {source === 'live' ? (
+              <span
+                className={`map-navigation-live-chip${
+                  liveChipTone === 'danger'
+                    ? ' is-danger'
+                    : liveChipTone === 'warning'
+                      ? ' is-warning'
+                      : ''
+                }`}
+              >
+                <span className="map-navigation-live-chip-dot" aria-hidden="true" />
+                {t('map.navigation.live.badge')}
+                {liveHud ? ` · ${formatLiveAge(liveEffectiveAgeMs, t)}` : ''}
+              </span>
+            ) : null}
             <span className="map-navigation-mode-chip">
               <span className="material-symbols-outlined" aria-hidden="true">
                 {modeIcon}
@@ -1608,14 +3440,16 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
               <span>{t('map.navigation.remainingTime', { minutes: remainingMinutes })}</span>
             </span>
           </div>
-          <div
-            className="map-navigation-speed-estimate"
-            role="img"
-            aria-label={t('map.navigation.speedEstimate', { speed: estimatedSpeed })}
-          >
-            <span className="map-navigation-speed-value">{estimatedSpeed}</span>
-            <span className="map-navigation-speed-unit">km/h</span>
-          </div>
+          {source === 'simulation' ? (
+            <div
+              className="map-navigation-speed-estimate"
+              role="img"
+              aria-label={t('map.navigation.speedEstimate', { speed: estimatedSpeed })}
+            >
+              <span className="map-navigation-speed-value">{estimatedSpeed}</span>
+              <span className="map-navigation-speed-unit">km/h</span>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1625,6 +3459,7 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
           max={totalDistance}
           value={currentDistance}
           ticks={index.actions.map((entry) => entry.globalDistance)}
+          readOnly={source === 'live'}
           onSeekStart={handleSeekStart}
           onChange={seekToDistance}
         />
@@ -1670,7 +3505,9 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
             flag
           </span>
           <div className="map-navigation-arrival-copy">
-            <h2 id="map-navigation-arrived-title">{t('map.navigation.arrived')}</h2>
+            <h2 id="map-navigation-arrived-title">
+              {t(source === 'live' ? 'map.navigation.arrivedLive' : 'map.navigation.arrived')}
+            </h2>
             <p>
               {t('map.navigation.arrivedDetail', {
                 distance: formattedTotalDistance,
@@ -1679,10 +3516,16 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
             </p>
           </div>
           <div className="map-navigation-arrival-actions">
-            <Button variant="primary" icon="replay" onClick={startSimulation}>
-              {t('map.navigation.replay')}
-            </Button>
-            <Button variant="secondary" icon="map" onClick={handleExit}>
+            {source === 'simulation' ? (
+              <Button variant="primary" icon="replay" onClick={startSimulation}>
+                {t('map.navigation.replay')}
+              </Button>
+            ) : null}
+            <Button
+              variant={source === 'simulation' ? 'secondary' : 'primary'}
+              icon="map"
+              onClick={handleExit}
+            >
               {t('map.navigation.backToRoute')}
             </Button>
           </div>
@@ -1721,6 +3564,8 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
         </section>
       ) : null}
 
+      <NavigationAskOverlay ask={navigationAsk} />
+
       <NavigationStepsModal
         open={stepsOpen}
         index={index}
@@ -1729,6 +3574,11 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
       />
       <NavigationMoreModal
         open={moreOpen}
+        askReminderAvailable={navigationAsk.available}
+        askReminderEnabled={askReminderEnabled}
+        onAskReminderChange={setAskReminderEnabled}
+        liveMode={source === 'live'}
+        autoReplan={autoReplan}
         satelliteEnabled={satelliteEnabled}
         speed={speed}
         viewAppliesAfterStart={phase === 'prepare'}
@@ -1736,6 +3586,7 @@ function NavigationSimulationStage({ data }: { data: NavigationReadyData }) {
         voiceGender={voiceGender}
         voiceLanguage={effectiveVoiceLanguage}
         voiceMode={voiceMode}
+        onAutoReplanChange={setAutoReplan}
         onSatelliteChange={handleSatelliteChange}
         onVoiceLanguageChange={handleVoiceLanguageChange}
         onSpeedChange={changeSpeed}
