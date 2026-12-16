@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readAdministrativeAreaStoreHealth } from '../../../lib/administrative-area-store';
 import { appBasePath } from '../../../lib/app-paths';
+import { readMapMarkerSnapshotHealth } from '../../../lib/map-marker-snapshot-health';
 import { scheduleQqBotMaterialWarmup } from '../../../lib/qq-bot-material-warmup';
 import { readRuntimeConfig } from '../../../lib/runtime-config';
 
@@ -10,6 +11,7 @@ export async function GET() {
   scheduleQqBotMaterialWarmup('health');
   const config = readRuntimeConfig();
   const administrativeAreas = await readAdministrativeAreaStoreHealth();
+  const mapMarkerSnapshot = await readMapMarkerSnapshotHealth();
   return NextResponse.json({
     ok: true,
     name: 'Yuchengtong',
@@ -20,5 +22,6 @@ export async function GET() {
     siteUrl: config.siteUrl,
     ldpassConfigured: Boolean(config.ldpassBaseUrl && config.ldpassClientId),
     administrativeAreas,
+    mapMarkerSnapshot,
   });
 }

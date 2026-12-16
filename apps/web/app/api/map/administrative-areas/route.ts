@@ -1,27 +1,51 @@
 import { NextResponse } from 'next/server';
 import type { AdministrativeArea } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
-import { listPublishedAdministrativeAreas } from '../../../../lib/administrative-area-store';
+import {
+  listPublishedAdministrativeAreas,
+  readAdministrativeAreaStoreHealth,
+} from '../../../../lib/administrative-area-store';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  let items: AdministrativeArea[] = [];
-  let message = '行政区划数据为空：请在后台行政区划管理中创建并发布数据。';
-  let sourceStatus: 'ready' | 'unavailable' | 'not_configured' = 'not_configured';
+  const health = await readAdministrativeAreaStoreHealth();
+  // 与 /api/health 使用同一份健康判定：数据损坏返回 503，而不是 200 + 空数组。
+  if (health.status === 'invalid') {
+    return NextResponse.json(
+      {
+        meta: createApiMeta('unavailable', health.message),
+        items: [],
+        fetchedAt: new Date().toISOString(),
+      },
+      { status: 503 },
+    );
+  }
+
+  if (health.status === 'missing' || health.status === 'empty') {
+    return NextResponse.json({
+      meta: createApiMeta('not_configured', health.message),
+      items: [],
+      fetchedAt: new Date().toISOString(),
+    });
+  }
+
+  let items: AdministrativeArea[];
   try {
     items = await listPublishedAdministrativeAreas();
-    if (items.length > 0) {
-      sourceStatus = 'ready';
-      message = `已发布 ${items.length} 个行政区划。`;
-    }
   } catch {
-    sourceStatus = 'unavailable';
-    message = '行政区划数据读取失败，请检查数据文件。';
+    return NextResponse.json(
+      {
+        meta: createApiMeta('unavailable', '行政区划数据读取失败。'),
+        items: [],
+        fetchedAt: new Date().toISOString(),
+      },
+      { status: 503 },
+    );
   }
 
   return NextResponse.json({
-    meta: createApiMeta(sourceStatus, message),
+    meta: createApiMeta('ready', `已发布 ${items.length} 个行政区划。`),
     items,
     fetchedAt: new Date().toISOString(),
   });

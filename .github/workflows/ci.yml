@@ -35,6 +35,15 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Transit state machine regressions
+        run: pnpm transit:state:check
+
+      - name: Content and service entry archive regressions
+        run: pnpm content:service:archive:check
+
+      - name: Map data health regressions
+        run: pnpm map:data:health:check
+
       - name: POI volume regressions
         run: pnpm poi:volume:check
 

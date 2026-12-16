@@ -6,8 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { readAdministrativeAreaStoreHealth } from '../../apps/web/lib/administrative-area-store.ts';
 import * as administrativeAreasRoute from '../../apps/web/app/api/map/administrative-areas/route.ts';
-import { refreshPublicMapMarkerSnapshotFromApi } from '../../apps/web/lib/map-marker-snapshot-refresh.ts';
+import {
+  refreshPublicMapMarkerSnapshotFromApi,
+  triggerPublicMapMarkerSnapshotRefresh,
+} from '../../apps/web/lib/map-marker-snapshot-refresh.ts';
 import { readRuntimeConfig } from '../../apps/web/lib/runtime-config.ts';
+import {
+  mapMarkerSnapshotStaleAfterSeconds,
+  readMapMarkerSnapshotHealth,
+} from '../../apps/web/lib/map-marker-snapshot-health.ts';
+import { isMapTileProxySurface, proxy } from '../../apps/web/proxy.ts';
 import {
   createTileProxyEmptyResponse,
   createTileProxySuccessHeaders,
@@ -92,6 +100,29 @@ test('快照刷新在上游失败或结构异常时不覆盖旧快照', async ()
   assert.equal(writeCount, 0);
 });
 
+test('快照刷新只调度不阻塞关键任务，并有并发去重', async () => {
+  const previousFetch = globalThis.fetch;
+  let resolveFetch!: (value: Response) => void;
+  globalThis.fetch = (() =>
+    new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    })) as typeof fetch;
+
+  const startedAt = Date.now();
+  try {
+    const first = triggerPublicMapMarkerSnapshotRefresh(50);
+    assert.equal(first.status, 'scheduled');
+    assert.ok(Date.now() - startedAt < 100, '调度应立即返回');
+
+    const second = triggerPublicMapMarkerSnapshotRefresh(50);
+    assert.equal(second.status, 'skipped');
+  } finally {
+    resolveFetch(new Response('', { status: 500 }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('GET /api/map/markers 不再直接写快照，刷新由内部任务负责', async () => {
   const markerRoute = await readFile(
     path.join(repositoryRoot, 'apps/web/app/api/map/markers/route.ts'),
@@ -103,7 +134,8 @@ test('GET /api/map/markers 不再直接写快照，刷新由内部任务负责',
     path.join(repositoryRoot, 'apps/web/lib/internal-task-runner.ts'),
     'utf8',
   );
-  assert.match(internalTask, /refreshPublicMapMarkerSnapshotFromApi\(\)/);
+  assert.match(internalTask, /triggerPublicMapMarkerSnapshotRefresh\(\)/);
+  assert.doesNotMatch(internalTask, /await\s+triggerPublicMapMarkerSnapshotRefresh\(\)/);
 });
 
 test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
@@ -117,6 +149,14 @@ test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
     await writeFile(storePath, '{broken', 'utf8');
     const invalid = await readAdministrativeAreaStoreHealth();
     assert.equal(invalid.status, 'invalid');
+    const invalidResponse = await administrativeAreasRoute.GET();
+    assert.equal(invalidResponse.status, 503);
+    const invalidBody = (await invalidResponse.json()) as {
+      meta: { sourceStatus: string };
+      items: unknown[];
+    };
+    assert.equal(invalidBody.meta.sourceStatus, 'unavailable');
+    assert.deepEqual(invalidBody.items, []);
 
     await writeFile(
       storePath,
@@ -205,6 +245,79 @@ test('内部任务 Origin 非法时刷新返回 failed，不向任务 runner 抛
       process.env.YCT_INTERNAL_TASK_ORIGIN = previousOrigin;
     }
   }
+});
+
+test('瓦片代理全路径豁免全局 no-store，普通 API 仍保持 no-store', () => {
+  assert.equal(
+    isMapTileProxySurface({
+      nextUrl: new URL('https://yct.example/api/map/tile-proxy?source=unmined&z=1&x=2&y=3'),
+    } as never),
+    true,
+  );
+  assert.equal(
+    isMapTileProxySurface({ nextUrl: new URL('https://yct.example/api/map/tile-proxy') } as never),
+    true,
+  );
+  assert.equal(
+    isMapTileProxySurface({ nextUrl: new URL('https://yct.example/api/map/markers') } as never),
+    false,
+  );
+
+  const tileResponse = proxy({
+    nextUrl: new URL('https://yct.example/api/map/tile-proxy?z=1'),
+  } as never);
+  assert.equal(tileResponse.headers.get('cache-control'), null);
+  const apiResponse = proxy({
+    nextUrl: new URL('https://yct.example/api/map/markers'),
+  } as never);
+  assert.match(apiResponse.headers.get('cache-control') ?? '', /no-store/);
+});
+
+test('地图快照新鲜度区分 missing/stale/ready 且不泄露路径', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-marker-snapshot-'));
+  const storePath = path.join(directory, 'map-marker-public-snapshot.json');
+  await withEnv('YCT_MAP_MARKER_PUBLIC_SNAPSHOT_STORE_PATH', storePath, async () => {
+    const missing = await readMapMarkerSnapshotHealth();
+    assert.equal(missing.status, 'missing');
+
+    const now = Date.parse('2026-12-16T12:00:00.000Z');
+    await writeFile(
+      storePath,
+      `${JSON.stringify({
+        version: 1,
+        refreshedAt: new Date(now - (mapMarkerSnapshotStaleAfterSeconds + 60) * 1000).toISOString(),
+        meta: { generatedAt: '2026-12-16T08:00:00.000Z', sourceStatus: 'ready' },
+        snapshot: {
+          fetchedAt: '2026-12-16T08:00:00.000Z',
+          markers: [{ id: 'marker-1' }],
+        },
+        iconBaseUrl: 'https://map.example.com/icons',
+      })}\n`,
+      'utf8',
+    );
+    const stale = await readMapMarkerSnapshotHealth(now);
+    assert.equal(stale.status, 'stale');
+    assert.equal(stale.markerCount, 1);
+    assert.equal(JSON.stringify(stale).includes(directory), false);
+
+    await writeFile(
+      storePath,
+      `${JSON.stringify({
+        version: 1,
+        refreshedAt: new Date(now - 60 * 1000).toISOString(),
+        meta: { generatedAt: '2026-12-16T08:00:00.000Z', sourceStatus: 'ready' },
+        snapshot: {
+          fetchedAt: '2026-12-16T08:00:00.000Z',
+          markers: [{ id: 'marker-1' }],
+        },
+        iconBaseUrl: 'https://map.example.com/icons',
+      })}\n`,
+      'utf8',
+    );
+    const ready = await readMapMarkerSnapshotHealth(now);
+    assert.equal(ready.status, 'ready');
+    assert.equal(ready.ageSeconds, 60);
+  });
 });
 
 test('瓦片成功响应保持 5 分钟缓存', () => {

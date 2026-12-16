@@ -30,12 +30,12 @@ export async function listAdministrativeAreas(): Promise<AdministrativeArea[]> {
 export async function readAdministrativeAreaStoreHealth(): Promise<AdministrativeAreaStoreHealth> {
   try {
     return await readHealth();
-  } catch (error) {
+  } catch {
     return {
       status: 'invalid',
       areaCount: 0,
       publishedCount: 0,
-      message: `行政区划健康检查失败：${error instanceof Error ? error.message : String(error)}`,
+      message: '行政区划健康检查失败。',
     };
   }
 }
@@ -57,7 +57,7 @@ async function readHealth(): Promise<AdministrativeAreaStoreHealth> {
       status: 'invalid',
       areaCount: 0,
       publishedCount: 0,
-      message: `行政区划数据文件读取失败：${error instanceof Error ? error.message : String(error)}`,
+      message: '行政区划数据文件读取失败。',
     };
   }
 

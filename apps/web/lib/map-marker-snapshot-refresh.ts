@@ -17,6 +17,46 @@ interface MarkerSnapshotResponseBody {
   iconBaseUrl?: string;
 }
 
+export interface PublicMapMarkerSnapshotRefreshTrigger {
+  status: 'scheduled' | 'skipped';
+  checkedAt: string;
+  message: string;
+}
+
+let refreshInFlight = false;
+
+/**
+ * 只调度、不等待刷新完成。
+ *
+ * 地图源可能耗时数十秒，不能让内部任务 runner 的关键任务（事件、通知、票务）
+ * 跟着阻塞；结果写入公开快照，由 /api/health 的新鲜度字段告警。
+ */
+export function triggerPublicMapMarkerSnapshotRefresh(
+  timeoutMs = 10_000,
+): PublicMapMarkerSnapshotRefreshTrigger {
+  const checkedAt = new Date().toISOString();
+  if (refreshInFlight) {
+    return { status: 'skipped', checkedAt, message: '地图标记快照刷新仍在进行中。' };
+  }
+
+  refreshInFlight = true;
+  void refreshPublicMapMarkerSnapshotFromApi({ timeoutMs })
+    .then((result) => {
+      console.log('[map-marker-snapshot]', JSON.stringify(result));
+    })
+    .catch((error) => {
+      console.error(
+        '[map-marker-snapshot]',
+        JSON.stringify({ message: error instanceof Error ? error.message : String(error) }),
+      );
+    })
+    .finally(() => {
+      refreshInFlight = false;
+    });
+
+  return { status: 'scheduled', checkedAt, message: '已调度后台刷新地图标记快照。' };
+}
+
 /**
  * 通过公开 GET 接口生成一份最新快照并持久化。
  *

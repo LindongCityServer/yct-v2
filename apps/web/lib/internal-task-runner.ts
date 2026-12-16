@@ -5,7 +5,10 @@ import { syncOperationsContentReminderRuleSource } from './operations-reminder-c
 import { ensureOperationsReminderRefreshListenersRegistered } from './operations-reminder-refresh-listeners';
 import { processDuePushDeliveries } from './notification-delivery-workflow';
 import { syncPlayerLocations } from './player-location-workflow';
-import { refreshPublicMapMarkerSnapshotFromApi } from './map-marker-snapshot-refresh';
+import {
+  triggerPublicMapMarkerSnapshotRefresh,
+  type PublicMapMarkerSnapshotRefreshTrigger,
+} from './map-marker-snapshot-refresh';
 import type { OperationsReminderSourceSyncResult } from './operations-reminder-source-sync-workflow';
 import { syncTransitServiceNoticeReminderSource } from './operations-reminder-source-sync-workflow';
 import { processExpiredTicketOrders } from './ticket-order-workflow';
@@ -42,7 +45,7 @@ export interface InternalTaskRunResult {
   events: Awaited<ReturnType<typeof replayPendingAppEvents>>;
   notifications: Awaited<ReturnType<typeof processDuePushDeliveries>>;
   playerLocations: Awaited<ReturnType<typeof syncPlayerLocations>>;
-  mapMarkerSnapshot: Awaited<ReturnType<typeof refreshPublicMapMarkerSnapshotFromApi>>;
+  mapMarkerSnapshot: PublicMapMarkerSnapshotRefreshTrigger;
   ticketing: Awaited<ReturnType<typeof processExpiredTicketOrders>>;
 }
 
@@ -103,8 +106,8 @@ export async function runInternalTasks(
     actorType: 'system',
   });
 
-  // 快照刷新放在内部任务里，公开 GET /api/map/markers 保持只读。
-  const mapMarkerSnapshot = await refreshPublicMapMarkerSnapshotFromApi();
+  // 快照刷新只调度不等待，避免地图源慢请求阻塞事件/通知/票务等关键任务。
+  const mapMarkerSnapshot = triggerPublicMapMarkerSnapshotRefresh();
 
   const events = await replayPendingAppEvents(input.eventLimit);
   const notifications = await processDuePushDeliveries({
@@ -163,8 +166,7 @@ function inferInternalTaskRunStatus(input: {
     input.events.failed > 0 ||
     input.notifications.failed > 0 ||
     input.playerLocations.status === 'not_configured' ||
-    input.playerLocations.status === 'unavailable' ||
-    input.mapMarkerSnapshot.status === 'failed'
+    input.playerLocations.status === 'unavailable'
   ) {
     return 'warning';
   }
