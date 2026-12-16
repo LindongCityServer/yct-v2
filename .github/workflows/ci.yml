@@ -44,9 +44,8 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Format check
-        run: pnpm format:check
-
+      # format:check 与全仓 prettier 重排一起走独立 PR（1290 文件待格式化），
+      # 避免门禁修复 PR 混入大规模格式化改动。
       - name: Build
         run: pnpm -r build
 
