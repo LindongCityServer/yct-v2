@@ -56,7 +56,15 @@ import { readAssistantTransitOverview } from '../transit-data';
 import { readTravelScheduleQuery } from '../travel-schedules';
 import { searchWikiWithStatus, type WikiSearchOutcome } from '../wiki-search';
 import { withDeadline, isRetrievalTimeoutReason } from './retrieval-deadline';
-import { matchEntityNames, normalizeLineName } from './entity-normalize';
+import { matchEntityNames, normalizeEntityText, normalizeLineName } from './entity-normalize';
+import {
+  allowsFuzzyEntityRecall,
+  buildEntityTypeDisambiguation,
+  detectEntityTypeConstraint,
+  findSimilarEntityName,
+  isAnaphoricEntityQuery,
+  isBareEntityQuery,
+} from './entity-recall';
 import { parseServiceDate } from './service-date';
 import type { ScheduleIntent } from './schedule-intent';
 import type { AssistantNavigationContext } from './chat';
@@ -295,6 +303,7 @@ export async function buildAssistantRetrieval(
   const references: AssistantReference[] = [];
   const seen = new Set<string>();
   const statuses: DataSourceStatus[] = [];
+  const entityRecallNotes: string[] = [];
 
   if (!normalizedQuery) {
     return {
@@ -1111,6 +1120,8 @@ export async function buildAssistantRetrieval(
       2,
       // 路线/空间问题里只保留会影响出行的公告（停运、调整、施工等）。
       {
+        // 公告正文命中优先，裸实体名（3路/临东站）也要能召回公告。
+        strictEntity: false,
         filter: (item) =>
           !spatialQueryIntent ||
           /(停运|停开|调整|施工|绕行|改道|封路|限行|接驳|站点)/u.test(
@@ -1165,6 +1176,8 @@ export async function buildAssistantRetrieval(
       query,
       ({ entry, groupTitle }) => [entry.title, entry.description, groupTitle, entry.href],
       2,
+      // 服务条目按正文宽召回，裸实体名也能命中“临东站售票”等服务。
+      { strictEntity: false },
     );
     for (const { entry, groupTitle } of matches) {
       addReference({
@@ -1191,20 +1204,28 @@ export async function buildAssistantRetrieval(
     // 用户点名了具体线路时，只返回这条线，避免其他线路因站点名称里的泛词被带进来。
     // 已经有路线规划入口时不再重复列线路，给地点和公告留引用名额。
     const mentionedLines = lines.filter((line) => query.includes(line.name));
-    const matches = hasPrefilledRoutePlan
-      ? []
-      : rankSearchMatches(
-          mentionedLines.length > 0 ? mentionedLines : lines,
-          query,
-          (line) => [
-            line.name,
-            line.operator,
-            line.firstStationName,
-            line.lastStationName,
-            ...line.stationNames,
-          ],
-          2,
-        );
+    // 纯线路号（999路/881路支线）必须整名命中；未收录时直接说明，不拿相近线路凑数。
+    const lineNumberOnly = /^\s*\d{1,4}路(?:区间|支线)?\s*$/u.test(query);
+    if (lineNumberOnly && mentionedLines.length === 0) {
+      entityRecallNotes.push(`站内线路资料里没有「${query.trim()}」，不要用相近线路代替。`);
+    }
+    const matches =
+      hasPrefilledRoutePlan || (lineNumberOnly && mentionedLines.length === 0)
+        ? []
+        : rankSearchMatches(
+            mentionedLines.length > 0 ? mentionedLines : lines,
+            query,
+            (line) => [
+              line.name,
+              line.operator,
+              line.firstStationName,
+              line.lastStationName,
+              ...line.stationNames,
+            ],
+            2,
+            // 线路号保持整名严格匹配；站名（临东站）按线路站序宽召回。
+            { strictEntity: lineNumberOnly },
+          );
     for (const line of matches) {
       const stationNames = line.stationNames.slice(0, 40);
       const statusLabel = getTransitLineOperationStatusLabel(line.operationStatus);
@@ -1239,6 +1260,8 @@ export async function buildAssistantRetrieval(
       query,
       (station) => [station.lineName, station.stationName],
       2,
+      // 站点名称由“线路 · 站点”组成，按正文宽召回，避免裸站名被整串严格匹配误杀。
+      { strictEntity: false },
     );
     for (const station of matches) {
       addReference({
@@ -1271,8 +1294,47 @@ export async function buildAssistantRetrieval(
         ? filterMarkersByCategories(placeMarkers, placeCandidates, categoryNames, locale)
         : [];
     const searchPool = categoryScopedMarkers.length > 0 ? categoryScopedMarkers : placeMarkers;
-    const matches = rankSearchMatches(searchPool, query, getMarkerValues, 3, {
-      allowLoose: true,
+    // 类型后缀（地铁站/公交站/火车站/停车场）约束实体类别，并先给出同名消歧说明。
+    const typeConstraint = detectEntityTypeConstraint(query);
+    let markerPool = searchPool;
+    if (typeConstraint) {
+      const disambiguation = buildEntityTypeDisambiguation({
+        constraint: typeConstraint,
+        markers: placeMarkers,
+        lines: transitResult.status === 'fulfilled' ? transitResult.value.lines : [],
+      });
+      if (disambiguation.note) {
+        entityRecallNotes.push(disambiguation.note);
+      }
+      for (const candidate of disambiguation.candidates) {
+        const marker = placeMarkers.find(
+          (entry) => entry.label === candidate.label && entry.categoryId === candidate.categoryId,
+        );
+        if (!marker) {
+          continue;
+        }
+        addReference({
+          title: marker.label,
+          source: '地点',
+          href: `/map?marker=${encodeURIComponent(marker.id)}`,
+          asOf: markersResult.value.snapshot.fetchedAt,
+          color: marker.accentColor,
+          cardColor: resolveCategoryColor(marker.categoryId),
+          tone: 'place',
+          snippet: buildMarkerSnippet(marker, categoryNames, locale),
+        });
+      }
+      const typedPool = searchPool.filter((marker) =>
+        typeConstraint.categoryIds.includes(marker.categoryId ?? ''),
+      );
+      // 类型明确但站内没有该类数据时保持空池，不能回退到未过滤地点池。
+      markerPool = typedPool;
+    }
+    const matches = rankSearchMatches(markerPool, query, getMarkerValues, 3, {
+      // 只有带明确类别意图时才做关键词兜底；裸实体名不做，避免无关地点占满引用。
+      allowLoose: placeCandidates.length > 0 || Boolean(options.nearbyIntent),
+      // 类型消歧和裸实体名都走严格候选；类别词走宽召回。
+      strictEntity: Boolean(typeConstraint) || placeCandidates.length === 0,
       getLooseValues: (marker) => [marker.label, ...Object.values(marker.localizedLabels ?? {})],
       extraCandidates: placeCandidates,
       areaNames: administrativeAreaNames,
@@ -1280,11 +1342,23 @@ export async function buildAssistantRetrieval(
     // 用户问的是某一类地点时，额外补两条同类地点，避免被线路名或站点名挤掉。
     const categoryMatches =
       placeCandidates.length > 0
-        ? rankSearchMatches(searchPool, placeCandidates.join(' '), getMarkerValues, 2, {
+        ? rankSearchMatches(markerPool, placeCandidates.join(' '), getMarkerValues, 2, {
             extraCandidates: placeCandidates,
             areaNames: administrativeAreaNames,
           })
         : [];
+    // 裸实体名没有精确命中时，只提示一条近名候选，并明确“不是同一对象”，不占用引用。
+    if (!typeConstraint && matches.length === 0 && categoryMatches.length === 0) {
+      const similarName = findSimilarEntityName(
+        query,
+        placeMarkers.map((marker) => marker.label),
+      );
+      if (similarName) {
+        entityRecallNotes.push(
+          `站内没有找到与「${query.trim()}」完全同名的地点；相近名称是「${similarName}」，但它不是同一对象，不能当作该实体回答。`,
+        );
+      }
+    }
 
     // 两段检索可能命中同一条地点，合并时按 id 去重，避免参考答案出现重复卡片。
     const seenMarkers = new Set<string>();
@@ -1320,6 +1394,8 @@ export async function buildAssistantRetrieval(
       ...(item.keywords ?? []),
     ],
     3,
+    // FAQ 以自然语言正文为主，短问句也要宽召回，不能用裸实体硬门槛。
+    { strictEntity: false },
   );
   for (const { item } of faqMatches) {
     addReference({
@@ -1350,6 +1426,7 @@ export async function buildAssistantRetrieval(
     references,
     contextText: [
       buildContextText(references, { timedOut, unavailable }),
+      entityRecallNotes.length > 0 ? `实体召回说明：${entityRecallNotes.join(' ')}` : '',
       sourceTimeoutNames.length > 0
         ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
         : '',
@@ -1596,11 +1673,28 @@ export function rankSearchMatches<T>(
     areaNames?: string[];
     /** 打分前的硬过滤，例如路线问题只保留会影响出行的公告。 */
     filter?: (item: T) => boolean;
+    /**
+     * 是否允许“一个错别字”的模糊实体兜底。默认只在问句带检索意图时开启：
+     * 裸实体名（“万达广场”“中心站”）一旦允许近名，就会被无关地点填满引用。
+     */
+    allowFuzzyEntity?: boolean;
+    /**
+     * 裸实体名只接受实体级命中，标题里的二元片段不能单独构成候选。
+     * 默认关闭；只有同名类型消歧等明确需要“精确实体”的路径才开启，
+     * 避免裸类别词（停车场/超市/医院/工厂）和裸实体名的公告/服务命中被误杀。
+     */
+    strictEntity?: boolean;
   } = {},
 ): T[] {
   // 行政区名在“某地有什么”这类问句里表示范围，不参与实体匹配。
   // 否则“临东”会让所有同名前缀地点拿到相同分数，按数据顺序挤满名额。
   const scopedQuery = stripAdministrativeAreaScope(query, options.areaNames);
+  // 裸实体名默认走严格候选；类别词、公告、服务、FAQ、站点由调用方显式关闭。
+  // 这样 #97 的 999路/万达广场/荧光广场/中心站/那个车几点 默认就是硬门槛。
+  const strictEntity = options.strictEntity ?? isBareEntityQuery(scopedQuery);
+  const allowFuzzyEntity =
+    options.allowFuzzyEntity ??
+    (allowsFuzzyEntityRecall(scopedQuery) && !isAnaphoricEntityQuery(scopedQuery));
   const candidates = buildQueryCandidates(scopedQuery);
   // 疑问词只保留语义关键词，避免“有哪些 X”因为“哪些”误命中其他问句。
   const keywordQuery = scopedQuery.replace(queryNoisePattern, ' ').trim() || scopedQuery;
@@ -1609,12 +1703,33 @@ export function rankSearchMatches<T>(
     : [];
   const synonymCandidates = options.extraCandidates ?? [];
   const sourceItems = options.filter ? items.filter(options.filter) : items;
-  const titleCandidates = sourceItems.flatMap((item, index) => {
-    const title = getValues(item)[0];
-    return title ? [{ index, name: title }] : [];
-  });
-  const entityMatches = matchEntityNames(scopedQuery, titleCandidates);
-  const matchedEntityScores = new Map(entityMatches.map((match) => [match.index, match.score]));
+  const entityCandidates = sourceItems.flatMap((item, index) =>
+    getValues(item).flatMap((value) => (value ? [{ index, name: value }] : [])),
+  );
+  const entityMatches = matchEntityNames(scopedQuery, entityCandidates).filter(
+    (match) => allowFuzzyEntity || match.kind !== 'fuzzy',
+  );
+  // matchEntityNames 按名称去重（同名只留一条）；线路站序里同一个站名会出现在多条线路上，
+  // 这里把命中名称还原到所有含该值的数据项，避免“临东站”只召回第一条线路。
+  const entityIndexesByName = new Map<string, number[]>();
+  for (const candidate of entityCandidates) {
+    const key = normalizeEntityText(candidate.name);
+    if (!key) {
+      continue;
+    }
+    const indexes = entityIndexesByName.get(key);
+    if (indexes) {
+      indexes.push(candidate.index);
+    } else {
+      entityIndexesByName.set(key, [candidate.index]);
+    }
+  }
+  const matchedEntityScores = new Map<number, number>();
+  for (const match of entityMatches) {
+    for (const index of entityIndexesByName.get(match.normalizedName) ?? [match.index]) {
+      matchedEntityScores.set(index, Math.max(matchedEntityScores.get(index) ?? 0, match.score));
+    }
+  }
   const normalizedEntityCandidates = entityMatches.flatMap((match) => [
     match.normalizedName,
     normalizeLineName(match.name),
@@ -1629,29 +1744,34 @@ export function rankSearchMatches<T>(
     const entityScore = matchedEntityScores.get(itemIndex);
     const entityTitleScore =
       entityScore === undefined ? 0 : entityScore >= 300 ? 260 : entityScore >= 240 ? 220 : 180;
-    const titleDirectScore = Math.max(
-      entityTitleScore,
-      matchScore(titleHaystack, [...candidates, ...normalizedEntityCandidates], 200),
-    );
-    const titleScore = Math.max(
-      titleDirectScore,
-      scoreSearchMatch(titleHaystack, keywordQuery) * 2,
-    );
+    const titleDirectScore = strictEntity
+      ? entityTitleScore
+      : Math.max(
+          entityTitleScore,
+          matchScore(titleHaystack, [...candidates, ...normalizedEntityCandidates], 200),
+        );
+    const titleScore = strictEntity
+      ? titleDirectScore
+      : Math.max(titleDirectScore, scoreSearchMatch(titleHaystack, keywordQuery) * 2);
     // 与站内搜索保持一致：整串（或去掉疑问词后的关键词）命中优先级最高。
-    const directScore = matchScore(haystack, candidates, 100);
+    const directScore = strictEntity ? 0 : matchScore(haystack, candidates, 100);
     // 用户原话里的关键词比“口语词映射出的分类名”更贴近意图，权重更高。
-    const tokenScore = matchScore(haystack, keywordTokens, 80);
-    const synonymScore = matchScore(haystack, synonymCandidates, 60);
-    const score = Math.max(titleScore, directScore, scoreSearchMatch(haystack, keywordQuery));
-    const looseScore = Math.max(
-      titleScore,
-      directScore,
-      tokenScore,
-      synonymScore,
-      options.getLooseValues
-        ? scoreSearchMatch(buildSearchHaystack(options.getLooseValues(item)), keywordQuery)
-        : score,
-    );
+    const tokenScore = strictEntity ? 0 : matchScore(haystack, keywordTokens, 80);
+    const synonymScore = strictEntity ? 0 : matchScore(haystack, synonymCandidates, 60);
+    const score = strictEntity
+      ? titleDirectScore
+      : Math.max(titleScore, directScore, scoreSearchMatch(haystack, keywordQuery));
+    const looseScore = strictEntity
+      ? titleDirectScore
+      : Math.max(
+          titleScore,
+          directScore,
+          tokenScore,
+          synonymScore,
+          options.getLooseValues
+            ? scoreSearchMatch(buildSearchHaystack(options.getLooseValues(item)), keywordQuery)
+            : score,
+        );
     return { item, score, looseScore, titleMatched: titleDirectScore > 0 };
   });
 

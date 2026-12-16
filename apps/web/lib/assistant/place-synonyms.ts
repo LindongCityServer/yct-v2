@@ -29,6 +29,22 @@ const placeSynonymGroups: Array<{ terms: string[]; targets: string[] }> = [
   { terms: ['体育场', '球馆', '运动'], targets: ['体育', 'sports'] },
 ];
 
+/** 查询本身就是一个类别词（停车场/超市/医院/工厂），不是具体实体名。 */
+export function isBarePlaceCategoryQuery(query: string): boolean {
+  const compact = query.replace(/[\s\u3000，。！？?、；;：:（）()]/gu, '').toLocaleLowerCase();
+  return placeSynonymGroups.some((group) =>
+    group.terms.some((term) => {
+      const normalizedTerm = term.toLocaleLowerCase();
+      return (
+        compact === normalizedTerm ||
+        compact === `${normalizedTerm}场` ||
+        compact === `${normalizedTerm}站` ||
+        compact === `${normalizedTerm}馆`
+      );
+    }),
+  );
+}
+
 /** 按用户问法补充站内分类名，作为地点检索的额外关键词。 */
 export function buildPlaceQueryCandidates(query: string): string[] {
   const normalized = query.toLocaleLowerCase();

@@ -18,6 +18,12 @@ import {
 } from '../../apps/web/lib/assistant/entity-normalize';
 import { withDeadline } from '../../apps/web/lib/assistant/retrieval-deadline';
 import {
+  allowsFuzzyEntityRecall,
+  buildEntityTypeDisambiguation,
+  detectEntityTypeConstraint,
+} from '../../apps/web/lib/assistant/entity-recall';
+import { isBarePlaceCategoryQuery } from '../../apps/web/lib/assistant/place-synonyms';
+import {
   buildAssistantContextBlock,
   normalizeAssistantPageContext,
   type AssistantNavigationContext,
@@ -954,7 +960,148 @@ await test('导航附近锚点：模拟位置/实时过期离线/准备态起点
   assert.equal(forced?.simulated, true);
 });
 
-console.log(`\n${passed} 项问一问质量检查通过。`);
+await test('默认严格候选满足 #97 五个探针，类别词与公告走宽召回', () => {
+  const places = [
+    { title: '飞达广场' },
+    { title: '市府广场' },
+    { title: '松山湖会展中心' },
+    { title: '地下车库' },
+  ];
+  // 默认选项，不显式传 strictEntity，直接验证 #97 验收。
+  assert.equal(rankSearchMatches(places, '万达广场', (place) => [place.title], 3).length, 0);
+  assert.equal(rankSearchMatches(places, '荧光广场', (place) => [place.title], 3).length, 0);
+  assert.equal(rankSearchMatches(places, '中心站', (place) => [place.title], 3).length, 0);
+  assert.equal(rankSearchMatches(places, '那个车几点', (place) => [place.title], 3).length, 0);
+
+  const lines = [{ name: 'K999路' }, { name: '99路' }];
+  assert.equal(rankSearchMatches(lines, '999路', (line) => [line.name], 3).length, 0);
+
+  // 类别词由地点检索显式关闭严格模式，保留宽召回。
+  const categoryPlaces = [
+    { title: '临东站地下停车场' },
+    { title: '尚瑞超市' },
+    { title: '临东医院' },
+    { title: '临东工厂' },
+  ];
+  for (const [query, expected] of [
+    ['停车场', 1],
+    ['超市', 1],
+    ['医院', 1],
+    ['工厂', 1],
+  ] as const) {
+    assert.equal(
+      rankSearchMatches(categoryPlaces, query, (place) => [place.title], 3, {
+        strictEntity: false,
+      }).length,
+      expected,
+    );
+  }
+
+  // 公告/服务使用宽召回，裸实体名不能丢掉命中。
+  const notices = [
+    { title: '3路临时绕行公告' },
+    { title: '临东站出入口调整公告' },
+    { title: '周末活动通知' },
+  ];
+  assert.equal(
+    rankSearchMatches(notices, '3路', (notice) => [notice.title], 3, {
+      strictEntity: false,
+    }).length,
+    1,
+  );
+  assert.equal(
+    rankSearchMatches(notices, '临东站', (notice) => [notice.title], 3, {
+      strictEntity: false,
+    }).length,
+    1,
+  );
+  assert.equal(allowsFuzzyEntityRecall('万达广场'), false);
+  assert.equal(allowsFuzzyEntityRecall('市中心医阮怎么走'), true);
+});
+
+await test('默认选项下裸站名召回线路，工具层裸类别词走宽召回', () => {
+  // 不显式传 strictEntity：站名“临东站”要按线路站序命中，线路号仍是整名严格匹配。
+  const lines = [
+    { name: '3路', stationNames: ['临东站', '市府广场'] },
+    { name: '5路', stationNames: ['临东站'] },
+    { name: 'K999路', stationNames: ['中心站'] },
+  ];
+  const stationLines = rankSearchMatches(
+    lines,
+    '临东站',
+    (line) => [line.name, ...line.stationNames],
+    3,
+  );
+  assert.deepEqual(
+    stationLines.map((line) => line.name),
+    ['3路', '5路'],
+  );
+  assert.equal(
+    rankSearchMatches(lines, '999路', (line) => [line.name, ...line.stationNames], 3).length,
+    0,
+  );
+
+  // 工具层：裸类别词显式关闭严格模式，具体实体名仍严格。
+  const markers = [
+    { label: '临东站地下停车场' },
+    { label: '尚瑞超市' },
+    { label: '临东医院' },
+    { label: '临东工厂' },
+  ];
+  for (const [query, expected] of [
+    ['停车场', '临东站地下停车场'],
+    ['超市', '尚瑞超市'],
+    ['医院', '临东医院'],
+    ['工厂', '临东工厂'],
+  ] as const) {
+    assert.equal(isBarePlaceCategoryQuery(query), true);
+    const matches = rankSearchMatches(markers, query, (marker) => [marker.label], 6, {
+      allowLoose: true,
+      strictEntity: !isBarePlaceCategoryQuery(query),
+    });
+    assert.ok(
+      matches.some((marker) => marker.label === expected),
+      `“${query}”应召回“${expected}”`,
+    );
+  }
+  // 具体实体名仍然严格：不相关的近名地点不能被类别宽召回带出来。
+  assert.equal(rankSearchMatches(markers, '尚瑞便利店', (marker) => [marker.label], 6).length, 0);
+
+  // 工具实现必须显式传参，不依赖 rankSearchMatches 的默认值。
+  const toolSources = [
+    readFileSync(new URL('../../apps/web/lib/assistant/tools/places.ts', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../apps/web/lib/assistant/tools/site.ts', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../apps/web/lib/assistant/tools/transit.ts', import.meta.url), 'utf8'),
+  ];
+  assert.match(toolSources[0]!, /strictEntity: !isBarePlaceCategoryQuery\(query\)/u);
+  assert.match(toolSources[1]!, /strictEntity: !isBarePlaceCategoryQuery\(query\)/u);
+  // 线路工具区分线路号与站名：线路号严格，站名宽召回。
+  assert.match(toolSources[2]!, /strictEntity: lineNumberOnly/u);
+});
+
+await test('类型后缀约束实体类别并给出同名消歧说明', () => {
+  const constraint = detectEntityTypeConstraint('花城广场地铁站是地铁站吗');
+  assert.equal(constraint?.term, '花城广场地铁站');
+  assert.equal(constraint?.baseName, '花城广场');
+  assert.equal(constraint?.category, 'metro-station');
+  const disambiguation = buildEntityTypeDisambiguation({
+    constraint: constraint!,
+    markers: [
+      { label: '花城广场地铁站', categoryId: 'bus-stop' },
+      { label: '花城广场', categoryId: 'metro-station' },
+    ],
+    lines: [{ name: '1号线', stationNames: ['花城广场'] }],
+  });
+  assert.match(disambiguation.note, /公交站/);
+  assert.match(disambiguation.note, /地铁站是「花城广场」（1号线）/);
+  assert.deepEqual(
+    disambiguation.candidates.map((candidate) => candidate.label),
+    ['花城广场地铁站', '花城广场'],
+  );
+  assert.equal(detectEntityTypeConstraint('附近有停车场吗'), undefined);
+  assert.equal(detectEntityTypeConstraint('去花城广场地铁站怎么走')?.baseName, '花城广场');
+  assert.equal(detectEntityTypeConstraint('到临东站公交站')?.baseName, '临东站');
+});
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {
   assert.equal(getTransitLineMatchScore('881路', '881路'), 3);

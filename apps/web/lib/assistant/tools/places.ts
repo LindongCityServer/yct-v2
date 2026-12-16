@@ -9,7 +9,7 @@ import {
 } from '../../map-spatial-query';
 import { readPoiCategories } from '../../poi-categories';
 import { readTransitOverview } from '../../transit-data';
-import { buildPlaceQueryCandidates } from '../place-synonyms';
+import { buildPlaceQueryCandidates, isBarePlaceCategoryQuery } from '../place-synonyms';
 import {
   buildMarkerSearchValues,
   buildMarkerSnippet,
@@ -68,6 +68,8 @@ export const searchPlacesTool: AssistantTool<SearchPlacesInput> = {
       limit,
       {
         allowLoose: true,
+        // 裸类别词走宽召回；具体实体名仍走严格候选。
+        strictEntity: !isBarePlaceCategoryQuery(query),
         getLooseValues: (marker) => [marker.label, ...Object.values(marker.localizedLabels ?? {})],
         extraCandidates: placeCandidates,
       },
