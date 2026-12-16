@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { LdpassClientSessionResponse, YctAccountSessionSnapshot } from '@yct/contracts';
 import { readRuntimeConfig } from './runtime-config';
@@ -182,10 +182,15 @@ async function writeStoreSnapshot(snapshot: YctServerSessionStoreSnapshot): Prom
   const storePath = resolveStorePath();
   await mkdir(path.dirname(storePath), { recursive: true });
   // 先写临时文件再 rename：进程中断时不会留下半截 JSON 把全会话读坏。
+  // 文件含会话凭证，权限必须保持 0600（临时文件与最终文件都不能被同机其他用户读）。
   const tempPath = `${storePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await writeFile(tempPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+    await writeFile(tempPath, `${JSON.stringify(snapshot, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
     await rename(tempPath, storePath);
+    await chmod(storePath, 0o600);
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => undefined);
     throw error;

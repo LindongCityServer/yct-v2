@@ -57,10 +57,37 @@ test('会话存储写盘是原子的，主题 cookie 在 https 下带 Secure', a
   const store = await read('lib/yct-server-session-store.ts');
   assert.match(store, /rename\(tempPath, storePath\)/);
   assert.match(store, /\.tmp`/);
+  // 会话文件含凭证，写盘后权限必须是 0600。
+  assert.match(store, /mode: 0o600/);
+  assert.match(store, /chmod\(storePath, 0o600\)/);
 
   const cookie = await read('lib/theme-preference-cookie.ts');
   assert.match(cookie, /samesite=lax\$\{secure\}/);
   assert.match(cookie, /location\.protocol==='https:'\?';secure':''/);
+});
+
+test('会话文件权限保持 0600', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'yct-session-mode-'));
+  const storePath = join(directory, 'sessions.json');
+  const previousStorePath = process.env.YCT_SESSION_STORE_PATH;
+  process.env.YCT_SESSION_STORE_PATH = storePath;
+  t.after(async () => {
+    if (previousStorePath === undefined) {
+      delete process.env.YCT_SESSION_STORE_PATH;
+    } else {
+      process.env.YCT_SESSION_STORE_PATH = previousStorePath;
+    }
+    await rm(directory, { force: true, recursive: true }).catch(() => undefined);
+  });
+
+  const { createYctServerSession } = await import('../../apps/web/lib/yct-server-session-store.ts');
+  await createYctServerSession({
+    ldpassSession: { authenticated: true, user: { id: 'mode-probe', username: 'probe' } },
+    snapshot: {},
+  });
+
+  const mode = (await stat(storePath)).mode & 0o777;
+  assert.equal(mode.toString(8), '600', `会话文件权限为 ${mode.toString(8)}，应为 600`);
 });
 
 test('主题偏好在 cookie 与 localStorage 之间双向收敛', async () => {
