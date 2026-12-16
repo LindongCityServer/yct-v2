@@ -40,10 +40,16 @@ $body = @{ actorId = $ActorId } | ConvertTo-Json -Depth 3
 Write-Output "Player location poller started: $targetUrl (every ${IntervalSeconds}s)."
 while ($true) {
   try {
+    # 每轮都重新生成时间戳与 nonce：内部任务接口按 5 分钟窗口 + nonce 去重防重放。
+    $requestHeaders = @{
+      Authorization = "Bearer $TaskToken"
+      "x-yct-task-timestamp" = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+      "x-yct-task-nonce" = [guid]::NewGuid().ToString()
+    }
     $response = Invoke-RestMethod `
       -Method Post `
       -Uri $targetUrl `
-      -Headers @{ Authorization = "Bearer $TaskToken" } `
+      -Headers $requestHeaders `
       -ContentType "application/json; charset=utf-8" `
       -Body $body
 

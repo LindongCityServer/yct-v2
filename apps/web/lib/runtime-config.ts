@@ -18,6 +18,8 @@ export interface RuntimeConfig {
   rideCodeSessionStorePath: string;
   rideGateConfigStorePath: string;
   rideGatewayToken?: string;
+  /** 过渡期开关：允许尚未升级的乘车设备只带令牌、不带时间戳/nonce。 */
+  rideGatewayAllowLegacyToken: boolean;
   yctSessionStorePath: string;
   yctUserLinkStorePath: string;
   adminStorePath: string;
@@ -167,6 +169,10 @@ export function readRuntimeConfig(): RuntimeConfig {
       '.yct-data/ride-gate-config.json',
     ),
     rideGatewayToken: emptyToUndefined(process.env.YCT_RIDE_GATEWAY_TOKEN),
+    rideGatewayAllowLegacyToken: parseBoolean(
+      process.env.YCT_RIDE_GATEWAY_ALLOW_LEGACY_TOKEN,
+      false,
+    ),
     yctSessionStorePath: resolveRuntimePath(
       process.env.YCT_SESSION_STORE_PATH,
       '.yct-data/yct-account-sessions.json',

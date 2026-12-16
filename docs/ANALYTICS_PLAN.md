@@ -307,7 +307,11 @@ CREATE TABLE analytics_metric_daily (
 ```powershell
 Invoke-RestMethod -Method Post `
   -Uri http://127.0.0.1:3300/api/internal/analytics/aggregate `
-  -Headers @{ Authorization = "Bearer $env:YCT_INTERNAL_TASK_TOKEN" } `
+  -Headers @{
+    Authorization = "Bearer $env:YCT_INTERNAL_TASK_TOKEN"
+    "x-yct-task-timestamp" = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+    "x-yct-task-nonce" = [guid]::NewGuid().ToString()
+  } `
   -ContentType "application/json" `
   -Body '{"days":3,"purge":true}'
 ```

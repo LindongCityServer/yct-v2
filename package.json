@@ -92,6 +92,7 @@
     "web:dev:restart": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/web-dev-restart.ps1",
     "web:dev:status": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/web-dev-status.ps1",
     "web:tasks:run": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/run-web-internal-tasks.ps1",
+    "internal:replay:check": "tsx --test scripts/checks/verify-internal-token-replay.test.ts",
     "web:player-locations:run": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/run-web-player-location-poller.ps1",
     "web:artifact": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/web-build-artifact.ps1",
     "format": "prettier --write .",
