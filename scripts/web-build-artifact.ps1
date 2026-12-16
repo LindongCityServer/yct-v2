@@ -1110,6 +1110,20 @@ if (-not $SkipBuild) {
 
     # 首包门禁：直接对刚构建出的 standalone 产物跑（面板 chunk 挂起首击用例 + 首屏 gzip 预算），
     # 保证发布包不会因为「代码漏回首包」或「首击丢失」被静默发出去。
+    # 浏览器交互用例是附加检查：检测到 Chrome 时强制执行，缺失时降级并打印原因（结构与预算断言始终执行）。
+    $chromeCandidates = @()
+    if ($env:CHROME_PATH) { $chromeCandidates += $env:CHROME_PATH }
+    if ($env:ProgramFiles) { $chromeCandidates += (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe") }
+    if (${env:ProgramFiles(x86)}) { $chromeCandidates += (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe") }
+    if ($env:LOCALAPPDATA) { $chromeCandidates += (Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe") }
+    $chromePath = $chromeCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    $previousRequireBrowserCheck = $env:YCT_REQUIRE_BROWSER_CHECK
+    if ($chromePath) {
+      $env:YCT_REQUIRE_BROWSER_CHECK = "1"
+    } else {
+      Write-Warning "未检测到 Chrome：首包门禁跳过双击 Shift / 语音 / 首击 / 重试浏览器用例（chunk 结构与 gzip 预算断言仍然执行）。可用 CHROME_PATH 指定 Chrome 以启用。"
+      Remove-Item Env:\YCT_REQUIRE_BROWSER_CHECK -ErrorAction SilentlyContinue
+    }
     $bundleCheckExitCode = Invoke-YctCommand `
       -FilePath "node" `
       -Arguments @("scripts\checks\verify-initial-bundle.mjs") `
@@ -1122,6 +1136,11 @@ if (-not $SkipBuild) {
     $env:YCT_BASE_PATH = $previousServerBasePath
     $env:NEXT_PUBLIC_YCT_BUILD_ID = $previousBuildId
     $env:YCT_REQUIRE_PREPARED_RELEASE = $previousRequirePreparedRelease
+    if ($null -eq $previousRequireBrowserCheck) {
+      Remove-Item Env:\YCT_REQUIRE_BROWSER_CHECK -ErrorAction SilentlyContinue
+    } else {
+      $env:YCT_REQUIRE_BROWSER_CHECK = $previousRequireBrowserCheck
+    }
   }
 }
 

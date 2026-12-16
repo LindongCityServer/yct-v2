@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { cpSync } from 'node:fs';
 import { access, mkdtemp, readdir, readFile, rm, stat, symlink } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test from 'node:test';
@@ -121,6 +122,25 @@ test('语音手势按 start → stop 顺序缓存，chunk 挂起也不丢 start'
   assert.doesNotMatch(host, /pendingVoiceRef\.current = payload/);
 });
 
+test('全局手势注册在宿主层，面板未挂载也能触发', () => {
+  // 双击 Shift / 双击按住 Shift 不能只在懒挂载的面板里注册，否则首次使用会失效。
+  assert.match(host, /new ShiftVoiceShortcut/);
+  assert.match(host, /onOpenPanel: \(\) => publishGlobalSearchRequested\(\{\}\)/);
+  assert.match(host, /publishAssistantVoiceRequested\('start'\)/);
+  assert.match(host, /\[blocked, panelReady\]/);
+});
+
+test('浏览器用例可降级，端口动态分配', async () => {
+  const script = await readFile(join(import.meta.dirname, 'verify-initial-bundle.mjs'), 'utf8');
+  assert.match(script, /YCT_REQUIRE_BROWSER_CHECK/);
+  assert.match(script, /getFreePort/);
+  // 不能写死测试端口，否则并行打包/端口占用会假失败。
+  assert.doesNotMatch(script, /34(?:57|58)|93(?:81|82|83)/);
+  const ps1 = await readFile(join(import.meta.dirname, '..', 'web-build-artifact.ps1'), 'utf8');
+  assert.match(ps1, /YCT_REQUIRE_BROWSER_CHECK/);
+  assert.match(ps1, /chrome\.exe/);
+});
+
 test('chunk 加载失败可重试，不缓存永久失败状态', () => {
   assert.match(host, /componentDidUpdate/);
   assert.match(host, /resetKey/);
@@ -155,6 +175,30 @@ async function waitForServer(url, timeoutMs = 60_000) {
   throw new Error(`服务器在 ${timeoutMs}ms 内未就绪：${url}`);
 }
 
+/** 取一个空闲端口，避免并行打包或端口被占用时假失败。 */
+async function getFreePort() {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+async function startServerWithRetry(attempts = 3) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const port = await getFreePort();
+    try {
+      return await startServer(port);
+    } catch (error) {
+      lastError = error;
+      await delay(300);
+    }
+  }
+  throw lastError;
+}
+
 async function startServer(port) {
   // 直接跑部署产物入口，而不是 `next start`：首包门禁要和真正上线的 standalone 一致。
   const standaloneRoot = join(nextRoot, 'standalone', 'apps', 'web');
@@ -171,7 +215,10 @@ async function startServer(port) {
     try {
       await symlink(join(nextRoot, 'static'), standaloneStatic, 'dir');
     } catch {
-      cpSync(join(nextRoot, 'static'), standaloneStatic, { recursive: true });
+      // 并行运行时会互相补齐，另一个进程已建好就直接复用。
+      if (!(await pathExists(standaloneStatic))) {
+        cpSync(join(nextRoot, 'static'), standaloneStatic, { recursive: true });
+      }
     }
   }
 
@@ -201,7 +248,7 @@ async function startServer(port) {
     throw new Error(`${error.message}\n${output.slice(-2000)}`);
   }
 
-  return { url, stop: () => child.kill('SIGTERM') };
+  return { url, stop: () => child.kill('SIGTERM'), port };
 }
 
 test('构建产物：面板 chunk 不在首屏脚本，首包 gzip 在预算内', async (t) => {
@@ -223,7 +270,7 @@ test('构建产物：面板 chunk 不在首屏脚本，首包 gzip 在预算内'
   );
   assert.ok(entry, '构建产物里没有 host→panel 的动态 import 记录，搜索面板可能又被打回首包');
 
-  const server = await startServer(3457);
+  const server = await startServerWithRetry();
   t.after(() => server.stop());
   const homeResponse = await fetch(pageUrl(server.url, '/'));
   assert.equal(homeResponse.status, 200, `首页期望 200，实际 ${homeResponse.status}`);
@@ -259,11 +306,22 @@ const chromeCandidates = [
   '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable',
   '/opt/google/chrome/chrome',
+  // Windows 发布机上按默认安装位置查找，避免只有 POSIX 路径导致恒跳过。
+  process.env.ProgramFiles &&
+    join(process.env.ProgramFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+  process.env['ProgramFiles(x86)'] &&
+    join(process.env['ProgramFiles(x86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
+  process.env.LOCALAPPDATA &&
+    join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
 ].filter(Boolean);
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function resolveChrome() {
+  // 无浏览器的发布机可以用 YCT_CHROME_DISABLED=1 显式降级（会打印原因，不静默）。
+  if (process.env.YCT_CHROME_DISABLED === '1') {
+    return undefined;
+  }
   for (const candidate of chromeCandidates) {
     if (await pathExists(candidate)) {
       return candidate;
@@ -386,12 +444,21 @@ async function requireChrome(t) {
   if (chrome) {
     return chrome;
   }
-  // 浏览器用例不允许静默跳过：只有显式设置 YCT_SKIP_BROWSER_CHECK=1 才降级为 skip。
+  // 浏览器用例是可降级的附加检查：没有 Chrome 时打印原因后跳过，
+  // 需要强制时由调用方设置 YCT_REQUIRE_BROWSER_CHECK=1（CI 与检测到 Chrome 的发布脚本会设置）。
+  const reason =
+    '找不到 Chrome（可用 CHROME_PATH 指定），跳过浏览器交互用例：双击 Shift / 长按语音 / 首击与重试恢复';
   if (process.env.YCT_SKIP_BROWSER_CHECK === '1') {
-    t.skip('显式 YCT_SKIP_BROWSER_CHECK=1，跳过浏览器用例');
+    console.warn(`[bundle] 显式 YCT_SKIP_BROWSER_CHECK=1：${reason}`);
+    t.skip(`显式跳过：${reason}`);
     return undefined;
   }
-  assert.fail('找不到 Chrome：浏览器用例不能静默跳过（确实需要跳过请显式设置 YCT_SKIP_BROWSER_CHECK=1）');
+  if (process.env.YCT_REQUIRE_BROWSER_CHECK === '1') {
+    assert.fail(`已要求必须跑浏览器用例，但${reason}`);
+  }
+  console.warn(`[bundle] ${reason}`);
+  t.skip(reason);
+  return undefined;
 }
 
 async function requireBuild(t) {
@@ -424,11 +491,13 @@ async function readPanelOnlyFiles(server) {
   return panelOnlyFiles;
 }
 
-async function openBrowser(t, port) {
+async function openBrowser(t) {
   const userDataDir = await mkdtemp(join(tmpdir(), 'yct-chrome-'));
+  // Chrome 调试端口同样动态分配，避免并行任务互抢。
+  const port = await getFreePort();
   const chromeProcess = await launchChrome(port, userDataDir);
   t.after(async () => {
-    chromeProcess.kill('SIGKILL');
+    chromeProcess.kill(process.platform === 'win32' ? undefined : 'SIGKILL');
     await delay(500);
     await rm(userDataDir, { force: true, maxRetries: 5, recursive: true }).catch(() => undefined);
   });
@@ -481,10 +550,10 @@ test('首击即开：面板 chunk 挂起时打开请求不丢', async (t) => {
     return;
   }
 
-  const server = await startServer(3458);
+  const server = await startServerWithRetry();
   t.after(() => server.stop());
   const panelOnlyFiles = await readPanelOnlyFiles(server);
-  const cdp = await openBrowser(t, 9381);
+  const cdp = await openBrowser(t);
 
   const pausedRequests = [];
   await interceptPanelChunks(cdp, panelOnlyFiles, (requestId) => pausedRequests.push(requestId));
@@ -525,10 +594,10 @@ test('长按语音首帧不丢 start：chunk 挂起也能打开面板', async (t
     return;
   }
 
-  const server = await startServer(3458);
+  const server = await startServerWithRetry();
   t.after(() => server.stop());
   const panelOnlyFiles = await readPanelOnlyFiles(server);
-  const cdp = await openBrowser(t, 9382);
+  const cdp = await openBrowser(t);
 
   const pausedRequests = [];
   await interceptPanelChunks(cdp, panelOnlyFiles, (requestId) => pausedRequests.push(requestId));
@@ -592,10 +661,10 @@ test('chunk 失败可重试：不把失败状态永久缓存', async (t) => {
     return;
   }
 
-  const server = await startServer(3458);
+  const server = await startServerWithRetry();
   t.after(() => server.stop());
   const panelOnlyFiles = await readPanelOnlyFiles(server);
-  const cdp = await openBrowser(t, 9383);
+  const cdp = await openBrowser(t);
 
   const failedRequests = [];
   await interceptPanelChunks(cdp, panelOnlyFiles, (requestId) => {
@@ -660,4 +729,113 @@ test('chunk 失败可重试：不把失败状态永久缓存', async (t) => {
   }
   assert.ok(recovered, '重试后搜索仍然永久不可用');
   t.diagnostic('chunk 失败后出现重试入口，重试/刷新后搜索恢复');
+});
+
+async function dispatchShift(cdp, type) {
+  return evaluate(
+    cdp,
+    `(() => {
+      window.dispatchEvent(new KeyboardEvent('${type}', { key: 'Shift', bubbles: true }));
+      return true;
+    })()`,
+  );
+}
+
+test('从未打开过面板：双击 Shift 也能拉起搜索面板', async (t) => {
+  if (!(await requireBuild(t))) {
+    return;
+  }
+  if (!(await requireChrome(t))) {
+    return;
+  }
+
+  const server = await startServerWithRetry();
+  t.after(() => server.stop());
+  const panelOnlyFiles = await readPanelOnlyFiles(server);
+  const cdp = await openBrowser(t);
+
+  const pausedRequests = [];
+  await interceptPanelChunks(cdp, panelOnlyFiles, (requestId) => pausedRequests.push(requestId));
+
+  await cdp.send('Page.navigate', { url: pageUrl(server.url, '/') });
+  await waitForEntry(cdp);
+  // 等 hydration 完成，宿主层的 Shift 监听才生效。
+  await delay(1200);
+
+  await waitFor(
+    async () => {
+      await dispatchShift(cdp, 'keydown');
+      await delay(60);
+      await dispatchShift(cdp, 'keyup');
+      await delay(120);
+      await dispatchShift(cdp, 'keydown');
+      await delay(60);
+      await dispatchShift(cdp, 'keyup');
+      return pausedRequests.length > 0;
+    },
+    20_000,
+    '双击 Shift 没有请求面板 chunk（全局手势可能仍注册在未挂载的面板里）',
+  );
+  assert.equal(
+    await evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`),
+    false,
+    'chunk 仍挂起时面板不应该已经打开',
+  );
+
+  for (const requestId of pausedRequests) {
+    await cdp.send('Fetch.continueRequest', { requestId });
+  }
+  await waitFor(
+    async () => evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`),
+    30_000,
+    'chunk 加载完成后双击 Shift 仍未打开面板',
+  );
+  t.diagnostic('从未打开过面板时双击 Shift 可加载并打开面板');
+});
+
+test('从未打开过面板：双击 Shift 并按住可进入语音', async (t) => {
+  if (!(await requireBuild(t))) {
+    return;
+  }
+  if (!(await requireChrome(t))) {
+    return;
+  }
+
+  const server = await startServerWithRetry();
+  t.after(() => server.stop());
+  const panelOnlyFiles = await readPanelOnlyFiles(server);
+  const cdp = await openBrowser(t);
+
+  const pausedRequests = [];
+  await interceptPanelChunks(cdp, panelOnlyFiles, (requestId) => pausedRequests.push(requestId));
+
+  await cdp.send('Page.navigate', { url: pageUrl(server.url, '/') });
+  await waitForEntry(cdp);
+  await delay(1200);
+
+  await waitFor(
+    async () => {
+      // 第一下轻点 + 第二下按住超过 1s：全局语音手势。
+      await dispatchShift(cdp, 'keydown');
+      await delay(60);
+      await dispatchShift(cdp, 'keyup');
+      await delay(120);
+      await dispatchShift(cdp, 'keydown');
+      await delay(1300);
+      await dispatchShift(cdp, 'keyup');
+      return pausedRequests.length > 0;
+    },
+    25_000,
+    '双击 Shift 并按住没有请求面板 chunk（语音 start 未触发加载）',
+  );
+
+  for (const requestId of pausedRequests) {
+    await cdp.send('Fetch.continueRequest', { requestId });
+  }
+  await waitFor(
+    async () => evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`),
+    30_000,
+    'chunk 加载完成后语音手势仍未打开面板',
+  );
+  t.diagnostic('从未打开过面板时双击 Shift 并按住可进入语音并打开面板');
 });

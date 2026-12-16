@@ -17,7 +17,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   ReactNode,
 } from 'react';
-import { appPath } from '../lib/app-paths';
+import { appPath, isBlockedSearchPath } from '../lib/app-paths';
 import { resolveCapabilities } from '../lib/assistant/capabilities';
 import {
   assistantProviders,
@@ -3536,10 +3536,6 @@ function formatReferenceTime(value: string | undefined, locale: LocaleCode): str
     day: '2-digit',
     ...(hasTime ? { hour: '2-digit', minute: '2-digit' } : {}),
   }).format(date);
-}
-
-function isBlockedSearchPath(pathname: string): boolean {
-  return pathname.startsWith(appPath('/admin')) || pathname.startsWith(appPath('/auth'));
 }
 
 /** 读取站点默认模型配置；没有配置或接口不可用时返回 null，按“需自己配 Key”处理。 */

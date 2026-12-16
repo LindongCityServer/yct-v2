@@ -3,10 +3,13 @@
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { appPath } from '../lib/app-paths';
+import { appPath, isBlockedSearchPath } from '../lib/app-paths';
+import { ShiftVoiceShortcut } from '../lib/assistant/voice-hotkeys';
+import { readAssistantEntryPreference } from '../lib/client-assistant-entry-preference';
 import { useI18n } from '../lib/client-i18n';
 import {
   publishAssistantVoiceRequested,
+  publishGlobalSearchRequested,
   subscribeAssistantVoiceRequested,
   subscribeGlobalSearchRequested,
   type AssistantVoiceRequestedPayload,
@@ -218,6 +221,51 @@ export function GlobalSearchHost() {
       }
     };
   }, [panelReady]);
+
+  // 双击 Shift / 双击按住 Shift 的全局手势注册在宿主层：面板还没加载过也能触发，
+  // 不用先把面板 chunk 拉下来。面板挂载后由面板自己接管（含 Escape 关闭与面板内长按）。
+  useEffect(() => {
+    if (blocked || panelReady) {
+      return undefined;
+    }
+
+    const shortcut = new ShiftVoiceShortcut({
+      holdDurationMs: 1_000,
+      doubleTapWindowMs: 400,
+      getContext: () => {
+        const element = document.activeElement;
+        const editableFocus =
+          element instanceof HTMLElement &&
+          (element.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName));
+        return {
+          panelActive: false,
+          editableFocus,
+          disabled:
+            !readAssistantEntryPreference().enabled ||
+            isBlockedSearchPath(window.location.pathname),
+        };
+      },
+      isVoiceBusy: () => false,
+      onStart: () => publishAssistantVoiceRequested('start'),
+      onStop: () => publishAssistantVoiceRequested('stop'),
+      onCancel: () => publishAssistantVoiceRequested('cancel'),
+      onOpenPanel: () => publishGlobalSearchRequested({}),
+    });
+
+    const handleKeyDown = (event: KeyboardEvent) => shortcut.handleKeyDown(event);
+    const handleKeyUp = (event: KeyboardEvent) => shortcut.handleKeyUp(event);
+    const handleBlur = () => shortcut.reset();
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+      shortcut.dispose();
+    };
+  }, [blocked, panelReady]);
 
   if (blocked) {
     return null;

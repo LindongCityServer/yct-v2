@@ -46,6 +46,9 @@ jobs:
 
       - name: Initial bundle split
         run: pnpm bundle:initial:check
+        env:
+          # CI runner 自带 Chrome，要求必须跑浏览器交互用例，不允许降级跳过。
+          YCT_REQUIRE_BROWSER_CHECK: '1'
 
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
