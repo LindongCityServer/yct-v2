@@ -17,6 +17,7 @@ import type {
 } from '@yct/contracts';
 import { normalizeLegacyCoachStationName } from '@yct/legacy-import';
 import { createApiMeta } from './api-meta';
+import { fetchTextWithRetry } from './outbound-fetch';
 import { readRuntimeConfig } from './runtime-config';
 import { readTransitScreenSnapshot } from './transit-screen';
 import { readTransitServiceNotices } from './transit-service-notices';
@@ -40,6 +41,10 @@ import { getBeijingClockMinutes } from './transit-realtime';
 const targetFlightAirport = '临东金桦';
 const targetFlightOperator = '临东航空';
 const flightFetchMaxAttempts = 3;
+/** 单次读取航班源的超时时间。 */
+const flightFetchAttemptTimeoutMs = 5_000;
+/** 整轮航班源读取（含重试与退避）的总时限。 */
+const flightFetchTotalBudgetMs = 12_000;
 const travelScheduleQueryCache = createTimedCache<ApiItemResponse<TravelScheduleQueryResult>>(
   30 * 1000,
 );
@@ -448,31 +453,21 @@ function buildTravelScheduleQueryCacheKey(
 async function fetchFlightSource(
   url: string,
 ): Promise<{ ok: true; text: string } | { ok: false; message: string }> {
-  let lastMessage = '航班数据源暂不可用。';
-
-  for (let attempt = 1; attempt <= flightFetchMaxAttempts; attempt += 1) {
-    try {
-      const response = await fetch(url, { cache: 'no-store' });
-      if (response.ok) {
-        return { ok: true, text: await response.text() };
-      }
-
-      lastMessage = `航班数据源返回 ${response.status}。`;
-      if (response.status < 500) {
-        break;
-      }
-    } catch (error) {
-      lastMessage = error instanceof Error ? error.message : '航班数据源暂不可用。';
-    }
-
-    if (attempt < flightFetchMaxAttempts) {
-      await delay(160 * attempt);
-    }
+  // 单次 5 秒超时 + 12 秒总预算：上游故障时快速失败，而不是串行重试三次把页面拖住。
+  const result = await fetchTextWithRetry(url, {
+    attempts: flightFetchMaxAttempts,
+    attemptTimeoutMs: flightFetchAttemptTimeoutMs,
+    totalBudgetMs: flightFetchTotalBudgetMs,
+  });
+  if (result.ok) {
+    return { ok: true, text: result.text };
   }
 
   return {
     ok: false,
-    message: `航班数据源读取失败（已重试 ${flightFetchMaxAttempts} 次）：${lastMessage}`,
+    message: `航班数据源读取失败（已尝试 ${result.attempts} 次${
+      result.timedOut ? '，含超时' : ''
+    }）：${result.message}`,
   };
 }
 
@@ -945,10 +940,4 @@ function uniqueSorted(values: string[]): string[] {
 
 function isDefinedString(value: string | undefined): value is string {
   return Boolean(value);
-}
-
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
 }

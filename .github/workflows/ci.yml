@@ -62,6 +62,9 @@ jobs:
       - name: UI plan gates
         run: pnpm ui:plan:check
 
+      - name: Outbound HTTP timeout regressions
+        run: pnpm outbound:http:check
+
       - name: UI plan summary
         if: always()
         run: node scripts/ui-plan.mjs --summary >> "$GITHUB_STEP_SUMMARY"
