@@ -11,11 +11,18 @@ import type { MapGeometry } from '../../packages/contracts/src/domain';
 import {
   buildAssistantRetrieval,
   buildQueryCandidates,
+  resolveNavigationNearbyAnchor,
 } from '../../apps/web/lib/assistant/retrieval';
 import {
   buildAssistantChannelPrompt,
   buildAssistantContextBlock,
+  normalizeAssistantPageContext,
+  type AssistantNavigationContext,
+  type AssistantPageContext,
 } from '../../apps/web/lib/assistant/chat';
+import { buildPageGuide } from '../../apps/web/lib/assistant/page-guide';
+import { matchUiGuideEntries } from '../../apps/web/lib/assistant/ui-guide';
+import { resolveNavigationAnchorAlias } from '../../apps/web/lib/assistant/tools/places';
 import { buildPlaceQueryCandidates } from '../../apps/web/lib/assistant/place-synonyms';
 import {
   buildEasterEggContext,
@@ -1476,6 +1483,456 @@ console.log('── 18. 现实查询范围拆分 ──────────�
       newBotToolNames.includes('weather_current') &&
       !newBotToolNames.includes('search_transit'),
     newBotToolNames.join('、'),
+  );
+}
+
+console.log('── 19. 导航页问一问：页面指南、附近锚点与工具 ─────────');
+
+const navTestBase: AssistantNavigationContext = {
+  phase: 'running',
+  simulated: true,
+  mode: 'walk',
+  title: '步行 · 从当前位置到市政府',
+  summary: '全程约 1.2 公里 · 约 18 分钟',
+  roadLabels: ['中山路', '人民路'],
+  currentRoadLabel: '中山路',
+  origin: { label: '当前位置', coordinate: [10, 20] },
+  destination: { label: '市政府', coordinate: [300, 400] },
+  progress: {
+    distance: 300,
+    totalDistance: 1200,
+    remainingDistance: 900,
+    remainingMinutes: 14,
+    legIndex: 0,
+    legCount: 1,
+    stepIndex: 2,
+    stepCount: 8,
+  },
+  nextAction: {
+    label: '左转进入人民路',
+    roadLabel: '人民路',
+    distance: 30,
+    followingLabel: '直行进入市政府',
+    followingDistance: 80,
+  },
+  voiceMode: 'standard',
+  position: {
+    x: 120,
+    z: 160,
+    observedAt: '2026-12-15T23:50:00.000Z',
+    ageSeconds: 4,
+    presence: 'online',
+    stale: false,
+    source: 'simulated',
+  },
+};
+
+function navPageForTest(
+  navigation: AssistantNavigationContext,
+  pathname = '/map/navigate',
+): AssistantPageContext {
+  return normalizeAssistantPageContext({
+    pathname,
+    title: '路线导航',
+    search: '?tm=walk',
+    highlights: [{ kind: 'route', title: '步行 · 从当前位置到市政府', detail: '当前第 3/8 步' }],
+    navigation,
+  }) as AssistantPageContext;
+}
+
+{
+  const zh = buildPageGuide('/map/navigate', 'zh-CN');
+  const hant = buildPageGuide('/map/navigate', 'zh-Hant');
+  const en = buildPageGuide('/map/navigate', 'en');
+  check(
+    '页面指南：/map/navigate 三语命中路线导航，不再回退到地图指南',
+    zh?.title === '路线导航' && hant?.title === '路線導航' && en?.title === 'Route navigation',
+    JSON.stringify({ zh: zh?.title, hant: hant?.title, en: en?.title }),
+  );
+  check(
+    '页面指南：导航页说明覆盖模拟/实时双按钮、长按单句浮层与自动重规划',
+    /模拟导航/.test(zh?.summary ?? '') &&
+      /实时导航/.test(zh?.summary ?? '') &&
+      /两个开始按钮/.test(zh?.summary ?? '') &&
+      /长按/.test(zh?.summary ?? '') &&
+      /一句/.test(zh?.summary ?? '') &&
+      /自动重新规划/.test(zh?.summary ?? '') &&
+      /不执行/.test(zh?.summary ?? '') &&
+      /模擬導航/.test(hant?.summary ?? '') &&
+      /即時導航/.test(hant?.summary ?? '') &&
+      /Simulated navigation/.test(en?.summary ?? '') &&
+      /Live navigation/.test(en?.summary ?? '') &&
+      /press and hold/i.test(en?.summary ?? ''),
+    zh?.summary,
+  );
+  check(
+    '页面指南：/map 与其他 /map 子路径仍保持地图指南，末尾斜杠可命中导航页',
+    buildPageGuide('/map', 'zh-CN')?.title === '地图' &&
+      buildPageGuide('/map/foo', 'zh-CN')?.title === '地图' &&
+      buildPageGuide('/map/navigate/', 'zh-CN')?.title === '路线导航',
+  );
+}
+
+{
+  const replanEntries = matchUiGuideEntries('怎么重新规划');
+  check(
+    'UI 指南：重新规划问题命中导航页说明（含手动/自动与语音入口）',
+    replanEntries.some(
+      (entry) =>
+        entry.id === 'map-navigation-live-ask' &&
+        /自动重新规划/.test(entry.content) &&
+        /长按/.test(entry.content) &&
+        /一句/.test(entry.content) &&
+        /不执行/.test(entry.content),
+    ),
+    replanEntries.map((entry) => entry.id).join('、'),
+  );
+  const modeEntries = matchUiGuideEntries('实时导航和模拟导航有什么区别');
+  check(
+    'UI 指南：实时/模拟区别问题命中导航页说明',
+    modeEntries.some((entry) => entry.id === 'map-navigation-live-ask'),
+    modeEntries.map((entry) => entry.id).join('、'),
+  );
+  check(
+    'UI 指南：3D/历史地图旧说明保留',
+    matchUiGuideEntries('3D 地图历史版本').some(
+      (entry) => entry.id === 'map-3d-history-navigation',
+    ),
+  );
+}
+
+{
+  const helpResult = await buildAssistantRetrieval('怎么重新规划', 'zh-CN', {
+    pathname: '/map/navigate',
+    navigation: navTestBase,
+  });
+  const pageReference = helpResult.references.find((reference) => reference.source === '当前页面');
+  check(
+    '检索：导航页帮助问法带上 /map/navigate 页面指南（不是地图指南）',
+    pageReference?.title === '路线导航（当前页面）' &&
+      /自动重新规划/.test(pageReference?.snippet ?? '') &&
+      /长按/.test(pageReference?.snippet ?? ''),
+    JSON.stringify(pageReference),
+  );
+
+  const diffResult = await buildAssistantRetrieval('实时导航和模拟导航有什么区别', 'zh-CN', {
+    pathname: '/map/navigate',
+    navigation: navTestBase,
+  });
+  check(
+    '检索：实时/模拟区别问题同时带页面指南与站内说明',
+    diffResult.references.some(
+      (reference) => reference.source === '当前页面' && reference.title === '路线导航（当前页面）',
+    ) &&
+      diffResult.references.some(
+        (reference) =>
+          reference.source === '站内说明' && reference.title.includes('路线导航页与导航语音问一问'),
+      ),
+    diffResult.references.map((reference) => `${reference.source}:${reference.title}`).join(' | '),
+  );
+}
+
+{
+  const fakeAccountLocation = {
+    playerName: '测试玩家',
+    x: 99_999,
+    z: 99_999,
+    observedAt: '2026-12-15T23:50:00.000Z',
+    lastSeenAt: '2026-12-15T23:50:00.000Z',
+  };
+
+  // 不依赖地图数据也能验证：模拟导航锚点不会退回账号最后位置资料。
+  const suppressed = await buildAssistantRetrieval('我附近有什么', 'zh-CN', {
+    pathname: '/map/navigate',
+    navigation: navTestBase,
+    nearbyIntent: true,
+    nearbyAnchor: 'navigation-current',
+    currentLocation: fakeAccountLocation,
+    currentLocationIntent: true,
+  });
+  check(
+    '检索：导航页模拟位置锚点不会注入账号最后位置资料',
+    !suppressed.references.some(
+      (reference) =>
+        reference.source === '当前位置' ||
+        reference.title.includes('我的位置') ||
+        (reference.snippet ?? '').includes('99999'),
+    ),
+    suppressed.references.map((reference) => `${reference.source}:${reference.title}`).join(' | '),
+  );
+
+  const simAnchor = resolveNavigationNearbyAnchor(navTestBase, 'current');
+  check(
+    '锚点：模拟导航当前位置解析为模拟锚点并带说明',
+    simAnchor?.label === '模拟当前位置' &&
+      /模拟导航位置，非真实定位/.test(simAnchor?.note ?? '') &&
+      simAnchor?.marker.id === 'navigation-current',
+    JSON.stringify(simAnchor),
+  );
+
+  const simNearby = await buildAssistantRetrieval('我附近有什么', 'zh-CN', {
+    pathname: '/map/navigate',
+    navigation: navTestBase,
+    nearbyIntent: true,
+    nearbyAnchor: 'navigation-current',
+    currentLocation: fakeAccountLocation,
+    currentLocationIntent: true,
+  });
+  const simNearbyReference = simNearby.references.find(
+    (reference) => reference.source === '周边' && reference.title === '模拟当前位置周边',
+  );
+  checkWithData(
+    '检索：导航页“我附近”以模拟位置为锚点并明确说明模拟',
+    Boolean(simNearbyReference),
+    Boolean(simNearbyReference) &&
+      /模拟导航位置，非真实定位/.test(simNearbyReference?.snippet ?? '') &&
+      !simNearby.references.some(
+        (reference) =>
+          reference.source === '当前位置' ||
+          reference.title.includes('我的位置') ||
+          (reference.snippet ?? '').includes('99999'),
+      ),
+    '当前地图快照不可用，跳过地图周边检索断言',
+  );
+
+  const liveStaleNav: AssistantNavigationContext = {
+    ...navTestBase,
+    simulated: false,
+    position: {
+      ...navTestBase.position!,
+      source: 'live',
+      ageSeconds: 45,
+      stale: true,
+      presence: 'offline',
+    },
+  };
+  const liveNearby = await buildAssistantRetrieval('我附近有什么', 'zh-CN', {
+    pathname: '/map/navigate',
+    navigation: liveStaleNav,
+    nearbyIntent: true,
+    nearbyAnchor: 'navigation-current',
+  });
+  const liveNearbyReference = liveNearby.references.find(
+    (reference) => reference.source === '周边' && reference.title === '当前位置周边',
+  );
+  checkWithData(
+    '检索：实时导航过期/离线位置按最后位置计算并明说',
+    Boolean(liveNearbyReference),
+    Boolean(liveNearbyReference) &&
+      /已过期/.test(liveNearbyReference?.snippet ?? '') &&
+      /离线/.test(liveNearbyReference?.snippet ?? '') &&
+      !liveNearby.references.some((reference) => reference.title.includes('模拟当前位置')),
+    '当前地图快照不可用，跳过地图周边检索断言',
+  );
+
+  const destNearby = await buildAssistantRetrieval('终点附近有什么', 'zh-CN', {
+    pathname: '/map/navigate',
+    navigation: navTestBase,
+    nearbyIntent: true,
+    nearbyAnchor: 'navigation-destination',
+  });
+  const destReference = destNearby.references.find(
+    (reference) => reference.source === '周边' && reference.title === '终点（市政府）周边',
+  );
+  checkWithData(
+    '检索：“终点附近”以导航终点为锚点并说明模拟终点',
+    Boolean(destReference),
+    Boolean(destReference) &&
+      /模拟导航的终点/.test(destReference?.snippet ?? '') &&
+      !destNearby.references.some((reference) => reference.source === '当前位置'),
+    '当前地图快照不可用，跳过地图周边检索断言',
+  );
+
+  // 坐标型目的地：没有可解析的地名，也能直接按导航终点坐标算周边。
+  const coordinateDestinationNav: AssistantNavigationContext = {
+    ...navTestBase,
+    destination: { label: '终点', coordinate: [500, 600] },
+  };
+  const coordinateNearby = await buildAssistantRetrieval('终点附近有什么', 'zh-CN', {
+    pathname: '/map/navigate',
+    navigation: coordinateDestinationNav,
+    nearbyIntent: true,
+    nearbyAnchor: 'navigation-destination',
+  });
+  const coordinateReference = coordinateNearby.references.find(
+    (reference) => reference.source === '周边' && reference.title === '终点周边',
+  );
+  checkWithData(
+    '检索：坐标型目的地可计算“终点附近”周边',
+    Boolean(coordinateReference),
+    Boolean(coordinateReference) && /模拟导航的终点/.test(coordinateReference?.snippet ?? ''),
+    '当前地图快照不可用，跳过地图周边检索断言',
+  );
+}
+
+{
+  check(
+    '工具锚点别名：current/destination 与中文别名可识别，地名仍按地点解析',
+    resolveNavigationAnchorAlias('current') === 'current' &&
+      resolveNavigationAnchorAlias('CURRENT') === 'current' &&
+      resolveNavigationAnchorAlias('导航当前位置') === 'current' &&
+      resolveNavigationAnchorAlias('destination') === 'destination' &&
+      resolveNavigationAnchorAlias('终点') === 'destination' &&
+      resolveNavigationAnchorAlias('目的地') === 'destination' &&
+      resolveNavigationAnchorAlias('临东站') === undefined,
+  );
+
+  const toolNavigation = {
+    phase: 'running' as const,
+    simulated: true,
+    mode: 'walk' as const,
+    currentRoadLabel: '中山路',
+    origin: { label: '当前位置', coordinate: [10, 20] as [number, number] },
+    destination: { label: '终点', coordinate: [300, 400] as [number, number] },
+    position: {
+      x: 120,
+      z: 160,
+      observedAt: '2026-12-15T23:50:00.000Z',
+      ageSeconds: 4,
+      presence: 'online' as const,
+      stale: false,
+      source: 'simulated' as const,
+    },
+  };
+
+  const currentOutcome = await runAssistantTool(
+    'nearby_places',
+    { anchor: 'current' },
+    { locale: 'zh-CN', pathname: '/map/navigate', navigation: toolNavigation, authenticated: true },
+  );
+  const mapDataAvailable = !currentOutcome.result.summary.includes('地图地点数据暂不可用');
+
+  checkWithData(
+    '工具：nearby_places anchor=current 使用模拟导航位置并说明模拟',
+    mapDataAvailable,
+    !currentOutcome.isError &&
+      currentOutcome.result.summary.includes('模拟当前位置') &&
+      currentOutcome.result.summary.includes('模拟导航位置，非真实定位'),
+    currentOutcome.result.summary,
+  );
+
+  const destOutcome = await runAssistantTool(
+    'nearby_places',
+    { anchor: 'destination' },
+    { locale: 'zh-CN', pathname: '/map/navigate', navigation: toolNavigation, authenticated: true },
+  );
+  checkWithData(
+    '工具：nearby_places anchor=destination 支持坐标型终点',
+    mapDataAvailable,
+    !destOutcome.isError &&
+      destOutcome.result.summary.includes('终点') &&
+      destOutcome.result.summary.includes('模拟导航的终点（计划目的地）') &&
+      !destOutcome.result.summary.includes('没有找到锚点'),
+    destOutcome.result.summary,
+  );
+
+  const noPositionOutcome = await runAssistantTool(
+    'nearby_places',
+    { anchor: 'current' },
+    {
+      locale: 'zh-CN',
+      pathname: '/map/navigate',
+      navigation: { ...toolNavigation, position: undefined },
+      authenticated: true,
+    },
+  );
+  checkWithData(
+    '工具：导航没有当前定位时给出可读提示，不退回账号位置',
+    mapDataAvailable,
+    !noPositionOutcome.isError && noPositionOutcome.result.summary.includes('没有可用的当前位置'),
+    noPositionOutcome.result.summary,
+  );
+
+  const noNavOutcome = await runAssistantTool(
+    'nearby_places',
+    { anchor: 'current' },
+    { locale: 'zh-CN', pathname: '/map/navigate', authenticated: true },
+  );
+  checkWithData(
+    '工具：不在导航页时 current 锚点给出可读提示',
+    mapDataAvailable,
+    !noNavOutcome.isError && noNavOutcome.result.summary.includes('当前不在路线导航页'),
+    noNavOutcome.result.summary,
+  );
+
+  // 模型直接把用户说的终点地名当 anchor 时，也能按导航终点坐标解析（坐标型目的地可用）。
+  const labelAnchorOutcome = await runAssistantTool(
+    'nearby_places',
+    { anchor: '临东站' },
+    {
+      locale: 'zh-CN',
+      pathname: '/map/navigate',
+      navigation: {
+        ...toolNavigation,
+        destination: { label: '临东站', coordinate: [100, 200] },
+      },
+      authenticated: true,
+    },
+  );
+  checkWithData(
+    '工具：锚点等于导航终点名称时按导航终点坐标解析',
+    mapDataAvailable,
+    !labelAnchorOutcome.isError &&
+      labelAnchorOutcome.result.summary.includes('终点（临东站）') &&
+      labelAnchorOutcome.result.summary.includes('模拟导航的终点（计划目的地）'),
+    labelAnchorOutcome.result.summary,
+  );
+}
+
+{
+  // 既有路由不回归：普通页面的 location 锚点与显式地点锚点仍按原逻辑工作。
+  const plainNearby = await buildAssistantRetrieval('离我最近的公交站有哪些', 'zh-CN', {
+    currentLocation: {
+      playerName: '测试玩家',
+      x: 12,
+      z: 34,
+      observedAt: '2026-12-15T23:50:00.000Z',
+      lastSeenAt: '2026-12-15T23:50:00.000Z',
+    },
+    currentLocationIntent: true,
+    nearbyIntent: true,
+    nearbyAnchor: 'self',
+  });
+  check(
+    '既有路由：普通“离我最近”仍注入账号最后位置资料',
+    plainNearby.references.some((reference) => reference.source === '当前位置'),
+    plainNearby.references.map((reference) => `${reference.source}:${reference.title}`).join(' | '),
+  );
+
+  const normalizedNavPage = navPageForTest(navTestBase);
+  check(
+    '页面上下文：/map/navigate 的 navigation 经白名单归一后保留',
+    normalizedNavPage.navigation?.simulated === true &&
+      normalizedNavPage.navigation?.progress.stepCount === 8 &&
+      normalizedNavPage.navigation?.origin.coordinate[0] === 10,
+    JSON.stringify(normalizedNavPage.navigation),
+  );
+
+  const noNavOtherPage = await buildAssistantRetrieval('我附近有什么', 'zh-CN', {
+    pathname: '/map',
+    navigation: navTestBase,
+    nearbyIntent: true,
+    nearbyAnchor: 'navigation-current',
+    currentLocation: {
+      playerName: '测试玩家',
+      x: 12,
+      z: 34,
+      observedAt: '2026-12-15T23:50:00.000Z',
+      lastSeenAt: '2026-12-15T23:50:00.000Z',
+    },
+    currentLocationIntent: true,
+  });
+  check(
+    '既有路由：非导航页即使收到 navigation 也不使用导航锚点（回落账号位置）',
+    noNavOtherPage.references.some(
+      (reference) =>
+        reference.source === '当前位置' ||
+        reference.source === '周边' ||
+        reference.title.includes('我的位置'),
+    ) && !noNavOtherPage.references.some((reference) => reference.title.includes('模拟当前位置')),
+    noNavOtherPage.references
+      .map((reference) => `${reference.source}:${reference.title}`)
+      .join(' | '),
   );
 }
 

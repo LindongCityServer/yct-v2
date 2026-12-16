@@ -12,6 +12,8 @@ export interface NavigationPreferences {
   voiceGender: NavigationVoiceGender;
   voiceLanguage: NavigationVoiceLanguage;
   voiceMode: NavigationVoiceMode;
+  /** 导航中周期性提示“长按屏幕任意位置问一问”（提示条 + 语音，一个开关）；每次导航用过一次后停止。 */
+  askReminderEnabled: boolean;
 }
 
 const storageKey = 'yct.mapNavigation.preferences.v1';
@@ -22,6 +24,7 @@ export const defaultNavigationPreferences: NavigationPreferences = {
   voiceGender: 'auto',
   voiceLanguage: 'auto',
   voiceMode: 'standard',
+  askReminderEnabled: true,
 };
 
 export function readNavigationPreferences(): NavigationPreferences {
@@ -48,6 +51,7 @@ export function readNavigationPreferences(): NavigationPreferences {
         ? parsed.voiceLanguage
         : defaultNavigationPreferences.voiceLanguage,
       voiceMode: readVoiceMode(parsed),
+      askReminderEnabled: parsed.askReminderEnabled !== false,
     };
   } catch {
     return { ...defaultNavigationPreferences };

@@ -13,6 +13,11 @@ const zhCnGuides: GuideTable = {
     summary:
       '地图页用于查看地点、线路、站点和周边。可以直接在地图内搜索地点或线路，点击标记查看详情，规划路线、收藏地点或分享当前位置。',
   },
+  '/map/navigate': {
+    title: '路线导航',
+    summary:
+      '路线导航页用于按规划路线逐步指引，支持模拟导航和实时导航：准备页有“模拟导航”和“实时导航”两个开始按钮；模拟导航按估算速度演示整段行程，不跟随玩家位置；实时导航在登录并验证服务器账号后跟随本人实时位置更新进度，步行和打车方案都可用。运行中可查看完整步骤和当前路名、暂停/继续、手动重新规划；实时模式默认开启偏航自动重新规划（可在“更多”里关闭），语音播报支持简洁/标准/详细/关闭。开启“在所有页面显示搜索与问一问入口”后，导航页会出现问一问入口：长按约 0.6 秒说话、松开提交，顶部浮层只显示一句约 60–80 字的简短回答，不展开全文、不显示引用或卡片，也不保留历史；问一问只读，不执行改目的地、手动重新规划或开关播报等动作。',
+  },
   '/travel/schedules': {
     title: '班次查询',
     summary:
@@ -69,6 +74,11 @@ const zhHantGuides: GuideTable = {
     summary:
       '地圖頁用於查看地點、路線、站點和周邊。可以直接在地圖內搜尋地點或路線，點擊標記查看詳情，規劃路線、收藏地點或分享目前位置。',
   },
+  '/map/navigate': {
+    title: '路線導航',
+    summary:
+      '路線導航頁用於依規劃路線逐步指引，支援模擬導航和即時導航：準備頁有「模擬導航」和「即時導航」兩個開始按鈕；模擬導航按估算速度演示整段行程，不跟隨玩家位置；即時導航在登入並驗證伺服器帳號後跟隨本人即時位置更新進度，步行和計程車方案都可用。執行中可查看完整步驟和目前路名、暫停/繼續、手動重新規劃；即時模式預設開啟偏航自動重新規劃（可在「更多」裡關閉），語音播報支援簡潔/標準/詳細/關閉。開啟「在所有頁面顯示搜尋與問一問入口」後，導航頁會出現問一問入口：長按約 0.6 秒說話、鬆開提交，頂部浮層只顯示一句約 60–80 字的簡短回答，不展開全文、不顯示引用或卡片，也不保留歷史；問一問只讀，不執行改目的地、手動重新規劃或開關播報等動作。',
+  },
   '/travel/schedules': {
     title: '班次查詢',
     summary:
@@ -115,6 +125,11 @@ const enGuides: GuideTable = {
     title: 'Map',
     summary:
       'The map page shows places, lines, stations and nearby facilities. You can search in the map, open markers, plan routes, save places and share a location.',
+  },
+  '/map/navigate': {
+    title: 'Route navigation',
+    summary:
+      'The route navigation page gives turn-by-turn guidance along a planned route in two modes. The prepare panel offers two start buttons, “Simulated navigation” and “Live navigation”: simulated navigation plays the trip at estimated speed without following the player, while live navigation follows your own live position after you sign in and verify your server account (walking and taxi routes are supported). While running you can view the full steps and current road, pause/resume and replan manually; live mode turns on automatic replanning when off route by default (it can be turned off under “More”), and voice guidance can be concise, standard, detailed or off. When “Show the search and Ask entry on all pages” is on, an Ask entry appears on the navigation page: press and hold for about 0.6 seconds to speak, release to submit, and a single short sentence appears in the top overlay without expansion, references, cards or history; Ask is read-only and will not change the destination, replan manually or toggle voice guidance.',
   },
   '/travel/schedules': {
     title: 'Schedules',
