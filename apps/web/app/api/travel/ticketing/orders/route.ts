@@ -25,7 +25,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const user = await requireActiveLdpassUser(request);
+  // 创建订单会占用库存并进入履约流程，按敏感写处理：先复核临东通登录状态。
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   if (!user.ok) {
     return user.response;
   }

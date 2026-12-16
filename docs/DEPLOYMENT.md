@@ -307,6 +307,24 @@ foreach ($relativePath in @(
 
 这段命令只适合在确认 `$deployRoot` 是部署目录时使用；不要把 `$deployRoot` 设为磁盘根目录、用户目录或 `wwwroot` 总目录。它本质上就是 `deploy-yct-web.ps1` 在做的事情，只是这里保留成手工兜底版本，方便排障。
 
+### 临东通会话复核与父域 Cookie 前置
+
+敏感写操作（乘车码、物料导出、POI 投稿、票务订单创建/取消、后台管理接口）会按 60 秒 TTL 回查 ldpass。回查依赖浏览器把临东通会话 Cookie `ldpass_session` 带到本站，因此 ldpass 侧必须满足：
+
+- `Domain=.shangxiaoguan.top`（或同时覆盖 ldpass 与 yct 的父域），否则本站读不到该 Cookie；
+- `Path=/`；
+- HTTPS 部署必须带 `Secure`；
+- 普通网页端可用 `SameSite=Lax`；跨站 iframe 嵌入场景需要 `SameSite=None; Secure`，或把宿主与本站部署到同站域名。
+
+未满足时的行为：
+
+- 读不到 Cookie：返回 401 `session_revalidation_required`（`recoverable: true`），**保留本地会话**，重新登录即可恢复；
+- ldpass 明确返回未认证 / 用户不一致：吊销本地会话并返回 401 `session_revoked`；
+- 回查超过 3 秒或网络失败：返回 503（`session_revalidation_timeout` / `session_revalidation_unavailable`），不放行敏感写；
+- 嵌入通道不再静默跳过：读不到 Cookie 时与普通网页端一样要求重新登录，并在错误文案中提示第三方 Cookie 策略。
+
+管理端 Cookie 会话同样执行复核；使用 `YCT_ADMIN_API_TOKEN` 或个人 Token 的运维调用不走该复核。需要即时失效时调用 `POST /api/admin/sessions/revoke`（body `{ "ldpassUserId": "..." }` 或 `{ "sessionId": "..." }`），该资源已加入远程批量管理白名单（resource `sessions`）；后台页面暂无单独入口，按后续迭代补充。
+
 ### 需要迁移哪些数据
 
 如果你是在“旧版 YCT v2 部署目录”上做原地升级，默认至少要保留这四类内容：

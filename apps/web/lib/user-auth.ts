@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { LdpassIdentityProvider } from '@yct/adapters';
-import type { LdpassClientSessionResponse } from '@yct/contracts';
 import { ensureYctUserLinkForLdpassSession } from './auth-workflow';
 import {
+  LdpassSessionRevalidationTimeoutError,
   decideSessionRevalidation,
   evaluateLdpassSessionRevalidation,
   ldpassSessionCookieName,
+  withLdpassRevalidationTimeout,
 } from './ldpass-session-revalidation';
 import { isLocalAdminUser, resolveServerAccountVerified } from './local-admin';
 import { isSameOriginDocumentRequest } from './request-site-url';
@@ -84,11 +85,10 @@ export async function requireActiveLdpassUser(
     }
 
     if (options.revalidate) {
-      const rejected = await revalidateSensitiveSession({
+      const rejected = await revalidateSensitiveLdpassSession({
         request,
         sessionId,
         serverSession,
-        ldpassSession: session,
         fromEmbeddedCookie,
       });
       if (rejected) {
@@ -146,15 +146,22 @@ export async function requireVerifiedLdpassUser(
   return result;
 }
 
-async function revalidateSensitiveSession(input: {
+/**
+ * 敏感操作前的临东通复核，供用户侧与管理端鉴权共用。
+ *
+ * - 读不到 `ldpass_session`：只要求重新登录，**不吊销**本地会话（可恢复）；
+ * - 临东通明确返回未认证 / 用户不一致：视为授权已撤销，吊销本地会话；
+ * - 回查超时（≤3s）或网络失败：返回 503，不放行敏感写。
+ */
+export async function revalidateSensitiveLdpassSession(input: {
   request: NextRequest;
   sessionId?: string;
   serverSession: StoredYctServerSession;
-  ldpassSession: LdpassClientSessionResponse;
   fromEmbeddedCookie: boolean;
 }): Promise<NextResponse | null> {
   const config = readRuntimeConfig();
-  const ldpassUser = input.ldpassSession.user;
+  const ldpassSession = input.serverSession.ldpassSession;
+  const ldpassUser = ldpassSession.user;
   const ldpassCookie = input.request.cookies.get(ldpassSessionCookieName)?.value?.trim();
   const decision = decideSessionRevalidation({
     ldpassConfigured: Boolean(config.ldpassBaseUrl && config.ldpassClientId),
@@ -168,9 +175,8 @@ async function revalidateSensitiveSession(input: {
     return null;
   }
 
-  if (decision.action === 'revoke') {
-    await revokeYctServerSession(input.sessionId);
-    return revalidationRequiredResponse();
+  if (decision.action === 'require_reauth') {
+    return revalidationRequiredResponse({ embedded: decision.embedded });
   }
 
   if (!ldpassUser || !config.ldpassBaseUrl || !config.ldpassClientId || !ldpassCookie) {
@@ -182,10 +188,12 @@ async function revalidateSensitiveSession(input: {
       baseUrl: config.ldpassBaseUrl,
       clientId: config.ldpassClientId,
     });
-    const remoteSession = await provider.readClientSession({
-      clientId: config.ldpassClientId,
-      cookieHeader: `${ldpassSessionCookieName}=${ldpassCookie}`,
-    });
+    const remoteSession = await withLdpassRevalidationTimeout(
+      provider.readClientSession({
+        clientId: config.ldpassClientId,
+        cookieHeader: `${ldpassSessionCookieName}=${ldpassCookie}`,
+      }),
+    );
     const outcome = evaluateLdpassSessionRevalidation({
       storedLdpassUserId: ldpassUser.id,
       authenticated: remoteSession.authenticated,
@@ -194,13 +202,23 @@ async function revalidateSensitiveSession(input: {
 
     if (outcome.action === 'revoke') {
       await revokeYctServerSession(input.sessionId);
-      return revalidationRequiredResponse();
+      return sessionRevokedResponse();
     }
 
     await markYctServerSessionRevalidated(input.sessionId);
     return null;
-  } catch {
-    // 回查失败不能凭 7 天前的快照放行敏感写；让调用方稍后重试。
+  } catch (error) {
+    if (error instanceof LdpassSessionRevalidationTimeoutError) {
+      return NextResponse.json(
+        {
+          error: 'session_revalidation_timeout',
+          message: '复核临东通登录状态超时，请稍后重试。',
+        },
+        { status: 503, headers: { 'Retry-After': '3' } },
+      );
+    }
+
+    // 网络/配置失败不能凭 7 天前的快照放行敏感写；让调用方稍后重试。
     return NextResponse.json(
       {
         error: 'session_revalidation_unavailable',
@@ -211,10 +229,24 @@ async function revalidateSensitiveSession(input: {
   }
 }
 
-function revalidationRequiredResponse(): NextResponse {
+function revalidationRequiredResponse(input: { embedded: boolean }): NextResponse {
   return NextResponse.json(
     {
       error: 'session_revalidation_required',
+      message: input.embedded
+        ? '无法读取临东通登录 Cookie（嵌入场景可能被第三方 Cookie 策略拦截），请重新登录或改用浏览器直接访问后再试。'
+        : '尚未读取到临东通登录 Cookie，请重新登录后再试。',
+      // 明确告知调用方这是可恢复错误：本地会话仍然保留，重新登录即可继续。
+      recoverable: true,
+    },
+    { status: 401 },
+  );
+}
+
+function sessionRevokedResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: 'session_revoked',
       message: '临东通登录状态已失效，请重新登录后再试。',
     },
     { status: 401 },

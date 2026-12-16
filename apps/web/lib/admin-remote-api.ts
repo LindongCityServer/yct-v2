@@ -66,6 +66,11 @@ export const remoteAdminResourceCatalog = [
       'POST /api/admin/travel/schedule-revisions/{revisionId}/publish',
     ],
   },
+  {
+    id: 'sessions',
+    name: '登录会话',
+    paths: ['POST /api/admin/sessions/revoke'],
+  },
 ] as const;
 
 interface RemoteResourceRule {
@@ -98,6 +103,10 @@ const remoteResourceRules: RemoteResourceRule[] = [
   {
     resource: 'schedules',
     pattern: /^\/api\/admin\/travel\/schedule-revisions(?:\/|$)/u,
+  },
+  {
+    resource: 'sessions',
+    pattern: /^\/api\/admin\/sessions(?:\/|$)/u,
   },
 ];
 

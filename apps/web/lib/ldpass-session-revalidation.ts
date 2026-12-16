@@ -6,12 +6,18 @@
  * POI 投稿这类敏感写操作必须在短 TTL 内回查一次临东通，
  * 普通读仍走本地缓存会话。
  *
- * 这里只做纯决策，I/O（读取会话仓储、调用临东通）留在 `user-auth`，
+ * 回查依赖浏览器把临东通父域 Cookie（`ldpass_session`）带到本站；
+ * 读不到 Cookie 只代表「无法证明」，不代表「已被撤销」，
+ * 因此返回可恢复的重新登录提示，绝不能在此时吊销本地会话。
+ *
+ * 这里只做纯决策与超时包装，I/O 留在 `user-auth`，
  * 便于在不启动 Next 运行时的情况下做回归测试。
  */
 
 /** 敏感操作复核结果的最长复用时间。 */
 export const ldpassSessionRevalidationTtlSeconds = 60;
+/** 回查临东通的响应时限；ldpass 挂起时不能把敏感写请求一起拖住。 */
+export const ldpassSessionRevalidationTimeoutMs = 3_000;
 
 /** 请求里是否携带临东通会话 Cookie（`ldpass_session`）。 */
 export const ldpassSessionCookieName = 'ldpass_session';
@@ -19,12 +25,14 @@ export const ldpassSessionCookieName = 'ldpass_session';
 export type SessionRevalidationDecision =
   | {
       action: 'skip';
-      reason: 'not_configured' | 'local_admin' | 'fresh' | 'embedded_without_ldpass_cookie';
+      reason: 'not_configured' | 'local_admin' | 'fresh';
     }
   | { action: 'revalidate' }
   | {
-      action: 'revoke';
+      action: 'require_reauth';
       reason: 'ldpass_cookie_missing';
+      /** 嵌入通道读不到 `ldpass_session` 时，需要提示第三方 Cookie 策略。 */
+      embedded: boolean;
     };
 
 export function decideSessionRevalidation(input: {
@@ -50,13 +58,14 @@ export function decideSessionRevalidation(input: {
   }
 
   if (!input.hasLdpassSessionCookie) {
-    if (input.fromEmbeddedCookie) {
-      // 跨站 iframe 里 `ldpass_session` 是第三方 Cookie，浏览器可能直接拦截；
-      // 缺 Cookie 不构成撤销证据，等下一次带上 Cookie 时再复核。
-      return { action: 'skip', reason: 'embedded_without_ldpass_cookie' };
-    }
-    // 普通网页端的临东通 Cookie 已经消失，说明登录态本身已结束。
-    return { action: 'revoke', reason: 'ldpass_cookie_missing' };
+    // 普通网页端 Cookie 消失通常意味着临东通登录态结束；
+    // 嵌入通道还可能是第三方 Cookie 被浏览器拦截。
+    // 两种情况都无法证明授权已撤销，只要求重新登录，不吊销本地会话。
+    return {
+      action: 'require_reauth',
+      reason: 'ldpass_cookie_missing',
+      embedded: input.fromEmbeddedCookie,
+    };
   }
 
   return { action: 'revalidate' };
@@ -92,4 +101,33 @@ export function isRevalidationFresh(revalidatedAt: string | undefined, now = new
   }
 
   return now.getTime() - timestamp < ldpassSessionRevalidationTtlSeconds * 1000;
+}
+
+export class LdpassSessionRevalidationTimeoutError extends Error {
+  constructor() {
+    super('临东通会话复核超时。');
+    this.name = 'LdpassSessionRevalidationTimeoutError';
+  }
+}
+
+/**
+ * 给回查加响应时限。
+ *
+ * 只影响响应，不取消底层 fetch（Provider 目前不接受 signal）；
+ * 超时后请求按 503 返回，底层请求会在运行时的默认超时内自行结束。
+ */
+export function withLdpassRevalidationTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number = ldpassSessionRevalidationTimeoutMs,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new LdpassSessionRevalidationTimeoutError()), timeoutMs);
+  });
+
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  });
 }

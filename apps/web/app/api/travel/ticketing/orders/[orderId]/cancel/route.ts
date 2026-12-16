@@ -13,7 +13,8 @@ export async function POST(
   request: NextRequest,
   { params }: Readonly<{ params: Promise<{ orderId: string }> }>,
 ) {
-  const user = await requireActiveLdpassUser(request);
+  // 取消订单会释放占座并触发退款流程，按敏感写处理：先复核临东通登录状态。
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   if (!user.ok) {
     return user.response;
   }

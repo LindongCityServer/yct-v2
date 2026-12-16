@@ -5,10 +5,13 @@ import path from 'node:path';
 import test from 'node:test';
 import type { LdpassClientSessionResponse, YctAccountSessionSnapshot } from '@yct/contracts';
 import {
+  LdpassSessionRevalidationTimeoutError,
   decideSessionRevalidation,
   evaluateLdpassSessionRevalidation,
   isRevalidationFresh,
+  ldpassSessionRevalidationTimeoutMs,
   ldpassSessionRevalidationTtlSeconds,
+  withLdpassRevalidationTimeout,
 } from '../../apps/web/lib/ldpass-session-revalidation';
 import {
   createYctServerSession,
@@ -71,7 +74,7 @@ test('60 秒内复用复核结果，超过 TTL 重新回查', () => {
   );
 });
 
-test('普通网页端缺失 ldpass_session 视为登录态结束，嵌入会话不据此撤销', () => {
+test('读不到 ldpass_session 时只要求重新登录，不吊销本地会话', () => {
   assert.deepEqual(
     decideSessionRevalidation({
       ldpassConfigured: true,
@@ -79,8 +82,9 @@ test('普通网页端缺失 ldpass_session 视为登录态结束，嵌入会话�
       fromEmbeddedCookie: false,
       hasLdpassSessionCookie: false,
     }),
-    { action: 'revoke', reason: 'ldpass_cookie_missing' },
+    { action: 'require_reauth', reason: 'ldpass_cookie_missing', embedded: false },
   );
+  // 嵌入通道不再静默放行：明确返回可恢复的重新登录提示。
   assert.deepEqual(
     decideSessionRevalidation({
       ldpassConfigured: true,
@@ -88,7 +92,7 @@ test('普通网页端缺失 ldpass_session 视为登录态结束，嵌入会话�
       fromEmbeddedCookie: true,
       hasLdpassSessionCookie: false,
     }),
-    { action: 'skip', reason: 'embedded_without_ldpass_cookie' },
+    { action: 'require_reauth', reason: 'ldpass_cookie_missing', embedded: true },
   );
 });
 
@@ -116,6 +120,15 @@ test('临东通会话失效或用户不一致时撤销本地会话', () => {
     }),
     { action: 'refresh' },
   );
+});
+
+test('回查临东通超时在 3 秒内失败，避免 ldpass 挂起拖住敏感请求', async () => {
+  assert.ok(ldpassSessionRevalidationTimeoutMs <= 3_000);
+  await assert.rejects(
+    withLdpassRevalidationTimeout(new Promise<never>(() => undefined), 5),
+    (error: unknown) => error instanceof LdpassSessionRevalidationTimeoutError,
+  );
+  assert.equal(await withLdpassRevalidationTimeout(Promise.resolve('ok'), 50), 'ok');
 });
 
 test('会话仓储支持复核时间、单会话吊销与按用户批量吊销', async () => {

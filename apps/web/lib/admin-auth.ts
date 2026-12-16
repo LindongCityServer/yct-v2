@@ -9,6 +9,7 @@ import {
   type AdminApiTokenRecord,
 } from './admin-api-token-store';
 import { ensureYctUserLinkForLdpassSession } from './auth-workflow';
+import { revalidateSensitiveLdpassSession } from './user-auth';
 import { isSameOriginDocumentRequest } from './request-site-url';
 import { readRuntimeConfig } from './runtime-config';
 import { createTimedKeyedCache } from './server-cache';
@@ -64,7 +65,7 @@ export async function requireYctAdmin(request: NextRequest): Promise<AdminAuthRe
     const serverSession = await readYctServerSession(sessionId);
     const session = serverSession?.ldpassSession;
 
-    if (!session?.authenticated || !session.user) {
+    if (!serverSession || !session?.authenticated || !session.user) {
       return {
         ok: false,
         response: NextResponse.json(
@@ -75,6 +76,17 @@ export async function requireYctAdmin(request: NextRequest): Promise<AdminAuthRe
           { status: 401 },
         ),
       };
+    }
+
+    // 管理端同样回查临东通：账号被停用/登出后，吊销会话等后台操作不能继续返回 200。
+    const rejected = await revalidateSensitiveLdpassSession({
+      request,
+      sessionId,
+      serverSession,
+      fromEmbeddedCookie,
+    });
+    if (rejected) {
+      return { ok: false, response: rejected };
     }
 
     const membership = await resolveYctAdminMembershipForLdpassUser(session.user);
