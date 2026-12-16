@@ -2,7 +2,7 @@
   "family": "Material Symbols Outlined",
   "axes": "opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200",
   "source": "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200",
-  "iconCount": 344,
+  "iconCount": 343,
   "icons": [
     "accessible",
     "accessible_forward",
@@ -85,7 +85,6 @@
     "description",
     "design_services",
     "desktop_windows",
-    "developer_mode",
     "dining",
     "directions",
     "directions_boat",
@@ -349,5 +348,5 @@
     "wifi_off",
     "woman"
   ],
-  "fontBytes": 313568
+  "fontBytes": 312308
 }

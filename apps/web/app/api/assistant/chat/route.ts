@@ -26,10 +26,12 @@ import {
   decideAnswerRecovery,
 } from '../../../../lib/assistant/answer-fallback';
 import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
+import { resolveFastNavigationModel } from '../../../../lib/assistant/fast-answer';
 import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
 import {
   buildAssistantIntentPrecheck,
   classifyAssistantIntent,
+  isAssistantNavigationPagePath,
   isNearbyIntent,
   resolveAssistantNearbyAnchor,
   shouldEnableTools,
@@ -134,10 +136,14 @@ export async function POST(request: NextRequest) {
     return errorResponse(400, 'invalid_request', '请求格式不正确。');
   }
 
-  // 访问门禁：网页版问一问的大模型回答只允许登录用户；QQ 机器人没有浏览器登录态，
-  // 但必须携带与网页端共享 secret 的 HMAC 签名，避免浏览器伪造 channel 绕过登录限制。
+  // 访问门禁：
+  // - 网页版带了自己的模型 Key（BYOK）时允许匿名用户使用模型回答；不能回退站点默认 Key；
+  // - 未带 Key 的网页用户仍需登录后才能使用站点默认模型；
+  // - QQ 机器人没有浏览器登录态，但必须携带与网页端共享 secret 的 HMAC 签名，
+  //   避免浏览器伪造 channel 绕过登录限制。
   const gateChannel = normalizeChannel(body.channel);
   const isBotChannel = gateChannel === 'qq-group' || gateChannel === 'qq-c2c';
+  let signedIn = false;
   if (isBotChannel) {
     const botSecret = readQqBotSharedSecret();
     if (!botSecret) {
@@ -161,11 +167,12 @@ export async function POST(request: NextRequest) {
     }
   } else {
     const access = await readWebAssistantAccess(request);
-    if (!access.ok) {
+    signedIn = access.ok;
+    if (!access.ok && !visitorKey) {
       return errorResponse(
         access.reason === 'cross_site_embed' ? 403 : 401,
         'login_required',
-        '使用问一问的大模型回答需要先用临东通登录。',
+        '使用站点默认模型需要先用临东通登录；也可以在问一问里配置自己的模型 Key。',
       );
     }
   }
@@ -200,6 +207,13 @@ export async function POST(request: NextRequest) {
 
   // 页面上下文严格白名单归一；page.navigation 只在网页 /map/navigate 保留，QQ 渠道不接入。
   const page = normalizePageContext(body.page, { allowNavigation: !isBotChannel });
+  // 导航页问一问只用于即时语音短答：走快答预算与快答模型（强制思考的 GLM 会回退到 glm-4-flash）。
+  const fastNavigation = page ? isAssistantNavigationPagePath(page.pathname) : false;
+  const effectiveModel = resolveFastNavigationModel({
+    providerId: provider.id,
+    model,
+    fastNavigation,
+  });
   const channel = gateChannel;
   // 按群范围只来自 QQ 机器人；网页端不传，等于所有范围开启。
   const capabilities = normalizeAssistantCapabilities(body.capabilities);
@@ -217,14 +231,16 @@ export async function POST(request: NextRequest) {
           ? rawAccountContext
           : undefined
         : undefined;
-  // 本路由的两个入口都带身份：QQ 通道必须通过机器人 HMAC 签名，网页通道必须登录临东通。
-  // 因此外部接口工具（天气等第三方数据）在本路由始终可用；完全匿名的外部客户端只能走
-  // /api/mcp，那里没有登录态，会按未登录处理（隐藏 requiresAuth 工具）。
-  const authenticated = true;
-  const [currentLocation, viewer] = await Promise.all([
-    resolveCurrentPlayerLocation(request, accountContext),
-    resolveViewerProfile(request, accountContext),
-  ]);
+  // QQ 通道与已登录网页通道带身份；匿名 BYOK 网页请求没有账号态，不能读取位置/身份，
+  // 也不能调用需要登录的工具（天气等第三方工具仍仅登录用户可用）。
+  const authenticated = isBotChannel || signedIn;
+  const anonymousWeb = !isBotChannel && !signedIn;
+  const [currentLocation, viewer] = anonymousWeb
+    ? [undefined, { role: 'guest' as const }]
+    : await Promise.all([
+        resolveCurrentPlayerLocation(request, accountContext),
+        resolveViewerProfile(request, accountContext),
+      ]);
   const hasVerifiedAccount = viewer.role !== 'guest';
   const hasAccountContext = Boolean(accountContext) || hasVerifiedAccount;
   // 第 0 轮意图分类：只读当前问题，不读历史、不读账号对象，也不用于授权。
@@ -300,10 +316,14 @@ export async function POST(request: NextRequest) {
     : createEmptyAssistantRetrieval();
   const retrievalMs = Date.now() - retrievalStartedAt;
   const baseSystemPrompt = buildAssistantSystemPrompt(locale);
+  // 导航页问一问只用于即时语音短答：明确要求一句话结论，避免模型展示思考过程。
+  const fastNavigationPrompt = fastNavigation
+    ? '这是导航页的即时语音问答：直接输出最终的一句话短答（约 60–80 字），不要展示思考/推理过程，不要分点或展开解释；只依据当前导航上下文与资料。'
+    : '';
   // 渠道提示放在工具规则之后，用来覆盖网页专属的 Markdown、引用编号和卡片格式。
   const channelPrompt = channel ? buildAssistantChannelPrompt(channel) : '';
   const scopePrompt = buildAssistantScopePrompt(capabilities);
-  const plainSystemPrompt = [baseSystemPrompt, channelPrompt, scopePrompt]
+  const plainSystemPrompt = [baseSystemPrompt, fastNavigationPrompt, channelPrompt, scopePrompt]
     .filter(Boolean)
     .join('\n\n');
   // 未登录渠道拿不到外部接口工具：明确告诉模型不要编造天气等第三方数据。
@@ -312,6 +332,7 @@ export async function POST(request: NextRequest) {
     : '天气等需要调用第三方数据接口的工具仅对登录用户开放。当前渠道没有用户登录态，不要编造天气等第三方数据；如需查询，提示用户登录网页版问一问后再试。';
   const systemPromptWithTools = [
     baseSystemPrompt,
+    fastNavigationPrompt,
     '',
     '工具使用规则：',
     '1. 站内资料不足以回答，或需要精确的距离、时刻、班次、公告原文时，调用工具获取，不要猜测。',
@@ -398,23 +419,6 @@ export async function POST(request: NextRequest) {
         }
       };
 
-      send('meta', {
-        references: mergedReferences,
-        sourceStatus: retrieval.sourceStatus,
-        asOf: retrieval.asOf,
-        generatedAt: retrieval.generatedAt,
-        outcome: retrieval.outcome,
-        failedSources: retrieval.failedSources,
-        similarNames: retrieval.similarNames,
-        provider: provider.id,
-        model,
-        routing: {
-          intent: intent.intent,
-          confidence: intent.confidence,
-          reasonCode: intent.reasonCode,
-        },
-      });
-
       const providerMessages: AssistantProviderMessage[] = messages.map((message) => ({
         role: message.role,
         content: message.content,
@@ -452,6 +456,27 @@ export async function POST(request: NextRequest) {
       // 空/截断输出只原样重试一次；仍失败才走渠道感知的兜底，不改提示与工具。
       let degradedAttempt = false;
       let usedDeterministicFallback = false;
+      // 只有“本轮不调用工具”的导航短答才允许客户端在第一句完整时提前播报；
+      // 工具调用/重试/输出校验都可能 reset 或替换首句，避免提前播报尚未校验的内容。
+      const earlyAnswer = fastNavigation && !toolsEnabled && !forcedScheduleToolPending;
+
+      send('meta', {
+        references: mergedReferences,
+        sourceStatus: retrieval.sourceStatus,
+        asOf: retrieval.asOf,
+        generatedAt: retrieval.generatedAt,
+        outcome: retrieval.outcome,
+        failedSources: retrieval.failedSources,
+        similarNames: retrieval.similarNames,
+        provider: provider.id,
+        model: effectiveModel,
+        earlyAnswer,
+        routing: {
+          intent: intent.intent,
+          confidence: intent.confidence,
+          reasonCode: intent.reasonCode,
+        },
+      });
 
       try {
         while (true) {
@@ -497,13 +522,14 @@ export async function POST(request: NextRequest) {
           try {
             for await (const event of streamAssistantReply({
               provider,
-              model,
+              model: effectiveModel,
               apiKey,
               messages: providerMessages,
               // 关闭工具时同时去掉工具清单，避免模型继续输出工具调用语法。
               systemPrompt: useTools ? systemPromptWithTools : plainSystemPrompt,
               tools: useTools ? toolDefinitions : undefined,
               signal: abortController.signal,
+              fastNavigation,
             })) {
               if (event.type === 'text') {
                 firstTokenMs ??= Date.now() - retrievalStartedAt;
@@ -680,7 +706,7 @@ export async function POST(request: NextRequest) {
           '[assistant-latency]',
           JSON.stringify({
             provider: provider.id,
-            model,
+            model: effectiveModel,
             references: mergedReferences.length,
             contextLength: contextBlock.length,
             retrievalMs,

@@ -1941,6 +1941,77 @@ function AccountAuthPanel({
   const user = auth.session?.user;
   const readonlyUser = auth.session?.readonlyUser;
   const statusMessage = auth.status ? authStatusMessage(auth.status, t) : undefined;
+  const [tokenLoginOpen, setTokenLoginOpen] = useState(false);
+  const [tokenLoginValue, setTokenLoginValue] = useState('');
+  const [tokenLoginError, setTokenLoginError] = useState('');
+  const [tokenLoginSubmitting, setTokenLoginSubmitting] = useState(false);
+
+  const closeTokenLogin = () => {
+    if (tokenLoginSubmitting) {
+      return;
+    }
+    setTokenLoginOpen(false);
+    setTokenLoginValue('');
+    setTokenLoginError('');
+  };
+
+  function openTokenLogin() {
+    setTokenLoginValue('');
+    setTokenLoginError('');
+    setTokenLoginSubmitting(false);
+    setTokenLoginOpen(true);
+  }
+
+  async function submitTokenLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (tokenLoginSubmitting) {
+      return;
+    }
+    const token = tokenLoginValue.trim();
+    if (!token) {
+      setTokenLoginError(t('account.authStatus.localTokenMissing'));
+      return;
+    }
+    setTokenLoginSubmitting(true);
+    setTokenLoginError('');
+    try {
+      const response = await fetch(appPath('/api/auth/local-admin-token'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ token }),
+        cache: 'no-store',
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      } | null;
+      if (!response.ok || !payload?.ok) {
+        setTokenLoginError(tokenLoginErrorMessage(payload?.error, payload?.message, t));
+        setTokenLoginSubmitting(false);
+        return;
+      }
+      // 响应已写入会话 Cookie：回到账号页，由服务端直接把该用户显示为已登录状态。
+      window.location.assign(appPath('/account?auth=login_success'));
+    } catch {
+      setTokenLoginError(t('account.auth.localAdminTokenNetworkError'));
+      setTokenLoginSubmitting(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!tokenLoginOpen) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !tokenLoginSubmitting) {
+        closeTokenLogin();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tokenLoginOpen, tokenLoginSubmitting]);
 
   return (
     <section className="account-auth-panel" aria-labelledby="account-auth-title">
@@ -2019,49 +2090,99 @@ function AccountAuthPanel({
               label={t('account.auth.login')}
             />
             {auth.localAdminAuthEnabled ? (
-              <form
-                className="account-local-admin-login"
-                method="post"
-                action={appPath('/api/auth/local-admin')}
-              >
-                <Button variant="secondary" type="submit" icon="developer_mode">
-                  {t('account.auth.localAdminLogin')}
-                </Button>
-                <small className="muted">{t('account.auth.localAdminLoginHint')}</small>
-              </form>
+              <Button variant="secondary" icon="key" type="button" onClick={openTokenLogin}>
+                {t('account.auth.localAdminTokenLogin')}
+              </Button>
             ) : null}
           </>
         )}
       </div>
 
-      {auth.localAdminAuthEnabled ? (
-        <form
-          className="account-local-admin-token-login"
-          method="post"
-          action={appPath('/api/auth/local-admin-token')}
+      {tokenLoginOpen ? (
+        <Modal
+          labelledBy="account-admin-token-title"
+          className="account-admin-token-modal"
+          onBackdropClick={closeTokenLogin}
+          as="form"
+          onSubmit={(event) => void submitTokenLogin(event)}
         >
-          <label className="sr-only" htmlFor="account-local-admin-token">
-            {t('account.auth.localAdminTokenLogin')}
-          </label>
-          <div className="account-local-admin-token-row">
+          <div className="section-heading">
+            <div>
+              <h2 id="account-admin-token-title">{t('account.auth.localAdminTokenLogin')}</h2>
+              <span className="muted">{t('account.auth.localAdminTokenModalDescription')}</span>
+            </div>
+            <IconButton
+              icon="close"
+              label={t('account.auth.localAdminTokenCancel')}
+              onClick={closeTokenLogin}
+            />
+          </div>
+          <div className="account-admin-token-modal-body">
+            <label className="sr-only" htmlFor="account-admin-token-input">
+              {t('account.auth.localAdminTokenLogin')}
+            </label>
             <input
-              id="account-local-admin-token"
+              id="account-admin-token-input"
               name="token"
               type="password"
               autoComplete="off"
               spellCheck={false}
               placeholder={t('account.auth.localAdminTokenPlaceholder')}
+              value={tokenLoginValue}
+              onChange={(event) => setTokenLoginValue(event.currentTarget.value)}
+              disabled={tokenLoginSubmitting}
+              autoFocus
               required
             />
-            <Button variant="secondary" type="submit" icon="key">
-              {t('account.auth.localAdminTokenLogin')}
-            </Button>
+            <small className="muted">{t('account.auth.localAdminTokenHint')}</small>
+            {tokenLoginError ? <FormErrorText>{tokenLoginError}</FormErrorText> : null}
+            <div className="account-admin-token-modal-actions">
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={closeTokenLogin}
+                disabled={tokenLoginSubmitting}
+              >
+                {t('account.auth.localAdminTokenCancel')}
+              </Button>
+              <Button
+                variant="primary"
+                type="submit"
+                icon="key"
+                disabled={tokenLoginSubmitting || !tokenLoginValue.trim()}
+              >
+                {tokenLoginSubmitting
+                  ? t('account.auth.localAdminTokenSubmitting')
+                  : t('account.auth.localAdminTokenSubmit')}
+              </Button>
+            </div>
           </div>
-          <small className="muted">{t('account.auth.localAdminTokenHint')}</small>
-        </form>
+        </Modal>
       ) : null}
     </section>
   );
+}
+
+/** 管理员 Token 弹窗错误码 → 与账号页一致的本地化提示。 */
+function tokenLoginErrorMessage(
+  error: string | undefined,
+  fallback: string | undefined,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  switch (error) {
+    case 'admin_token_required':
+      return t('account.authStatus.localTokenMissing');
+    case 'invalid_admin_api_token':
+      return t('account.authStatus.localTokenInvalid');
+    case 'api_token_owner_forbidden':
+      return t('account.authStatus.localTokenForbidden');
+    case 'admin_token_not_personal':
+      return t('account.authStatus.localTokenNotPersonal');
+    case 'admin_token_verify_unavailable':
+      return t('account.authStatus.localTokenVerifyFailed');
+    default:
+      return fallback?.trim() || t('account.authStatus.sessionError');
+  }
 }
 
 function authStatusMessage(status: AuthStatus, t: ReturnType<typeof useI18n>['t']): string {

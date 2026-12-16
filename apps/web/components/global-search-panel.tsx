@@ -195,6 +195,7 @@ export function GlobalSearchPanel({
   const [siteAssistantDefault, setSiteAssistantDefault] = useState<{
     providerId: AssistantProviderId;
     model: string;
+    signedIn: boolean;
   } | null>(null);
   const [assistantSetupOpen, setAssistantSetupOpen] = useState(false);
   const [assistantProviderId, setAssistantProviderId] = useState<AssistantProviderId>('deepseek');
@@ -272,7 +273,8 @@ export function GlobalSearchPanel({
         source: 'visitor' as const,
       };
     }
-    if (siteAssistantDefault) {
+    // 站点默认模型只对登录用户开放；匿名用户必须使用自己的 Key。
+    if (siteAssistantDefault?.signedIn) {
       return {
         providerId: siteAssistantDefault.providerId,
         model: siteAssistantDefault.model,
@@ -1572,6 +1574,14 @@ export function GlobalSearchPanel({
     setAskPinned(false);
     setAskRequested(true);
 
+    // 语音识别也需要模型 Key：访客自带 Key，或者已登录使用站点默认 Key。
+    if (assistantConfigReady && !assistantConfig?.apiKey && !siteAssistantDefault?.signedIn) {
+      setShowAll(true);
+      setAssistantSetupOpen(true);
+      showVoiceNotice(t('globalSearch.voice.keyMissing'));
+      return;
+    }
+
     voicePendingStopRef.current = false;
     const recorder = new AssistantVoiceRecorder();
     voiceRecorderRef.current = recorder;
@@ -1650,13 +1660,15 @@ export function GlobalSearchPanel({
 
     const controller = new AbortController();
     voiceAbortRef.current = controller;
-    // 只有服务商是 DeepSeek 时复用访客自己的 Key；其他服务商交给站点默认语音 Key。
-    const apiKey = assistantConfig?.providerId === 'deepseek' ? assistantConfig.apiKey : undefined;
+    // 访客自己的 Key 跟随所选服务商；没有访客 Key（已登录）时由服务端回退站点默认语音 Key。
+    const visitorVoice = assistantConfig?.apiKey
+      ? { apiKey: assistantConfig.apiKey, providerId: assistantConfig.providerId }
+      : {};
 
     void (async () => {
       try {
         const result = await transcribeAssistantVoice(audio, {
-          apiKey,
+          ...visitorVoice,
           signal: controller.signal,
         });
         if (voiceAbortRef.current !== controller) {
@@ -2718,8 +2730,12 @@ export function GlobalSearchPanel({
                       <section className="global-search-assistant-setup">
                         <h3>{t('globalSearch.assistant.setupTitle')}</h3>
                         <p>{t('globalSearch.assistant.setupDescription')}</p>
-                        {siteAssistantDefault && !assistantConfig ? (
+                        {siteAssistantDefault?.signedIn && !assistantConfig ? (
                           <p>{t('globalSearch.assistant.siteDefaultNote')}</p>
+                        ) : null}
+                        {!assistantConfig &&
+                        (!siteAssistantDefault || !siteAssistantDefault.signedIn) ? (
+                          <p>{t('globalSearch.assistant.byokAnonymousNote')}</p>
                         ) : null}
                         <label>
                           <span>{t('globalSearch.assistant.provider')}</span>
@@ -3511,6 +3527,7 @@ function isBlockedSearchPath(pathname: string): boolean {
 async function readSiteAssistantDefault(): Promise<{
   providerId: AssistantProviderId;
   model: string;
+  signedIn: boolean;
 } | null> {
   try {
     const response = await fetch(appPath('/api/assistant/config'), { cache: 'no-store' });
@@ -3521,6 +3538,7 @@ async function readSiteAssistantDefault(): Promise<{
       defaultKeyAvailable?: unknown;
       providerId?: unknown;
       model?: unknown;
+      signedIn?: unknown;
     };
     if (payload?.defaultKeyAvailable !== true) {
       return null;
@@ -3534,7 +3552,7 @@ async function readSiteAssistantDefault(): Promise<{
       typeof payload.model === 'string' && payload.model.trim()
         ? payload.model.trim()
         : provider.defaultModel;
-    return { providerId: provider.id, model };
+    return { providerId: provider.id, model, signedIn: payload.signedIn === true };
   } catch {
     return null;
   }

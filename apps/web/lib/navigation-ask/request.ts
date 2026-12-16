@@ -34,9 +34,14 @@ export interface NavigationAskRuntime {
 export interface NavigationAskSiteDefault {
   providerId: AssistantProviderId;
   model: string;
+  /** 站点默认模型只对已登录用户开放；匿名用户必须自带模型 Key。 */
+  signedIn: boolean;
 }
 
-/** 访客自己的配置优先；没有时回退站点默认模型；都没有返回 null（由调用方提示配置 Key）。 */
+/**
+ * 访客自己的配置优先；没有时仅在已登录时回退站点默认模型；
+ * 匿名且没有自带 Key 时返回 null（由调用方提示配置 Key 或登录）。
+ */
 export function selectNavigationAskRuntime(
   visitor: AssistantConfig | null,
   siteDefault: NavigationAskSiteDefault | null,
@@ -49,7 +54,7 @@ export function selectNavigationAskRuntime(
       source: 'visitor',
     };
   }
-  if (siteDefault) {
+  if (siteDefault?.signedIn) {
     return {
       providerId: siteDefault.providerId,
       model: siteDefault.model,
@@ -60,13 +65,17 @@ export function selectNavigationAskRuntime(
 }
 
 /**
- * 语音转写只用访客的 DeepSeek Key；其他服务商交给站点默认语音 Key 兜底。
- * 规则与 `global-search-panel.tsx` 保持一致。
+ * 语音转写 / 合成使用的访客配置：跟随访客自己的模型服务商与 Key。
+ * 未配置访客 Key（已登录用户）时返回 undefined，由服务端回退站点默认语音 Key；
+ * 匿名且没有访客 Key 时服务端会拒绝，前端应引导先配置 Key。
  */
-export function resolveNavigationAskVoiceApiKey(
+export function resolveNavigationAskVoiceConfig(
   visitor: AssistantConfig | null,
-): string | undefined {
-  return visitor?.providerId === 'deepseek' && visitor.apiKey ? visitor.apiKey : undefined;
+): { providerId: AssistantProviderId; apiKey: string } | undefined {
+  if (!visitor?.apiKey) {
+    return undefined;
+  }
+  return { providerId: visitor.providerId, apiKey: visitor.apiKey };
 }
 
 /** 读取站点默认模型配置；没有配置或接口不可用时返回 null。 */
@@ -80,6 +89,7 @@ export async function readNavigationAskSiteDefault(): Promise<NavigationAskSiteD
       defaultKeyAvailable?: unknown;
       providerId?: unknown;
       model?: unknown;
+      signedIn?: unknown;
     };
     if (payload?.defaultKeyAvailable !== true) {
       return null;
@@ -93,7 +103,7 @@ export async function readNavigationAskSiteDefault(): Promise<NavigationAskSiteD
       typeof payload.model === 'string' && payload.model.trim()
         ? payload.model.trim()
         : provider.defaultModel;
-    return { providerId: provider.id, model };
+    return { providerId: provider.id, model, signedIn: payload.signedIn === true };
   } catch {
     return null;
   }
@@ -271,7 +281,11 @@ export interface NavigationAskStreamResult {
  */
 export async function consumeNavigationAskStream(
   response: Response,
-  options: { onDelta?: (delta: string, accumulated: string) => void } = {},
+  options: {
+    onDelta?: (delta: string, accumulated: string) => void;
+    /** `meta` 事件：服务端告知是否允许“首句完整即提前播报”（仅无工具的导航短答）。 */
+    onMeta?: (meta: { earlyAnswer: boolean }) => void;
+  } = {},
 ): Promise<NavigationAskStreamResult> {
   const reader = response.body?.getReader();
   if (!reader) {
@@ -291,6 +305,9 @@ export async function consumeNavigationAskStream(
           text += delta;
           options.onDelta?.(delta, text);
         }
+      } else if (event === 'meta') {
+        const meta = (data ?? {}) as { earlyAnswer?: unknown };
+        options.onMeta?.({ earlyAnswer: meta.earlyAnswer === true });
       } else if (event === 'reset') {
         text = '';
       } else if (event === 'error') {
@@ -354,6 +371,43 @@ export function extractNavigationAskSentence(
     return '';
   }
   const limit = Math.max(8, Math.floor(maxChars));
+  const text = normalizeNavigationAskAnswerText(raw);
+  if (!text) {
+    return '';
+  }
+
+  const sentence = takeFirstSentence(text) ?? text;
+  if (sentence.length <= limit) {
+    return sentence;
+  }
+  return truncateNavigationAskSentence(sentence, limit);
+}
+
+/**
+ * 流式回答中提前取“已经完整的第一句”：只有第一句出现句末标点时才返回。
+ * 用于在模型继续输出后续内容（或仍在流式生成）时就让回答语音尽早开始；
+ * 不会返回半句，也不会在流结束时替代完整提取逻辑。
+ */
+export function extractNavigationAskCompletedSentence(
+  raw: string,
+  maxChars: number = navigationAskAnswerMaxChars,
+): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const limit = Math.max(8, Math.floor(maxChars));
+  const text = normalizeNavigationAskAnswerText(raw);
+  if (!text) {
+    return null;
+  }
+  const sentence = takeFirstSentence(text, { requireTerminator: true });
+  if (!sentence) {
+    return null;
+  }
+  return sentence.length <= limit ? sentence : truncateNavigationAskSentence(sentence, limit);
+}
+
+function normalizeNavigationAskAnswerText(raw: string): string {
   let text = raw.replace(/\r\n?/g, '\n');
 
   // 卡片/代码块整段丢弃（```ui ... ```），追问标记及其后内容丢弃。
@@ -368,19 +422,13 @@ export function extractNavigationAskSentence(
   text = text.replace(/^\s{0,3}(?:[-*+•]|\d+[.)、])\s+/gm, ' ');
   text = text.replace(/^\s{0,3}>\s?/gm, ' ');
   text = text.replace(/[*_`~]+/g, '');
-  text = text.replace(/\s+/g, ' ').trim();
-  if (!text) {
-    return '';
-  }
-
-  const sentence = takeFirstSentence(text);
-  if (sentence.length <= limit) {
-    return sentence;
-  }
-  return truncateNavigationAskSentence(sentence, limit);
+  return text.replace(/\s+/g, ' ').trim();
 }
 
-function takeFirstSentence(text: string): string {
+function takeFirstSentence(
+  text: string,
+  options: { requireTerminator?: boolean } = {},
+): string | null {
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
     if (char === '。' || char === '！' || char === '？' || char === '!' || char === '?') {
@@ -398,7 +446,7 @@ function takeFirstSentence(text: string): string {
       }
     }
   }
-  return text.trim();
+  return options.requireTerminator ? null : text.trim();
 }
 
 function truncateNavigationAskSentence(sentence: string, limit: number): string {

@@ -36,7 +36,7 @@
 ## 3. 使用方法
 
 前置条件：本地 Web 服务已启动（默认 `http://127.0.0.1:3300`），且
-`YCT_LOCAL_ADMIN_AUTH_ENABLED` 未被关闭（仅回环地址可用本地管理员登录）。
+`YCT_LOCAL_ADMIN_AUTH_ENABLED` 未被关闭（仅回环地址可用管理员 Token 登录弹窗或保留的本地管理员接口）。
 
 ```bash
 # 先看差异，不写入
@@ -61,7 +61,7 @@ node scripts/sync-production-runtime-data.mjs --skip-transit --skip-schedules
 - 运行前请备份 `apps/web/.yct-data`（尤其是 `map-spatial-profile-store.json`、
   `transit-data-store.json`、`travel-schedule-revision-store.json`、`map-marker-public-snapshot.json`）；
 - 同步会通过本地后台写入审计事件并创建新的修订版本，不要在共享或生产环境执行；
-- 本地管理员登录仅回环地址可用，不要为此开放公网访问；
+- 本地管理员入口（管理员 Token 登录弹窗 / 保留的本地管理员接口）仅回环地址可用，不要为此开放公网访问；
 - 生产端“已发布”线路/班次可能落后于其旧数据源：脚本会以生产端**公开线路集合**为准归档
   本地多出来的线路，但班次的服务分组仍可能与生产端手工调整后的修订不同。
 

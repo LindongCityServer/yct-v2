@@ -6,7 +6,10 @@ import { appPath } from './app-paths';
  * 问一问语音输入的浏览器侧实现：
  * 麦克风采集 → 单声道 PCM → 重采样到 16 kHz → 16 位 PCM WAV → /api/assistant/transcribe。
  *
- * DeepSeek ASR 只接受 16 位 PCM WAV 或 Ogg Opus，且单次不超过 120 秒 / 8 MiB。
+ * 浏览器统一输出 16 位 PCM WAV，服务端按用户配置的服务商分发：
+ * - DeepSeek /v1/tools/asr（≤120 秒、≤8 MiB）
+ * - GLM glm-asr-2512（≤30 秒，服务端会按 29 秒切片；≤25 MB）
+ * - MiMo mimo-v2.5-asr（wav/mp3，base64 ≤10 MB）
  * MediaRecorder 在 Chrome 上默认输出 WebM、Safari 输出 MP4，都不能直接上传，
  * 因此这里用 Web Audio 直接采集 PCM，结束时自己编码 WAV。
  */
@@ -243,10 +246,14 @@ export class AssistantVoiceRecorder {
   }
 }
 
-/** 请求服务端转写；Key 只在使用 DeepSeek 时由访客提供，否则交给站点默认 Key。 */
+/**
+ * 请求服务端转写。
+ * - 带访客 Key 时同时传 providerId，服务端使用该服务商的 ASR（匿名也可用）；
+ * - 不带 Key（已登录）时由服务端按站点默认服务商回退站点语音 Key。
+ */
 export async function transcribeAssistantVoice(
   audio: Blob,
-  options: { apiKey?: string; signal?: AbortSignal } = {},
+  options: { apiKey?: string; providerId?: string; signal?: AbortSignal } = {},
 ): Promise<AssistantVoiceTranscript> {
   const form = new FormData();
   form.append('file', audio, 'question.wav');
@@ -254,6 +261,9 @@ export async function transcribeAssistantVoice(
   const apiKey = options.apiKey?.trim();
   if (apiKey) {
     headers['x-yct-provider-key'] = apiKey;
+    if (options.providerId?.trim()) {
+      headers['x-yct-provider-id'] = options.providerId.trim();
+    }
   }
 
   let response: Response;

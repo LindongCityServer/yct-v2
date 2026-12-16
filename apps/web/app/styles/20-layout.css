@@ -2582,6 +2582,48 @@
   line-height: 1.45;
 }
 
+.account-admin-token-modal {
+  display: grid;
+  gap: var(--yct-space-3);
+  max-width: 560px;
+}
+
+.account-admin-token-modal-body {
+  display: grid;
+  gap: var(--yct-space-2);
+}
+
+.account-admin-token-modal-body input {
+  min-height: var(--yct-field-height);
+  padding: 0 var(--yct-space-3);
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface-panel);
+  color: var(--yct-color-text);
+  font: inherit;
+  transition:
+    border-color var(--yct-motion-duration-fast) var(--yct-motion-easing-standard),
+    box-shadow var(--yct-motion-duration-fast) var(--yct-motion-easing-standard);
+}
+
+.account-admin-token-modal-body input:focus-visible {
+  border-color: var(--yct-color-primary);
+  outline: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--yct-color-primary) 18%, transparent);
+}
+
+.account-admin-token-modal-body small {
+  line-height: 1.45;
+}
+
+.account-admin-token-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--yct-space-2);
+  margin-top: var(--yct-space-2);
+}
+
 .admin-operations-panel {
   display: grid;
   gap: var(--yct-space-4);

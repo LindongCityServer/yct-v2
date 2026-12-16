@@ -562,6 +562,36 @@ test('成功：以 Token 创建者身份建立会话，生成 YctUserLink，并�
   assert.equal(JSON.stringify(tokens).includes(localToken), false, 'Token 仓储列表不应含明文');
 });
 
+test('JSON 弹窗登录：成功返回已登录用户并写入会话 Cookie（无需整页表单跳转）', async () => {
+  const response = await localAdminTokenRoute(
+    createJsonRequest({ token: localToken }, { origin: 'http://localhost' }),
+  );
+  assert.equal(response.status, 200);
+  const payload = (await response.json()) as {
+    ok?: boolean;
+    authStatus?: string;
+    user?: {
+      id?: string;
+      username?: string;
+      serverAccountName?: string;
+      serverAccountVerified?: boolean;
+    };
+  };
+  assert.equal(payload.ok, true);
+  assert.equal(payload.authStatus, 'login_success');
+  assert.equal(payload.user?.id, 'FisheyeArtist59');
+  assert.equal(payload.user?.username, 'FisheyeArtist59');
+  assert.equal(payload.user?.serverAccountName, 'FisheyeArtist59');
+  assert.equal(payload.user?.serverAccountVerified, true);
+  assert.equal(JSON.stringify(payload).includes(localToken), false, 'JSON 响应不应回显 Token');
+  const sessionId = sessionCookieOf(response);
+  assert.ok(sessionId, 'JSON 登录也应写入会话 Cookie');
+  const session = await readYctServerSession(sessionId);
+  assert.ok(session);
+  assert.equal(session.ldpassSession.authenticated, true);
+  assert.equal(session.ldpassSession.user?.username, 'FisheyeArtist59');
+});
+
 test('绑定快照优先：已有已验证服务器账号时不被 Token 所有者用户名覆盖', async () => {
   const response = await localAdminTokenRoute(
     createFormRequest({ token: linkedToken }, { origin: 'http://localhost' }),

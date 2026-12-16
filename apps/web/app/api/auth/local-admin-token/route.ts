@@ -200,11 +200,29 @@ export async function POST(request: NextRequest) {
   }
 
   const serverSession = await createYctServerSession({ ldpassSession: session, snapshot });
-  const accountUrl = withAuthStatus(
-    new URL(appPath('/account'), resolveLocalAdminRedirectOrigin(request, origin)),
-    'login_success',
-  );
-  const response = NextResponse.redirect(accountUrl, 303);
+  // 表单提交保持 303 跳回账号页；弹窗内的 JSON 请求直接返回已登录用户并写入会话 Cookie，
+  // 由前端刷新账号页，避免把整页 HTML 当作登录结果。
+  const response = isForm
+    ? NextResponse.redirect(
+        withAuthStatus(
+          new URL(appPath('/account'), resolveLocalAdminRedirectOrigin(request, origin)),
+          'login_success',
+        ),
+        303,
+      )
+    : NextResponse.json(
+        {
+          ok: true,
+          authStatus: 'login_success',
+          user: {
+            id: identity.ldpassUserId,
+            username: identity.username,
+            serverAccountName: identity.serverAccountName,
+            serverAccountVerified: true,
+          },
+        },
+        { status: 200 },
+      );
   response.cookies.set(yctSessionCookieName, serverSession.id, sessionCookieOptions(false));
   return markResponseNoStore(response);
 }

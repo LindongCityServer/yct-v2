@@ -104,18 +104,19 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 
 网页版问一问自 2026-12-02 起只允许登录用户使用大模型回答；QQ 机器人没有浏览器登录态，改为用机器人 / 网页端共享的 HMAC secret 对请求体签名（`x-yct-bot-signature`，与物料渲染接口同一套 secret：机器人 `QQ_BOT_MATERIAL_SECRET` ↔ 网页 `YCT_QQ_MATERIAL_SECRET`）。**部署顺序：先升级机器人包，再部署网页包**；网页先上而机器人未升级时，机器人问一问会收到 `bot_signature_required` 并提示升级。网页端未配置该 secret 时机器人问一问返回 `bot_signature_required`（服务端 503）。
 
-## 网页版问一问的登录要求
+## 网页版问一问的访问要求
 
-2026-12-02 起，网页版问一问的**大模型回答**只允许登录用户使用：
+网页版问一问按“使用谁的 Key”决定访问条件（2026-12-17 起支持匿名 BYOK）：
 
-- 覆盖 `POST /api/assistant/chat`（聊天）、`POST /api/assistant/suggestions`（AI 推荐项）和 `POST /api/assistant/transcribe`（语音识别）；未登录返回 401 `login_required`，前端沿用站内统一的登录提示并跳转临东通登录。
-- 未登录访客仍可使用站内搜索、地图、班次、运营信息和常见问题，只是不能调用模型；访客即使自带模型 Key 也需要先登录。
+- **站点默认 Key**：只对已登录用户开放。`/api/assistant/chat`、`/api/assistant/transcribe`、`/api/assistant/tts` 未登录且未带访客 Key 时返回 401 `login_required`（语音接口为 `voice_key_missing`）；`/api/assistant/suggestions`（AI 推荐项）仍只允许登录用户。
+- **访客自带模型 Key（BYOK）**：匿名用户也可以使用模型回答、语音识别与大模型语音合成，费用记在访客自己的 Key 上；但匿名用户拿不到账号位置、个人资料、票券、后台数据等上下文，也不会调用需要登录的工具。匿名请求不会回退到站点默认 Key。
+- 未登录访客仍可使用站内搜索、地图、班次、运营信息和常见问题；导航页的实时导航、账号位置与登录专属工具仍要求登录。
 - QQ 机器人是独立渠道：使用机器人自己的模型 Key，并以共享 secret 签名证明请求来自机器人进程，不受网页登录限制；QQ 用户要用到本人位置 / Wiki 资料时仍需私聊绑定并验证服务器账号。
-- 嵌入模式（FluentOS / KJ OS）使用 `SameSite=None` 的独立会话 Cookie，读取登录态时会额外校验请求来自本站页面（同源 `Sec-Fetch-Site` 或本站 Origin），避免被跨站页面借用登录态。
+- 嵌入模式（FluentOS / KJ OS）使用 `SameSite=None` 的独立会话 Cookie，读取登录态时会额外校验请求来自本站页面（同源 `Sec-Fetch-Site` 或本站 Origin），避免被跨站页面借用登录态；跨站嵌入的匿名站点默认 Key 请求返回 403 `forbidden_origin`。访客自带 Key 的 BYOK 请求按“用访客自己的 Key”处理，不借用登录态。
 
 ## 网页版问一问的模型 Key
 
-网页版问一问优先使用访客自己配置的模型 Key；部署方也可以配置站点级默认模型，让登录后的访客无需填写 Key 直接提问（大模型回答仍要求登录，见上一节）：
+网页版问一问优先使用访客自己配置的模型 Key；部署方也可以配置站点级默认模型，让登录后的用户无需填写 Key 直接提问：
 
 | 环境变量                     | 说明                                                     |
 | ---------------------------- | -------------------------------------------------------- |
@@ -123,15 +124,47 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 | `YCT_WEB_ASSISTANT_PROVIDER` | 默认服务商：`deepseek` / `glm` / `mimo`，默认 `deepseek` |
 | `YCT_WEB_ASSISTANT_MODEL`    | 默认模型名；留空使用该服务商的默认模型                   |
 
-解析顺序：登录校验 → 访客 Key → 站点默认 Key → 401 `missing_key`。访客配置自己的 Key 时优先使用访客的，费用也记在访客账上。`GET /api/assistant/config` 只告诉浏览器“站点是否提供默认模型 + 服务商/模型”，不返回 Key；前端据此决定直接提问还是引导访客配置。
+解析顺序：登录校验 → 访客 Key（优先）→ 站点默认 Key（仅登录）→ 401。访客配置自己的 Key 时优先使用访客的，费用也记在访客账上；匿名用户没有站点默认 Key 兜底。`GET /api/assistant/config` 只告诉浏览器“站点是否提供默认模型 + 服务商/模型 + 当前是否已登录（`signedIn`）”，不返回 Key；前端据此决定直接提问、使用站点默认模型还是引导访客配置。
 
-使用站点默认 Key 时，聊天和推荐项接口按来源 IP 做进程内限流（聊天 8 次/分钟、推荐项 20 次/分钟）；公网部署仍应由 Nginx 或上游网关承担主要限流。聊天接口只接受 JSON 请求体，语音转写接口接受 multipart 上传，因此后者在使用站点默认 Key 时额外校验同源 `Origin`。
+使用站点默认 Key 时，聊天和推荐项接口按来源 IP 做进程内限流（聊天 8 次/分钟、推荐项 20 次/分钟）；语音识别 10 次/分钟、语音合成 30 次/分钟（独立计数桶）。BYOK 请求不占站点限流额度，公网部署仍应由 Nginx 或上游网关承担主要限流。聊天接口只接受 JSON 请求体，语音转写接口接受 multipart 上传，因此后者在使用站点默认 Key 时额外校验同源 `Origin`；TTS 同样校验同源 `Origin`。
 
-## 网页版问一问的语音输入
+## 网页版问一问的语音输入（ASR）与大模型语音合成（TTS）
 
-问一问的语音输入由 DeepSeek 语音识别（`POST https://api.deepseek.com/v1/tools/asr`）提供，接口说明见 [DeepSeek 语音识别](https://api-docs.deepseek.com/zh-cn/guides/asr/)。浏览器只在用户主动录音时采集麦克风，把单声道 PCM 重采样为 16 kHz、16 位 PCM WAV，再上传到 `/api/assistant/transcribe`；服务端只负责转发和错误映射，不保存录音。接口限制与计费以 DeepSeek 文档为准（单段不超过 120 秒 / 8 MiB，按音频时长计费）。
+语音输入支持 DeepSeek / GLM / MiMo 三家 ASR，大模型语音合成支持对应的三家 TTS。两者默认跟随访客在问一问里配置的模型服务商；请求也可以用 `x-yct-provider-id` 请求头或 `providerId` 字段（ASR 为 multipart 字段、TTS 为 JSON 字段）指定，请求头优先。**站点默认模式下忽略请求里的 providerId**，只使用站点配置的默认服务商与 Key，避免把站点 Key 发到别的服务商。
 
-触发方式（期间没有按下其他键，松开 Shift 结束录音并转写）：
+### 语音识别（ASR）
+
+浏览器只在用户主动录音时采集麦克风，把单声道 PCM 重采样为 16 kHz、16 位 PCM WAV，再上传到 `POST /api/assistant/transcribe`（multipart `file`）；服务端只负责转发和错误映射，不保存录音。各服务商适配：
+
+| 服务商   | 上游接口                                             | 音频/限制                                                                                                                                              |
+| -------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| DeepSeek | `POST /v1/tools/asr`（`file`，Bearer）               | WAV / Ogg；单段 ≤120 秒 / 8 MiB；返回 `{text,duration_ms}`                                                                                             |
+| GLM      | `POST /audio/transcriptions`（`model=glm-asr-2512`） | WAV / MP3；单段 ≤30 秒 / 25 MB。超过 30 秒的 16 位 PCM WAV 会在服务端按 ≤29 秒分段、顺序识别并拼接文本；无法安全切分的超长音频返回 `400 invalid_audio` |
+| MiMo     | `POST /chat/completions`（`model=mimo-v2.5-asr`）    | WAV / MP3，`input_audio` data URL，base64 ≤10 MB；`asr_options.language='auto'`；从 `choices[0].message.content` 取文本                                |
+
+路由层统一限制上传音频与 multipart 体积（8 MiB + 256 KiB 余量）；超过返回 `413 audio_too_large`。客户端只负责展示结果与把错误码归一为配置/Key/音频/网络等提示。
+
+访问与 Key 优先级：
+
+1. 访客自带 Key（`x-yct-provider-key` + 可选 `x-yct-provider-id`）：匿名也允许，不校验来源、不占站点限流；不能回退站点默认 Key。
+2. 没有访客 Key 时必须登录，再使用站点默认语音 Key：DeepSeek 优先 `YCT_DEEPSEEK_ASR_KEY`，其次 `YCT_WEB_ASSISTANT_KEY`，最后 `DEEPSEEK_API_KEY`；GLM / MiMo 使用 `YCT_WEB_ASSISTANT_KEY`。没有站点 Key 时返回 401 `voice_key_missing`。
+3. 站点默认 Key 请求只接受同源浏览器来源（校验 `Origin` 与 Host；反向代理需要保留 Host，或配置 `x-forwarded-host` / `YCT_PUBLIC_SITE_URL`），并按来源 IP 做进程内限流（ASR 10 次/分钟）。
+
+匿名无 Key 的 ASR 返回 401 `voice_key_missing`（不是 `login_required`），前端提示配置自己的 Key 或登录使用站点默认模型。
+
+### 大模型语音合成（TTS）
+
+`POST /api/assistant/tts` 接收 JSON `{ text, providerId?, gender?, language? }`，返回原始 `audio/wav`（`Cache-Control: no-store`、`X-Robots-Tag: noindex`）；失败返回 `{ error: { code, message } }`。文本先 trim，最长 1024 字符；请求体 ≤32 KiB；音频上限 32 MB。
+
+| 服务商   | 上游接口与请求体                                                                                                                                                         | 音色                                                                |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| DeepSeek | `POST /v1/tools/tts`：`{text, voice_id, format:'wav', filter_markdown:true}`，直接返回 wav                                                                               | `stella`（女）/ `tide`（男）                                        |
+| GLM      | `POST /audio/speech`：`{model:'glm-tts', input, voice, response_format:'wav', speed:1, volume:1}`                                                                        | `tongtong`（女）/ `xiaochen`（男）                                  |
+| MiMo     | `POST /chat/completions`：`{model:'mimo-v2.5-tts', messages:[{role:'assistant',content}], audio:{format:'wav',voice}}`；音频在 `choices[0].message.audio.data`（base64） | 中文：`冰糖`（女）/ `苏打`（男）；英文：`Chloe`（女）/ `Milo`（男） |
+
+`gender` 缺省或 `auto` 取女声；`language` 缺省/`zh`/`auto` 用中文音色，`en` 选英文音色（仅 MiMo 有独立英文音色），`yue` 用中文音色并在 MiMo 文本前加 `(粤语)` 风格标签。访问策略与 ASR 相同（匿名 BYOK 允许；无访客 Key 时登录 + 站点默认 + 同源 + 按 IP 限流 30 次/分钟）；站点 TTS 只使用 `YCT_WEB_ASSISTANT_KEY`，不使用旧的 `YCT_DEEPSEEK_ASR_KEY` 回退。上游 4xx/5xx、超时、空音频等统一映射为 `invalid_request` / `invalid_key` / `too_large` / `rate_limited` / `timeout` / `provider_error`。
+
+触发语音输入的方式（期间没有按下其他键，松开 Shift 结束录音并转写）：
 
 - 问一问浮层或 `/ask` 页面已打开、输入框未聚焦时，按住 Shift 1 秒；
 - 任意页面双击 Shift，并按住第二下 1 秒（输入框聚焦时单按 Shift 不触发，这条双击按住仍可用）；
@@ -140,17 +173,18 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 
 焦点在输入框里时不会响应单次长按 Shift，避免和输入法、大小写输入冲突；普通双击 Shift 打开问一问的既有行为保留。转写结果写入输入框，不会自动发送。
 
-语音识别 Key 的优先级：
+### 导航页大模型语音播报（LLM TTS）
 
-1. 访客在账号设置里配置的 DeepSeek Key（服务商选 DeepSeek 时自动复用）；
-2. 站点级专用语音 Key `YCT_DEEPSEEK_ASR_KEY`；
-3. 站点默认聊天 Key `YCT_WEB_ASSISTANT_KEY`（仅当默认服务商是 DeepSeek）；
-4. 环境里已有的 `DEEPSEEK_API_KEY`；
-5. 都没有时返回 `voice_key_missing`，界面提示配置 Key。
+导航页「更多」里新增**大模型语音播报（实验）**开关，默认关闭；开启后导航起播句、动作提醒、近提醒、回答、手势提醒等语音都改走当前模型服务商（跟随问一问的模型服务商配置）的 TTS：
 
-使用站点默认 Key 时，`/api/assistant/transcribe` 只接受同源浏览器请求（校验 `Origin` 与 Host；反向代理需要保留 Host，或配置 `x-forwarded-host` / `YCT_PUBLIC_SITE_URL`），并按来源 IP 做进程内限流（每分钟 10 次）；公网部署仍应由 Nginx 或上游网关承担主要限流。
+- 匿名用户只有在配置了自己的模型 Key 时可用；已登录用户可使用站点默认模型。没有可用配置时开关禁用并提示先配置 Key 或登录。
+- 请求按句/分句切段（中文约 24 字、英文约 64 字符），首段先合成先播，播放当前段时预取下一段；起播句不再等整段长文本合成完成才开始播放。
+- 交给 TTS 前把阿拉伯数字改写成对应语言读法：中文/粤语用汉字数字（时间、百分比、小数、量词前的“两”等），英文用英文数词；避免模型把数字按字符或错误语言读出。
+- 语言跟随「语音语言」：DeepSeek / MiMo 支持切换（DeepSeek 自动识别语种，MiMo 用中英文音色并可用 `(粤语)` 风格标签切粤语）；GLM 接口无语言参数、只有中文音色，切换时保持默认并**禁用语言控件**（显示当前锁定提示），不会假装切换。
+- 失败（网络/服务异常/解码失败）时回退浏览器系统语音，只补播未播放的剩余片段，并提示一次已回退；用户打断/近提醒打断时立即停止当前片段，回答续播仍从句首开始。
+- 导航页问一问走**快答预算**：DeepSeek / MiMo 与可关闭思考的 GLM 模型会传 `thinking: { type: 'disabled' }`；GLM-5.3/5.4 等强制思考模型无法关闭，导航快答会自动改用同系列可关闭思考的 `glm-4-flash`（普通页面仍使用用户所选模型）。`max_tokens` 收紧到 600、单轮流超时 12 秒，系统提示要求直接给一句短答、不展示思考过程。对**不调用工具**的导航短答（服务端 `meta.earlyAnswer=true`），流式回答只要第一句完整就立即显示并开始播报，同时主动结束流，不等待后续句子或整段生成完成；这类短答以第一句为准，后续即使原本会触发校验/重试也按已完整首句结束。需要工具调用（可能 `reset` 或替换首句）的请求会等工具结果校验后再播。
 
-语音识别只负责把录音转成文字，不改变聊天侧的 Key 规则；语音转写同样要求登录（2026-12-02 起），未登录返回 401 `login_required`。
+站点默认语音 Key 的优先级（登录用户、没有访客 Key 时）：ASR 同上一节；TTS 只用 `YCT_WEB_ASSISTANT_KEY`。站点的 ASR / TTS 能力跟随 `YCT_WEB_ASSISTANT_PROVIDER`；部署了 DeepSeek 站点 Key 的旧环境仍走 DeepSeek ASR，其他服务商的站点 Key 需要同时配置对应的默认服务商与聊天 Key。
 
 ## 事件边界
 

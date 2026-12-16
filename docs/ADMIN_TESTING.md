@@ -1,19 +1,19 @@
 # 管理员侧测试说明
 
-更新时间：2026-12-16
+更新时间：2026-12-17
 
-本文档记录当前阶段如何测试雨城通 v2 的后台功能。生产后台身份来自真实 `ldpass` 会话；本地开发环境默认提供仅限回环地址的“本地管理员登录”和“管理员 Token 登录”，用于测试后台页面、写接口与需要真实账号身份的功能（如实时导航）。YCT 仍会同时接受本地管理员成员记录，以及 `ldpass` 会话中角色为 `admin` / `super_admin` 的 Active 用户。
+本文档记录当前阶段如何测试雨城通 v2 的后台功能。生产后台身份来自真实 `ldpass` 会话；本地开发环境默认提供仅限回环地址的“管理员 Token 登录”弹窗（原账号页“本地管理员登录”按钮已移除，仅保留 `/api/auth/local-admin` 接口供自动化/本地兜底），用于测试后台页面、写接口与需要真实账号身份的功能（如实时导航、站点默认模型）。YCT 仍会同时接受本地管理员成员记录，以及 `ldpass` 会话中角色为 `admin` / `super_admin` 的 Active 用户。
 
 ## 1. 前置条件
 
-本地开发默认启用本地管理员登录：
+本地开发默认启用本地管理员入口：
 
 ```powershell
 $env:YCT_LOCAL_ADMIN_AUTH_ENABLED = "1"
 pnpm web:dev:restart
 ```
 
-打开 `http://127.0.0.1:3300/account`，点击“本地管理员登录”即可建立本地超级管理员会话。该入口只接受 `localhost`、`127.0.0.1`、`0.0.0.0` 和 `::1`，不会在局域网地址或生产环境生效。
+打开 `http://127.0.0.1:3300/account`，点击“管理员 Token 登录”按钮打开弹窗，粘贴个人管理员 Token 并登录（见 §1.1）。该入口只接受 `localhost`、`127.0.0.1`、`0.0.0.0` 和 `::1`，不会在局域网地址或生产环境生效。
 
 部署或生产环境应明确关闭：
 
@@ -21,20 +21,20 @@ pnpm web:dev:restart
 YCT_LOCAL_ADMIN_AUTH_ENABLED=0
 ```
 
-即使误配置为 `1`，只有 `NODE_ENV=development` 才会启用本地管理员登录；生产构建和未设置开发环境的启动方式都会拒绝该入口。
+即使误配置为 `1`，只有 `NODE_ENV=development` 才会启用本地管理员入口；生产构建和未设置开发环境的启动方式都会拒绝该入口。
 
 - 已配置 `LDPASS_BASE_URL` 与 `LDPASS_CLIENT_ID`。
 - `ldpass` 中已有一个可登录的 Active 用户。
 - 测试用户在 `ldpass` 中完成登录后，YCT 能通过 `client-session` 读取到该用户。
 - 本地或服务器运行目录可写入 `.yct-data/`。
 
-如果没有配置 `ldpass`，本地后台仍可通过本地管理员登录测试；生产后台 API 和票务订单写接口应返回 `ldpass_not_configured`，这属于正确的安全边界。
+如果没有配置 `ldpass`，本地后台仍可通过管理员 Token 登录测试（或自动化直接调用保留的 `/api/auth/local-admin` 接口建立合成 `local-admin` 会话）；生产后台 API 和票务订单写接口应返回 `ldpass_not_configured`，这属于正确的安全边界。
 
 如果账号页回跳后显示 `session_cookie_missing` 或“雨城通没有收到临东通共享登录 Cookie”，优先检查 `ldpass` 生产环境是否配置了 `AUTH_COOKIE_DOMAIN=.shangxiaoguan.top`，并在重启 `ldpass` 后退出再重新登录。只在 `ldpass` 域名下能读到登录态、但 YCT 回调拿不到 `ldpass_session` 时，后台身份也无法建立。
 
 ### 1.1 管理员 Token 登录（仅本地开发；支持生产端个人 Token）
 
-用途：localhost 无法完成 `ldpass` 回调时，在本地用管理员个人 Token 建立 Token 创建者账号的会话（例如用自己的生产管理员账号测实时导航）。入口只在 `development` + `YCT_LOCAL_ADMIN_AUTH_ENABLED=1` + 回环/`YCT_LOCAL_ADMIN_ALLOWED_HOSTS` 放行的地址可用；生产环境 `localAdminAuthEnabled` 恒为 false，不会暴露。
+用途：localhost 无法完成 `ldpass` 回调时，在本地用管理员个人 Token 建立 Token 创建者账号的**正常已登录会话**（例如用自己的生产管理员账号测实时导航、账号状态、站点默认模型）。登录成功后浏览器即被视为已登录用户：`/api/account/status` 为 active、`/api/assistant/config` 的 `signedIn` 为 true，账号页显示该用户与退出入口，不再显示登录/Token 登录按钮。入口只在 `development` + `YCT_LOCAL_ADMIN_AUTH_ENABLED=1` + 回环/`YCT_LOCAL_ADMIN_ALLOWED_HOSTS` 放行的地址可用；生产环境 `localAdminAuthEnabled` 恒为 false，不会暴露。
 
 Token 来源有两种，按顺序识别：
 
@@ -44,7 +44,7 @@ Token 来源有两种，按顺序识别：
 使用步骤（生产 Token）：
 
 1. 在生产后台 `https://yct.shangxiaoguan.top/admin/api-tokens` 生成一个个人 Token，复制 `yct_admin_...` 明文（只显示一次）。
-2. 回到本地 `http://127.0.0.1:3300/account`，粘贴到“管理员 Token 登录”并提交。已登录状态也可直接提交，会覆盖当前浏览器会话。
+2. 回到本地 `http://127.0.0.1:3300/account`，点击“管理员 Token 登录”打开弹窗，粘贴并提交。弹窗里支持取消、Esc 关闭与错误提示；提交期间按钮禁用，登录失败不会关闭弹窗。已登录时账号页不再显示该按钮，如需切换账号请先退出雨城通（或直接调用登录接口覆盖会话）。
 3. 本地开发服务器先查本地 Token 仓储；未命中时调用生产 `GET {生产基地址}/api/admin/api-tokens`（`Authorization: Bearer <token>`）：
    - 401 → Token 无效/已过期/已撤销；403 → Owner 当前不是有效管理员；200 → 从 `viewer`（旧生产构建则从 Token 摘要的 `owner*` 字段）取得创建者 `ldpassUserId/username/role`；
    - 全局引导 Token 的 viewer 是 `remote-admin-api`，没有真实创建者，会被拒绝（提示使用个人 Token）；
@@ -55,7 +55,7 @@ Token 来源有两种，按顺序识别：
    3. 本地 `YctUserLink` 已验证快照 → Token 所有者用户名 → `YCT_LOCAL_ADMIN_USERNAME`。后两种回退只在本地开发环境视为已验证，不代表生产绑定。
    > 说明：普通管理员（非 super_admin）在生产部署 viewer 字段之前，`/api/admin/memberships` 会 403，现有普通管理员可读接口只返回 `displayName`（优先 LDpass 用户名），拿不到真实服务器账号；此时会回退 Token 所有者用户名。要让普通 admin Token 自动对应真实游戏账号，请部署下面的 viewer 字段改动。
    > 最小生产改动：`apps/web/app/api/admin/api-tokens/route.ts`（GET 的 viewer 读取 Token Owner 自己的 `YctUserLink` 绑定）与 `packages/contracts/src/ldpass.ts`（`viewer` 两个可选字段的类型）。本地开发机上的校验器/登录端点不需要部署到生产；生产只需让 `GET /api/admin/api-tokens` 返回这两个字段。
-5. 成功后本地以 Token 创建者身份建立会话；`serverAccountName/服务器账号已验证/管理员身份` 按上述结果写入。登录成功会写入/更新本地 `yct-user-links.json`（本地联调数据，不要提交）。
+5. 成功后本地以 Token 创建者身份建立会话并写入会话 Cookie；`serverAccountName/服务器账号已验证/管理员身份` 按上述结果写入。弹窗使用 JSON 请求，接口返回 `{ ok: true, authStatus: 'login_success', user }`，前端随后回到 `/account?auth=login_success`，服务端按已登录状态渲染账号页。登录成功会写入/更新本地 `yct-user-links.json`（本地联调数据，不要提交）。
 6. 要测实时导航：生产 Token 的 Owner 需有已验证服务器账号绑定。super_admin 在旧生产即可自动读取；普通 admin 需要生产先部署 viewer 绑定字段（或 Owner 用户名恰好等于游戏内玩家名）。
 
 配置（本地 `.env`，仅这个开发入口使用）：
@@ -74,9 +74,9 @@ YCT_LOCAL_ADMIN_TOKEN_VERIFY_TIMEOUT_MS=8000
 - 只接受个人管理员 Token；全局 `YCT_ADMIN_API_TOKEN` 没有创建者账号，会被拒绝。
 - Token 必须在登录时有效且未撤销/未过期；Owner 必须仍是 active 管理员。撤销/过期只阻止新的登录，已建立的本地浏览器会话不会自动失效（本地开发可接受），测试结束请退出登录或重启开发服务。
 - 管理员 Token 原本只代表后台 API 权限；换成本地浏览器会话后会额外具备该账号的用户侧能力（实时位置、票务等），所以**不要在生产环境开启**，也不要复制生产 Token 存储到本地。
-- 原有“本地管理员登录”保留作为无 Token 时的备用入口；它仍是合成 `local-admin` 身份（`serverAccountName=YCT_LOCAL_ADMIN_USERNAME`）。
-- 重置：在 `/account` 退出雨城通，或重新用本地管理员登录；`/admin/api-tokens` 可撤销测试 Token。
-- 校验：`pnpm admin:local-token:check`（14 项：门禁、错误跳转、会话/绑定、本地 Token、生产 Token mock 校验、viewer 绑定字段、旧生产 viewer 缺失回退、生产 `GET /api/admin/api-tokens` 的 viewer 字段、全局/403/5xx/网络失败、成员停用不继承管理员）。
+- 账号页不再显示“本地管理员登录”按钮；无 Token 的本地兜底改为直接调用 `POST /api/auth/local-admin`（合成 `local-admin` 身份，`serverAccountName=YCT_LOCAL_ADMIN_USERNAME`），仅自动化/本地应急使用。
+- 重置：在 `/account` 退出雨城通，或重新用管理员 Token 登录；`/admin/api-tokens` 可撤销测试 Token。
+- 校验：`pnpm admin:local-token:check`（15 项：门禁、错误跳转、会话/绑定、JSON 弹窗登录返回已登录用户并写入 Cookie、本地 Token、生产 Token mock 校验、viewer 绑定字段、旧生产 viewer 缺失回退、生产 `GET /api/admin/api-tokens` 的 viewer 字段、全局/403/5xx/网络失败、成员停用不继承管理员）。
 
 ## 2. 初始化首位管理员
 
@@ -163,7 +163,7 @@ curl.exe -I "https://yct.shangxiaoguan.top/api/auth/ldpass/start?check=$(Get-Dat
 - `/admin/map-poi`：公开 POI 投稿审核和发布。
 - `/admin/api-tokens`：管理员生成、查看、撤销自己的远程接口 Token；超级管理员可管理其他管理员。
 
-这些页面都需要真实 `ldpass` 登录态，并满足“YCT 本地管理员成员”或“`ldpass` 管理员角色”之一。未登录、未配置 `ldpass` 或非管理员用户访问时，应看到鉴权失败或权限不足，而不是后台数据。
+这些页面都需要真实登录会话（`ldpass` 登录，或本地开发用管理员 Token 登录建立的 Token 创建者会话），并满足“YCT 本地管理员成员”或“`ldpass` 管理员角色”之一。未登录、未配置 `ldpass` 或非管理员用户访问时，应看到鉴权失败或权限不足，而不是后台数据。
 
 ## 5. 最小验证路径
 

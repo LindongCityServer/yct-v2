@@ -13,6 +13,7 @@ import {
   buildNavigationAskFailureActions,
   consumeNavigationAskStream,
   createNavigationAskSseParser,
+  extractNavigationAskCompletedSentence,
   extractNavigationAskSentence,
   mapNavigationAskChatException,
   mapNavigationAskChatHttpError,
@@ -23,7 +24,7 @@ import {
   navigationAskFailureMessageKey,
   parseNavigationAskSseBlock,
   resolveNavigationAskAnswerMaxChars,
-  resolveNavigationAskVoiceApiKey,
+  resolveNavigationAskVoiceConfig,
   selectNavigationAskRuntime,
   type NavigationAskFailureCode,
 } from '../../apps/web/lib/navigation-ask/request';
@@ -50,6 +51,20 @@ import {
   decideNavigationAskPromptDuringAnswer,
   splitNavigationAskAnswerSentences,
 } from '../../apps/web/lib/navigation-ask/speech';
+import {
+  splitNavigationSpeechChunks,
+  verbalizeNavigationSpeechNumbers,
+} from '../../apps/web/lib/navigation-ask/speech-text';
+import {
+  defaultAssistantMaxTokens,
+  defaultAssistantStreamTimeoutMs,
+  isGlmForcedThinkingModel,
+  navigationFastAnswerMaxTokens,
+  navigationFastAnswerTimeoutMs,
+  navigationFastGlmFallbackModel,
+  resolveAssistantAnswerBudget,
+  resolveFastNavigationModel,
+} from '../../apps/web/lib/assistant/fast-answer';
 import {
   buildNavigationAskContextKey,
   buildNavigationAskPageContext,
@@ -1072,12 +1087,15 @@ test('SSE：只累积 delta，忽略 references/cards/followups；reset 清空�
     'event: done\ndata: {"ok":true}\n\n',
   ]);
   const deltas: string[] = [];
+  const metas: Array<{ earlyAnswer: boolean }> = [];
   const result = await consumeNavigationAskStream(response, {
     onDelta: (delta) => deltas.push(delta),
+    onMeta: (meta) => metas.push(meta),
   });
   assert.equal(result.error, undefined);
   assert.equal(result.text, '还有约 320 格、约 5 分钟。');
   assert.deepEqual(deltas, ['还有约 320 格', '、约 5 分钟。']);
+  assert.deepEqual(metas, [{ earlyAnswer: false }], 'meta 缺少 earlyAnswer 时默认不允许提前播报');
 
   // reset：丢弃工具调用前的半句。
   const resetResponse = await fakeSseResponse([
@@ -1100,6 +1118,30 @@ test('SSE：只累积 delta，忽略 references/cards/followups；reset 清空�
 
   // 流式响应没有 body 时抛错（由调用方映射为 failed）。
   await assert.rejects(() => consumeNavigationAskStream(new Response(null)), /没有返回可读/);
+});
+
+test('SSE meta earlyAnswer：仅明确 true 才允许首句提前播报（工具/重试路径不提前）', async () => {
+  const response = await fakeSseResponse([
+    'event: meta\ndata: {"earlyAnswer":true,"model":"deepseek-v4-flash"}\n\n',
+    'event: delta\ndata: {"text":"前方左转。"}\n\n',
+    'event: done\ndata: {"ok":true}\n\n',
+  ]);
+  const metas: Array<{ earlyAnswer: boolean }> = [];
+  await consumeNavigationAskStream(response, { onMeta: (meta) => metas.push(meta) });
+  assert.deepEqual(metas, [{ earlyAnswer: true }]);
+
+  const nonBoolean = await fakeSseResponse([
+    'event: meta\ndata: {"earlyAnswer":"true"}\n\n',
+    'event: meta\ndata: {"earlyAnswer":false}\n\n',
+    'event: meta\ndata: {"earlyAnswer":1}\n\n',
+  ]);
+  const strictMetas: Array<{ earlyAnswer: boolean }> = [];
+  await consumeNavigationAskStream(nonBoolean, { onMeta: (meta) => strictMetas.push(meta) });
+  assert.deepEqual(
+    strictMetas,
+    [{ earlyAnswer: false }, { earlyAnswer: false }, { earlyAnswer: false }],
+    '只有布尔 true 才放行提前播报',
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1168,7 +1210,7 @@ test('请求体：单轮、无历史/引用/channel，page 带 navigation', () =
   assert.equal(longRequest.body.messages[0]?.content.length, 500);
 });
 
-test('运行时选择：访客 Key 优先、站点默认兜底、都没有返回 null', () => {
+test('运行时选择：访客 Key 优先；站点默认仅登录可用；匿名无 Key 返回 null', () => {
   const visitorConfig = {
     providerId: 'deepseek' as const,
     model: 'deepseek-v4-flash',
@@ -1181,7 +1223,11 @@ test('运行时选择：访客 Key 优先、站点默认兜底、都没有返回
     source: 'visitor',
   });
   assert.deepEqual(
-    selectNavigationAskRuntime(visitorConfig, { providerId: 'glm', model: 'glm-4-flash' }),
+    selectNavigationAskRuntime(visitorConfig, {
+      providerId: 'glm',
+      model: 'glm-4-flash',
+      signedIn: true,
+    }),
     {
       providerId: 'deepseek',
       model: 'deepseek-v4-flash',
@@ -1189,20 +1235,39 @@ test('运行时选择：访客 Key 优先、站点默认兜底、都没有返回
       source: 'visitor',
     },
   );
-  assert.deepEqual(selectNavigationAskRuntime(null, { providerId: 'glm', model: 'glm-4-flash' }), {
-    providerId: 'glm',
-    model: 'glm-4-flash',
-    source: 'site',
-  });
+  assert.deepEqual(
+    selectNavigationAskRuntime(null, {
+      providerId: 'glm',
+      model: 'glm-4-flash',
+      signedIn: true,
+    }),
+    {
+      providerId: 'glm',
+      model: 'glm-4-flash',
+      source: 'site',
+    },
+  );
+  // 匿名用户即使站点配置了默认模型，也不能回退站点 Key。
+  assert.equal(
+    selectNavigationAskRuntime(null, {
+      providerId: 'glm',
+      model: 'glm-4-flash',
+      signedIn: false,
+    }),
+    null,
+  );
   assert.equal(selectNavigationAskRuntime(null, null), null);
 
-  // 语音转写：只有访客配置为 DeepSeek 时才复用其 Key，其他服务商交给站点默认语音 Key。
-  assert.equal(resolveNavigationAskVoiceApiKey(visitorConfig), 'sk-visitor');
-  assert.equal(
-    resolveNavigationAskVoiceApiKey({ providerId: 'glm', model: 'glm-4-flash', apiKey: 'sk-glm' }),
-    undefined,
+  // 语音转写/合成：访客配置跟随所选服务商；未配置时交给服务端按登录态回退站点默认 Key。
+  assert.deepEqual(resolveNavigationAskVoiceConfig(visitorConfig), {
+    providerId: 'deepseek',
+    apiKey: 'sk-visitor',
+  });
+  assert.deepEqual(
+    resolveNavigationAskVoiceConfig({ providerId: 'glm', model: 'glm-4-flash', apiKey: 'sk-glm' }),
+    { providerId: 'glm', apiKey: 'sk-glm' },
   );
-  assert.equal(resolveNavigationAskVoiceApiKey(null), undefined);
+  assert.equal(resolveNavigationAskVoiceConfig(null), undefined);
 });
 
 // ---------------------------------------------------------------------------
@@ -1271,7 +1336,7 @@ test('错误兜底：一行原因 + 去设置/去登录/打开完整问一问（
   const keyFailure = buildNavigationAskFailure('key_missing', '还有多远', tZh);
   assert.equal(
     keyFailure.message,
-    '语音识别还没有可用的 DeepSeek Key，请到设置里配置，或打开完整问一问。',
+    '语音识别需要配置自己的模型 Key（DeepSeek / GLM / MiMo），或登录后使用站点默认语音 Key。',
   );
   assert.deepEqual(
     keyFailure.actions.map((action) => action.kind),
@@ -1297,7 +1362,10 @@ test('错误兜底：一行原因 + 去设置/去登录/打开完整问一问（
   );
 
   const login = buildNavigationAskFailure('login_required', '下一段怎么走', tZh);
-  assert.equal(login.message, '语音问一问需要先用临东通登录。');
+  assert.equal(
+    login.message,
+    '使用站点默认语音需要先用临东通登录；也可以在问一问里配置自己的模型 Key。',
+  );
   assert.deepEqual(
     login.actions.map((action) => action.kind),
     ['login', 'openAsk'],
@@ -1609,4 +1677,191 @@ test('录音通知契约：true/false 成对且可重复调用不重复通知', 
   notify(true);
   notify(false);
   assert.deepEqual(calls, [true, false, true, false]);
+});
+
+// ---------------------------------------------------------------------------
+// 11. 导航语音延迟优化：快答预算、第一句提前完成、数字口语化、TTS 分句
+// ---------------------------------------------------------------------------
+
+test('流式第一句提前完成：仅在句末标点出现后返回，不返回半句或小数', () => {
+  assert.equal(extractNavigationAskCompletedSentence('前方左转。', 80), '前方左转。');
+  assert.equal(extractNavigationAskCompletedSentence('前方左转，', 80), null);
+  assert.equal(extractNavigationAskCompletedSentence('距离 3.5 公里。', 80), '距离 3.5 公里。');
+  assert.equal(
+    extractNavigationAskCompletedSentence('前方左转。后面还有很长的解释和更多内容。', 80),
+    '前方左转。',
+  );
+  assert.equal(
+    extractNavigationAskCompletedSentence('**前方左转**，随后直行[1]。还有后续。', 80),
+    '前方左转，随后直行。',
+  );
+  assert.equal(
+    extractNavigationAskCompletedSentence('Turn left. Then continue straight.', 120),
+    'Turn left.',
+  );
+  assert.equal(extractNavigationAskCompletedSentence('Thinking without end', 80), null);
+  const longSentence = `${'前面'.repeat(30)}。`;
+  const early = extractNavigationAskCompletedSentence(longSentence, 60);
+  assert.ok(early && early.endsWith('…'), '超长完整句按上限截断且带省略号');
+});
+
+test('语音数字口语化：中文/粤语汉字读法、英文数词、时间/百分比/小数/量词两', () => {
+  assert.equal(
+    verbalizeNavigationSpeechNumbers(
+      '开始导航。全程约 4100 格，约 8 分钟。 前方约 40 格，到达上车点。',
+      'zh',
+    ),
+    '开始导航。全程约四千一百格，约八分钟。前方约四十格，到达上车点。',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('再走 2 分钟，约 3.5 公里，完成 50%。', 'zh'),
+    '再走两分钟，约三点五公里，完成百分之五十。',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('22:05 出发，2 路车，3 号线。', 'zh'),
+    '二十二点零五分出发，二路车，三号线。',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('8:00 出发，K881 路。', 'zh'),
+    '八点整出发，K八百八十一路。',
+  );
+  assert.equal(verbalizeNavigationSpeechNumbers('约 40 格。', 'yue'), '约四十格。');
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('In about 4100 blocks, walk 2 minutes.', 'en'),
+    'In about four thousand one hundred blocks, walk two minutes.',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('Turn at 22:05, 3.5 km, 50%.', 'en'),
+    'Turn at twenty-two oh five, three point five km, fifty percent.',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('Route K881 and 02 stops.', 'en'),
+    'Route K eight hundred eighty-one and zero two stops.',
+  );
+});
+
+test('TTS 分句：起播句、提醒与长句按句/分句切开，片段不超过上限', () => {
+  assert.deepEqual(
+    splitNavigationSpeechChunks(
+      '开始导航。全程约四千一百格，约八分钟。前方约四十格，到达上车点。',
+      { language: 'zh' },
+    ),
+    ['开始导航。', '全程约四千一百格，约八分钟。', '前方约四十格，到达上车点。'],
+  );
+  assert.deepEqual(
+    splitNavigationSpeechChunks('长按屏幕任意位置，可以问一问；电脑上双击并按住 Shift 也可以。', {
+      language: 'zh',
+    }),
+    ['长按屏幕任意位置，可以问一问；', '电脑上双击并按住 Shift 也可以。'],
+  );
+  const longZh = '前方路口左转，随后沿主路直行约四百米，在下一个路口右转，最后到达终点。';
+  const zhChunks = splitNavigationSpeechChunks(longZh, { language: 'zh' });
+  assert.ok(zhChunks.length >= 2);
+  assert.ok(zhChunks.every((chunk) => chunk.length <= 24));
+  assert.equal(zhChunks.join(''), longZh);
+  const english =
+    'Start navigation. The route is about four thousand one hundred blocks, then turn left at the next intersection.';
+  const enChunks = splitNavigationSpeechChunks(english, { language: 'en' });
+  assert.ok(enChunks.length >= 2);
+  assert.ok(enChunks.every((chunk) => chunk.length <= 64));
+  assert.ok(enChunks[0]!.endsWith('.'));
+  assert.ok(enChunks.includes('Start navigation.'));
+  const startEnChunks = splitNavigationSpeechChunks(
+    'Starting navigation. Total trip: about four thousand one hundred blocks, about eight minutes.',
+    { language: 'en' },
+  );
+  assert.ok(
+    startEnChunks.some((chunk) => chunk.includes('Total trip: about')),
+    '英文分句合并后保留冒号后的空格',
+  );
+  assert.ok(startEnChunks.every((chunk) => !chunk.includes(':about')));
+  assert.deepEqual(splitNavigationSpeechChunks('   '), []);
+});
+
+test('导航快答预算：DeepSeek/MiMo/普通 GLM 关闭思考；GLM 强制思考模型不传 disabled', () => {
+  assert.equal(isGlmForcedThinkingModel('glm-5.3'), true);
+  assert.equal(isGlmForcedThinkingModel('glm-5.3-flash'), true);
+  assert.equal(isGlmForcedThinkingModel('glm-5.4'), true);
+  assert.equal(isGlmForcedThinkingModel('glm-4-flash'), false);
+
+  const deepseek = resolveAssistantAnswerBudget({
+    providerId: 'deepseek',
+    model: 'deepseek-v4-flash',
+    fastNavigation: true,
+  });
+  assert.equal(deepseek.thinking?.type, 'disabled');
+  assert.equal(deepseek.maxTokens, navigationFastAnswerMaxTokens);
+  assert.equal(deepseek.timeoutMs, navigationFastAnswerTimeoutMs);
+
+  const glm = resolveAssistantAnswerBudget({
+    providerId: 'glm',
+    model: 'glm-4-flash',
+    fastNavigation: true,
+  });
+  assert.equal(glm.thinking?.type, 'disabled');
+
+  const forcedGlm = resolveAssistantAnswerBudget({
+    providerId: 'glm',
+    model: 'glm-5.3',
+    fastNavigation: true,
+  });
+  assert.equal(forcedGlm.thinking, undefined);
+  assert.equal(forcedGlm.maxTokens, navigationFastAnswerMaxTokens);
+
+  const mimo = resolveAssistantAnswerBudget({
+    providerId: 'mimo',
+    model: 'mimo-v2.6-pro',
+    fastNavigation: true,
+  });
+  assert.equal(mimo.thinking?.type, 'disabled');
+
+  const normal = resolveAssistantAnswerBudget({
+    providerId: 'deepseek',
+    model: 'deepseek-v4-flash',
+  });
+  assert.equal(normal.thinking, undefined);
+  assert.equal(normal.maxTokens, defaultAssistantMaxTokens);
+  assert.equal(normal.timeoutMs, defaultAssistantStreamTimeoutMs);
+
+  // 导航快答遇到强制思考的 GLM 模型：改用可关闭思考的快速模型；普通页面保持原模型。
+  assert.equal(
+    resolveFastNavigationModel({
+      providerId: 'glm',
+      model: 'glm-5.3',
+      fastNavigation: true,
+    }),
+    navigationFastGlmFallbackModel,
+  );
+  assert.equal(
+    resolveFastNavigationModel({
+      providerId: 'glm',
+      model: 'glm-5.4',
+      fastNavigation: true,
+    }),
+    navigationFastGlmFallbackModel,
+  );
+  assert.equal(
+    resolveFastNavigationModel({
+      providerId: 'glm',
+      model: 'glm-4-flash',
+      fastNavigation: true,
+    }),
+    'glm-4-flash',
+  );
+  assert.equal(
+    resolveFastNavigationModel({
+      providerId: 'glm',
+      model: 'glm-5.3',
+      fastNavigation: false,
+    }),
+    'glm-5.3',
+  );
+  assert.equal(
+    resolveFastNavigationModel({
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro',
+      fastNavigation: true,
+    }),
+    'deepseek-v4-pro',
+  );
 });

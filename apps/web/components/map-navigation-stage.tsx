@@ -118,6 +118,17 @@ import {
   useNavigationAsk,
   type NavigationAskAnswerEvent,
 } from '../lib/navigation-ask/use-navigation-ask';
+import {
+  resolveNavigationAskRuntime,
+  type NavigationAskRuntime,
+} from '../lib/navigation-ask/request';
+import { synthesizeAssistantSpeech } from '../lib/client-assistant-tts';
+import { getAssistantProvider, type AssistantProviderId } from '../lib/assistant/providers';
+import {
+  splitNavigationSpeechChunks,
+  verbalizeNavigationSpeechNumbers,
+  type NavigationSpeechNumberLanguage,
+} from '../lib/navigation-ask/speech-text';
 import type { NavigationAskSnapshot } from '../lib/navigation-ask/types';
 import { Button, IconButton } from './ui/button';
 
@@ -527,6 +538,19 @@ function NavigationSimulationStage({
   const [askReminderEnabled, setAskReminderEnabled] = useState(true);
   const askReminderEnabledRef = useRef(true);
   askReminderEnabledRef.current = askReminderEnabled;
+  /** 大模型语音播报（实验性，默认关）：访客 Key 或已登录站点默认 Key 可用，失败回退系统语音。 */
+  const [llmTtsEnabled, setLlmTtsEnabled] = useState(false);
+  const llmTtsEnabledRef = useRef(false);
+  llmTtsEnabledRef.current = llmTtsEnabled;
+  const [llmTtsAvailable, setLlmTtsAvailable] = useState(false);
+  const [llmTtsProviderId, setLlmTtsProviderId] = useState<AssistantProviderId | null>(null);
+  const llmTtsRuntimeRef = useRef<NavigationAskRuntime | null>(null);
+  const llmTtsFallbackNotifiedRef = useRef(false);
+  const llmSpeechRef = useRef<{
+    abort: AbortController;
+    source: AudioBufferSourceNode | null;
+    resolvePlayback: (() => void) | null;
+  } | null>(null);
   /** 问一问录音期间冻结相机跟随，避免地图看起来仍在响应拖动。 */
   const askCameraFrozenRef = useRef(false);
   const askReminderBaselineRef = useRef(0);
@@ -541,6 +565,10 @@ function NavigationSimulationStage({
   const [voiceGender, setVoiceGender] = useState<NavigationVoiceGender>('auto');
   const [voiceLanguage, setVoiceLanguage] = useState<NavigationVoiceLanguage>('auto');
   const effectiveVoiceLanguage = normalizeNavigationVoiceLanguage(locale, voiceLanguage);
+  const llmTtsLanguageSwitchable = llmTtsProviderId
+    ? getAssistantProvider(llmTtsProviderId)?.ttsLanguageSwitch !== false
+    : true;
+  const llmTtsLanguageLocked = llmTtsEnabled && llmTtsAvailable && !llmTtsLanguageSwitchable;
   const voiceEnabled = voiceMode !== 'off';
   const voiceEnabledRef = useRef(true);
   voiceEnabledRef.current = voiceEnabled;
@@ -839,6 +867,18 @@ function NavigationSimulationStage({
     [getNavigationAudioContext],
   );
 
+  /**
+   * 刷新大模型语音播报可用性：访客 Key 优先；否则仅登录用户可使用站点默认模型。
+   * 匿名且没有访客 Key 时返回 null，开关保持不可用。
+   */
+  const refreshLlmTtsRuntime = useCallback(async (): Promise<NavigationAskRuntime | null> => {
+    const runtime = await resolveNavigationAskRuntime().catch(() => null);
+    llmTtsRuntimeRef.current = runtime;
+    setLlmTtsAvailable(Boolean(runtime));
+    setLlmTtsProviderId(runtime?.providerId ?? null);
+    return runtime;
+  }, []);
+
   const clearSpeechStartTimer = useCallback(() => {
     if (speechStartTimerRef.current !== null) {
       window.clearTimeout(speechStartTimerRef.current);
@@ -891,26 +931,58 @@ function NavigationSimulationStage({
     }
   }, [getNavigationAudioContext, reportAudioOutputProblem]);
 
-  const cancelCurrentSpeech = useCallback(() => {
-    pendingSpeechRef.current = null;
+  type NavigationSpeechOptions = {
+    owner: NavigationSpeechOwner;
+    cue?: boolean;
+    urgent?: boolean;
+    ignoreAskMute?: boolean;
+    ignoreVoiceMode?: boolean;
+    onEnd?: () => void;
+  };
+
+  const canUseBrowserSpeech = useCallback(
+    () =>
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      typeof window.SpeechSynthesisUtterance !== 'undefined',
+    [],
+  );
+
+  /** 停止当前浏览器/大模型播报，不改变待补播与回答续句状态。 */
+  const stopActivePlayback = useCallback(() => {
     clearSpeechStartTimer();
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      speakingRef.current = false;
-      currentUtteranceRef.current = null;
-      speechOwnerRef.current = null;
-      activeNavSpeechTextRef.current = '';
-      return;
+    const activeLlm = llmSpeechRef.current;
+    llmSpeechRef.current = null;
+    if (activeLlm) {
+      activeLlm.abort.abort();
+      if (activeLlm.source) {
+        try {
+          activeLlm.source.onended = null;
+          activeLlm.source.stop();
+        } catch {
+          // 音频源可能已经结束。
+        }
+      }
+      activeLlm.resolvePlayback?.();
+      activeLlm.resolvePlayback = null;
     }
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // 某些内嵌浏览器会在没有语音队列时抛错，忽略即可。
+    if (canUseBrowserSpeech()) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // 某些内嵌浏览器会在没有语音队列时抛错，忽略即可。
+      }
     }
     speakingRef.current = false;
     currentUtteranceRef.current = null;
     speechOwnerRef.current = null;
     activeNavSpeechTextRef.current = '';
-  }, [clearSpeechStartTimer]);
+  }, [canUseBrowserSpeech, clearSpeechStartTimer]);
+
+  const cancelCurrentSpeech = useCallback(() => {
+    pendingSpeechRef.current = null;
+    stopActivePlayback();
+  }, [stopActivePlayback]);
 
   /** 取消所有播报并中止回答/补播状态；关闭浮层、开始录音、切路线时使用。 */
   const cancelSpeech = useCallback(() => {
@@ -920,65 +992,31 @@ function NavigationSimulationStage({
     hadDeferredNavigationSpeechRef.current = false;
   }, [cancelCurrentSpeech]);
 
-  /**
-   * 统一的语音出口（导航/回答/近提醒/手势提醒共用同一套音色与语言选择）。
-   * - `ignoreVoiceMode`：回答与提醒语音独立于导航播报开关；
-   * - `ignoreAskMute`：回答/近提醒/提醒不受录音静音标志影响；
-   * - `urgent`：强制打断当前播报（先清空当前 utterance 引用，旧 onend 不会误触发续播）；
-   * - `onEnd`：当前句正常结束或出错后回调（回答续句、近提醒后续播回答、补播等）。
-   */
-  const startSpeech = useCallback(
+  /** 浏览器系统语音播放（默认路径）。 */
+  const startBrowserSpeech = useCallback(
     (
       text: string,
-      options: {
-        owner: NavigationSpeechOwner;
-        cue?: boolean;
-        urgent?: boolean;
-        ignoreAskMute?: boolean;
-        ignoreVoiceMode?: boolean;
-        onEnd?: () => void;
-      },
+      spokenText: string,
+      options: NavigationSpeechOptions,
+      languageSetting: NavigationVoiceLanguage,
     ): boolean => {
-      if (!speechSupportedRef.current) return false;
-      if (!options.ignoreAskMute && askVoiceMutedRef.current) return false;
-      if (!options.ignoreVoiceMode && !voiceEnabledRef.current) return false;
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
-      if (!text.trim()) return false;
-      if (speakingRef.current && !options.urgent) return false;
+      if (!canUseBrowserSpeech()) return false;
       const synth = window.speechSynthesis;
-      clearSpeechStartTimer();
-      if (options.urgent) {
-        try {
-          synth.cancel();
-        } catch {
-          // 忽略取消失败；后面的 speak 仍会尝试。
-        }
-        speakingRef.current = false;
-        currentUtteranceRef.current = null;
-        speechOwnerRef.current = null;
-        activeNavSpeechTextRef.current = '';
-      }
       try {
         // 部分浏览器在页面加载后异步补齐语音列表；真正开口前再取一次，确保选到自然语音。
         const currentVoices = synth.getVoices();
         if (currentVoices.length > 0) voicesRef.current = currentVoices;
-        // 仅改变语音文本：英语展开缩略词；粤语换成香港口语说法；展示文本保持原样。
-        const spokenText = isEnglishNavigationVoice(localeRef.current, voiceLanguageRef.current)
-          ? expandEnglishAbbreviationsForSpeech(text)
-          : isCantoneseNavigationVoice(localeRef.current, voiceLanguageRef.current)
-            ? localizeCantoneseSpeech(text)
-            : text;
         const utterance = new SpeechSynthesisUtterance(spokenText);
         // Edge 默认本地 Huihui 音色较生硬：在线优先自然语音，离线时退回本地语音。
         const voice = selectNavigationVoice(voicesRef.current, localeRef.current, {
           offline: isOffline(),
           gender: voiceGenderRef.current,
-          language: voiceLanguageRef.current,
+          language: languageSetting,
         });
         if (voice) {
           utterance.voice = voice;
         }
-        utterance.lang = navigationVoiceSpeechLanguage(localeRef.current, voiceLanguageRef.current);
+        utterance.lang = navigationVoiceSpeechLanguage(localeRef.current, languageSetting);
         utterance.rate = 1;
         utterance.volume = 1;
         currentUtteranceRef.current = utterance;
@@ -1031,7 +1069,199 @@ function NavigationSimulationStage({
         return false;
       }
     },
-    [clearSpeechStartTimer, playNavigationCue, reportAudioOutputProblem],
+    [canUseBrowserSpeech, clearSpeechStartTimer, playNavigationCue, reportAudioOutputProblem],
+  );
+
+  /**
+   * 大模型 TTS 播放（实验性开关）：按句/分句依次请求合成 wav，用已解锁的 Web Audio 播放；
+   * 首段先合成先播，播放当前段时预取下一段，避免等整段长文本合成完才开口。
+   * 失败或音频不可用时回退浏览器系统语音（只补播尚未播放的部分），保证回答/提醒尽量念出来。
+   */
+  const startLlmSpeech = useCallback(
+    (
+      text: string,
+      spokenText: string,
+      options: NavigationSpeechOptions,
+      language: NavigationSpeechNumberLanguage,
+      browserLanguageSetting: NavigationVoiceLanguage,
+    ): boolean => {
+      const runtime = llmTtsRuntimeRef.current;
+      if (!runtime) return false;
+      const chunks = splitNavigationSpeechChunks(spokenText, { language });
+      if (chunks.length === 0) return false;
+      const active: {
+        abort: AbortController;
+        source: AudioBufferSourceNode | null;
+        resolvePlayback: (() => void) | null;
+      } = {
+        abort: new AbortController(),
+        source: null,
+        resolvePlayback: null,
+      };
+      llmSpeechRef.current = active;
+      speakingRef.current = true;
+      speechOwnerRef.current = options.owner;
+      activeNavSpeechTextRef.current =
+        options.owner === 'nav' || options.owner === 'near' ? text : '';
+      const done = () => {
+        if (llmSpeechRef.current !== active) return;
+        llmSpeechRef.current = null;
+        speakingRef.current = false;
+        speechOwnerRef.current = null;
+        activeNavSpeechTextRef.current = '';
+        try {
+          options.onEnd?.();
+        } catch {
+          // 播报回调异常不应影响后续语音队列。
+        }
+      };
+      const fallbackToBrowser = (remainingSpoken: string, withCue: boolean) => {
+        if (llmSpeechRef.current !== active) return;
+        llmSpeechRef.current = null;
+        speakingRef.current = false;
+        speechOwnerRef.current = null;
+        activeNavSpeechTextRef.current = '';
+        if (!llmTtsFallbackNotifiedRef.current) {
+          llmTtsFallbackNotifiedRef.current = true;
+          publishToastRequested({
+            dedupeKey: 'navigation-llm-tts-fallback',
+            message: tRef.current('map.navigation.sound.llmTtsFallback'),
+            tone: 'info',
+          });
+        }
+        if (
+          remainingSpoken.trim() &&
+          canUseBrowserSpeech() &&
+          startBrowserSpeech(
+            text,
+            remainingSpoken,
+            { ...options, cue: withCue },
+            browserLanguageSetting,
+          )
+        ) {
+          return;
+        }
+        try {
+          options.onEnd?.();
+        } catch {
+          // 回调异常不影响后续。
+        }
+      };
+      void (async () => {
+        let currentIndex = 0;
+        try {
+          const fetchChunk = (index: number) =>
+            synthesizeAssistantSpeech({
+              text: chunks[index]!,
+              providerId: runtime.providerId,
+              apiKey: runtime.apiKey,
+              gender: voiceGenderRef.current,
+              language,
+              signal: active.abort.signal,
+            });
+          // 先发首段请求，再准备音频上下文，减少首段等待。
+          let nextPromise: Promise<ArrayBuffer> = fetchChunk(0);
+          nextPromise.catch(() => undefined);
+          const context = getNavigationAudioContext();
+          if (!context) throw new Error('audio context unavailable');
+          if (context.state === 'suspended') {
+            await context.resume().catch(() => undefined);
+          }
+          if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
+          if (context.state !== 'running') throw new Error('audio context blocked');
+          for (let index = 0; index < chunks.length; index += 1) {
+            currentIndex = index;
+            const audio = await nextPromise;
+            if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
+            if (index + 1 < chunks.length) {
+              nextPromise = fetchChunk(index + 1);
+              nextPromise.catch(() => undefined);
+            }
+            const buffer = await context.decodeAudioData(audio.slice(0));
+            if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
+            await new Promise<void>((resolve) => {
+              const source = context.createBufferSource();
+              source.buffer = buffer;
+              source.connect(context.destination);
+              active.source = source;
+              let settled = false;
+              const finishPlayback = () => {
+                if (settled) return;
+                settled = true;
+                active.source = null;
+                active.resolvePlayback = null;
+                resolve();
+              };
+              active.resolvePlayback = finishPlayback;
+              source.onended = finishPlayback;
+              if (index === 0 && options.cue) {
+                playNavigationCue();
+              }
+              source.start();
+            });
+            if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
+          }
+          done();
+        } catch {
+          if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
+          const remaining = chunks.slice(currentIndex).join(language === 'en' ? ' ' : '');
+          fallbackToBrowser(remaining, currentIndex === 0);
+        }
+      })();
+      return true;
+    },
+    [canUseBrowserSpeech, getNavigationAudioContext, playNavigationCue, startBrowserSpeech],
+  );
+
+  /**
+   * 统一的语音出口（导航/回答/近提醒/手势提醒共用同一套音色与语言选择）。
+   * - `ignoreVoiceMode`：回答与提醒语音独立于导航播报开关；
+   * - `ignoreAskMute`：回答/近提醒/提醒不受录音静音标志影响；
+   * - `urgent`：强制打断当前播报（先清空当前 utterance/音频引用，旧 onend 不会误触发续播）；
+   * - `onEnd`：当前句正常结束或出错后回调（回答续句、近提醒后续播回答、补播等）。
+   */
+  const startSpeech = useCallback(
+    (text: string, options: NavigationSpeechOptions): boolean => {
+      const llmAvailable = llmTtsEnabledRef.current && Boolean(llmTtsRuntimeRef.current);
+      if (!canUseBrowserSpeech() && !llmAvailable) return false;
+      if (!options.ignoreAskMute && askVoiceMutedRef.current) return false;
+      if (!options.ignoreVoiceMode && !voiceEnabledRef.current) return false;
+      if (!text.trim()) return false;
+      if (speakingRef.current && !options.urgent) return false;
+      clearSpeechStartTimer();
+      if (options.urgent) {
+        stopActivePlayback();
+      }
+      // 大模型 TTS 的服务商不支持切换语言时，保持默认并忽略已保存的语言选择；
+      // 支持切换时按所选语言选择音色、做对应语言的口语化（如粤语/英文缩写展开）。
+      const runtimeProvider = llmTtsRuntimeRef.current?.providerId;
+      const languageSwitchable = runtimeProvider
+        ? getAssistantProvider(runtimeProvider)?.ttsLanguageSwitch !== false
+        : true;
+      const languageSetting =
+        llmAvailable && !languageSwitchable ? 'auto' : voiceLanguageRef.current;
+      const english = isEnglishNavigationVoice(localeRef.current, languageSetting);
+      const cantonese = isCantoneseNavigationVoice(localeRef.current, languageSetting);
+      const ttsLanguage: NavigationSpeechNumberLanguage = english ? 'en' : cantonese ? 'yue' : 'zh';
+      const localizedText = english
+        ? expandEnglishAbbreviationsForSpeech(text)
+        : cantonese
+          ? localizeCantoneseSpeech(text)
+          : text;
+      // 交给 TTS 前把阿拉伯数字改成对应语言的读法，避免模型按字符/英文读数字。
+      const spokenText = verbalizeNavigationSpeechNumbers(localizedText, ttsLanguage);
+      if (llmAvailable) {
+        return startLlmSpeech(text, spokenText, options, ttsLanguage, languageSetting);
+      }
+      return startBrowserSpeech(text, spokenText, options, languageSetting);
+    },
+    [
+      canUseBrowserSpeech,
+      clearSpeechStartTimer,
+      startBrowserSpeech,
+      startLlmSpeech,
+      stopActivePlayback,
+    ],
   );
 
   const speakText = useCallback(
@@ -1282,13 +1512,14 @@ function NavigationSimulationStage({
         const freshVoices = window.speechSynthesis.getVoices();
         if (freshVoices.length > 0) voicesRef.current = freshVoices;
       }
-      if (voiceEnabledRef.current && !speechSupportedRef.current) {
+      const llmSpeechActive = llmTtsEnabledRef.current && Boolean(llmTtsRuntimeRef.current);
+      if (voiceEnabledRef.current && !speechSupportedRef.current && !llmSpeechActive) {
         publishToastRequested({
           dedupeKey: 'navigation-speech-unsupported',
           message: t('map.navigation.sound.unsupported'),
           tone: 'info',
         });
-      } else if (voiceEnabledRef.current && voicesRef.current.length === 0) {
+      } else if (voiceEnabledRef.current && !llmSpeechActive && voicesRef.current.length === 0) {
         publishToastRequested({
           dedupeKey: 'navigation-speech-no-voices',
           message: t('map.navigation.sound.noVoice'),
@@ -1481,13 +1712,14 @@ function NavigationSimulationStage({
       const freshVoices = window.speechSynthesis.getVoices();
       if (freshVoices.length > 0) voicesRef.current = freshVoices;
     }
-    if (voiceEnabledRef.current && !speechSupportedRef.current) {
+    const llmSpeechActive = llmTtsEnabledRef.current && Boolean(llmTtsRuntimeRef.current);
+    if (voiceEnabledRef.current && !speechSupportedRef.current && !llmSpeechActive) {
       publishToastRequested({
         dedupeKey: 'navigation-speech-unsupported',
         message: t('map.navigation.sound.unsupported'),
         tone: 'info',
       });
-    } else if (voiceEnabledRef.current && voicesRef.current.length === 0) {
+    } else if (voiceEnabledRef.current && !llmSpeechActive && voicesRef.current.length === 0) {
       publishToastRequested({
         dedupeKey: 'navigation-speech-no-voices',
         message: t('map.navigation.sound.noVoice'),
@@ -2001,7 +2233,8 @@ function NavigationSimulationStage({
         cancelSpeech();
         return;
       }
-      if (!voiceSupported) {
+      const llmSpeechActive = llmTtsEnabledRef.current && Boolean(llmTtsRuntimeRef.current);
+      if (!voiceSupported && !llmSpeechActive) {
         publishToastRequested({
           dedupeKey: 'navigation-speech-unsupported',
           message: t('map.navigation.sound.unsupported'),
@@ -2013,7 +2246,7 @@ function NavigationSimulationStage({
         const freshVoices = window.speechSynthesis.getVoices();
         if (freshVoices.length > 0) voicesRef.current = freshVoices;
       }
-      if (voicesRef.current.length === 0) {
+      if (!llmSpeechActive && voicesRef.current.length === 0) {
         publishToastRequested({
           dedupeKey: 'navigation-speech-no-voices',
           message: t('map.navigation.sound.noVoice'),
@@ -2024,6 +2257,27 @@ function NavigationSimulationStage({
       void checkNavigationAudioOutput();
     },
     [cancelSpeech, checkNavigationAudioOutput, t, voiceSupported],
+  );
+
+  const handleLlmTtsChange = useCallback(
+    (nextEnabled: boolean) => {
+      if (!nextEnabled) {
+        setLlmTtsEnabled(false);
+        return;
+      }
+      void refreshLlmTtsRuntime().then((runtime) => {
+        if (!runtime) {
+          publishToastRequested({
+            dedupeKey: 'navigation-llm-tts-unavailable',
+            message: t('map.navigation.sound.llmTtsNeedsKey'),
+            tone: 'info',
+          });
+          return;
+        }
+        setLlmTtsEnabled(true);
+      });
+    },
+    [refreshLlmTtsRuntime, t],
   );
 
   useEffect(() => {
@@ -2096,8 +2350,19 @@ function NavigationSimulationStage({
     setVoiceGender(preferences.voiceGender);
     setVoiceLanguage(preferences.voiceLanguage);
     setAskReminderEnabled(preferences.askReminderEnabled);
+    setLlmTtsEnabled(preferences.llmTtsEnabled);
     setPreferencesLoaded(true);
   }, []);
+
+  useEffect(() => {
+    void refreshLlmTtsRuntime();
+  }, [refreshLlmTtsRuntime]);
+
+  useEffect(() => {
+    if (moreOpen) {
+      void refreshLlmTtsRuntime();
+    }
+  }, [moreOpen, refreshLlmTtsRuntime]);
 
   useEffect(() => {
     if (!preferencesLoaded) return;
@@ -2108,6 +2373,7 @@ function NavigationSimulationStage({
       voiceLanguage,
       voiceMode,
       askReminderEnabled,
+      llmTtsEnabled,
     });
   }, [
     preferencesLoaded,
@@ -2117,6 +2383,7 @@ function NavigationSimulationStage({
     voiceLanguage,
     voiceMode,
     askReminderEnabled,
+    llmTtsEnabled,
   ]);
 
   useEffect(() => {
@@ -2384,7 +2651,10 @@ function NavigationSimulationStage({
         setDisplayElapsed(elapsed);
       }
 
-      const canDeliverSpeech = voiceEnabledRef.current && speechSupportedRef.current;
+      const canDeliverSpeech =
+        voiceEnabledRef.current &&
+        (speechSupportedRef.current ||
+          (llmTtsEnabledRef.current && Boolean(llmTtsRuntimeRef.current)));
       const pendingBeforeTick = pendingSpeechRef.current;
       if (
         pendingBeforeTick &&
@@ -2933,7 +3203,7 @@ function NavigationSimulationStage({
   }
 
   function startAnswerNarration(text: string) {
-    if (!speechSupportedRef.current) {
+    if (!speechSupportedRef.current && !(llmTtsEnabledRef.current && llmTtsRuntimeRef.current)) {
       return;
     }
     // 回答开始时若正在播报导航/近提醒，先记下；回答结束后按最新导航状态补播一次。
@@ -3577,6 +3847,9 @@ function NavigationSimulationStage({
         askReminderAvailable={navigationAsk.available}
         askReminderEnabled={askReminderEnabled}
         onAskReminderChange={setAskReminderEnabled}
+        llmTtsAvailable={llmTtsAvailable}
+        llmTtsEnabled={llmTtsEnabled}
+        onLlmTtsChange={handleLlmTtsChange}
         liveMode={source === 'live'}
         autoReplan={autoReplan}
         satelliteEnabled={satelliteEnabled}
@@ -3584,7 +3857,8 @@ function NavigationSimulationStage({
         viewAppliesAfterStart={phase === 'prepare'}
         viewMode={viewMode}
         voiceGender={voiceGender}
-        voiceLanguage={effectiveVoiceLanguage}
+        voiceLanguage={llmTtsLanguageLocked ? 'auto' : effectiveVoiceLanguage}
+        voiceLanguageLocked={llmTtsLanguageLocked}
         voiceMode={voiceMode}
         onAutoReplanChange={setAutoReplan}
         onSatelliteChange={handleSatelliteChange}

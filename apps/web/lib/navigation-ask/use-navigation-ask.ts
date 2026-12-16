@@ -34,6 +34,7 @@ import {
   buildNavigationAskChatRequest,
   buildNavigationAskFailure,
   consumeNavigationAskStream,
+  extractNavigationAskCompletedSentence,
   extractNavigationAskSentence,
   mapNavigationAskChatException,
   mapNavigationAskChatHttpError,
@@ -42,7 +43,7 @@ import {
   normalizeNavigationAskQuestion,
   resolveNavigationAskAnswerMaxChars,
   resolveNavigationAskRuntime,
-  resolveNavigationAskVoiceApiKey,
+  resolveNavigationAskVoiceConfig,
   type NavigationAskFailureCode,
 } from './request';
 import {
@@ -542,8 +543,10 @@ export function useNavigationAsk(options: UseNavigationAskOptions): NavigationAs
       if (controller.signal.aborted || requestId !== requestIdRef.current) {
         return;
       }
+      const voiceConfig = resolveNavigationAskVoiceConfig(visitor);
       const result = await transcribeAssistantVoice(audio, {
-        apiKey: resolveNavigationAskVoiceApiKey(visitor),
+        apiKey: voiceConfig?.apiKey,
+        providerId: voiceConfig?.providerId,
         signal: controller.signal,
       });
       if (controller.signal.aborted || requestId !== requestIdRef.current) {
@@ -653,18 +656,44 @@ export function useNavigationAsk(options: UseNavigationAskOptions): NavigationAs
         return;
       }
 
+      const maxChars = resolveNavigationAskAnswerMaxChars(localeRef.current);
+      let earlyAnswerShown = false;
+      let earlyAnswerAllowed = false;
       let result: Awaited<ReturnType<typeof consumeNavigationAskStream>>;
       try {
-        result = await consumeNavigationAskStream(response);
+        result = await consumeNavigationAskStream(response, {
+          onMeta: (meta) => {
+            if (meta.earlyAnswer) {
+              earlyAnswerAllowed = true;
+            }
+          },
+          onDelta: (_delta, accumulated) => {
+            if (!earlyAnswerAllowed || earlyAnswerShown || stale()) {
+              return;
+            }
+            // 第一句已完整：立刻展示并开始播报，不等待模型继续输出后续句子。
+            const complete = extractNavigationAskCompletedSentence(accumulated, maxChars);
+            if (!complete) {
+              return;
+            }
+            earlyAnswerShown = true;
+            if (abortRef.current === controller) {
+              abortRef.current = null;
+            }
+            showAnswer(question, complete, 'model');
+            // 回答只需要第一句；主动结束流，避免模型继续生成无用内容、拖慢 TTS。
+            controller.abort();
+          },
+        });
       } catch (error) {
-        if (stale()) {
+        if (earlyAnswerShown || stale()) {
           return;
         }
         release();
         showFailure(mapNavigationAskChatException(error), question);
         return;
       }
-      if (stale()) {
+      if (earlyAnswerShown || stale()) {
         return;
       }
       release();
@@ -673,7 +702,6 @@ export function useNavigationAsk(options: UseNavigationAskOptions): NavigationAs
         return;
       }
 
-      const maxChars = resolveNavigationAskAnswerMaxChars(localeRef.current);
       const answer = extractNavigationAskSentence(result.text, maxChars);
       if (!answer) {
         showFailure('answer_empty', question);

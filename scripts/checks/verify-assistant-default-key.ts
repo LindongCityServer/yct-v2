@@ -134,24 +134,32 @@ async function checkConfigRoute() {
     delete process.env.YCT_WEB_ASSISTANT_KEY;
     delete process.env.YCT_WEB_ASSISTANT_PROVIDER;
     delete process.env.YCT_WEB_ASSISTANT_MODEL;
-    const unavailable = await assistantConfigRoute();
+    // 配置接口需要读取登录态；匿名请求等价于未登录用户，只能看到 defaultKeyAvailable 而非 Key。
+    const anonymousRequest = () =>
+      new Request('http://localhost/api/assistant/config', {
+        headers: { Accept: 'application/json' },
+      });
+    const unavailable = await assistantConfigRoute(anonymousRequest());
     const unavailablePayload = (await unavailable.json()) as {
       defaultKeyAvailable?: boolean;
+      signedIn?: boolean;
     };
     check(
       '未配置时返回不可用',
       unavailable.status === 200 && unavailablePayload.defaultKeyAvailable === false,
     );
+    check('匿名请求返回未登录', unavailablePayload.signedIn === false);
 
     process.env.YCT_WEB_ASSISTANT_KEY = 'sk-secret-site-key';
     process.env.YCT_WEB_ASSISTANT_PROVIDER = 'glm';
     process.env.YCT_WEB_ASSISTANT_MODEL = 'glm-4.5';
-    const response = await assistantConfigRoute();
+    const response = await assistantConfigRoute(anonymousRequest());
     const text = await response.text();
     const payload = JSON.parse(text) as {
       defaultKeyAvailable?: boolean;
       providerId?: string;
       model?: string;
+      signedIn?: boolean;
     };
     check(
       '已配置时返回可用与服务商/模型',
@@ -160,6 +168,7 @@ async function checkConfigRoute() {
         payload.providerId === 'glm' &&
         payload.model === 'glm-4.5',
     );
+    check('匿名请求不会因此获得登录态', payload.signedIn === false);
     check('配置接口不泄露 Key', !text.includes('sk-secret-site-key'));
     check('配置接口禁止缓存', response.headers.get('cache-control') === 'no-store');
   } finally {
