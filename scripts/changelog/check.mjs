@@ -2,7 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import {
   CHANGELOG_PATH,
   getMergedPullRequests,
+  getClosedPullRequests,
+  isShallowRepository,
   latestRelease,
+  parseIgnoredPullNumbers,
   parseArgs,
   readReleaseNotes,
   resolveBoundary,
@@ -34,10 +37,25 @@ function main() {
     process.exit(2);
   }
 
+  // 浅克隆里 git 只看到最后一个提交，覆盖率会恒通过（假绿）；宁可直接报错。
+  if (isShallowRepository()) {
+    console.error(
+      '✖ 当前是浅克隆（git rev-parse --is-shallow-repository = true），无法计算已合并 PR 覆盖。',
+    );
+    console.error('  请先执行 git fetch --unshallow；CI 用 actions/checkout 的 fetch-depth: 0。');
+    process.exit(2);
+  }
+
   const from = options.from
     ? resolveBoundary(options.from)
-    : { ref: null, date: new Date(latestRelease(notes).releasedAt), label: latestRelease(notes).releasedAt };
-  const to = options.to ? resolveBoundary(options.to) : { ref: null, date: new Date(), label: '当前时间' };
+    : {
+        ref: null,
+        date: new Date(latestRelease(notes).releasedAt),
+        label: latestRelease(notes).releasedAt,
+      };
+  const to = options.to
+    ? resolveBoundary(options.to)
+    : { ref: null, date: new Date(), label: '当前时间' };
 
   const sectionText = extractSection(readFileSync(file, 'utf8'), options.section);
   if (sectionText === null) {
@@ -45,7 +63,50 @@ function main() {
     process.exit(2);
   }
 
-  const expected = selectPullRequests(getMergedPullRequests(), from, to);
+  const { pullRequests, ghError, degraded } = getMergedPullRequests({
+    onGhFailure: (error) => {
+      // 发布门禁对 gh 是硬依赖：经 release 分支压缩合入的 PR 只存在于 GitHub 侧，
+      // 没有凭据时覆盖率会静默漏算（假绿），因此直接失败。
+      console.error(`✖ 无法从 GitHub API 读取 PR 元数据：${error.message}`);
+      console.error('  请设置 GH_TOKEN（CI 用 secrets.GITHUB_TOKEN）后重跑 changelog:check。');
+      process.exit(2);
+    },
+  });
+  if (degraded.length > 0) {
+    console.warn(`⚠ ${degraded.length} 个 PR 缺少 GitHub 标题（已退回合并提交标题），仅影响展示。`);
+  }
+  const changelogText = readFileSync(file, 'utf8');
+  const ignored = parseIgnoredPullNumbers(changelogText);
+  if (ignored.size > 0) {
+    console.log(
+      `已声明排除：${[...ignored].map(([n, reason]) => `#${n}（${reason}）`).join('、')}`,
+    );
+  }
+  const expected = (() => {
+    if (ghError) {
+      return selectPullRequests(pullRequests, from, to);
+    }
+    const closed = getClosedPullRequests().filter((item) => !ignored.has(String(item.number)));
+    const merged = selectPullRequests(pullRequests, from, to);
+    const seen = new Set(merged.map((item) => String(item.number)));
+    const mergedOrClosed = [
+      ...merged,
+      ...selectPullRequests(closed, from, to).filter((item) => !seen.has(String(item.number))),
+    ];
+    return mergedOrClosed.map((item) =>
+      ignored.has(String(item.number)) ? { ...item, ignored: true } : item,
+    );
+  })();
+  // 浅克隆时 git 只看到最后一个提交，expected 恒为空 → 覆盖率假绿；直接失败。
+  // 刚发布完的区间本来就是 0 个 PR，这种情况只提示，不阻断。
+  if (expected.length === 0 && isShallowRepository()) {
+    console.error('✖ 无法计算应覆盖的 PR：git 历史不完整（浅克隆）。');
+    console.error('  请先 git fetch --unshallow；CI 用 actions/checkout 的 fetch-depth: 0。');
+    process.exit(2);
+  }
+  if (expected.length === 0) {
+    console.log('提示：当前区间内没有已合并 PR（通常是刚发布后的状态）。');
+  }
   const coveredPullRequests = linkedNumbers(sectionText, 'pull');
   const coveredIssues = linkedNumbers(sectionText, 'issues');
   const expectedIssues = new Set();
@@ -56,8 +117,12 @@ function main() {
   }
 
   const expectedNumbers = new Set(expected.map((pr) => String(pr.number)));
-  const missingPullRequests = [...expectedNumbers].filter((number) => !coveredPullRequests.has(number));
-  const extraPullRequests = [...coveredPullRequests].filter((number) => !expectedNumbers.has(number));
+  const missingPullRequests = [...expectedNumbers].filter(
+    (number) => !coveredPullRequests.has(number),
+  );
+  const extraPullRequests = [...coveredPullRequests].filter(
+    (number) => !expectedNumbers.has(number),
+  );
   const missingIssues = [...expectedIssues].filter((number) => !coveredIssues.has(number));
   const extraIssues = [...coveredIssues].filter((number) => !expectedIssues.has(number));
 
@@ -76,11 +141,15 @@ function main() {
   }
   if (missingIssues.length > 0) {
     console.log('');
-    console.log(`警告：以下关联 issue 未在日志中出现（不计失败）：#${sortNumbers(missingIssues).join(' #')}`);
+    console.log(
+      `警告：以下关联 issue 未在日志中出现（不计失败）：#${sortNumbers(missingIssues).join(' #')}`,
+    );
   }
   if (extraPullRequests.length > 0) {
     console.log('');
-    console.log(`警告：日志中的 PR 不在本次区间（可能是手写条目或跨区间）：#${sortNumbers(extraPullRequests).join(' #')}`);
+    console.log(
+      `警告：日志中的 PR 不在本次区间（可能是手写条目或跨区间）：#${sortNumbers(extraPullRequests).join(' #')}`,
+    );
   }
   if (extraIssues.length > 0) {
     console.log('');
@@ -100,13 +169,25 @@ function main() {
 function extractSection(text, name) {
   const normalized = text.replace(/\r\n/gu, '\n');
   if (name === 'Unreleased') {
-    const marker = /<!-- changelog:unreleased:start -->([\s\S]*?)<!-- changelog:unreleased:end -->/u.exec(normalized);
+    const marker =
+      /<!-- changelog:unreleased:start -->([\s\S]*?)<!-- changelog:unreleased:end -->/u.exec(
+        normalized,
+      );
     if (marker) {
-      return marker[1];
+      // 自动区段之外的手工补充（下一个 ## 标题之前）同样计入覆盖：
+      // generate 只重写标记内的内容，PR 作者可以把自己的条目写在 end 标记之后。
+      const start = marker.index;
+      const rest = normalized.slice(start);
+      const next = /^##\s+/mu.exec(rest.slice(marker[0].length));
+      return next ? rest.slice(0, marker[0].length + next.index) : rest;
     }
   }
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  const heading = new RegExp(`^##\\s+${escaped}\\s*$`, 'mu').exec(normalized);
+  // 允许直接传版本号（如 --section 2.34.0），标题实际形如 “## 2.34.0 — 2026-12-15”。
+  const headingPattern = /^\d+\.\d+\.\d+$/u.test(name)
+    ? `^##\\s+${escaped}(?:\\s|$)`
+    : `^##\\s+${escaped}\\s*$`;
+  const heading = new RegExp(headingPattern, 'mu').exec(normalized);
   if (!heading) {
     return null;
   }

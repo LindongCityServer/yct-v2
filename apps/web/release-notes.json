@@ -5,7 +5,7 @@
     {
       "version": "2.34.1",
       "releasedAt": "2026-12-16T14:18:51.473Z",
-      "sourceFingerprint": "b7c0af54936eac8f0da82b2607f955178aca79586ed170b465ed6b7e29241736",
+      "sourceFingerprint": "d781ba8837e894083763baedcc54ddb90eb0912506433ab51ec97838ec2cba87",
       "themes": ["map", "assistant", "admin", "web"],
       "changes": [
         {
