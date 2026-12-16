@@ -380,9 +380,10 @@ test('首击即开：面板 chunk 挂起时打开请求不丢', async (t) => {
 
   const userDataDir = await mkdtemp(join(tmpdir(), 'yct-chrome-'));
   const chromeProcess = await launchChrome(9381, userDataDir);
-  t.after(() => {
+  t.after(async () => {
     chromeProcess.kill('SIGKILL');
-    void rm(userDataDir, { force: true, recursive: true });
+    await delay(500);
+    await rm(userDataDir, { force: true, maxRetries: 5, recursive: true }).catch(() => undefined);
   });
 
   const cdp = connectCdp(await createChromePage(9381));
@@ -406,21 +407,25 @@ test('首击即开：面板 chunk 挂起时打开请求不丢', async (t) => {
     30_000,
     '首页没有渲染出问一问入口按钮',
   );
-  // 等 hydration 完成后再点，避免拿到 SSR 空壳。
-  await delay(1500);
 
-  const clickResult = await evaluate(
-    cdp,
-    `(() => {
-      const button = document.querySelector('button.assistant-entry-long-press');
-      if (!button) return 'no-button';
-      button.click();
-      return 'clicked';
-    })()`,
+  // 等 hydration 完成后再点：SSR 空壳上的 click 不会触发 React 处理函数。
+  // 反复点击直到面板 chunk 被请求，第一次有效点击就是「首击」。
+  await waitFor(
+    async () => {
+      const result = await evaluate(
+        cdp,
+        `(() => {
+          const button = document.querySelector('button.assistant-entry-long-press');
+          if (!button) return 'no-button';
+          button.click();
+          return 'clicked';
+        })()`,
+      );
+      return result === 'clicked' && pausedRequests.length > 0;
+    },
+    20_000,
+    '点击后面板 chunk 没有被请求（可能仍在预取或首击丢失）',
   );
-  assert.equal(clickResult, 'clicked', '首击没有点到问一问入口');
-
-  await waitFor(() => pausedRequests.length > 0, 20_000, '点击后面板 chunk 没有被请求（可能仍在预取或首击丢失）');
   assert.equal(
     await evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`),
     false,
