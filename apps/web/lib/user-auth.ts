@@ -1,9 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { LdpassIdentityProvider } from '@yct/adapters';
+import type { LdpassClientSessionResponse } from '@yct/contracts';
 import { ensureYctUserLinkForLdpassSession } from './auth-workflow';
-import { resolveServerAccountVerified } from './local-admin';
+import {
+  decideSessionRevalidation,
+  evaluateLdpassSessionRevalidation,
+  ldpassSessionCookieName,
+} from './ldpass-session-revalidation';
+import { isLocalAdminUser, resolveServerAccountVerified } from './local-admin';
 import { isSameOriginDocumentRequest } from './request-site-url';
 import { readRuntimeConfig } from './runtime-config';
-import { readYctServerSession } from './yct-server-session-store';
+import {
+  type StoredYctServerSession,
+  markYctServerSessionRevalidated,
+  readYctServerSession,
+  revokeYctServerSession,
+} from './yct-server-session-store';
 import {
   resolveYctSessionCookie,
   yctEmbedSessionCookieName,
@@ -24,8 +36,17 @@ export type WritableUserAuthResult =
       response: NextResponse;
     };
 
+export interface ActiveLdpassUserOptions {
+  /**
+   * 敏感操作（乘车码、物料导出、POI 投稿等）开启后，
+   * 最多每 60 秒回查一次临东通，登出/停用/会话撤销会立即失效本地会话。
+   */
+  revalidate?: boolean;
+}
+
 export async function requireActiveLdpassUser(
   request: NextRequest,
+  options: ActiveLdpassUserOptions = {},
 ): Promise<WritableUserAuthResult> {
   try {
     const { sessionId, fromEmbeddedCookie } = resolveYctSessionCookie({
@@ -49,7 +70,7 @@ export async function requireActiveLdpassUser(
     const serverSession = await readYctServerSession(sessionId);
     const session = serverSession?.ldpassSession;
 
-    if (!session?.authenticated || !session.user) {
+    if (!serverSession || !session?.authenticated || !session.user) {
       return {
         ok: false,
         response: NextResponse.json(
@@ -60,6 +81,19 @@ export async function requireActiveLdpassUser(
           { status: 401 },
         ),
       };
+    }
+
+    if (options.revalidate) {
+      const rejected = await revalidateSensitiveSession({
+        request,
+        sessionId,
+        serverSession,
+        ldpassSession: session,
+        fromEmbeddedCookie,
+      });
+      if (rejected) {
+        return { ok: false, response: rejected };
+      }
     }
 
     const userLink = await ensureYctUserLinkForLdpassSession(session);
@@ -89,8 +123,9 @@ export async function requireActiveLdpassUser(
 
 export async function requireVerifiedLdpassUser(
   request: NextRequest,
+  options: ActiveLdpassUserOptions = {},
 ): Promise<WritableUserAuthResult> {
-  const result = await requireActiveLdpassUser(request);
+  const result = await requireActiveLdpassUser(request, options);
   if (!result.ok) {
     return result;
   }
@@ -109,4 +144,79 @@ export async function requireVerifiedLdpassUser(
   }
 
   return result;
+}
+
+async function revalidateSensitiveSession(input: {
+  request: NextRequest;
+  sessionId?: string;
+  serverSession: StoredYctServerSession;
+  ldpassSession: LdpassClientSessionResponse;
+  fromEmbeddedCookie: boolean;
+}): Promise<NextResponse | null> {
+  const config = readRuntimeConfig();
+  const ldpassUser = input.ldpassSession.user;
+  const ldpassCookie = input.request.cookies.get(ldpassSessionCookieName)?.value?.trim();
+  const decision = decideSessionRevalidation({
+    ldpassConfigured: Boolean(config.ldpassBaseUrl && config.ldpassClientId),
+    localAdmin: isLocalAdminUser(ldpassUser),
+    fromEmbeddedCookie: input.fromEmbeddedCookie,
+    hasLdpassSessionCookie: Boolean(ldpassCookie),
+    revalidatedAt: input.serverSession.revalidatedAt,
+  });
+
+  if (decision.action === 'skip') {
+    return null;
+  }
+
+  if (decision.action === 'revoke') {
+    await revokeYctServerSession(input.sessionId);
+    return revalidationRequiredResponse();
+  }
+
+  if (!ldpassUser || !config.ldpassBaseUrl || !config.ldpassClientId || !ldpassCookie) {
+    return null;
+  }
+
+  try {
+    const provider = new LdpassIdentityProvider({
+      baseUrl: config.ldpassBaseUrl,
+      clientId: config.ldpassClientId,
+    });
+    const remoteSession = await provider.readClientSession({
+      clientId: config.ldpassClientId,
+      cookieHeader: `${ldpassSessionCookieName}=${ldpassCookie}`,
+    });
+    const outcome = evaluateLdpassSessionRevalidation({
+      storedLdpassUserId: ldpassUser.id,
+      authenticated: remoteSession.authenticated,
+      ldpassUserId: remoteSession.user?.id,
+    });
+
+    if (outcome.action === 'revoke') {
+      await revokeYctServerSession(input.sessionId);
+      return revalidationRequiredResponse();
+    }
+
+    await markYctServerSessionRevalidated(input.sessionId);
+    return null;
+  } catch {
+    // 回查失败不能凭 7 天前的快照放行敏感写；让调用方稍后重试。
+    return NextResponse.json(
+      {
+        error: 'session_revalidation_unavailable',
+        message: '暂时无法复核临东通登录状态，请稍后重试。',
+      },
+      { status: 503 },
+    );
+  }
+}
+
+function revalidationRequiredResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: 'session_revalidation_required',
+      message: '临东通登录状态已失效，请重新登录后再试。',
+    },
+    { status: 401 },
+  );
 }

@@ -9,6 +9,10 @@ export interface StoredYctServerSession {
   id: string;
   createdAt: string;
   expiresAt: string;
+  /** 最近一次敏感操作复核通过的时间；用短 TTL 复用，避免每次写都回查临东通。 */
+  revalidatedAt?: string;
+  /** 管理端主动吊销或复核发现临东通会话失效的时间；有值即视为不可用。 */
+  revokedAt?: string;
   ldpassSession: LdpassClientSessionResponse;
   snapshot: YctAccountSessionSnapshot;
 }
@@ -59,7 +63,107 @@ export async function readYctServerSession(
   const now = new Date();
   const snapshot = await readStoreSnapshot();
   const session = snapshot.sessions.find((item) => item.id === normalizedSessionId);
-  return session && !isExpired(session, now) ? session : undefined;
+  return session && !isExpired(session, now) && !isYctServerSessionRevoked(session)
+    ? session
+    : undefined;
+}
+
+export function isYctServerSessionRevoked(session: StoredYctServerSession): boolean {
+  return Boolean(session.revokedAt);
+}
+
+/**
+ * 标记一次敏感操作复核通过。
+ *
+ * 只更新最后一层内存队列中的快照；进程重启后 TTL 重新计算，
+ * 下一个敏感操作会再回查一次临东通，失败成本可以接受。
+ */
+export async function markYctServerSessionRevalidated(
+  sessionId: string | undefined,
+  options: { at?: Date } = {},
+): Promise<boolean> {
+  const normalizedSessionId = sessionId?.trim();
+  if (!normalizedSessionId) {
+    return false;
+  }
+
+  return mutateStore((store, now) => {
+    let matched = false;
+    const sessions = store.sessions
+      .filter((item) => !isExpired(item, now))
+      .map((item) => {
+        if (item.id !== normalizedSessionId || item.revokedAt) {
+          return item;
+        }
+        matched = true;
+        return { ...item, revalidatedAt: (options.at ?? now).toISOString() };
+      });
+
+    return {
+      result: matched,
+      snapshot: { version: 1, sessions },
+    };
+  });
+}
+
+/** 吊销单个会话；返回是否确实命中了一个可用会话。 */
+export async function revokeYctServerSession(
+  sessionId: string | undefined,
+  options: { at?: Date } = {},
+): Promise<boolean> {
+  const normalizedSessionId = sessionId?.trim();
+  if (!normalizedSessionId) {
+    return false;
+  }
+
+  return mutateStore((store, now) => {
+    let matched = false;
+    const revokedAt = (options.at ?? now).toISOString();
+    const sessions = store.sessions
+      .filter((item) => !isExpired(item, now))
+      .map((item) => {
+        if (item.id !== normalizedSessionId || item.revokedAt) {
+          return item;
+        }
+        matched = true;
+        return { ...item, revokedAt };
+      });
+
+    return {
+      result: matched,
+      snapshot: { version: 1, sessions },
+    };
+  });
+}
+
+/** 吊销某个临东通用户的全部本地会话，返回命中数量。 */
+export async function revokeYctServerSessionsForLdpassUser(
+  ldpassUserId: string | undefined,
+  options: { at?: Date } = {},
+): Promise<number> {
+  const normalizedUserId = ldpassUserId?.trim();
+  if (!normalizedUserId) {
+    return 0;
+  }
+
+  return mutateStore((store, now) => {
+    let revokedCount = 0;
+    const revokedAt = (options.at ?? now).toISOString();
+    const sessions = store.sessions
+      .filter((item) => !isExpired(item, now))
+      .map((item) => {
+        if (item.revokedAt || item.ldpassSession.user?.id !== normalizedUserId) {
+          return item;
+        }
+        revokedCount += 1;
+        return { ...item, revokedAt };
+      });
+
+    return {
+      result: revokedCount,
+      snapshot: { version: 1, sessions },
+    };
+  });
 }
 
 export async function deleteYctServerSession(sessionId: string | undefined): Promise<void> {

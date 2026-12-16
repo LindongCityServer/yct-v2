@@ -6,7 +6,8 @@ import { requireVerifiedLdpassUser } from '../../../../lib/user-auth';
 import { formatValidationErrorMessage } from '../../../../lib/validation-error-message';
 
 export async function POST(request: NextRequest) {
-  const user = await requireVerifiedLdpassUser(request);
+  // 公开投稿会进入审核队列，写操作前回查临东通，登出/停用后立即失效。
+  const user = await requireVerifiedLdpassUser(request, { revalidate: true });
   if (!user.ok) {
     return user.response;
   }
