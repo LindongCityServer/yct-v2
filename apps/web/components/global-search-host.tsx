@@ -61,6 +61,7 @@ function SearchPanelFallback({ onRetry }: Readonly<{ onRetry: () => void }>) {
   return (
     <div
       role="alert"
+      data-yct-search-panel-fallback="1"
       style={{
         alignItems: 'center',
         background: 'var(--yct-color-surface, #fff)',
