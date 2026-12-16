@@ -4,6 +4,7 @@
  * 运行：pnpm public:render:check
  */
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   PublicRenderTimeoutError,
@@ -12,6 +13,8 @@ import {
   getPublicRenderInFlightCount,
   publicRenderAnonymousMaxPixels,
   publicRenderMaximumConcurrentRenders,
+  publicRenderMaximumConcurrentRendersPerSource,
+  publicRenderSlotLeaseTtlMs,
   publicRenderVerifiedMaxPixels,
   resetPublicRenderGuards,
   tryAcquirePublicRenderSlot,
@@ -88,4 +91,75 @@ test('渲染超时返回可识别的错误类型', async () => {
     (error: unknown) => error instanceof PublicRenderTimeoutError,
   );
   assert.equal(await withPublicRenderDeadline(Promise.resolve('ok'), 50), 'ok');
+});
+
+test('单一来源不能占满全部并发槽，其他来源仍可渲染', () => {
+  resetPublicRenderGuards();
+  const now = 5_000_000;
+  const releases = [];
+  for (let index = 0; index < publicRenderMaximumConcurrentRendersPerSource; index += 1) {
+    const release = tryAcquirePublicRenderSlot('203.0.113.9', now);
+    assert.ok(release, `同一来源第 ${index + 1} 个槽位应当可用`);
+    releases.push(release);
+  }
+  assert.equal(tryAcquirePublicRenderSlot('203.0.113.9', now), undefined);
+  assert.ok(tryAcquirePublicRenderSlot('203.0.113.10', now));
+  assert.ok(getPublicRenderInFlightCount(now) <= publicRenderMaximumConcurrentRenders);
+  for (const release of releases) {
+    release?.();
+  }
+  resetPublicRenderGuards();
+});
+
+test('槽位超过租期自动回收，卡死的渲染不会永久占满并发', () => {
+  resetPublicRenderGuards();
+  const now = 6_000_000;
+  const staleRelease = tryAcquirePublicRenderSlot('a', now);
+  assert.ok(staleRelease);
+  tryAcquirePublicRenderSlot('b', now);
+  tryAcquirePublicRenderSlot('c', now);
+  tryAcquirePublicRenderSlot('d', now);
+  assert.equal(tryAcquirePublicRenderSlot('e', now), undefined);
+
+  const afterLease = now + publicRenderSlotLeaseTtlMs;
+  assert.equal(getPublicRenderInFlightCount(afterLease), 0);
+  const freshRelease = tryAcquirePublicRenderSlot('e', afterLease);
+  assert.ok(freshRelease);
+  assert.equal(getPublicRenderInFlightCount(afterLease), 1);
+  // 旧槽位的延迟释放不应把新槽位一起减掉。
+  staleRelease?.();
+  assert.equal(getPublicRenderInFlightCount(afterLease), 1);
+  freshRelease?.();
+  resetPublicRenderGuards();
+});
+
+test('并发闸覆盖完整渲染链路，限流早于鉴权', async () => {
+  const qqBotRoute = await readFile('apps/web/app/api/qq-bot/card/route.ts', 'utf8');
+  const shareCardRoute = await readFile(
+    'apps/web/app/api/materials/share-links/[shareId]/card/route.ts',
+    'utf8',
+  );
+  const previewRoute = await readFile('apps/web/app/api/materials/previews/route.ts', 'utf8');
+
+  // QQ 卡片：占位必须在远端图片/二维码与最终渲染之前。
+  const qqSlotIndex = qqBotRoute.indexOf('tryAcquirePublicRenderSlot(ipAddress)');
+  assert.ok(qqSlotIndex >= 0);
+  assert.ok(qqSlotIndex < qqBotRoute.indexOf('enrichPoiCard(parsed)'));
+  assert.ok(qqSlotIndex < qqBotRoute.indexOf('renderQqBotCardPng(card)'));
+  assert.ok(qqBotRoute.includes('withPublicRenderDeadline(renderPromise)'));
+
+  // 分享卡：二维码与最重的卡片合成也必须在闸门内。
+  const shareSlotIndex = shareCardRoute.indexOf('tryAcquirePublicRenderSlot(ipAddress)');
+  assert.ok(shareSlotIndex >= 0);
+  assert.ok(shareSlotIndex < shareCardRoute.indexOf('QRCode.toDataURL'));
+  assert.ok(shareSlotIndex < shareCardRoute.indexOf('renderQqBotCardPng({'));
+  assert.ok(shareCardRoute.includes('withPublicRenderDeadline(renderPromise)'));
+
+  // 预览：先限流再鉴权，避免匿名洪峰消耗会话仓储。
+  const previewRateLimitIndex = previewRoute.indexOf(
+    "consumePublicRenderRateLimit('materials-preview'",
+  );
+  assert.ok(previewRateLimitIndex >= 0);
+  assert.ok(previewRateLimitIndex < previewRoute.indexOf('await requireActiveLdpassUser(request)'));
+  assert.ok(previewRoute.includes('materials-preview-user'));
 });

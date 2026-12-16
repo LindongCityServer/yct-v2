@@ -27,21 +27,26 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-  const user = await requireActiveLdpassUser(request);
   const ipAddress = resolveClientIp(request.headers);
-  // 自动预览是匿名可打的高频渲染入口：先按来源 IP 限流，再占用全局渲染并发槽。
-  const rateLimit = consumePublicRenderRateLimit('materials-preview', ipAddress, {
+  // 限流必须早于鉴权：鉴权会读会话仓储、补齐用户关联，匿名洪峰也应在这里被挡下。
+  const ipRateLimit = consumePublicRenderRateLimit('materials-preview', `ip:${ipAddress}`, {
     windowMs: 60_000,
     maximum: 30,
   });
-  if (!rateLimit.allowed) {
-    return NextResponse.json(
-      {
-        error: 'material_preview_rate_limited',
-        message: `预览过于频繁，请 ${rateLimit.retryAfterSeconds} 秒后再试。`,
-      },
-      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } },
+  if (!ipRateLimit.allowed) {
+    return previewRateLimitedResponse(ipRateLimit.retryAfterSeconds);
+  }
+  const user = await requireActiveLdpassUser(request);
+  // 登录用户再按账号单独计数，避免同一出口 IP 下的其他用户被连坐，也不能靠换 IP 绕过账号配额。
+  if (user.ok) {
+    const userRateLimit = consumePublicRenderRateLimit(
+      'materials-preview-user',
+      user.ldpassUserId,
+      { windowMs: 60_000, maximum: 60 },
     );
+    if (!userRateLimit.allowed) {
+      return previewRateLimitedResponse(userRateLimit.retryAfterSeconds);
+    }
   }
   // 像素预算是成本闸门：未登录通道额度更低，超出在渲染前直接拒绝，不进 resvg。
   const outputSize = resolveMaterialOutputSize(parsed.data.canvas);
@@ -57,7 +62,7 @@ export async function POST(request: NextRequest) {
   }
   // 自动预览很频繁，属地查询用更短超时；结果会缓存 6 小时。
   const ipLocation = await resolveClientIpLocation(ipAddress, 800);
-  const release = tryAcquirePublicRenderSlot();
+  const release = tryAcquirePublicRenderSlot(ipAddress);
   if (!release) {
     return NextResponse.json(
       {
@@ -107,4 +112,14 @@ export async function POST(request: NextRequest) {
       'X-Yct-Material-Content-Summary': encodeURIComponent(result.contentSummary ?? ''),
     },
   });
+}
+
+function previewRateLimitedResponse(retryAfterSeconds: number): NextResponse {
+  return NextResponse.json(
+    {
+      error: 'material_preview_rate_limited',
+      message: `预览过于频繁，请 ${retryAfterSeconds} 秒后再试。`,
+    },
+    { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } },
+  );
 }
