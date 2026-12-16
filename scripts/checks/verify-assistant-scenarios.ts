@@ -81,6 +81,9 @@ import {
 } from '../../apps/web/lib/map-route-plan/service';
 import type { RoutePlanOption } from '../../apps/web/lib/map-route-plan/types';
 import { formatNavigationPlanSummary } from '../../apps/web/lib/assistant/tools/routes';
+import { readAssistantTransitOverview } from '../../apps/web/lib/transit-data';
+import { readPublicMapMarkerSnapshot } from '../../apps/web/lib/map-marker-public-snapshot-store';
+import { readOperationsFeed } from '../../apps/web/lib/operations-content';
 
 let passed = 0;
 let failed = 0;
@@ -395,6 +398,33 @@ console.log('── 4. 搜索/问一问自动切换 ─────────�
 
 console.log('── 5. 真实场景：简单实体与分类问题 ─────────────────');
 
+/**
+ * 已发布读模型可用性：门禁可能跑在没有同步生产数据的机器上（含 CI）。
+ * 数据面不可用时，依赖它的断言必须跳过，不能把「这台机器没数据」算成功能回归。
+ */
+async function detectDataAvailability() {
+  const [transit, markers, operations] = await Promise.all([
+    readAssistantTransitOverview().then(
+      (overview) => overview.lines.length > 0,
+      () => false,
+    ),
+    readPublicMapMarkerSnapshot().then(
+      (record) => (record?.snapshot.markers.length ?? 0) > 0,
+      () => false,
+    ),
+    readOperationsFeed().then(
+      (feed) => feed.items.length > 0,
+      () => false,
+    ),
+  ]);
+  return { transit, markers, operations };
+}
+
+const dataReady = await detectDataAvailability();
+console.log(
+  `数据面：线路 ${dataReady.transit ? '可用' : '缺失'}、地点 ${dataReady.markers ? '可用' : '缺失'}、运营公告 ${dataReady.operations ? '可用' : '缺失'}。`,
+);
+
 async function retrievalOf(query: string, options: { pathname?: string } = {}) {
   return buildAssistantRetrieval(query, 'zh-CN', options);
 }
@@ -409,7 +439,12 @@ function textOf(references: Array<{ title: string; snippet?: string }>): string 
 
 {
   const result = await retrievalOf('170路');
-  check('简单：线路名能召回线路并带站点顺序', hasSource(result.references, '线路'));
+  checkWithData(
+    '简单：线路名能召回线路并带站点顺序',
+    dataReady.transit,
+    hasSource(result.references, '线路'),
+    '本地没有已发布线路数据',
+  );
   checkWithData(
     '简单：线路摘要包含经过站点',
     hasSource(result.references, '线路'),
@@ -422,9 +457,9 @@ function textOf(references: Array<{ title: string; snippet?: string }>): string 
   const result = await retrievalOf('尚瑞超市(启航店)');
   checkWithData(
     '简单：完整地点名能召回地点',
-    true,
+    dataReady.markers,
     hasSource(result.references, '地点') && textOf(result.references).includes('尚瑞超市'),
-    '当前数据没有该地点',
+    '本地没有已发布地点数据',
   );
 }
 
@@ -432,9 +467,9 @@ function textOf(references: Array<{ title: string; snippet?: string }>): string 
   const result = await retrievalOf('城里有哪些工厂？');
   checkWithData(
     '中等：工厂类问题映射到产业设施',
-    true,
+    dataReady.markers,
     hasSource(result.references, '地点') && textOf(result.references).includes('产业设施'),
-    '当前数据没有产业设施类地点',
+    '本地没有已发布地点数据',
   );
 }
 
@@ -442,9 +477,9 @@ function textOf(references: Array<{ title: string; snippet?: string }>): string 
   const result = await retrievalOf('附近有医院吗');
   checkWithData(
     '中等：医院类问题召回医疗地点',
-    true,
+    dataReady.markers,
     hasSource(result.references, '地点') && textOf(result.references).includes('医疗'),
-    '当前数据没有医疗类地点',
+    '本地没有已发布地点数据',
   );
 }
 
@@ -452,9 +487,9 @@ function textOf(references: Array<{ title: string; snippet?: string }>): string 
   const result = await retrievalOf('有哪些超市');
   checkWithData(
     '中等：口语“超市”能召回商超地点',
-    true,
+    dataReady.markers,
     textOf(result.references).includes('超市'),
-    '当前数据没有超市类地点',
+    '本地没有已发布地点数据',
   );
 }
 
@@ -463,7 +498,12 @@ console.log('── 6. 真实场景：周边与沿线 ────────�
 {
   const result = await retrievalOf('170路沿线有什么美食');
   const available = hasSource(result.references, '沿线');
-  checkWithData('沿线：返回沿线聚合引用', true, available, '当前地图快照没有该线路几何');
+  checkWithData(
+    '沿线：返回沿线聚合引用',
+    dataReady.transit && dataReady.markers,
+    available,
+    '本地没有已发布线路或地点数据',
+  );
   checkWithData(
     '沿线：条目带沿线里程',
     available,
@@ -481,7 +521,12 @@ console.log('── 6. 真实场景：周边与沿线 ────────�
 {
   const result = await retrievalOf('临东站附近有什么美食');
   const available = hasSource(result.references, '周边');
-  checkWithData('周边：返回周边聚合引用', true, available, '当前地图快照没有该锚点');
+  checkWithData(
+    '周边：返回周边聚合引用',
+    dataReady.transit && dataReady.markers,
+    available,
+    '本地没有已发布线路或地点数据',
+  );
   checkWithData(
     '周边：条目带距离',
     available,
@@ -496,7 +541,12 @@ console.log('── 6. 真实场景：周边与沿线 ────────�
     highlights: [{ kind: 'marker', title: '临东站' }],
   });
   const available = hasSource(result.references, '周边');
-  checkWithData('周边：没有写锚点时依赖页面上下文', true, available, '当前地图快照没有该锚点');
+  checkWithData(
+    '周边：没有写锚点时依赖页面上下文',
+    dataReady.transit && dataReady.markers,
+    available,
+    '本地没有已发布线路或地点数据',
+  );
 }
 
 console.log('── 7. 真实场景：时刻、换乘与运营 ─────────────────');
@@ -505,9 +555,9 @@ console.log('── 7. 真实场景：时刻、换乘与运营 ─────�
   const result = await retrievalOf('170路下一班几点');
   checkWithData(
     '时刻：线路问题返回首末班/发车时刻',
-    true,
+    dataReady.transit,
     hasSource(result.references, '时刻') && /首末班|下一班/.test(textOf(result.references)),
-    '当前数据没有该线路时刻表',
+    '本地没有已发布线路时刻数据',
   );
   checkWithData(
     '时刻：带当前时间，能判断末班是否已过',
@@ -532,9 +582,9 @@ console.log('── 7. 真实场景：时刻、换乘与运营 ─────�
   const routeRef = result.references.find((reference) => reference.source === '路线规划');
   checkWithData(
     '路线：起终点明确时带进地图路线规划',
-    true,
+    dataReady.transit && dataReady.markers,
     Boolean(routeRef) && (routeRef?.href ?? '').includes('r=1'),
-    '当前地图快照没有这组起终点',
+    '本地没有已发布线路或地点数据',
   );
 }
 
@@ -542,9 +592,9 @@ console.log('── 7. 真实场景：时刻、换乘与运营 ─────�
   const result = await retrievalOf('从猴市中北到临东站汽车客运枢纽站怎么走');
   checkWithData(
     '换乘：起终点问题返回换乘方案',
-    true,
+    dataReady.transit,
     hasSource(result.references, '换乘方案'),
-    '当前班次数据没有这组起终点',
+    '本地没有已发布班次数据',
   );
 }
 
@@ -552,9 +602,9 @@ console.log('── 7. 真实场景：时刻、换乘与运营 ─────�
   const result = await retrievalOf('310路停运了吗');
   checkWithData(
     '运营：停运问题能召回相关公告',
-    true,
+    dataReady.operations,
     hasSource(result.references, '运营') || hasSource(result.references, '客运公告'),
-    '当前数据没有相关运营公告',
+    '本地没有已发布运营公告',
   );
 }
 
@@ -1166,18 +1216,20 @@ console.log('── 12. 界面语料与路线规划入口 ───────�
 {
   const result = await retrievalOf('中华路沿线有哪些公交站');
   const alongReferences = result.references.filter((reference) => reference.source === '沿线');
-  check(
+  checkWithData(
     '道路沿线问法会走沿线检索',
+    dataReady.transit && dataReady.markers,
     alongReferences.length >= 2,
-    JSON.stringify(alongReferences.map((reference) => reference.title)),
+    '本地没有已发布线路或地点数据',
   );
-  check(
+  checkWithData(
     '道路沿线支持公交站分类筛选',
+    dataReady.transit && dataReady.markers,
     alongReferences.some(
       (reference) =>
         reference.title.startsWith('中华路') && (reference.snippet ?? '').includes('公交站'),
     ),
-    JSON.stringify(alongReferences.map((reference) => reference.snippet)),
+    '本地没有已发布线路或地点数据',
   );
 }
 

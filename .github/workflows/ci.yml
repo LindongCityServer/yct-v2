@@ -4,12 +4,18 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  # P1 观测门禁只在定时任务与手动触发时运行，不挂在 PR 上，也不依赖分支保护来「隐式不阻断」。
+  schedule:
+    - cron: '0 20 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
+  # P0：阻断合并的门禁。必须快、确定、不依赖外网与生产数据。
+  # 注意：job 显示名保持原样，避免改动分支保护里 required status checks 的上下文名称。
   checks:
     name: Design system & type checks
     runs-on: ubuntu-latest
@@ -17,6 +23,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # changelog:check 需要完整合并历史；默认 fetch-depth: 1 会让它恒通过（永远看不到已合并 PR）。
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -34,6 +43,35 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      # 全仓 prettier 仍有上千个历史文件未格式化（走独立 PR 清理），这里先做渐进口径：
+      # 本次改动触及的文件必须已格式化，避免门禁 PR 既不放行脏格式、也不因历史积压永久变红。
+      - name: Prettier (changed files)
+        run: pnpm format:changed:check
+
+      - name: Build
+        run: pnpm -r build
+
+      # 构建会重写 next-env.d.ts（Next 版本相关），恢复它避免工作区变脏 / 指纹漂移。
+      - name: Restore generated next-env.d.ts
+        run: git checkout -- apps/web/next-env.d.ts
+
+      - name: Map measure gate
+        run: pnpm map:measure:check
+
+      # metro:check 在 main 上曾有 1 项失败（verify-material-server-source 断言把
+      # loadOpenMapCityBundle('shenyang') 写成了单行字符串，prettier 拆行后永远匹配不到）。
+      # 本 PR 已把断言改成空白无关的正则，因此可以放回 P0。
+      - name: Metro checks
+        run: pnpm metro:check
+
+      - name: Assistant checks
+        run: pnpm assistant:check
+
+      - name: Changelog coverage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm changelog:check
 
       - name: POI volume regressions
         run: pnpm poi:volume:check
@@ -65,3 +103,35 @@ jobs:
       - name: UI plan summary
         if: always()
         run: node scripts/ui-plan.mjs --summary >> "$GITHUB_STEP_SUMMARY"
+
+  # P1：观测型门禁，不阻断合并（只有 P0 应被分支保护设为 required）。
+  # 需要外网与生产数据，慢且不稳定，只在 push 到 main、定时任务与手动触发时跑。
+  # 跳过显示为 skipped、失败仍然显示为 failed（保留观测价值），但 continue-on-error
+  # 保证它不会把 workflow 判成失败、也不会让 main 长期挂红。
+  material-online:
+    name: P1 · QQ bot material online check (non-blocking)
+    if: github.event_name != 'pull_request'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 脚本内部 1200 秒硬超时，超时按 124 退出；CI 侧再兜一层 25 分钟。
+      - name: QQ bot material online check
+        run: pnpm qqbot:material:online:check

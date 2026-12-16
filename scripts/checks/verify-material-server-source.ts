@@ -240,9 +240,10 @@ const sampleModulePath = resolve(
 const sampleModuleSource = readFileSync(sampleModulePath, 'utf8');
 check(
   '示例线网改由 OpenMap 沈阳城市项目构建（不再有 RMP 示例 URL / fetch）',
-  sampleModuleSource.includes("loadOpenMapCityBundle('shenyang')") &&
+  // 断言不要绑定换行/缩进：prettier 会把长参数列表拆行。
+  /loadOpenMapCityBundle\(\s*'shenyang'/u.test(sampleModuleSource) &&
     !sampleModuleSource.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
-    !/fetch\(/u.test(sampleModuleSource),
+    !/\bfetch\(/u.test(sampleModuleSource),
 );
 check(
   '示例线网返回 supplement（出入口/无障碍电梯站内资料）',
