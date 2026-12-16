@@ -47,6 +47,9 @@ jobs:
       - name: QQ bot regressions
         run: pnpm qqbot:test
 
+      - name: Ride webhook replay regressions
+        run: pnpm ride:webhook:check
+
       - name: UI controls inventory
         run: pnpm ui:controls:check
 
