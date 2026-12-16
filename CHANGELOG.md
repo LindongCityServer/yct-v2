@@ -13,7 +13,7 @@
 
 ### 其他
 
-- 修复发布门禁自身红灯，P0/P1 分层并补齐 metro/assistant 校验（[#141](https://github.com/LindongCityServer/yct-v2/pull/141)，@WangKai-878787）
+- 修复发布门禁自身红灯，P0/P1 分层并补齐 metro/assistant 格式校验（[#141](https://github.com/LindongCityServer/yct-v2/pull/141)）
 
 <!-- changelog:unreleased:end -->
 

@@ -2,7 +2,9 @@ root = true
 
 [*]
 charset = utf-8
-end_of_line = crlf
+# 仓库统一 LF：CRLF 会让 prettier 把每个文件判成未格式化（整个文件假 diff），
+# 也会让 release-notes 的源码指纹在换行敏感的环境间漂移。
+end_of_line = lf
 insert_final_newline = true
 indent_style = space
 indent_size = 2

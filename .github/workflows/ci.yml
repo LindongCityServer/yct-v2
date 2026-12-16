@@ -44,8 +44,11 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      # format:check 与全仓 prettier 重排一起走独立 PR（1290 文件待格式化），
-      # 避免门禁修复 PR 混入大规模格式化改动。
+      # 全仓 prettier 仍有上千个历史文件未格式化（走独立 PR 清理），这里先做渐进口径：
+      # 本次改动触及的文件必须已格式化，避免门禁 PR 既不放行脏格式、也不因历史积压永久变红。
+      - name: Prettier (changed files)
+        run: pnpm format:changed:check
+
       - name: Build
         run: pnpm -r build
 
@@ -56,8 +59,12 @@ jobs:
       - name: Map measure gate
         run: pnpm map:measure:check
 
-      # metro:check 目前在 main 上就有 1 项失败（verify-material-server-source 仍在断言
-      # 已废弃的 RMP 示例 URL，main 已切到 OpenMap 沈阳项目），需要单独 PR 修断言后再进 P0。
+      # metro:check 在 main 上曾有 1 项失败（verify-material-server-source 断言把
+      # loadOpenMapCityBundle('shenyang') 写成了单行字符串，prettier 拆行后永远匹配不到）。
+      # 本 PR 已把断言改成空白无关的正则，因此可以放回 P0。
+      - name: Metro checks
+        run: pnpm metro:check
+
       - name: Assistant checks
         run: pnpm assistant:check
 
@@ -98,12 +105,13 @@ jobs:
         run: node scripts/ui-plan.mjs --summary >> "$GITHUB_STEP_SUMMARY"
 
   # P1：观测型门禁，不阻断合并（只有 P0 应被分支保护设为 required）。
-  # 需要外网与生产数据，慢且不稳定，只在 push 到 main 与手动触发时跑。
-  # 这里刻意不用 continue-on-error：跳过要显示为 skipped，失败要显示为 failed，
-  # 否则「超时/失败」会被伪装成通过，失去观测意义。
+  # 需要外网与生产数据，慢且不稳定，只在 push 到 main、定时任务与手动触发时跑。
+  # 跳过显示为 skipped、失败仍然显示为 failed（保留观测价值），但 continue-on-error
+  # 保证它不会把 workflow 判成失败、也不会让 main 长期挂红。
   material-online:
     name: P1 · QQ bot material online check (non-blocking)
     if: github.event_name != 'pull_request'
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
