@@ -318,7 +318,7 @@ P1 不收 `hint`（指定内容）；`templateId` 主要给测试和复现用，
 
 错误码：`400 invalid_request`、`403 invalid_signature`、`404 no_candidate`（抽不到数据）、`429 rate_limited`（带 `retryAfterSeconds`）、`503 source_unavailable`、`500 render_failed`。
 
-鉴权：机器人用独立 secret 对 `时间戳 + 请求体哈希` 做 HMAC，放 `x-yct-bot-signature`；网页端校验时间窗（±60 秒）与签名，配置写在 `.env`（`YCT_QQ_MATERIAL_SECRET` / `QQ_BOT_MATERIAL_SECRET`）。虽然同机部署可以只靠回环地址，但仍然加签名，避免反向代理或错误暴露把接口变成公开出图机。
+鉴权：机器人用独立 secret 对 `时间戳 + nonce + 请求体哈希` 做 HMAC，放 `x-yct-bot-signature`；网页端校验时间窗（±60 秒）、签名，并用 nonce 去重防重放，配置写在 `.env`（`YCT_QQ_MATERIAL_SECRET` / `QQ_BOT_MATERIAL_SECRET`）。虽然同机部署可以只靠回环地址，但仍然加签名，避免反向代理或错误暴露把接口变成公开出图机。
 
 ### 4.4 随机与可复现
 

@@ -68,6 +68,7 @@ import {
 import { readWebAssistantAccess } from '../../../../lib/assistant/web-access';
 import {
   QQ_BOT_SIGNATURE_HEADER,
+  qqBotSignatureReplayGuard,
   readQqBotSharedSecret,
   verifyQqBotSignature,
 } from '../../../../lib/qq-bot-signature';
@@ -142,6 +143,7 @@ export async function POST(request: NextRequest) {
       secret: botSecret,
       signature: request.headers.get(QQ_BOT_SIGNATURE_HEADER),
       body: rawBody,
+      replayGuard: qqBotSignatureReplayGuard,
     });
     if (!verification.ok) {
       return errorResponse(

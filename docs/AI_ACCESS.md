@@ -102,7 +102,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 
 聊天渠道和网页的差异通过请求体里的 `channel` 表达：`qq-group` / `qq-c2c` 会在系统提示末尾追加更短、纯文本、不带引用编号和链接的回复规则；网页端不传该字段，行为不变。QQ 回复还会按被动消息窗口和次数切段，平台侧限制见 [QQ_BOT.md](./QQ_BOT.md)。
 
-网页版问一问自 2026-12-02 起只允许登录用户使用大模型回答；QQ 机器人没有浏览器登录态，改为用机器人 / 网页端共享的 HMAC secret 对请求体签名（`x-yct-bot-signature`，与物料渲染接口同一套 secret：机器人 `QQ_BOT_MATERIAL_SECRET` ↔ 网页 `YCT_QQ_MATERIAL_SECRET`）。**部署顺序：先升级机器人包，再部署网页包**；网页先上而机器人未升级时，机器人问一问会收到 `bot_signature_required` 并提示升级。网页端未配置该 secret 时机器人问一问返回 `bot_signature_required`（服务端 503）。
+网页版问一问自 2026-12-02 起只允许登录用户使用大模型回答；QQ 机器人没有浏览器登录态，改为用机器人 / 网页端共享的 HMAC secret 对请求体签名（`x-yct-bot-signature: <unix秒>.<nonce>.<hex签名>`，与物料渲染接口同一套 secret：机器人 `QQ_BOT_MATERIAL_SECRET` ↔ 网页 `YCT_QQ_MATERIAL_SECRET`）。每次请求带新 nonce，网页端在 ±60 秒内对同一 `<时间戳>.<nonce>` 只接受一次，重放请求按签名失败处理。**部署顺序：先升级机器人包，再部署网页包**；网页先上而机器人未升级（旧两段格式）时，机器人问一问会收到 `bot_signature_required` 并提示升级。网页端未配置该 secret 时机器人问一问返回 `bot_signature_required`（服务端 503）。
 
 ## 网页版问一问的登录要求
 

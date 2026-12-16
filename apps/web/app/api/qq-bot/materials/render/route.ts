@@ -4,6 +4,7 @@ import { appPath } from '../../../../../lib/app-paths';
 import { createMaterialShareLink } from '../../../../../lib/material-share-link-workflow';
 import { resolvePublicSiteOrigin } from '../../../../../lib/request-site-url';
 import { readRuntimeConfig } from '../../../../../lib/runtime-config';
+import { qqBotSignatureReplayGuard } from '../../../../../lib/qq-bot-signature';
 import {
   QQ_BOT_MATERIAL_RENDER_TIMEOUT_MS,
   QQ_BOT_MATERIAL_SIGNATURE_HEADER,
@@ -24,9 +25,10 @@ export const dynamic = 'force-dynamic';
  * QQ 机器人内部物料渲染接口：`POST /api/qq-bot/materials/render`。
  *
  * 鉴权（机器人 → 网页端）：
- * - 请求头 `x-yct-bot-signature: <unix秒>.<hex签名>`；
- * - 签名 = HMAC-SHA256(secret, `<unix秒>.<sha256(原始请求体) hex>`)；
- * - secret 读 `YCT_QQ_MATERIAL_SECRET`（兼容 `QQ_BOT_MATERIAL_SECRET`），时间窗 ±60 秒。
+ * - 请求头 `x-yct-bot-signature: <unix秒>.<nonce>.<hex签名>`；
+ * - 签名 = HMAC-SHA256(secret, `<unix秒>.<nonce>.<sha256(原始请求体) hex>`)；
+ * - secret 读 `YCT_QQ_MATERIAL_SECRET`（兼容 `QQ_BOT_MATERIAL_SECRET`），时间窗 ±60 秒；
+ * - 同一 `<时间戳>.<nonce>` 在时间窗内只接受一次，重复请求返回 `invalid_signature`。
  *
  * 限流：进程内全局 60 次/分钟、渲染并发 2。
  * 响应按方案 4.3：出图后立即写入分享记录，返回 shareId / shareUrl 供机器人卡片生成二维码。
@@ -67,6 +69,7 @@ export async function POST(request: NextRequest) {
     secret,
     signature: request.headers.get(QQ_BOT_MATERIAL_SIGNATURE_HEADER),
     body: bodyText,
+    replayGuard: qqBotSignatureReplayGuard,
   });
   if (!verification.ok) {
     console.warn(`[qq-bot-material] 签名校验失败：${verification.reason}。`);
@@ -75,7 +78,9 @@ export async function POST(request: NextRequest) {
       'invalid_signature',
       verification.reason === 'expired'
         ? '签名已过期，请检查机器人与本机的时钟偏差。'
-        : '签名校验失败。',
+        : verification.reason === 'replayed'
+          ? '签名已被使用过，请重新发起请求。'
+          : '签名校验失败。',
     );
   }
 

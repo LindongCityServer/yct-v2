@@ -19,8 +19,9 @@
  * - 画布按模板 defaultCanvas 与目标长边算 pxPerMeter，路牌再裁掉上半部空白。
  *
  * 鉴权与限流辅助也放在这里，供 `POST /api/qq-bot/materials/render` 使用：
- * - HMAC 签名格式：请求头 `x-yct-bot-signature: <unix秒>.<hex签名>`，
- *   签名 = HMAC-SHA256(secret, `<unix秒>.<sha256(原始请求体) hex>`)，时间窗 ±60 秒；
+ * - HMAC 签名格式：请求头 `x-yct-bot-signature: <unix秒>.<nonce>.<hex签名>`，
+ *   签名 = HMAC-SHA256(secret, `<unix秒>.<nonce>.<sha256(原始请求体) hex>`)，时间窗 ±60 秒，
+ *   传入 replayGuard 时同一 `<时间戳>.<nonce>` 只接受一次；
  * - 进程内限流：全局 60 次/分钟、渲染并发 2。
  */
 import { createHash, randomInt } from 'node:crypto';
@@ -30,6 +31,7 @@ import {
   createQqBotSignature,
   readQqBotSharedSecret,
   verifyQqBotSignature,
+  type QqBotReplayGuard,
   type QqBotSignatureFailure,
 } from './qq-bot-signature';
 import sharp from 'sharp';
@@ -3771,25 +3773,27 @@ export function readQqBotMaterialSecret(): string | undefined {
 }
 
 /**
- * 生成 `x-yct-bot-signature` 头：`<unix秒>.<hex(HMAC-SHA256(secret, "<unix秒>.<sha256(body)>"))>`。
+ * 生成 `x-yct-bot-signature` 头：`<unix秒>.<nonce>.<hex(HMAC-SHA256(secret, "<unix秒>.<nonce>.<sha256(body)>"))>`。
  * 机器人侧与校验脚本共用这一份实现，避免格式漂移。
  */
 export function createQqBotMaterialSignature(input: {
   secret: string;
   body: string;
   timestampSeconds?: number;
+  nonce?: string;
 }): string {
   return createQqBotSignature(input);
 }
 
 export type QqBotMaterialSignatureFailure = QqBotSignatureFailure;
 
-/** 校验签名头：格式、时间窗（±60 秒）、HMAC 常量时间比较。 */
+/** 校验签名头：格式、时间窗（±60 秒）、HMAC 常量时间比较，可选 nonce 重放去重。 */
 export function verifyQqBotMaterialSignature(input: {
   secret: string;
   signature: string | null | undefined;
   body: string;
   nowMs?: number;
+  replayGuard?: QqBotReplayGuard;
 }): { ok: true; timestampSeconds: number } | { ok: false; reason: QqBotMaterialSignatureFailure } {
   return verifyQqBotSignature(input);
 }

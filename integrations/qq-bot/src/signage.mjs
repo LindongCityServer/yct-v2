@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import QRCode from 'qrcode';
 import { canEdit } from './module-command.mjs';
 import { shanghaiDateKey } from './community.mjs';
@@ -1240,19 +1240,21 @@ function describeRenderFailure({ status, payload, dataSource }) {
 }
 
 /**
- * 生成 `x-yct-bot-signature` 头：`<unix秒>.<hex(HMAC-SHA256(secret, "<unix秒>.<sha256(body)>"))>`。
- * 网页端实现见 apps/web/lib/qq-bot-material.ts，两边必须保持一致。
+ * 生成 `x-yct-bot-signature` 头：`<unix秒>.<nonce>.<hex(HMAC-SHA256(secret, "<unix秒>.<nonce>.<sha256(body)>"))>`。
+ * 网页端实现见 apps/web/lib/qq-bot-signature.ts，两边必须保持一致；每次请求生成新 nonce 供服务端去重。
  */
-export function createMaterialSignature(secret, body, timestampSeconds) {
+export function createMaterialSignature(secret, body, timestampSeconds, nonce) {
   const timestamp =
     Number.isInteger(timestampSeconds) && timestampSeconds > 0
       ? timestampSeconds
       : Math.floor(Date.now() / 1000);
+  const requestNonce =
+    typeof nonce === 'string' && nonce.trim() ? nonce.trim() : randomBytes(16).toString('hex');
   const bodyHash = createHash('sha256').update(String(body), 'utf8').digest('hex');
   const signature = createHmac('sha256', String(secret))
-    .update(`${timestamp}.${bodyHash}`, 'utf8')
+    .update(`${timestamp}.${requestNonce}.${bodyHash}`, 'utf8')
     .digest('hex');
-  return `${timestamp}.${signature}`;
+  return `${timestamp}.${requestNonce}.${signature}`;
 }
 
 async function createQrDataUrl(text, logger) {

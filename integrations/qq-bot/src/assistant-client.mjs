@@ -5,7 +5,7 @@
  * 提示词和引用编号都与站内问一问保持一致；QQ 机器人只负责把最终文本发出去。
  */
 
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createAccountContextToken } from './account-context.mjs';
 
 /**
@@ -14,19 +14,22 @@ import { createAccountContextToken } from './account-context.mjs';
  * 网页版问一问的大模型回答只允许登录用户，机器人没有浏览器登录态，必须用
  * 机器人 / 网页端共享的 HMAC secret（QQ_BOT_MATERIAL_SECRET ↔ YCT_QQ_MATERIAL_SECRET）
  * 证明请求来自机器人进程。签名格式与物料接口一致：
- * `x-yct-bot-signature: <unix秒>.<hex(HMAC-SHA256(secret, "<unix秒>.<sha256(body)>"))>`。
+ * `x-yct-bot-signature: <unix秒>.<nonce>.<hex(HMAC-SHA256(secret, "<unix秒>.<nonce>.<sha256(body)>"))>`。
+ * 每次请求生成新的 nonce，网页端据此在时间窗内拒绝重放。
  */
-export function createQqBotRequestSignature({ secret, body, timestampSeconds } = {}) {
+export function createQqBotRequestSignature({ secret, body, timestampSeconds, nonce } = {}) {
   const normalizedSecret = typeof secret === 'string' ? secret.trim() : '';
   if (!normalizedSecret || typeof body !== 'string') {
     return '';
   }
   const timestamp = timestampSeconds ?? Math.floor(Date.now() / 1000);
+  const requestNonce =
+    typeof nonce === 'string' && nonce.trim() ? nonce.trim() : randomBytes(16).toString('hex');
   const bodyHash = createHash('sha256').update(body, 'utf8').digest('hex');
   const signature = createHmac('sha256', normalizedSecret)
-    .update(`${timestamp}.${bodyHash}`, 'utf8')
+    .update(`${timestamp}.${requestNonce}.${bodyHash}`, 'utf8')
     .digest('hex');
-  return `${timestamp}.${signature}`;
+  return `${timestamp}.${requestNonce}.${signature}`;
 }
 
 /**
