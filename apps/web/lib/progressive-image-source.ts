@@ -97,7 +97,9 @@ function toSameOriginAbsoluteSrc(
   }
 
   const resolvedOrigin =
-    origin ?? (typeof window !== 'undefined' ? window.location.origin : undefined);
+    origin ??
+    resolveConfiguredSiteOrigin() ??
+    (typeof window !== 'undefined' ? window.location.origin : undefined);
   if (!resolvedOrigin) {
     return undefined;
   }
@@ -116,4 +118,22 @@ function toOptimizerSource(src: string, basePath: string): string {
   }
 
   return src;
+}
+
+/**
+ * 构建期注入的公开站点地址。
+ * 服务端渲染时没有 window.location，只有和客户端共享这个值，content-assets 的
+ * 优化地址才不会出现「SSR 原图 / CSR 优化图」的差异；未配置时两边都返回 undefined。
+ */
+function resolveConfiguredSiteOrigin(): string | undefined {
+  const configured = process.env.NEXT_PUBLIC_YCT_PUBLIC_SITE_URL?.trim();
+  if (!configured) {
+    return undefined;
+  }
+
+  try {
+    return new URL(configured).origin;
+  } catch {
+    return undefined;
+  }
 }
