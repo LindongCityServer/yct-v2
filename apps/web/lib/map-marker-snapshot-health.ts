@@ -53,6 +53,7 @@ export async function readMapMarkerSnapshotHealth(
 /** 健康接口是公开的：把错误里的部署绝对路径替换掉，只保留可诊断的错误语义。 */
 function redactLocalPaths(message: string): string {
   return message
+    .replace(/^(?:ENOENT|EACCES|EPERM|ENOTDIR|EISDIR):\s*/u, '')
     .replace(/[A-Za-z]:\\[^\s'"]+/gu, '[path]')
     .replace(/\/(?:[^\s'"/]+\/)+[^\s'"]+/gu, '[path]');
 }

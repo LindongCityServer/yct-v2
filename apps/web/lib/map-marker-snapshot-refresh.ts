@@ -175,7 +175,7 @@ export async function refreshPublicMapMarkerSnapshotFromApi(
     const response = await (deps.fetchImpl ?? fetch)(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-      signal: AbortSignal.timeout(deps.timeoutMs ?? 30_000),
+      signal: AbortSignal.timeout(deps.timeoutMs ?? publicMapMarkerSnapshotRefreshTimeoutMs),
     });
     if (!response.ok) {
       return {

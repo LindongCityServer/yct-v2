@@ -18,8 +18,11 @@ import {
 } from '../../apps/web/lib/map-marker-snapshot-health.ts';
 import { isMapTileProxySurface, proxy } from '../../apps/web/proxy.ts';
 import * as markersRoute from '../../apps/web/app/api/map/markers/route.ts';
+import * as tileProxyRoute from '../../apps/web/app/api/map/tile-proxy/route.ts';
 import * as transitOverviewRoute from '../../apps/web/app/api/v1/public/transit/overview/route.ts';
+import * as networkHealthRoute from '../../apps/web/app/api/transit/network-health/route.ts';
 import { clearTransitOverviewCache } from '../../apps/web/lib/transit-data.ts';
+import { readTransitDataStoreHealth } from '../../apps/web/lib/transit-data-store.ts';
 import {
   createTileProxyEmptyResponse,
   createTileProxySuccessHeaders,
@@ -176,6 +179,9 @@ test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
   await withEnv('YCT_ADMINISTRATIVE_AREA_STORE_PATH', storePath, async () => {
     const missing = await readAdministrativeAreaStoreHealth();
     assert.equal(missing.status, 'missing');
+    const missingResponse = await administrativeAreasRoute.GET();
+    const missingBody = (await missingResponse.json()) as { dataStatus: string };
+    assert.equal(missingBody.dataStatus, 'missing');
     assert.equal(missing.publishedCount, 0);
 
     await writeFile(storePath, '{broken', 'utf8');
@@ -209,6 +215,7 @@ test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
       items: unknown[];
     };
     assert.equal(emptyBody.meta.sourceStatus, 'not_configured');
+    assert.equal(emptyBody.dataStatus, 'empty');
     assert.deepEqual(emptyBody.items, []);
 
     await writeFile(
@@ -253,9 +260,11 @@ test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
     const readyResponse = await administrativeAreasRoute.GET();
     const readyBody = (await readyResponse.json()) as {
       meta: { sourceStatus: string };
+      dataStatus: string;
       items: unknown[];
     };
     assert.equal(readyBody.meta.sourceStatus, 'ready');
+    assert.equal(readyBody.dataStatus, 'ready');
     assert.equal(readyBody.items.length, 1);
   });
 });
@@ -430,6 +439,35 @@ test('交通存储损坏时 markers/overview 降级而不是 500', async () => {
     assert.equal(overviewResponse.status, 200);
     const overviewBody = (await overviewResponse.json()) as { data?: { lines?: unknown[] } };
     assert.ok(Array.isArray(overviewBody.data?.lines));
+
+    // 结构合法但条目非法（未知 status、缺 lines/stations）同样不能 500。
+    await writeFile(
+      storePath,
+      `${JSON.stringify({
+        version: 1,
+        revisions: [
+          {
+            revisionId: 'r1',
+            datasetId: 'd1',
+            status: 'bogus',
+            createdAt: '2026-12-16T00:00:00.000Z',
+          },
+        ],
+      })}\n`,
+      'utf8',
+    );
+    clearTransitOverviewCache();
+    assert.equal((await readTransitDataStoreHealth()).status, 'invalid');
+
+    const structuralMarkers = await markersRoute.GET();
+    assert.equal(structuralMarkers.status, 200);
+    const structuralOverview = await transitOverviewRoute.GET(
+      new Request('https://yct.example/api/v1/public/transit/overview'),
+    );
+    assert.equal(structuralOverview.status, 200);
+    const networkHealth = await networkHealthRoute.GET();
+    assert.notEqual(networkHealth.status, 500);
+    assert.equal(networkHealth.status, 200);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousStore === undefined) {
@@ -439,6 +477,64 @@ test('交通存储损坏时 markers/overview 降级而不是 500', async () => {
     }
     clearTransitOverviewCache();
   }
+});
+
+test('三种损坏数据源的健康响应都不泄露部署路径', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-health-redaction-'));
+  const transitPath = path.join(directory, 'transit.json');
+  const areasPath = path.join(directory, 'areas.json');
+  const snapshotPath = path.join(directory, 'markers.json');
+  await writeFile(transitPath, '{broken', 'utf8');
+  await writeFile(areasPath, '{broken', 'utf8');
+  await writeFile(snapshotPath, '{broken', 'utf8');
+  await writeFile(
+    path.join(directory, 'map-marker-snapshot-refresh-status.json'),
+    `${JSON.stringify({
+      status: 'failed',
+      checkedAt: '2026-12-16T00:00:00.000Z',
+      completedAt: '2026-12-16T00:00:01.000Z',
+      durationMs: 1,
+      markerCount: 0,
+      message: "ENOENT: open '/srv/yct/.yct-data/map.json'",
+    })}\n`,
+    'utf8',
+  );
+
+  await withEnv('YCT_TRANSIT_DATA_STORE_PATH', transitPath, async () => {
+    await withEnv('YCT_ADMINISTRATIVE_AREA_STORE_PATH', areasPath, async () => {
+      await withEnv('YCT_MAP_MARKER_PUBLIC_SNAPSHOT_STORE_PATH', snapshotPath, async () => {
+        const transitData = await readTransitDataStoreHealth();
+        const administrativeAreas = await readAdministrativeAreaStoreHealth();
+        const mapMarkerSnapshot = await readMapMarkerSnapshotHealth();
+        assert.equal(transitData.status, 'invalid');
+        assert.equal(administrativeAreas.status, 'invalid');
+        assert.equal(mapMarkerSnapshot.status, 'missing');
+
+        const payload = JSON.stringify({ transitData, administrativeAreas, mapMarkerSnapshot });
+        for (const token of ['/tmp/', '.yct-data', 'storePath', 'ENOENT']) {
+          assert.equal(payload.includes(token), false, `健康响应不应包含 ${token}`);
+        }
+      });
+    });
+  });
+});
+
+test('瓦片代理 400/404 分支显式 no-store', async () => {
+  const missingParams = await tileProxyRoute.GET({
+    nextUrl: new URL('https://yct.example/api/map/tile-proxy'),
+  } as never);
+  assert.equal(missingParams.status, 400);
+  assert.equal(missingParams.headers.get('cache-control'), 'no-store');
+
+  await withEnv('YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE', undefined, async () => {
+    const notConfigured = await tileProxyRoute.GET({
+      nextUrl: new URL(
+        'https://yct.example/api/map/tile-proxy?source=safe-https-static&z=0&x=0&y=0',
+      ),
+    } as never);
+    assert.equal(notConfigured.status, 404);
+    assert.equal(notConfigured.headers.get('cache-control'), 'no-store');
+  });
 });
 
 test('瓦片成功响应保持 5 分钟缓存', () => {

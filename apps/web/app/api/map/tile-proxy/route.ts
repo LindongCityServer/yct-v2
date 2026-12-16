@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
           message: '瓦片请求缺少有效参数：需要 source、z、x、y（可选 xd、yd）。',
         },
       },
-      { status: 400 },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
   if (!template) {
     return NextResponse.json(
       { meta: { status: 'not_configured', message: '瓦片代理源尚未配置。' } },
-      { status: 404 },
+      { status: 404, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 

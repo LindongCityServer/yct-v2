@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { readAdministrativeAreaStoreHealth } from '../../../lib/administrative-area-store';
 import { appBasePath } from '../../../lib/app-paths';
 import { readMapMarkerSnapshotHealth } from '../../../lib/map-marker-snapshot-health';
+import { readTransitDataStoreHealth } from '../../../lib/transit-data-store';
 import { scheduleQqBotMaterialWarmup } from '../../../lib/qq-bot-material-warmup';
 import { readRuntimeConfig } from '../../../lib/runtime-config';
 
@@ -11,6 +12,7 @@ export async function GET() {
   scheduleQqBotMaterialWarmup('health');
   const config = readRuntimeConfig();
   const administrativeAreas = await readAdministrativeAreaStoreHealth();
+  const transitData = await readTransitDataStoreHealth();
   const mapMarkerSnapshot = await readMapMarkerSnapshotHealth();
   return NextResponse.json({
     ok: true,
@@ -22,6 +24,7 @@ export async function GET() {
     siteUrl: config.siteUrl,
     ldpassConfigured: Boolean(config.ldpassBaseUrl && config.ldpassClientId),
     administrativeAreas,
+    transitData,
     mapMarkerSnapshot,
   });
 }

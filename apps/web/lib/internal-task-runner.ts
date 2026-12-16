@@ -203,8 +203,13 @@ function buildInternalTaskRunStatusSummary(input: {
   }
   parts.push(input.playerLocations.message);
   parts.push(input.mapMarkerSnapshot.message);
-  if (input.mapMarkerSnapshot.lastRefresh?.status === 'failed') {
-    parts.push(`上次地图标记快照刷新失败：${input.mapMarkerSnapshot.lastRefresh.message}`);
+  const lastRefresh = input.mapMarkerSnapshot.lastRefresh;
+  if (lastRefresh) {
+    parts.push(
+      lastRefresh.status === 'failed'
+        ? `上次地图标记快照刷新失败（${lastRefresh.completedAt}）：${lastRefresh.message}`
+        : `上次地图标记快照刷新成功（${lastRefresh.completedAt}，${lastRefresh.markerCount} 个标记）`,
+    );
   }
   if (input.ticketing.expiredOrderCount > 0 || input.ticketing.expiredHoldCount > 0) {
     parts.push(

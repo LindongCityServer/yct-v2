@@ -18,7 +18,7 @@ export interface AdministrativeAreaStoreHealth {
 }
 
 export async function listAdministrativeAreas(): Promise<AdministrativeArea[]> {
-  return [...(await readSnapshot()).areas].sort(compareAreas);
+  return (await readAdministrativeAreaStoreState()).areas;
 }
 
 /**
@@ -27,71 +27,95 @@ export async function listAdministrativeAreas(): Promise<AdministrativeArea[]> {
  *
  * 健康检查本身不能抛异常，否则 /api/health 会 500；也不返回文件绝对路径，避免泄露部署目录。
  */
-export async function readAdministrativeAreaStoreHealth(): Promise<AdministrativeAreaStoreHealth> {
+export interface AdministrativeAreaStoreState {
+  health: AdministrativeAreaStoreHealth;
+  areas: AdministrativeArea[];
+}
+
+/**
+ * 一次读取同时返回健康状态与条目，避免 health 与列表各自读文件造成 TOCTOU。
+ * 健康检查本身不能抛异常，也不返回文件绝对路径。
+ */
+export async function readAdministrativeAreaStoreState(): Promise<AdministrativeAreaStoreState> {
   try {
-    return await readHealth();
+    return await readState();
   } catch {
     return {
-      status: 'invalid',
-      areaCount: 0,
-      publishedCount: 0,
-      message: '行政区划健康检查失败。',
+      health: {
+        status: 'invalid',
+        areaCount: 0,
+        publishedCount: 0,
+        message: '行政区划健康检查失败。',
+      },
+      areas: [],
     };
   }
 }
 
-async function readHealth(): Promise<AdministrativeAreaStoreHealth> {
+export async function readAdministrativeAreaStoreHealth(): Promise<AdministrativeAreaStoreHealth> {
+  return (await readAdministrativeAreaStoreState()).health;
+}
+
+async function readState(): Promise<AdministrativeAreaStoreState> {
   let source: string;
   try {
     source = await readFile(resolveStorePath(), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return {
-        status: 'missing',
-        areaCount: 0,
-        publishedCount: 0,
-        message: '行政区划数据文件不存在。',
+        health: {
+          status: 'missing',
+          areaCount: 0,
+          publishedCount: 0,
+          message: '行政区划数据文件不存在。',
+        },
+        areas: [],
       };
     }
-    return {
-      status: 'invalid',
-      areaCount: 0,
-      publishedCount: 0,
-      message: '行政区划数据文件读取失败。',
-    };
+    return invalidState('行政区划数据文件读取失败。');
   }
 
   let areas: unknown[];
   try {
     const parsed = JSON.parse(source) as unknown;
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { areas?: unknown }).areas)) {
-      return invalidHealth('行政区划数据文件结构不正确。');
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !Array.isArray((parsed as { areas?: unknown }).areas)
+    ) {
+      return invalidState('行政区划数据文件结构不正确。');
     }
     areas = (parsed as { areas: unknown[] }).areas;
   } catch {
-    return invalidHealth('行政区划数据文件不是合法 JSON。');
+    return invalidState('行政区划数据文件不是合法 JSON。');
   }
 
   if (!areas.every(isAdministrativeAreaRecord)) {
-    return invalidHealth('行政区划数据文件存在格式不正确的条目。');
+    return invalidState('行政区划数据文件存在格式不正确的条目。');
   }
 
   const publishedCount = areas.filter((area) => area.status === 'published').length;
   return {
-    status: publishedCount > 0 ? 'ready' : 'empty',
-    areaCount: areas.length,
-    publishedCount,
-    message:
-      publishedCount > 0
-        ? `已发布 ${publishedCount} 个行政区划。`
-        : areas.length > 0
-          ? `有 ${areas.length} 个行政区划草稿，但没有已发布数据。`
-          : '行政区划数据为空。',
+    health: {
+      status: publishedCount > 0 ? 'ready' : 'empty',
+      areaCount: areas.length,
+      publishedCount,
+      message:
+        publishedCount > 0
+          ? `已发布 ${publishedCount} 个行政区划。`
+          : areas.length > 0
+            ? `有 ${areas.length} 个行政区划草稿，但没有已发布数据。`
+            : '行政区划数据为空。',
+    },
+    areas: [...areas].sort(compareAreas),
   };
 }
 
-function invalidHealth(message: string): AdministrativeAreaStoreHealth {
-  return { status: 'invalid', areaCount: 0, publishedCount: 0, message };
+function invalidState(message: string): AdministrativeAreaStoreState {
+  return {
+    health: { status: 'invalid', areaCount: 0, publishedCount: 0, message },
+    areas: [],
+  };
 }
 
 function isAdministrativeAreaRecord(value: unknown): value is AdministrativeArea {

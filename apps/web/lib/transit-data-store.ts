@@ -12,6 +12,47 @@ interface TransitDataStoreSnapshot {
 
 const datasetId = 'default-transit';
 
+const transitRevisionStatuses: TransitDataRevisionStatus[] = [
+  'imported',
+  'validation_failed',
+  'pending_review',
+  'approved',
+  'rejected',
+  'published',
+  'superseded',
+  'archived',
+];
+
+export interface TransitDataStoreHealth {
+  status: 'missing' | 'ready' | 'invalid';
+  revisionCount: number;
+  message: string;
+}
+
+export async function readTransitDataStoreHealth(): Promise<TransitDataStoreHealth> {
+  const storePath = resolveStorePath();
+  try {
+    await readFile(storePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { status: 'missing', revisionCount: 0, message: '交通数据存储文件不存在。' };
+    }
+    return { status: 'invalid', revisionCount: 0, message: '交通数据存储文件读取失败。' };
+  }
+
+  try {
+    const snapshot = await readSnapshot();
+    return {
+      status: 'ready',
+      revisionCount: snapshot.revisions.length,
+      message: `交通数据存储包含 ${snapshot.revisions.length} 个版本。`,
+    };
+  } catch {
+    // 不把内部路径/解析错误透出到公开健康接口。
+    return { status: 'invalid', revisionCount: 0, message: '交通数据存储结构异常。' };
+  }
+}
+
 const emptySnapshot: TransitDataStoreSnapshot = {
   version: 1,
   revisions: [],
@@ -167,7 +208,25 @@ async function readSnapshot(): Promise<TransitDataStoreSnapshot> {
   if (!Array.isArray(parsed.revisions)) {
     throw new Error('交通数据存储结构异常，已拒绝写入以保护现有数据。');
   }
+  if (!parsed.revisions.every(isValidTransitRevisionRecord)) {
+    throw new Error('交通数据存储存在非法版本条目，已拒绝写入以保护现有数据。');
+  }
   return { version: 1, revisions: parsed.revisions };
+}
+
+function isValidTransitRevisionRecord(value: unknown): value is TransitDataRevision {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const revision = value as Partial<TransitDataRevision>;
+  return Boolean(
+    typeof revision.revisionId === 'string' &&
+    revision.revisionId.length > 0 &&
+    typeof revision.datasetId === 'string' &&
+    transitRevisionStatuses.includes(revision.status as TransitDataRevisionStatus) &&
+    Array.isArray(revision.lines) &&
+    Array.isArray(revision.stations),
+  );
 }
 
 async function writeSnapshot(snapshot: TransitDataStoreSnapshot): Promise<void> {

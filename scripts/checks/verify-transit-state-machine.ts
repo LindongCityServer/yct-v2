@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
   canRestoreTransitDataRevision,
+  transitionPoiSubmissionStatus,
   transitionTransitDataRevisionStatus,
+  transitionTravelScheduleRevisionStatus,
 } from '../../packages/domain/src/index.ts';
 import {
   publishTransitDataRevisionAtomically,
@@ -42,6 +44,16 @@ test('非法交通版本状态返回受控失败，不抛 TypeError', () => {
   assert.equal(sameInvalid.ok, false);
 });
 
+test('POI 与班次状态机对非法状态同样返回受控失败', () => {
+  const poi = transitionPoiSubmissionStatus('bogus' as never, 'archived');
+  assert.equal(poi.ok, false);
+  assert.match(poi.ok ? '' : poi.reason, /状态不合法/);
+
+  const schedule = transitionTravelScheduleRevisionStatus('' as never, 'archived');
+  assert.equal(schedule.ok, false);
+  assert.match(schedule.ok ? '' : schedule.reason, /状态不合法/);
+});
+
 test('恢复检查只接受 superseded，已归档版本不能恢复发布', () => {
   assert.deepEqual(
     canRestoreTransitDataRevision({ revisionStatus: 'superseded', validationErrorCount: 0 }),
@@ -70,6 +82,8 @@ test('原子发布在状态与期望不一致时拒绝写入，避免归档版�
           datasetId: 'dataset-1',
           status: 'archived',
           importedAt: '2026-12-15T00:00:00.000Z',
+          lines: [],
+          stations: [],
         },
       ],
     })}\n`,
@@ -119,6 +133,8 @@ test('普通状态更新在期望状态不一致时拒绝写入', async () => {
           datasetId: 'dataset-1',
           status: 'archived',
           importedAt: '2026-12-15T00:00:00.000Z',
+          lines: [],
+          stations: [],
         },
       ],
     })}\n`,
@@ -156,6 +172,8 @@ test('调用归档工作流归档已归档版本会被拒绝，不再接受 arch
           datasetId: 'dataset-1',
           status: 'archived',
           importedAt: '2026-12-15T00:00:00.000Z',
+          lines: [],
+          stations: [],
         },
       ],
     })}\n`,
@@ -225,7 +243,7 @@ test('存储损坏时拒绝写入，不把现有数据覆盖为空', async () =>
   }
 });
 
-test('并发归档与编辑只有一个成功，归档不会被静默覆盖', async () => {
+test('并发归档与取代只有一次写入生效，归档不会被静默覆盖', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'yct-transit-concurrent-'));
   const storePath = path.join(directory, 'transit-store.json');
   const previousStorePath = process.env.YCT_TRANSIT_DATA_STORE_PATH;
@@ -244,13 +262,15 @@ test('并发归档与编辑只有一个成功，归档不会被静默覆盖', as
               status: 'published',
               title: '初始标题',
               importedAt: '2026-12-15T00:00:00.000Z',
+              lines: [],
+              stations: [],
             },
           ],
         })}\n`,
         'utf8',
       );
 
-      const [archived, edited] = await Promise.all([
+      const [archived, superseded] = await Promise.all([
         updateTransitDataRevision(
           'revision-published',
           (current) => ({ ...current, status: 'archived' }),
@@ -258,27 +278,24 @@ test('并发归档与编辑只有一个成功，归档不会被静默覆盖', as
         ),
         updateTransitDataRevision(
           'revision-published',
-          (current) => ({ ...current, title: `并发编辑-${round}` }),
+          (current) => ({ ...current, status: 'superseded' }),
           { expectedStatus: 'published' },
         ),
       ]);
 
       assert.equal(
-        [archived, edited].filter(Boolean).length,
+        [archived, superseded].filter(Boolean).length,
         1,
-        '并发归档与编辑必须只有一个成功，另一个返回 409 空结果',
+        '并发的两个状态迁移必须只有一个成功，另一个返回空结果',
       );
       const stored = JSON.parse(await readFile(storePath, 'utf8')) as {
-        revisions: Array<{ status: string; title: string }>;
+        revisions: Array<{ status: string }>;
       };
       assert.equal(
         stored.revisions[0]?.status,
-        archived ? 'archived' : 'published',
+        archived ? 'archived' : 'superseded',
         '最终状态必须与唯一成功的调用一致',
       );
-      if (!archived) {
-        assert.equal(stored.revisions[0]?.title, `并发编辑-${round}`);
-      }
     }
   } finally {
     if (previousStorePath === undefined) {
@@ -289,7 +306,7 @@ test('并发归档与编辑只有一个成功，归档不会被静默覆盖', as
   }
 });
 
-test('跨进程并发归档与编辑同样只有一个成功（文件锁）', async () => {
+test('跨进程并发归档与取代同样只有一个成功（文件锁）', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'yct-transit-cross-process-'));
   const storePath = path.join(directory, 'transit-store.json');
   const workerPath = path.join(directory, 'worker.mts');
@@ -304,6 +321,8 @@ test('跨进程并发归档与编辑同样只有一个成功（文件锁）', as
           status: 'published',
           title: '初始标题',
           importedAt: '2026-12-15T00:00:00.000Z',
+          lines: [],
+          stations: [],
         },
       ],
     })}\n`,
@@ -319,7 +338,7 @@ process.env.YCT_TRANSIT_DATA_STORE_PATH = storePath;
 const result =
   role === 'archive'
     ? await updateTransitDataRevision('revision-published', (current) => ({ ...current, status: 'archived' }), { expectedStatus: 'published' })
-    : await updateTransitDataRevision('revision-published', (current) => ({ ...current, title: '跨进程编辑' }), { expectedStatus: 'published' });
+    : await updateTransitDataRevision('revision-published', (current) => ({ ...current, status: 'superseded' }), { expectedStatus: 'published' });
 console.log(JSON.stringify({ ok: Boolean(result) }));
 `,
     'utf8',
@@ -345,12 +364,16 @@ console.log(JSON.stringify({ ok: Boolean(result) }));
       });
     });
 
-  const results = await Promise.all([runWorker('archive'), runWorker('edit')]);
+  const results = await Promise.all([runWorker('archive'), runWorker('supersede')]);
   assert.equal(results.filter(Boolean).length, 1, '跨进程并发只能有一个调用成功');
   const stored = JSON.parse(await readFile(storePath, 'utf8')) as {
     revisions: Array<{ status: string }>;
   };
-  assert.ok(['archived', 'published'].includes(stored.revisions[0]?.status ?? ''));
+  assert.equal(
+    stored.revisions[0]?.status,
+    results[0] ? 'archived' : 'superseded',
+    '最终状态必须与唯一成功的进程一致',
+  );
 });
 
 test('恢复流程显式调用状态迁移并传入期望状态', async () => {
