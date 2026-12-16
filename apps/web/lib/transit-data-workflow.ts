@@ -526,6 +526,11 @@ export async function archiveTransitDataRevision(input: {
     return invalidTransition('当前发布中的交通数据版本不能直接归档，请先恢复或发布另一个版本。');
   }
 
+  // archived → archived 会被状态机的「相同状态直接放行」接受，必须在入口显式拒绝。
+  if (revision.status === 'archived') {
+    return invalidTransition('交通数据版本已归档，不能重复归档。');
+  }
+
   const transition = transitionTransitDataRevisionStatus(revision.status, 'archived');
   if (!transition.ok) {
     return invalidTransition(transition.reason);
@@ -533,9 +538,14 @@ export async function archiveTransitDataRevision(input: {
 
   const archivedAt = new Date().toISOString();
   const previousStatus = revision.status;
-  const updated = await updateTransitDataRevision(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, 'archived'),
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => withTransitDataRevisionStatus(current, 'archived'),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionArchived', input.actorId, {

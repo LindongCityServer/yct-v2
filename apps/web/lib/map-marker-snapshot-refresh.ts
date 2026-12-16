@@ -35,11 +35,13 @@ export async function refreshPublicMapMarkerSnapshotFromApi(
     timeoutMs?: number;
   } = {},
 ): Promise<PublicMapMarkerSnapshotRefreshResult> {
-  const config = readRuntimeConfig();
-  const url = deps.url ?? new URL(appPath('/api/map/markers'), config.siteUrl).toString();
   const checkedAt = new Date().toISOString();
+  let url = deps.url ?? '';
 
   try {
+    const config = readRuntimeConfig();
+    // 内部任务走本机 Origin，不依赖公网域名；默认端口与生产 3300 一致，可用 PORT 覆盖。
+    url = deps.url ?? new URL(appPath('/api/map/markers'), config.internalTaskOrigin).toString();
     const response = await (deps.fetchImpl ?? fetch)(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
@@ -94,11 +96,11 @@ function isValidSnapshotBody(
 ): body is Required<MarkerSnapshotResponseBody> {
   return Boolean(
     body &&
-      body.meta &&
-      typeof body.meta.sourceStatus === 'string' &&
-      body.snapshot &&
-      typeof body.snapshot.fetchedAt === 'string' &&
-      Array.isArray(body.snapshot.markers) &&
-      typeof body.iconBaseUrl === 'string',
+    body.meta &&
+    typeof body.meta.sourceStatus === 'string' &&
+    body.snapshot &&
+    typeof body.snapshot.fetchedAt === 'string' &&
+    Array.isArray(body.snapshot.markers) &&
+    typeof body.iconBaseUrl === 'string',
   );
 }

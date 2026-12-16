@@ -70,10 +70,15 @@ export async function createTransitDataRevision(input: {
 export async function updateTransitDataRevision(
   revisionId: string,
   updater: (revision: TransitDataRevision) => TransitDataRevision,
+  options: { expectedStatus?: TransitDataRevisionStatus } = {},
 ): Promise<TransitDataRevision | undefined> {
   const snapshot = await readSnapshot();
   const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
   if (!existing) {
+    return undefined;
+  }
+  // 归档等状态迁移必须带期望状态，避免读-改-写之间状态已变化时重复写入。
+  if (options.expectedStatus && existing.status !== options.expectedStatus) {
     return undefined;
   }
 

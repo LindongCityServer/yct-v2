@@ -157,6 +157,7 @@ YCT_RIDE_GATEWAY_TOKEN=<设备网关和 YCT 共用的长随机密钥>
 
 ```dotenv
 YCT_INTERNAL_TASK_TOKEN=<长随机内部任务令牌>
+YCT_INTERNAL_TASK_ORIGIN=http://127.0.0.1:3300
 YCT_ADMIN_API_TOKEN=<可选的全局引导Token，至少16位>
 YCT_ADMIN_API_TOKEN_STORE_PATH=.yct-data/admin-api-tokens.json
 YCT_LEGACY_DATA_SOURCE=remote
@@ -173,6 +174,8 @@ YCT_MAP_SHARE_LINK_STORE_PATH=.yct-data/map-share-links.json
 
 - `YCT_INTERNAL_TASK_TOKEN` 同时保护事件重放、Push 处理、运营提醒同步、统一任务入口和玩家位置
   采集入口。定时任务和 Web 必须使用同一值；缺失时任务应保持关闭，而不是删除鉴权。
+- `YCT_INTERNAL_TASK_ORIGIN` 是内部任务访问本机服务的 Origin，默认 `http://127.0.0.1:${PORT:-3300}`，
+  不要填写公网域名；地图标记快照刷新不再依赖 `YCT_PUBLIC_SITE_URL`。
 - `YCT_ADMIN_API_TOKEN` 是可选的全局引导 Token（等价超级管理员，至少 16 位，按密码保管）；日常使用
   建议在后台 `/admin/api-tokens` 为每个管理员生成个人 Token。个人 Token 只保存 SHA-256 哈希，
   支持过期与撤销；`YCT_ADMIN_API_TOKEN_STORE_PATH` 是个人 Token 持久化文件，必须和 `.yct-data`

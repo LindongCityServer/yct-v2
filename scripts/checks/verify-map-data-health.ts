@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { readAdministrativeAreaStoreHealth } from '../../apps/web/lib/administrative-area-store.ts';
 import * as administrativeAreasRoute from '../../apps/web/app/api/map/administrative-areas/route.ts';
 import { refreshPublicMapMarkerSnapshotFromApi } from '../../apps/web/lib/map-marker-snapshot-refresh.ts';
+import { readRuntimeConfig } from '../../apps/web/lib/runtime-config.ts';
 import {
   createTileProxyEmptyResponse,
   createTileProxySuccessHeaders,
@@ -19,7 +20,9 @@ const validMarkerBody = {
   meta: { generatedAt: '2026-12-15T00:00:00.000Z', sourceStatus: 'ready' },
   snapshot: {
     fetchedAt: '2026-12-15T00:00:00.000Z',
-    markers: [{ id: 'marker-1', label: '临东站', geometry: { type: 'Point', coordinates: [0, 0] } }],
+    markers: [
+      { id: 'marker-1', label: '临东站', geometry: { type: 'Point', coordinates: [0, 0] } },
+    ],
   },
   iconBaseUrl: 'https://map.example.com/icons',
 };
@@ -115,6 +118,15 @@ test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
     const invalid = await readAdministrativeAreaStoreHealth();
     assert.equal(invalid.status, 'invalid');
 
+    await writeFile(
+      storePath,
+      `${JSON.stringify({ version: 1, areas: [{ id: 'area-1', status: 'published' }, null] })}\n`,
+      'utf8',
+    );
+    const malformed = await readAdministrativeAreaStoreHealth();
+    assert.equal(malformed.status, 'invalid');
+    assert.equal(JSON.stringify(malformed).includes(directory), false);
+
     await writeFile(storePath, `${JSON.stringify({ version: 1, areas: [] })}\n`, 'utf8');
     const empty = await readAdministrativeAreaStoreHealth();
     assert.equal(empty.status, 'empty');
@@ -146,6 +158,53 @@ test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
     assert.equal(readyBody.meta.sourceStatus, 'ready');
     assert.equal(readyBody.items.length, 1);
   });
+});
+
+test('内部任务默认走 127.0.0.1:3300，不依赖公网 siteUrl', () => {
+  const previousOrigin = process.env.YCT_INTERNAL_TASK_ORIGIN;
+  const previousPort = process.env.PORT;
+  const previousSite = process.env.YCT_PUBLIC_SITE_URL;
+  try {
+    delete process.env.YCT_INTERNAL_TASK_ORIGIN;
+    delete process.env.PORT;
+    process.env.YCT_PUBLIC_SITE_URL = 'https://yct.example';
+    assert.equal(readRuntimeConfig().internalTaskOrigin, 'http://127.0.0.1:3300');
+
+    process.env.PORT = '3310';
+    assert.equal(readRuntimeConfig().internalTaskOrigin, 'http://127.0.0.1:3310');
+
+    process.env.YCT_INTERNAL_TASK_ORIGIN = 'http://127.0.0.1:3399';
+    assert.equal(readRuntimeConfig().internalTaskOrigin, 'http://127.0.0.1:3399');
+  } finally {
+    for (const [key, value] of [
+      ['YCT_INTERNAL_TASK_ORIGIN', previousOrigin],
+      ['PORT', previousPort],
+      ['YCT_PUBLIC_SITE_URL', previousSite],
+    ] as const) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+});
+
+test('内部任务 Origin 非法时刷新返回 failed，不向任务 runner 抛异常', async () => {
+  const previousOrigin = process.env.YCT_INTERNAL_TASK_ORIGIN;
+  process.env.YCT_INTERNAL_TASK_ORIGIN = 'not-a-valid-origin';
+  try {
+    const result = await refreshPublicMapMarkerSnapshotFromApi({});
+    assert.equal(result.status, 'failed');
+    assert.equal(result.markerCount, 0);
+    assert.match(result.message, /刷新失败/);
+  } finally {
+    if (previousOrigin === undefined) {
+      delete process.env.YCT_INTERNAL_TASK_ORIGIN;
+    } else {
+      process.env.YCT_INTERNAL_TASK_ORIGIN = previousOrigin;
+    }
+  }
 });
 
 test('瓦片成功响应保持 5 分钟缓存', () => {

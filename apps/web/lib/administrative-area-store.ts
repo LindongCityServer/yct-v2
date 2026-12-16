@@ -12,7 +12,6 @@ const emptySnapshot: AdministrativeAreaStoreSnapshot = { version: 1, areas: [] }
 
 export interface AdministrativeAreaStoreHealth {
   status: 'ready' | 'empty' | 'missing' | 'invalid';
-  storePath: string;
   areaCount: number;
   publishedCount: number;
   message: string;
@@ -25,17 +24,30 @@ export async function listAdministrativeAreas(): Promise<AdministrativeArea[]> {
 /**
  * 行政区划数据源健康信息：区分「文件不存在」「JSON 损坏」「有数据但未发布」，
  * 避免公开接口静默返回空数组时无法判断是没数据还是配置/数据损坏。
+ *
+ * 健康检查本身不能抛异常，否则 /api/health 会 500；也不返回文件绝对路径，避免泄露部署目录。
  */
 export async function readAdministrativeAreaStoreHealth(): Promise<AdministrativeAreaStoreHealth> {
-  const storePath = resolveStorePath();
+  try {
+    return await readHealth();
+  } catch (error) {
+    return {
+      status: 'invalid',
+      areaCount: 0,
+      publishedCount: 0,
+      message: `行政区划健康检查失败：${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+async function readHealth(): Promise<AdministrativeAreaStoreHealth> {
   let source: string;
   try {
-    source = await readFile(storePath, 'utf8');
+    source = await readFile(resolveStorePath(), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return {
         status: 'missing',
-        storePath,
         areaCount: 0,
         publishedCount: 0,
         message: '行政区划数据文件不存在。',
@@ -43,31 +55,30 @@ export async function readAdministrativeAreaStoreHealth(): Promise<Administrativ
     }
     return {
       status: 'invalid',
-      storePath,
       areaCount: 0,
       publishedCount: 0,
       message: `行政区划数据文件读取失败：${error instanceof Error ? error.message : String(error)}`,
     };
   }
 
-  let areas: AdministrativeArea[];
+  let areas: unknown[];
   try {
-    const parsed = JSON.parse(source) as Partial<AdministrativeAreaStoreSnapshot>;
-    areas = Array.isArray(parsed.areas) ? parsed.areas : [];
+    const parsed = JSON.parse(source) as unknown;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { areas?: unknown }).areas)) {
+      return invalidHealth('行政区划数据文件结构不正确。');
+    }
+    areas = (parsed as { areas: unknown[] }).areas;
   } catch {
-    return {
-      status: 'invalid',
-      storePath,
-      areaCount: 0,
-      publishedCount: 0,
-      message: '行政区划数据文件不是合法 JSON。',
-    };
+    return invalidHealth('行政区划数据文件不是合法 JSON。');
+  }
+
+  if (!areas.every(isAdministrativeAreaRecord)) {
+    return invalidHealth('行政区划数据文件存在格式不正确的条目。');
   }
 
   const publishedCount = areas.filter((area) => area.status === 'published').length;
   return {
     status: publishedCount > 0 ? 'ready' : 'empty',
-    storePath,
     areaCount: areas.length,
     publishedCount,
     message:
@@ -77,6 +88,18 @@ export async function readAdministrativeAreaStoreHealth(): Promise<Administrativ
           ? `有 ${areas.length} 个行政区划草稿，但没有已发布数据。`
           : '行政区划数据为空。',
   };
+}
+
+function invalidHealth(message: string): AdministrativeAreaStoreHealth {
+  return { status: 'invalid', areaCount: 0, publishedCount: 0, message };
+}
+
+function isAdministrativeAreaRecord(value: unknown): value is AdministrativeArea {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const status = (value as { status?: unknown }).status;
+  return status === 'draft' || status === 'published' || status === 'archived';
 }
 
 export async function listPublishedAdministrativeAreas(): Promise<AdministrativeArea[]> {
