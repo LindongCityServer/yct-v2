@@ -168,8 +168,8 @@ async function assertStatusContract(server) {
   const successHeadCacheControl = successHead.headers.get('cache-control') ?? '';
   assert.match(
     successCacheControl,
-    /public,\s*max-age=\d+,\s*stale-while-revalidate=\d+/,
-    `成功响应缺少 public 缓存策略：${successCacheControl}`,
+    /public,\s*max-age=\d+,\s*s-maxage=\d+,\s*stale-while-revalidate=\d+/,
+    `成功响应缺少 public/max-age/s-maxage 缓存策略：${successCacheControl}`,
   );
   assert.equal(
     successHeadCacheControl,

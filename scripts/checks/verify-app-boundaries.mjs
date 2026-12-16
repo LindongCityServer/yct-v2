@@ -96,6 +96,14 @@ test('公开只读接口从代理层 no-store 中豁免并自行声明缓存', a
     assert.equal(publicCalls.length, expected.public, `${file} 的成功响应缓存声明数量不符`);
     assert.equal(noStoreCalls.length, expected.noStore, `${file} 缺少失败响应的 no-store 声明`);
   }
+
+  // 成功响应必须同时给出 max-age 与 s-maxage，CDN 才不会退回默认缓存策略。
+  const httpCache = await read('lib/http-cache.ts');
+  assert.match(
+    httpCache,
+    /public, max-age=\$\{maxAgeSeconds\}, s-maxage=\$\{maxAgeSeconds\}/,
+    '公开缓存头缺少 s-maxage',
+  );
 });
 
 test('根布局不再整站 force-dynamic', async () => {
