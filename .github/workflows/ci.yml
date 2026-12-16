@@ -53,6 +53,9 @@ jobs:
       - name: Portal design tokens
         run: pnpm portal:tokens:check
 
+      - name: Trusted client IP regressions
+        run: pnpm trusted:ip:check
+
       - name: Breakpoint registry
         run: pnpm ui:breakpoints:check
 

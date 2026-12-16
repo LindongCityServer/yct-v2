@@ -32,6 +32,7 @@ import {
   type AssistantIntentReference,
 } from '../../../../lib/assistant/intent';
 import { readQqAccountContext } from '../../../../lib/assistant/qq-account-context';
+import { resolveClientIp } from '../../../../lib/request-client-ip';
 import {
   allowedScopesFor,
   buildAssistantScopePrecheck,
@@ -942,8 +943,7 @@ function errorResponse(
   );
 }
 
-/** 站点默认 Key 的进程内限流按来源 IP 计数。 */
+/** 站点默认 Key 的进程内限流按来源 IP 计数，统一走受信反代解析。 */
 function resolveClientKey(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  return forwarded || request.headers.get('x-real-ip')?.trim() || 'anonymous';
+  return resolveClientIp(request.headers);
 }
