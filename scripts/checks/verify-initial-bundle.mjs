@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { access, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { cpSync } from 'node:fs';
+import { access, mkdtemp, readdir, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test from 'node:test';
@@ -133,6 +134,17 @@ async function startServer(port) {
     await pathExists(serverEntry),
     `找不到 standalone 入口 ${serverEntry}，请先 pnpm --filter @yct/web build`,
   );
+
+  // standalone 不自带 .next/static，部署时会单独拷贝；不补这一步浏览器拿不到 JS，
+  // 页面不会 hydration，首击用例就会假失败。
+  const standaloneStatic = join(standaloneRoot, '.next', 'static');
+  if (!(await pathExists(standaloneStatic))) {
+    try {
+      await symlink(join(nextRoot, 'static'), standaloneStatic, 'dir');
+    } catch {
+      cpSync(join(nextRoot, 'static'), standaloneStatic, { recursive: true });
+    }
+  }
 
   const child = spawn(process.execPath, [serverEntry], {
     cwd: standaloneRoot,
