@@ -1,4 +1,5 @@
 import type { DataSourceStatus, LocaleCode, TransitStationDetailSnapshot } from '@yct/contracts';
+import { createApiMeta } from '../api-meta';
 import { buildPageGuide } from './page-guide';
 import { faqAnswerText } from '../faq-content';
 import { getLocalizedFaqContent } from '../faq-translations';
@@ -56,9 +57,48 @@ import { readAssistantTransitOverview } from '../transit-data';
 import { readTravelScheduleQuery } from '../travel-schedules';
 import { searchWikiWithStatus, type WikiSearchOutcome } from '../wiki-search';
 import { withDeadline, isRetrievalTimeoutReason } from './retrieval-deadline';
-import { matchEntityNames, normalizeLineName } from './entity-normalize';
+import { matchEntityNames, normalizeEntityText, normalizeLineName } from './entity-normalize';
+import {
+  allowsFuzzyEntityRecall,
+  buildEntityTypeDisambiguation,
+  detectEntityTypeConstraint,
+  findSimilarEntityName,
+  isAnaphoricEntityQuery,
+  isBareEntityQuery,
+} from './entity-recall';
 import { parseServiceDate } from './service-date';
 import type { ScheduleIntent } from './schedule-intent';
+import type { AssistantNavigationContext } from './chat';
+import { isAssistantNavigationPagePath } from './intent';
+
+import {
+  buildExclusionSnippet,
+  buildWaypointGuidance,
+  detectExclusionQuery,
+  detectWaypointQuery,
+  findLinesExcludingStation,
+} from './query-capabilities';
+
+import {
+  buildFacilityMissingGuidance,
+  detectStationFacilityQuery,
+  findStationExits,
+  findStationMention,
+  findStationsWithFacility,
+  isExitQuery,
+} from './station-facilities';
+
+import { buildStationLineIndex, reconcileDescriptionWithLines } from './station-consistency';
+
+import {
+  buildOutcomeGuidance,
+  detectClarificationState,
+  findSimilarEntityNames,
+  type AssistantRetrievalOutcome,
+  type ClarificationState,
+} from './retrieval-outcome';
+
+import { planRetrievalSources } from './retrieval-plan';
 
 export interface AssistantReference {
   id: number;
@@ -85,6 +125,10 @@ export interface AssistantRetrieval {
   sourceStatus: DataSourceStatus;
   asOf?: string;
   generatedAt: string;
+  /** 结构化检索结果状态；空结果、近名、澄清、降级不再混为一谈。 */
+  outcome: AssistantRetrievalOutcome;
+  failedSources?: string[];
+  similarNames?: string[];
 }
 
 /** 意图层确认不需要检索时使用，避免为寒暄或服务器状态读取站内数据源。 */
@@ -94,6 +138,7 @@ export function createEmptyAssistantRetrieval(): AssistantRetrieval {
     contextText: '',
     sourceStatus: 'ready',
     generatedAt: new Date().toISOString(),
+    outcome: 'found',
   };
 }
 
@@ -116,8 +161,136 @@ export interface AssistantRetrievalOptions {
   locationPrivacy?: 'exact' | 'fuzzy';
   /** 调用方已确认这是“我附近/离我最近”类问题，即使问句里没有“附近”也按周边检索。 */
   nearbyIntent?: boolean;
+  /** 意图层确认的附近锚点来源；导航页的“我附近/终点附近”优先用导航位置或终点。 */
+  nearbyAnchor?: 'self' | 'navigation-current' | 'navigation-destination';
+  /**
+   * 仅 `/map/navigate` 导航页提供；只用于“我附近/终点附近”的锚点与页面指南，
+   * 不用于授权。模拟导航的位置永远不会被账号最后位置替代。
+   */
+  navigation?: AssistantNavigationContext;
   /** 确定性班次槽位；存在时预检索使用结构化 OD/日期，而不是整句 includes。 */
   scheduleIntent?: ScheduleIntent;
+}
+
+/** 导航页附近锚点解析结果：合成一个临时地图锚点，复用现有周边计算。 */
+export interface NavigationNearbyAnchor {
+  kind: 'position' | 'origin' | 'destination' | 'arrived';
+  marker: SpatialMarker;
+  label: string;
+  /** 给模型/引用看的来源与新鲜度说明；模拟、过期、离线必须写明。 */
+  note: string;
+  simulated: boolean;
+  stale: boolean;
+  offline: boolean;
+}
+
+/** 只读工具上下文里也能提供的导航锚点子集（完整 page.navigation 同样兼容）。 */
+export type NavigationAnchorSource = Pick<
+  AssistantNavigationContext,
+  'phase' | 'simulated' | 'origin' | 'destination' | 'position'
+>;
+
+/**
+ * 把导航上下文里的当前位置/终点解析成周边搜索锚点。
+ *
+ * - `current`：优先用 navigation.position（实时/模拟），没有时准备态按起点、已到达按终点；
+ * - `destination`：用导航终点坐标，支持坐标型目的地（不要求地图里有同名地点）。
+ * 只使用本人当前导航与路线终点，不读取他人位置。
+ */
+export function resolveNavigationNearbyAnchor(
+  navigation: NavigationAnchorSource,
+  kind: 'current' | 'destination',
+): NavigationNearbyAnchor | undefined {
+  const destinationLabel = navigation.destination.label.trim() || '终点';
+  const destinationAnchorLabel =
+    destinationLabel === '终点' ? '终点' : `终点（${destinationLabel}）`;
+  const makeMarker = (id: string, label: string, coordinate: [number, number]): SpatialMarker => ({
+    id,
+    label,
+    categoryId: 'navigation-anchor',
+    geometry: { type: 'Point', coordinates: [coordinate[0], coordinate[1]] },
+  });
+
+  if (kind === 'destination') {
+    return {
+      kind: 'destination',
+      marker: makeMarker(
+        'navigation-destination',
+        destinationAnchorLabel,
+        navigation.destination.coordinate,
+      ),
+      label: destinationAnchorLabel,
+      note: navigation.simulated ? '模拟导航的终点（计划目的地）' : '导航终点',
+      simulated: navigation.simulated,
+      stale: false,
+      offline: false,
+    };
+  }
+
+  const position = navigation.position;
+  if (position) {
+    const simulated = navigation.simulated || position.source === 'simulated';
+    const stale = !simulated && (position.stale === true || position.ageSeconds > 30);
+    const offline = !simulated && position.presence === 'offline';
+    const label = simulated ? '模拟当前位置' : '当前位置';
+    const notes: string[] = [];
+    if (simulated) {
+      notes.push('模拟导航位置，非真实定位');
+    } else if (stale || offline) {
+      if (stale) {
+        notes.push(
+          `导航位置已过期（约 ${Math.max(0, Math.round(position.ageSeconds))} 秒前），按最后位置计算`,
+        );
+      }
+      if (offline) {
+        notes.push('玩家已离线，按最后位置计算');
+      }
+    } else {
+      notes.push('导航实时位置');
+    }
+    return {
+      kind: 'position',
+      marker: makeMarker('navigation-current', label, [position.x, position.z]),
+      label,
+      note: notes.join('；'),
+      simulated,
+      stale,
+      offline,
+    };
+  }
+
+  if (navigation.phase === 'prepare') {
+    const label = `${navigation.origin.label.trim() || '路线起点'}（起点）`;
+    return {
+      kind: 'origin',
+      marker: makeMarker('navigation-origin', label, navigation.origin.coordinate),
+      label,
+      note: navigation.simulated
+        ? '模拟导航尚未开始，按路线起点计算（非实时定位）'
+        : '导航尚未开始，按路线起点计算',
+      simulated: navigation.simulated,
+      stale: false,
+      offline: false,
+    };
+  }
+
+  if (navigation.phase === 'arrived') {
+    return {
+      kind: 'arrived',
+      marker: makeMarker(
+        'navigation-destination',
+        destinationAnchorLabel,
+        navigation.destination.coordinate,
+      ),
+      label: destinationAnchorLabel,
+      note: navigation.simulated ? '已到达，按模拟导航终点计算' : '已到达，按导航终点计算',
+      simulated: navigation.simulated,
+      stale: false,
+      offline: false,
+    };
+  }
+
+  return undefined;
 }
 
 const maximumReferences = 10;
@@ -138,6 +311,10 @@ const genericPlaceTokenPattern =
 /** 地图已有的空间检索能力：周边按距离、沿线按里程。 */
 const spatialNearbyPattern = /(附近|周边)/u;
 const spatialAlongLinePattern = /(沿线|沿途|沿路)/u;
+
+/** 导航页帮助/说明类问法：带上 /map/navigate 页面指南，不依赖“这个页面”字样。 */
+const navigationPageHelpPattern =
+  /导航|实时|模拟|重新规划|播报|语音|声音|步骤|长按|问一问|怎么用|如何使用|区别|退出|暂停|开始|切换|换路线|改路线|改目的地|改终点|模式|路线规划/u;
 
 /** 用户是否在问“当前页面/当前查看的内容”。 */
 const pageReferencePattern =
@@ -161,6 +338,11 @@ export async function buildAssistantRetrieval(
   const references: AssistantReference[] = [];
   const seen = new Set<string>();
   const statuses: DataSourceStatus[] = [];
+  const entityRecallNotes: string[] = [];
+  const capabilityNotes: string[] = [];
+  const stationAttributeNotes: string[] = [];
+  let clarification: ClarificationState | undefined;
+  let similarNames: string[] = [];
 
   if (!normalizedQuery) {
     return {
@@ -168,8 +350,31 @@ export async function buildAssistantRetrieval(
       contextText: '',
       sourceStatus: 'not_configured',
       generatedAt: new Date().toISOString(),
+      outcome: 'empty',
     };
   }
+
+  // 只有 /map/navigate 的 page.navigation 才参与检索锚点；其它页面/渠道一律忽略。
+  const navigationContext =
+    options.navigation && options.pathname && isAssistantNavigationPagePath(options.pathname)
+      ? options.navigation
+      : undefined;
+  const navigationNearbyKind =
+    navigationContext &&
+    (options.nearbyAnchor === 'navigation-current' ||
+      options.nearbyAnchor === 'navigation-destination')
+      ? options.nearbyAnchor
+      : undefined;
+  const navigationNearbyAnchor =
+    navigationContext && navigationNearbyKind
+      ? resolveNavigationNearbyAnchor(
+          navigationContext,
+          navigationNearbyKind === 'navigation-current' ? 'current' : 'destination',
+        )
+      : undefined;
+  // 导航页的“我附近/终点附近”：有导航锚点时不再用账号最后位置兜底，
+  // 模拟导航也绝不会拿账号位置冒充模拟进度。
+  const suppressAccountLocation = Boolean(navigationNearbyKind);
 
   const addReference = (reference: Omit<AssistantReference, 'id'>) => {
     if (references.length >= maximumReferences) {
@@ -249,6 +454,12 @@ export async function buildAssistantRetrieval(
     remainingBudget(),
   );
   const healthOutcomePromise = withDeadline(buildNetworkHealthReference(query), remainingBudget());
+  // 按意图裁剪来源：班次/时刻问题不再等待 Wiki、社交和地图 POI。
+  const sourcePlan = planRetrievalSources({
+    query,
+    nearbyIntent: options.nearbyIntent,
+    scheduleDomain: actionableScheduleIntent?.domain,
+  });
 
   const [
     operationsResult,
@@ -263,18 +474,36 @@ export async function buildAssistantRetrieval(
     administrativeAreasResult,
   ] = await Promise.all([
     withDeadline(readOperationsFeed(), remainingBudget()),
-    withDeadline(readServiceEntryGroups(), remainingBudget()),
+    sourcePlan.services
+      ? withDeadline(readServiceEntryGroups(), remainingBudget())
+      : Promise.resolve({
+          status: 'fulfilled' as const,
+          value: { meta: createApiMeta('ready'), items: [] },
+        }),
     withDeadline(readAssistantTransitOverview(), remainingBudget()),
     withDeadline(readTransitStationDetails(), remainingBudget()),
-    withDeadline(readPublicMapMarkerSnapshot(), remainingBudget()),
+    sourcePlan.markers
+      ? withDeadline(readPublicMapMarkerSnapshot(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: undefined }),
     wantsSchedule
       ? withDeadline(schedulePromise, remainingBudget())
       : Promise.resolve({ status: 'fulfilled' as const, value: null }),
-    withDeadline(readPoiCategories(), remainingBudget()),
-    withDeadline(searchWikiWithStatus(wikiQuery, 3), remainingBudget()),
-    withDeadline(readSocialPosts(), remainingBudget()),
+    sourcePlan.categories
+      ? withDeadline(readPoiCategories(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
+    sourcePlan.wiki
+      ? withDeadline(searchWikiWithStatus(wikiQuery, 3), remainingBudget())
+      : Promise.resolve({
+          status: 'fulfilled' as const,
+          value: { results: [], status: 'empty' as const },
+        }),
+    sourcePlan.social
+      ? withDeadline(readSocialPosts(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
     // 行政区名以后台已挂的数据为准，内置列表只兜底旧名。
-    withDeadline(listAdministrativeAreas(), remainingBudget()),
+    sourcePlan.administrativeAreas
+      ? withDeadline(listAdministrativeAreas(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
   ]);
   const retrievalResults = {
     运营内容: operationsResult,
@@ -320,6 +549,28 @@ export async function buildAssistantRetrieval(
   }
   const resolveCategoryColor = (categoryId: string | undefined) =>
     categoryId ? categoryColors.get(categoryId) : undefined;
+  // 站点 POI 描述是生成时快照，线路集合以结构化站点实体为准。
+  const stationLineIndex =
+    stationsResult.status === 'fulfilled'
+      ? buildStationLineIndex(stationsResult.value.items)
+      : new Map<string, string[]>();
+  const stationConsistencyNotes: string[] = [];
+  const buildConsistentMarkerSnippet = (marker: SpatialMarker): string => {
+    const structuredLines = stationLineIndex.get(marker.label) ?? [];
+    const description =
+      structuredLines.length > 0
+        ? reconcileDescriptionWithLines({
+            description: marker.description,
+            structuredLines,
+          })
+        : marker.description;
+    if (description !== marker.description) {
+      stationConsistencyNotes.push(
+        `「${marker.label}」的 POI 描述线路集合与结构化站点实体不一致，已以站点实体（${structuredLines.join('、')}）为准。`,
+      );
+    }
+    return buildMarkerSnippet({ ...marker, description }, categoryNames, locale);
+  };
 
   const highlights = options.highlights ?? [];
   const workspaceId = resolveMaterialWorkspace(options.pathname);
@@ -331,8 +582,13 @@ export async function buildAssistantRetrieval(
     referencesPage ||
     highlightReferencePattern.test(query) ||
     highlights.some((highlight) => query.includes(highlight.title));
+  // 导航页帮助类问法（实时/模拟区别、怎么重新规划、怎么切换播报等）也带上页面指南，
+  // 避免因为问句里没有“这个页面/怎么用”而答不到导航页能力。
+  const referencesNavigationPageGuide =
+    Boolean(navigationContext) && navigationPageHelpPattern.test(query);
+  const includePageGuide = referencesPage || referencesNavigationPageGuide;
 
-  if (options.pathname && referencesPage) {
+  if (options.pathname && includePageGuide) {
     const guide = buildPageGuide(options.pathname, locale);
     if (guide) {
       addReference({
@@ -391,6 +647,7 @@ export async function buildAssistantRetrieval(
       sourceStatus: 'ready',
       asOf: undefined,
       generatedAt: new Date().toISOString(),
+      outcome: references.length > 0 ? 'found' : 'empty',
     };
   }
 
@@ -438,7 +695,9 @@ export async function buildAssistantRetrieval(
   // 当前账号绑定的玩家位置：是否注入由问一问意图层决定，这里只负责生成资料。
   // 没有位置记录时，只有意图层确认是本人位置问题才给手动定位入口。
   const currentLocation = options.currentLocation;
-  const wantsCurrentLocation = Boolean(currentLocation && options.currentLocationIntent);
+  const wantsCurrentLocation = Boolean(
+    currentLocation && options.currentLocationIntent && !suppressAccountLocation,
+  );
   const markerPoints =
     markersResult.status === 'fulfilled' && markersResult.value
       ? markersResult.value.snapshot.markers
@@ -479,7 +738,7 @@ export async function buildAssistantRetrieval(
     for (const reference of buildDestinationRouteReference(query, markerPoints)) {
       addReference(reference);
     }
-    if (options.currentLocationIntent) {
+    if (options.currentLocationIntent && !suppressAccountLocation) {
       addReference({
         title: '在地图上查看当前位置',
         source: '当前位置',
@@ -507,6 +766,113 @@ export async function buildAssistantRetrieval(
       href: '/map',
       snippet:
         '没有解析出可预填的起终点。打开地图后点“路线”按钮，设置起点和终点，即可查看步行、公交、驾车等方案。',
+      tone: 'line',
+    });
+  }
+
+  // 站点设施/出口是结构化属性，不能只在命中站名时作为附属文本带出。
+  if (stationsResult.status === 'fulfilled' && stationsResult.value.items.length > 0) {
+    const stations = stationsResult.value.items;
+    const markers =
+      markersResult.status === 'fulfilled' && markersResult.value
+        ? markersResult.value.snapshot.markers
+        : [];
+    const facilityQuery = detectStationFacilityQuery(query);
+    if (facilityQuery) {
+      const facilityStations = findStationsWithFacility(stations, facilityQuery.type);
+      if (facilityStations.length > 0) {
+        addReference({
+          title: `设有${facilityQuery.label}的站点`,
+          source: '站点设施',
+          tone: 'station',
+          snippet:
+            facilityStations
+              .slice(0, 12)
+              .map(
+                (station) =>
+                  `${station.stationName}${
+                    station.lineNames.length > 0 ? `（${station.lineNames.join('、')}）` : ''
+                  }${station.floors.length > 0 ? ` ${station.floors.join('/')}` : ''}`,
+              )
+              .join('；') +
+            (facilityStations.length > 12 ? ` 等 ${facilityStations.length} 个站点` : ''),
+        });
+      } else {
+        stationAttributeNotes.push(buildFacilityMissingGuidance(facilityQuery.label));
+      }
+    }
+
+    if (isExitQuery(query)) {
+      const stationName = findStationMention(query, stations);
+      if (stationName) {
+        const exits = findStationExits({ stationName, stations, markers });
+        if (exits.length > 0) {
+          addReference({
+            title: `${stationName} 出口`,
+            source: '站点出口',
+            tone: 'station',
+            snippet: exits
+              .map(
+                (exit) =>
+                  `${exit.code}${
+                    exit.description ? `（${exit.description}）` : ''
+                  }${exit.floor ? ` ${exit.floor}` : ''}${
+                    exit.distance !== undefined ? ` 距站 ${exit.distance} 格` : ''
+                  }`,
+              )
+              .join('；'),
+          });
+          for (const exit of exits.slice(0, 5)) {
+            addReference({
+              title: `${stationName} ${exit.code} 出口`,
+              source: '站点出口',
+              href: exit.markerId ? `/map?marker=${encodeURIComponent(exit.markerId)}` : undefined,
+              tone: 'station',
+              snippet: [
+                exit.description,
+                exit.floor,
+                exit.distance !== undefined ? `距站 ${exit.distance} 格（直线）` : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 多段行程没有对应工具：给出分段指引，不交给模型编造直达方案。
+  const waypointQuery = detectWaypointQuery(query);
+  if (waypointQuery) {
+    const guidance = buildWaypointGuidance(waypointQuery);
+    capabilityNotes.push(guidance);
+    addReference({
+      title: '分段行程规划',
+      source: '路线规划',
+      href: '/map',
+      snippet: guidance,
+      tone: 'line',
+    });
+  }
+
+  // 集合补集：按已收录线路的站点包含关系筛选，明确不是全网穷举。
+  const exclusionQuery = detectExclusionQuery(query);
+  if (exclusionQuery && transitResult.status === 'fulfilled') {
+    const excludedLines = findLinesExcludingStation(
+      transitResult.value.lines.map((line) => ({
+        name: line.name,
+        mode: line.mode,
+        stationNames: line.stationNames,
+      })),
+      exclusionQuery,
+    );
+    addReference({
+      title: `不经过${exclusionQuery.stationName}的${
+        exclusionQuery.mode === 'metro' ? '地铁' : '公交'
+      }线路`,
+      source: '线路筛选',
+      snippet: buildExclusionSnippet(excludedLines, exclusionQuery, locale),
       tone: 'line',
     });
   }
@@ -630,7 +996,7 @@ export async function buildAssistantRetrieval(
             asOf: markersResult.value.snapshot.fetchedAt,
             color: marker.accentColor,
             tone: 'place',
-            snippet: buildMarkerSnippet(marker, categoryNames, locale),
+            snippet: buildConsistentMarkerSnippet(marker),
           });
         }
         continue;
@@ -707,8 +1073,10 @@ export async function buildAssistantRetrieval(
       : undefined;
     // “离我最近/我附近”的锚点就是本人最后记录位置。意图层已确认这是本人位置问题，
     // 这里把坐标转成一个临时锚点，复用地图同一套周边计算；它不会写回任何数据。
+    // 导航页的“我附近/终点附近”改用 navigation.position / destination（见上方），
+    // 不用账号最后位置兜底，避免模拟进度与真实位置冲突。
     const currentLocationAnchor: SpatialMarker | undefined =
-      wantsNearby && currentLocation && options.currentLocationIntent
+      wantsNearby && currentLocation && options.currentLocationIntent && !suppressAccountLocation
         ? {
             id: 'current-location',
             label: '我的位置',
@@ -719,16 +1087,25 @@ export async function buildAssistantRetrieval(
             },
           }
         : undefined;
-    // 分类为 nearby 时以本人位置为准，避免多轮上下文里的旧地名抢走锚点。
-    const anchor =
-      options.nearbyIntent && currentLocationAnchor
-        ? currentLocationAnchor
-        : (explicitNearbyAnchor ?? currentLocationAnchor);
+    // 锚点优先级：导航位置/终点 > 导航页显式地点 > 本人位置（原有 nearby）> 显式地点。
+    let anchor: SpatialMarker | undefined;
+    if (navigationNearbyAnchor) {
+      anchor = navigationNearbyAnchor.marker;
+    } else if (navigationContext && explicitNearbyAnchor) {
+      anchor = explicitNearbyAnchor;
+    } else if (options.nearbyIntent && currentLocationAnchor) {
+      anchor = currentLocationAnchor;
+    } else {
+      anchor = explicitNearbyAnchor ?? currentLocationAnchor;
+    }
     // 锚点名称本身可能带“超市/医院”等词，判断分类前先把它去掉。
     const anchorLabel = alongTarget?.label ?? anchor?.label;
-    const placeCategories = buildPlaceQueryCandidates(
-      anchorLabel ? query.split(anchorLabel).join(' ') : query,
-    );
+    const nearbyQueryText = anchorLabel ? query.split(anchorLabel).join(' ') : query;
+    const placeCategories = buildPlaceQueryCandidates(nearbyQueryText);
+    // 只问“地铁出口”时把出口当作可检索类别，而不是只查地铁站。
+    if (placeCategories.length === 0 && isExitQuery(nearbyQueryText)) {
+      placeCategories.push('地铁出入口', 'metro-entrance');
+    }
 
     if (alongTarget) {
       const along = queryAlongLineMarkers(spatialContext, {
@@ -797,9 +1174,19 @@ export async function buildAssistantRetrieval(
       if (nearby) {
         spatialApplied = true;
         // 临时锚点不是站内 POI，不能拿它去查地点公告。
-        if (anchor.id && anchor.id !== 'current-location') {
+        if (
+          anchor.id &&
+          ![
+            'current-location',
+            'navigation-current',
+            'navigation-origin',
+            'navigation-destination',
+          ].includes(anchor.id)
+        ) {
           focusPlace = { id: anchor.id, label: anchor.label };
         }
+        // 导航锚点写明来源：模拟位置、过期/离线位置或导航终点，避免被当成实时定位。
+        const anchorNote = navigationNearbyAnchor?.note;
         addReference({
           title: `${anchor.label}周边`,
           source: '周边',
@@ -808,6 +1195,7 @@ export async function buildAssistantRetrieval(
             Number.isFinite(radius)
               ? `半径 ${radius} 格内共 ${nearby.items.length} 个地点`
               : `共 ${nearby.items.length} 个最近地点`,
+            anchorNote,
             '按距离排序',
           ]
             .filter(Boolean)
@@ -929,6 +1317,8 @@ export async function buildAssistantRetrieval(
       2,
       // 路线/空间问题里只保留会影响出行的公告（停运、调整、施工等）。
       {
+        // 公告正文命中优先，裸实体名（3路/临东站）也要能召回公告。
+        strictEntity: false,
         filter: (item) =>
           !spatialQueryIntent ||
           /(停运|停开|调整|施工|绕行|改道|封路|限行|接驳|站点)/u.test(
@@ -983,6 +1373,8 @@ export async function buildAssistantRetrieval(
       query,
       ({ entry, groupTitle }) => [entry.title, entry.description, groupTitle, entry.href],
       2,
+      // 服务条目按正文宽召回，裸实体名也能命中“临东站售票”等服务。
+      { strictEntity: false },
     );
     for (const { entry, groupTitle } of matches) {
       addReference({
@@ -1009,20 +1401,28 @@ export async function buildAssistantRetrieval(
     // 用户点名了具体线路时，只返回这条线，避免其他线路因站点名称里的泛词被带进来。
     // 已经有路线规划入口时不再重复列线路，给地点和公告留引用名额。
     const mentionedLines = lines.filter((line) => query.includes(line.name));
-    const matches = hasPrefilledRoutePlan
-      ? []
-      : rankSearchMatches(
-          mentionedLines.length > 0 ? mentionedLines : lines,
-          query,
-          (line) => [
-            line.name,
-            line.operator,
-            line.firstStationName,
-            line.lastStationName,
-            ...line.stationNames,
-          ],
-          2,
-        );
+    // 纯线路号（999路/881路支线）必须整名命中；未收录时直接说明，不拿相近线路凑数。
+    const lineNumberOnly = /^\s*\d{1,4}路(?:区间|支线)?\s*$/u.test(query);
+    if (lineNumberOnly && mentionedLines.length === 0) {
+      entityRecallNotes.push(`站内线路资料里没有「${query.trim()}」，不要用相近线路代替。`);
+    }
+    const matches =
+      hasPrefilledRoutePlan || (lineNumberOnly && mentionedLines.length === 0)
+        ? []
+        : rankSearchMatches(
+            mentionedLines.length > 0 ? mentionedLines : lines,
+            query,
+            (line) => [
+              line.name,
+              line.operator,
+              line.firstStationName,
+              line.lastStationName,
+              ...line.stationNames,
+            ],
+            2,
+            // 线路号保持整名严格匹配；站名（临东站）按线路站序宽召回。
+            { strictEntity: lineNumberOnly },
+          );
     for (const line of matches) {
       const stationNames = line.stationNames.slice(0, 40);
       const statusLabel = getTransitLineOperationStatusLabel(line.operationStatus);
@@ -1041,7 +1441,7 @@ export async function buildAssistantRetrieval(
             ? `经过 ${line.stationNames.length} 站：${stationNames.join(' → ')}${
                 line.stationNames.length > stationNames.length ? ' …' : ''
               }`
-            : line.operator,
+            : (line.operator ?? '站序未登记（以线路详情页为准）'),
           line.fare,
         ]
           .filter(Boolean)
@@ -1057,6 +1457,8 @@ export async function buildAssistantRetrieval(
       query,
       (station) => [station.lineName, station.stationName],
       2,
+      // 站点名称由“线路 · 站点”组成，按正文宽召回，避免裸站名被整串严格匹配误杀。
+      { strictEntity: false },
     );
     for (const station of matches) {
       addReference({
@@ -1089,8 +1491,47 @@ export async function buildAssistantRetrieval(
         ? filterMarkersByCategories(placeMarkers, placeCandidates, categoryNames, locale)
         : [];
     const searchPool = categoryScopedMarkers.length > 0 ? categoryScopedMarkers : placeMarkers;
-    const matches = rankSearchMatches(searchPool, query, getMarkerValues, 3, {
-      allowLoose: true,
+    // 类型后缀（地铁站/公交站/火车站/停车场）约束实体类别，并先给出同名消歧说明。
+    const typeConstraint = detectEntityTypeConstraint(query);
+    let markerPool = searchPool;
+    if (typeConstraint) {
+      const disambiguation = buildEntityTypeDisambiguation({
+        constraint: typeConstraint,
+        markers: placeMarkers,
+        lines: transitResult.status === 'fulfilled' ? transitResult.value.lines : [],
+      });
+      if (disambiguation.note) {
+        entityRecallNotes.push(disambiguation.note);
+      }
+      for (const candidate of disambiguation.candidates) {
+        const marker = placeMarkers.find(
+          (entry) => entry.label === candidate.label && entry.categoryId === candidate.categoryId,
+        );
+        if (!marker) {
+          continue;
+        }
+        addReference({
+          title: marker.label,
+          source: '地点',
+          href: `/map?marker=${encodeURIComponent(marker.id)}`,
+          asOf: markersResult.value.snapshot.fetchedAt,
+          color: marker.accentColor,
+          cardColor: resolveCategoryColor(marker.categoryId),
+          tone: 'place',
+          snippet: buildMarkerSnippet(marker, categoryNames, locale),
+        });
+      }
+      const typedPool = searchPool.filter((marker) =>
+        typeConstraint.categoryIds.includes(marker.categoryId ?? ''),
+      );
+      // 类型明确但站内没有该类数据时保持空池，不能回退到未过滤地点池。
+      markerPool = typedPool;
+    }
+    const matches = rankSearchMatches(markerPool, query, getMarkerValues, 3, {
+      // 只有带明确类别意图时才做关键词兜底；裸实体名不做，避免无关地点占满引用。
+      allowLoose: placeCandidates.length > 0 || Boolean(options.nearbyIntent),
+      // 类型消歧和裸实体名都走严格候选；类别词走宽召回。
+      strictEntity: Boolean(typeConstraint) || placeCandidates.length === 0,
       getLooseValues: (marker) => [marker.label, ...Object.values(marker.localizedLabels ?? {})],
       extraCandidates: placeCandidates,
       areaNames: administrativeAreaNames,
@@ -1098,15 +1539,42 @@ export async function buildAssistantRetrieval(
     // 用户问的是某一类地点时，额外补两条同类地点，避免被线路名或站点名挤掉。
     const categoryMatches =
       placeCandidates.length > 0
-        ? rankSearchMatches(searchPool, placeCandidates.join(' '), getMarkerValues, 2, {
+        ? rankSearchMatches(markerPool, placeCandidates.join(' '), getMarkerValues, 2, {
             extraCandidates: placeCandidates,
             areaNames: administrativeAreaNames,
           })
         : [];
+    // 裸实体名没有精确命中时，只提示一条近名候选，并明确“不是同一对象”，不占用引用。
+    if (!typeConstraint && matches.length === 0 && categoryMatches.length === 0) {
+      const similarName = findSimilarEntityName(
+        query,
+        placeMarkers.map((marker) => marker.label),
+      );
+      if (similarName) {
+        entityRecallNotes.push(
+          `站内没有找到与「${query.trim()}」完全同名的地点；相近名称是「${similarName}」，但它不是同一对象，不能当作该实体回答。`,
+        );
+      }
+    }
 
+    // 没有唯一对象的“那个广场/哪个商场”先澄清，不直接罗列全部结论。
+    clarification = detectClarificationState(
+      query,
+      placeMarkers.map((marker) => marker.label),
+    );
     // 两段检索可能命中同一条地点，合并时按 id 去重，避免参考答案出现重复卡片。
     const seenMarkers = new Set<string>();
-    for (const marker of [...matches, ...categoryMatches]) {
+    const markerMatches = [...matches, ...categoryMatches];
+    // 澄清状态把候选地点放进引用，模型只需追问“具体哪一个”。
+    if (clarification) {
+      for (const candidate of clarification.candidates) {
+        const marker = placeMarkers.find((entry) => entry.label === candidate);
+        if (marker && !markerMatches.includes(marker)) {
+          markerMatches.push(marker);
+        }
+      }
+    }
+    for (const marker of markerMatches) {
       if (seenMarkers.has(marker.id)) {
         continue;
       }
@@ -1119,8 +1587,15 @@ export async function buildAssistantRetrieval(
         color: marker.accentColor,
         cardColor: resolveCategoryColor(marker.categoryId),
         tone: 'place',
-        snippet: buildMarkerSnippet(marker, categoryNames, locale),
+        snippet: buildConsistentMarkerSnippet(marker),
       });
+    }
+    // 没有精确命中时记录近名候选；只用于“不是同一对象”提示，不当作答案。
+    if (!clarification && matches.length === 0 && categoryMatches.length === 0) {
+      similarNames = findSimilarEntityNames(
+        query,
+        placeMarkers.map((marker) => marker.label),
+      );
     }
   }
 
@@ -1138,6 +1613,8 @@ export async function buildAssistantRetrieval(
       ...(item.keywords ?? []),
     ],
     3,
+    // FAQ 以自然语言正文为主，短问句也要宽召回，不能用裸实体硬门槛。
+    { strictEntity: false },
   );
   for (const { item } of faqMatches) {
     addReference({
@@ -1163,11 +1640,38 @@ export async function buildAssistantRetrieval(
     unavailable,
     sourceNames: failureSourceNames,
   });
+  const outcome: AssistantRetrievalOutcome = clarification
+    ? 'clarification'
+    : references.length > 0
+      ? unavailable || timedOut
+        ? 'degraded'
+        : 'found'
+      : unavailable || timedOut
+        ? 'unavailable'
+        : similarNames.length > 0
+          ? 'name_similar'
+          : 'empty';
+  const outcomeGuidance = buildOutcomeGuidance({
+    outcome,
+    similarNames,
+    clarification,
+    failedSources: failureSourceNames,
+  });
 
   return {
     references,
     contextText: [
       buildContextText(references, { timedOut, unavailable }),
+      entityRecallNotes.length > 0 ? `实体召回说明：${entityRecallNotes.join(' ')}` : '',
+      capabilityNotes.length > 0 ? `组合查询能力说明：${capabilityNotes.join(' ')}` : '',
+      stationAttributeNotes.length > 0 ? `站点属性说明：${stationAttributeNotes.join(' ')}` : '',
+      stationConsistencyNotes.length > 0
+        ? `数据口径说明：${[...new Set(stationConsistencyNotes)].join(' ')}`
+        : '',
+      spatialApplied
+        ? '周边/沿线距离统一按地图坐标的直线距离（地图格）计算；与其他资料中的路径距离不是同一基准，回答时不要混用。'
+        : '',
+      outcomeGuidance,
       sourceTimeoutNames.length > 0
         ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
         : '',
@@ -1183,6 +1687,9 @@ export async function buildAssistantRetrieval(
     sourceStatus,
     asOf,
     generatedAt: new Date().toISOString(),
+    outcome,
+    failedSources: failureSourceNames.length > 0 ? failureSourceNames : undefined,
+    similarNames: similarNames.length > 0 ? similarNames : undefined,
   };
 }
 
@@ -1414,11 +1921,28 @@ export function rankSearchMatches<T>(
     areaNames?: string[];
     /** 打分前的硬过滤，例如路线问题只保留会影响出行的公告。 */
     filter?: (item: T) => boolean;
+    /**
+     * 是否允许“一个错别字”的模糊实体兜底。默认只在问句带检索意图时开启：
+     * 裸实体名（“万达广场”“中心站”）一旦允许近名，就会被无关地点填满引用。
+     */
+    allowFuzzyEntity?: boolean;
+    /**
+     * 裸实体名只接受实体级命中，标题里的二元片段不能单独构成候选。
+     * 默认关闭；只有同名类型消歧等明确需要“精确实体”的路径才开启，
+     * 避免裸类别词（停车场/超市/医院/工厂）和裸实体名的公告/服务命中被误杀。
+     */
+    strictEntity?: boolean;
   } = {},
 ): T[] {
   // 行政区名在“某地有什么”这类问句里表示范围，不参与实体匹配。
   // 否则“临东”会让所有同名前缀地点拿到相同分数，按数据顺序挤满名额。
   const scopedQuery = stripAdministrativeAreaScope(query, options.areaNames);
+  // 裸实体名默认走严格候选；类别词、公告、服务、FAQ、站点由调用方显式关闭。
+  // 这样 #97 的 999路/万达广场/荧光广场/中心站/那个车几点 默认就是硬门槛。
+  const strictEntity = options.strictEntity ?? isBareEntityQuery(scopedQuery);
+  const allowFuzzyEntity =
+    options.allowFuzzyEntity ??
+    (allowsFuzzyEntityRecall(scopedQuery) && !isAnaphoricEntityQuery(scopedQuery));
   const candidates = buildQueryCandidates(scopedQuery);
   // 疑问词只保留语义关键词，避免“有哪些 X”因为“哪些”误命中其他问句。
   const keywordQuery = scopedQuery.replace(queryNoisePattern, ' ').trim() || scopedQuery;
@@ -1427,12 +1951,33 @@ export function rankSearchMatches<T>(
     : [];
   const synonymCandidates = options.extraCandidates ?? [];
   const sourceItems = options.filter ? items.filter(options.filter) : items;
-  const titleCandidates = sourceItems.flatMap((item, index) => {
-    const title = getValues(item)[0];
-    return title ? [{ index, name: title }] : [];
-  });
-  const entityMatches = matchEntityNames(scopedQuery, titleCandidates);
-  const matchedEntityScores = new Map(entityMatches.map((match) => [match.index, match.score]));
+  const entityCandidates = sourceItems.flatMap((item, index) =>
+    getValues(item).flatMap((value) => (value ? [{ index, name: value }] : [])),
+  );
+  const entityMatches = matchEntityNames(scopedQuery, entityCandidates).filter(
+    (match) => allowFuzzyEntity || match.kind !== 'fuzzy',
+  );
+  // matchEntityNames 按名称去重（同名只留一条）；线路站序里同一个站名会出现在多条线路上，
+  // 这里把命中名称还原到所有含该值的数据项，避免“临东站”只召回第一条线路。
+  const entityIndexesByName = new Map<string, number[]>();
+  for (const candidate of entityCandidates) {
+    const key = normalizeEntityText(candidate.name);
+    if (!key) {
+      continue;
+    }
+    const indexes = entityIndexesByName.get(key);
+    if (indexes) {
+      indexes.push(candidate.index);
+    } else {
+      entityIndexesByName.set(key, [candidate.index]);
+    }
+  }
+  const matchedEntityScores = new Map<number, number>();
+  for (const match of entityMatches) {
+    for (const index of entityIndexesByName.get(match.normalizedName) ?? [match.index]) {
+      matchedEntityScores.set(index, Math.max(matchedEntityScores.get(index) ?? 0, match.score));
+    }
+  }
   const normalizedEntityCandidates = entityMatches.flatMap((match) => [
     match.normalizedName,
     normalizeLineName(match.name),
@@ -1447,29 +1992,34 @@ export function rankSearchMatches<T>(
     const entityScore = matchedEntityScores.get(itemIndex);
     const entityTitleScore =
       entityScore === undefined ? 0 : entityScore >= 300 ? 260 : entityScore >= 240 ? 220 : 180;
-    const titleDirectScore = Math.max(
-      entityTitleScore,
-      matchScore(titleHaystack, [...candidates, ...normalizedEntityCandidates], 200),
-    );
-    const titleScore = Math.max(
-      titleDirectScore,
-      scoreSearchMatch(titleHaystack, keywordQuery) * 2,
-    );
+    const titleDirectScore = strictEntity
+      ? entityTitleScore
+      : Math.max(
+          entityTitleScore,
+          matchScore(titleHaystack, [...candidates, ...normalizedEntityCandidates], 200),
+        );
+    const titleScore = strictEntity
+      ? titleDirectScore
+      : Math.max(titleDirectScore, scoreSearchMatch(titleHaystack, keywordQuery) * 2);
     // 与站内搜索保持一致：整串（或去掉疑问词后的关键词）命中优先级最高。
-    const directScore = matchScore(haystack, candidates, 100);
+    const directScore = strictEntity ? 0 : matchScore(haystack, candidates, 100);
     // 用户原话里的关键词比“口语词映射出的分类名”更贴近意图，权重更高。
-    const tokenScore = matchScore(haystack, keywordTokens, 80);
-    const synonymScore = matchScore(haystack, synonymCandidates, 60);
-    const score = Math.max(titleScore, directScore, scoreSearchMatch(haystack, keywordQuery));
-    const looseScore = Math.max(
-      titleScore,
-      directScore,
-      tokenScore,
-      synonymScore,
-      options.getLooseValues
-        ? scoreSearchMatch(buildSearchHaystack(options.getLooseValues(item)), keywordQuery)
-        : score,
-    );
+    const tokenScore = strictEntity ? 0 : matchScore(haystack, keywordTokens, 80);
+    const synonymScore = strictEntity ? 0 : matchScore(haystack, synonymCandidates, 60);
+    const score = strictEntity
+      ? titleDirectScore
+      : Math.max(titleScore, directScore, scoreSearchMatch(haystack, keywordQuery));
+    const looseScore = strictEntity
+      ? titleDirectScore
+      : Math.max(
+          titleScore,
+          directScore,
+          tokenScore,
+          synonymScore,
+          options.getLooseValues
+            ? scoreSearchMatch(buildSearchHaystack(options.getLooseValues(item)), keywordQuery)
+            : score,
+        );
     return { item, score, looseScore, titleMatched: titleDirectScore > 0 };
   });
 

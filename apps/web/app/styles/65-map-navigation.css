@@ -1235,6 +1235,205 @@
 /* 大窗口：提高行驶中可读性                                                     */
 /* -------------------------------------------------------------------------- */
 
+/* -------------------------------------------------------------------------- */
+/* 实时导航：入口、状态、偏航与自动重新规划                                    */
+/* -------------------------------------------------------------------------- */
+
+.map-navigation-progress-rail.is-readonly {
+  cursor: default;
+}
+
+.map-navigation-progress-rail.is-readonly .map-navigation-progress-thumb {
+  transition: none;
+}
+
+.map-navigation-more-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--yct-space-3);
+}
+
+.map-navigation-more-switch-row > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.map-navigation-ask-reminder-switches {
+  display: grid;
+  gap: var(--yct-space-3);
+}
+
+.map-navigation-prepare-actions .secondary-action-button {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: var(--yct-control-height-lg);
+  font-size: var(--yct-font-size-16);
+}
+
+.map-navigation-prepare-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-12);
+  line-height: 1.45;
+}
+
+.map-navigation-prepare-live-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--yct-color-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--yct-color-success) 18%, transparent);
+}
+
+.map-navigation-prepare-live.is-warning .map-navigation-prepare-live-dot {
+  background: var(--yct-color-warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--yct-color-warning) 20%, transparent);
+}
+
+.map-navigation-prepare-live.is-blocked .map-navigation-prepare-live-dot {
+  background: var(--yct-color-text-muted);
+  box-shadow: none;
+}
+
+.map-navigation-prepare-live-link {
+  color: var(--yct-color-primary);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.map-navigation-live-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--yct-radius-pill);
+  background: color-mix(in srgb, var(--yct-color-success) 14%, transparent);
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-12);
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-navigation-live-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--yct-color-success);
+}
+
+.map-navigation-live-chip.is-simulated {
+  background: color-mix(in srgb, var(--yct-color-text-muted) 14%, transparent);
+}
+
+.map-navigation-live-chip.is-simulated .map-navigation-live-chip-dot {
+  background: var(--yct-color-text-muted);
+}
+
+.map-navigation-live-chip.is-warning {
+  background: color-mix(in srgb, var(--yct-color-warning) 16%, transparent);
+}
+
+.map-navigation-live-chip.is-warning .map-navigation-live-chip-dot {
+  background: var(--yct-color-warning);
+}
+
+.map-navigation-live-chip.is-danger {
+  background: color-mix(in srgb, var(--yct-color-danger) 14%, transparent);
+}
+
+.map-navigation-live-chip.is-danger .map-navigation-live-chip-dot {
+  background: var(--yct-color-danger);
+}
+
+.map-navigation-live-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--yct-color-warning) 36%, transparent);
+  border-radius: var(--yct-radius-lg);
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 94%, transparent);
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-13);
+  line-height: 1.4;
+  box-shadow: var(--yct-shadow-soft);
+}
+
+.map-navigation-live-banner > .material-symbols-outlined {
+  flex: 0 0 auto;
+  color: var(--yct-color-warning);
+  font-size: var(--yct-font-size-20);
+}
+
+.map-navigation-live-banner.is-danger {
+  border-color: color-mix(in srgb, var(--yct-color-danger) 36%, transparent);
+}
+
+.map-navigation-live-banner.is-danger > .material-symbols-outlined {
+  color: var(--yct-color-danger);
+}
+
+.map-navigation-live-banner-text {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.map-navigation-live-banner-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.map-navigation-live-banner-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--yct-radius-pill);
+  background: var(--yct-color-surface-muted);
+  color: var(--yct-color-text);
+  font: inherit;
+  font-size: var(--yct-font-size-12);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.map-navigation-live-banner-action.is-primary {
+  background: var(--yct-color-primary);
+  color: #ffffff;
+}
+
+.map-navigation-live-banner-action:hover,
+.map-navigation-live-banner-action:focus-visible {
+  background: var(--yct-color-interaction-hover);
+}
+
+.map-navigation-live-banner-action.is-primary:hover,
+.map-navigation-live-banner-action.is-primary:focus-visible {
+  background: var(--yct-color-primary-hover);
+  color: #ffffff;
+}
+
+.map-navigation-live-banner-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 @media (min-width: 1200px) {
   .map-navigation-guidance {
     width: min(500px, calc(100% - 340px));
@@ -1318,6 +1517,23 @@
     right: var(--map-navigation-safe-right);
     left: var(--map-navigation-safe-left);
     width: auto;
+  }
+
+  .map-navigation-prepare-actions {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .map-navigation-prepare-actions .primary-action-button,
+  .map-navigation-prepare-actions .secondary-action-button {
+    flex: 1 1 0;
+    padding: 0 8px;
+    font-size: var(--yct-font-size-14);
+  }
+
+  .map-navigation-prepare-actions .primary-action-button .material-symbols-outlined,
+  .map-navigation-prepare-actions .secondary-action-button .material-symbols-outlined {
+    font-size: var(--yct-font-size-18);
   }
 
   .map-navigation-instruction {

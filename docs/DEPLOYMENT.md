@@ -141,7 +141,7 @@ C:\wwwroot\yct-v2\
 YCT_LOCAL_ADMIN_AUTH_ENABLED=0
 ```
 
-该入口只有在 `NODE_ENV=development` 时才会由应用代码启用；生产启动脚本会强制设置 `NODE_ENV=production`，即使环境变量误配置为 `1` 也不会接受本地管理员登录。部署验收时不要把 `/account` 页面里的“本地管理员登录”当作生产登录方式，生产后台必须使用真实 `ldpass` 会话。
+该开关同时控制“本地管理员登录”和“管理员 Token 登录”两个本地开发入口，且只有在 `NODE_ENV=development` 时才会由应用代码启用；生产启动脚本会强制设置 `NODE_ENV=production`，即使环境变量误配置为 `1` 也不会接受这两个入口。部署验收时不要把 `/account` 页面里的“本地管理员登录 / 管理员 Token 登录”当作生产登录方式，生产后台必须使用真实 `ldpass` 会话。
 
 如果后续改用 PM2、Windows 服务或宝塔守护进程，除了保留这些文件在部署根目录，还要确保“工作目录”就是部署根目录，或者把同样的环境变量显式写进进程管理器配置；不要假设进程管理器一定会自动读取某个 `.env` 文件。
 
@@ -225,6 +225,26 @@ pnpm web:player-locations:run
 部署包中对应脚本为 `run-yct-player-location-poller.ps1`。建议使用 Windows 服务、计划任务守护进程或 PM2 运行它；默认每 15 秒采集一次，停止采集器不会影响 Web 主进程。
 
 玩家位置快照默认使用 `YCT_PLAYER_LOCATION_STORE_PATH=.yct-data/player-location-store.json`。Next standalone 启动时会把工作目录切到 `apps\\web`；部署包提供的 `start-yct-web.ps1` 会把 `*_STORE_PATH`、`*_UPLOAD_DIR`、`*_DATA_DIR` 和 `*_REPORT_PATH` 这类相对路径统一解析到部署根目录，因此使用该启动器时会写入根目录下的 `.yct-data`。如果 PM2、宝塔或 Windows 服务直接启动 `apps\\web\\server.js`，必须把这些运行时路径配置为绝对路径，例如 `C:\\wwwroot\\yct-v2\\.yct-data\\player-location-store.json`，确保应用更新到新的版本目录时仍然写入同一份持久数据。Web 进程和部署脚本必须使用同一份路径；替换部署目录前先停止 Web 进程和玩家位置采集器，避免正在写入的临时文件被搬走。
+
+### 导航实时位置（/map/navigate）
+
+`/map/navigate` 的「实时导航」读取当前登录且已验证服务器账号的**本人**位置，不扩大地图页玩家位置的公开范围，也不修改上面的采集器与 8 秒缓存链路：
+
+- 窄接口：`GET /api/map/navigation/live-location`（仅本人一条；未登录 401，未绑定/未验证 403；响应 `no-store`）。
+- 同步路径：`syncLivePlayerLocations()` 只请求 BDSLM `/api/getPlayerMarkers`，走独立短 single-flight 缓存，不等待外部 Bedrock 探测；地图/采集器确认的 `external_offline` 确认窗内返回 `unavailable`，不把玩家恢复在线。
+- 重新规划：`POST /api/map/navigation/replan`（起点坐标只放在请求体，不写 URL/日志；终点优先按 `markerId`，失效时可用坐标兜底；无可用方案返回 422）。
+- 前端按 `LIVE_NAVIGATION_CONFIG` 每 3 秒轮询一次，页面隐藏暂停、恢复可见/网络恢复立即刷新；自动重规划默认开启，阈值、冷却（25s）、5 分钟 3 次、失败退避（60s）都在 `apps/web/lib/map-navigation/live-config.ts`。
+- 过期/离线/不可用时暂停跟随，不估算距离、不判到达；恢复新鲜后自动继续。到达只看终点围栏（≤10 格连续 2 次或 ≤5 格单次），不依赖是否下车。
+
+可调环境变量（2026-12-16 单人在线实测后保留默认值；可按部署环境微调）：
+
+| 变量                         | 默认    | 说明                                                                      |
+| ---------------------------- | ------- | ------------------------------------------------------------------------- |
+| `YCT_NAV_LIVE_CACHE_MS`      | `2500`  | live 同步短缓存；`0` 表示不缓存（仍 single-flight）；仅作用于实时导航路径 |
+| `YCT_NAV_LIVE_STALE_WARN_MS` | `15000` | 位置年龄超过此值显示“延迟”警告，但仍可跟随                                |
+| `YCT_NAV_LIVE_STALE_MS`      | `30000` | 位置年龄超过此值视为过期并暂停跟随；建议 `warn < stale`                   |
+
+> 2026-12-16 已完成单人在线走位实测：BDSLM 移动时约 4.8–8.4s 更新、单次步长中位约 53 格、HTTP 平均约 184ms；3s 轮询 / 2.5s 缓存 / 15s / 30s 与偏航/到达/大跳初值据此保留。多人/部分名单、玩家离线转换、打车/载具与部署机到 BDSLM 的网络差异仍建议在部署环境复核；测量记录与待办见 `docs/MAP_NAVIGATION_LIVE_AND_ASK_PLAN.md` §6.2 / §8.5。
 
 把 `artifacts/yct-web-*` 上传到服务器后，推荐先解压到一个新的临时目录，再从这个临时目录执行包内的 `deploy-yct-web.ps1`。这个脚本会自动把旧部署目录中的环境文件、`.yct-data`、`runtime-assets`、`apps\web\public\content-assets` 和 `apps\web\public\legacy-assets` 迁走，替换部署文件，再把这些持久数据放回去。
 

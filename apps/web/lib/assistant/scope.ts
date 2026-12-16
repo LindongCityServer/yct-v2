@@ -126,6 +126,7 @@ export function scopeForIntent(intent: AssistantIntentResult): AssistantScope | 
         case 'public_info.place':
         case 'public_info.place_nearby':
         case 'public_info.page_anchor':
+        case 'public_info.navigation_destination_nearby':
         case 'public_info.map':
           return 'map';
         case 'public_info.wiki':
@@ -135,6 +136,11 @@ export function scopeForIntent(intent: AssistantIntentResult): AssistantScope | 
       }
     case 'route':
       return intent.needsAccount ? undefined : 'transit';
+    // 导航页状态/动作与导航页附近锚点只在网页导航页出现，归到地图范围。
+    case 'navigation_status':
+      return 'map';
+    case 'nearby':
+      return intent.reasonCode.startsWith('nearby.navigation') ? 'map' : undefined;
     case 'server_status':
       return 'server';
     case 'site_help':
