@@ -10,7 +10,7 @@ import type {
 } from '@yct/contracts';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -82,6 +82,7 @@ import {
 import {
   subscribeAssistantVoiceRequested,
   subscribeGlobalSearchRequested,
+  type GlobalSearchRequestedPayload,
 } from '../lib/client-global-search-events';
 import {
   buildSearchResults,
@@ -162,7 +163,13 @@ interface SearchSuggestion {
 export function GlobalSearchPanel({
   variant = 'overlay',
   initialQuery = '',
-}: Readonly<{ variant?: 'overlay' | 'page'; initialQuery?: string }> = {}) {
+  initialRequest,
+}: Readonly<{
+  variant?: 'overlay' | 'page';
+  initialQuery?: string;
+  /** 宿主懒加载时提前捕获的打开请求，挂载后立即应用，避免首个点击丢事件。 */
+  initialRequest?: GlobalSearchRequestedPayload;
+}> = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const { locale, t } = useI18n();
@@ -351,43 +358,57 @@ export function GlobalSearchPanel({
     void runAssistant(pending.query, undefined, pending.history);
   }, [assistantConfigReady]);
 
+  const applySearchRequest = useCallback((payload: GlobalSearchRequestedPayload) => {
+    setOpen(true);
+    setQuery(payload.query ?? '');
+    setActiveCategory('all');
+    setShowAll(false);
+    setAskPinned(false);
+    setAskRequested(payload.ask === true);
+    setActiveAskQuery('');
+    setSubmittedAskQuery('');
+    setSuggestionOffset(nextSuggestionSeed);
+    assistantAbortRef.current?.abort();
+    setAssistantSetupOpen(false);
+    setAssistantStatus('idle');
+    setAssistantAnswer('');
+    setAssistantError('');
+    setAssistantReferences([]);
+    setAssistantCards([]);
+    setFollowUps([]);
+    setFollowUpError('');
+    setFollowUpStatus('idle');
+    setEasterEggOpen(false);
+    void readAssistantConfig().then((config) => {
+      setAssistantConfig(config);
+      if (config) {
+        setAssistantProviderId(config.providerId);
+        setAssistantModel(config.model);
+        setAssistantKeyInput(config.apiKey);
+      } else {
+        setAssistantKeyInput('');
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!initialRequest) {
+      return;
+    }
+
+    if (enabledRef.current) {
+      applySearchRequest(initialRequest);
+    }
+  }, [applySearchRequest, initialRequest]);
+
   useEffect(() => {
     return subscribeGlobalSearchRequested((payload) => {
       if (!enabledRef.current) {
         return;
       }
-      setOpen(true);
-      setQuery(payload.query ?? '');
-      setActiveCategory('all');
-      setShowAll(false);
-      setAskPinned(false);
-      setAskRequested(payload.ask === true);
-      setActiveAskQuery('');
-      setSubmittedAskQuery('');
-      setSuggestionOffset(nextSuggestionSeed);
-      assistantAbortRef.current?.abort();
-      setAssistantSetupOpen(false);
-      setAssistantStatus('idle');
-      setAssistantAnswer('');
-      setAssistantError('');
-      setAssistantReferences([]);
-      setAssistantCards([]);
-      setFollowUps([]);
-      setFollowUpError('');
-      setFollowUpStatus('idle');
-      setEasterEggOpen(false);
-      void readAssistantConfig().then((config) => {
-        setAssistantConfig(config);
-        if (config) {
-          setAssistantProviderId(config.providerId);
-          setAssistantModel(config.model);
-          setAssistantKeyInput(config.apiKey);
-        } else {
-          setAssistantKeyInput('');
-        }
-      });
+      applySearchRequest(payload);
     });
-  }, []);
+  }, [applySearchRequest]);
 
   // 顶栏问一问图标长按：打开面板并开始录音；松开 Shift/手指后由同一事件驱动结束并转写。
   useEffect(() => {
