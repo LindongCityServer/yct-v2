@@ -13,14 +13,11 @@ import {
   type GlobalSearchRequestedPayload,
 } from '../lib/client-global-search-events';
 
-// 搜索/问一问面板体积大（含 FAQ 译文与结果渲染），不进首包；交互或空闲时再加载。
+// 搜索/问一问面板体积大（含 FAQ 译文与结果渲染），不进首包；收到打开请求时再加载。
 const GlobalSearchPanel = dynamic(
   () => import('./global-search-panel').then((module) => ({ default: module.GlobalSearchPanel })),
   { ssr: false },
 );
-
-const idlePrefetchTimeoutMs = 4000;
-const fallbackPrefetchDelayMs = 2500;
 
 /**
  * 懒加载面板的本地错误边界。
@@ -89,60 +86,41 @@ export function GlobalSearchHost() {
     pathname === '/map/navigate' ||
     pathname === appPath('/map/navigate');
   const [mounted, setMounted] = useState(false);
+  const [panelReady, setPanelReady] = useState(false);
   const [initialRequest, setInitialRequest] = useState<GlobalSearchRequestedPayload | undefined>();
-  const mountedRef = useRef(false);
+  const panelReadyRef = useRef(false);
   const pendingVoiceRef = useRef<AssistantVoiceRequestedPayload | null>(null);
 
   useEffect(() => {
-    mountedRef.current = mounted;
-  }, [mounted]);
+    panelReadyRef.current = panelReady;
+  }, [panelReady]);
 
   // 面板消费完首次打开请求后立即清空，避免重挂载时再次自动弹窗。
   const handleInitialRequestConsumed = useCallback(() => {
     setInitialRequest(undefined);
   }, []);
 
-  // 空闲预取 + 首次交互提前加载，避免点击后才开始下载面板代码。
-  useEffect(() => {
-    if (blocked) {
-      return undefined;
-    }
+  const handlePanelReady = useCallback(() => {
+    setPanelReady(true);
+  }, []);
 
-    const load = () => setMounted(true);
-    const hasIdleCallback = typeof window.requestIdleCallback === 'function';
-    const idleHandle = hasIdleCallback
-      ? window.requestIdleCallback(load, { timeout: idlePrefetchTimeoutMs })
-      : window.setTimeout(load, fallbackPrefetchDelayMs);
-    const handleInteraction = () => load();
-    window.addEventListener('pointerdown', handleInteraction, { once: true, passive: true });
-    window.addEventListener('keydown', handleInteraction, { once: true });
-
-    return () => {
-      if (hasIdleCallback) {
-        window.cancelIdleCallback(idleHandle);
-      } else {
-        window.clearTimeout(idleHandle);
-      }
-      window.removeEventListener('pointerdown', handleInteraction);
-      window.removeEventListener('keydown', handleInteraction);
-    };
-  }, [blocked]);
-
-  // 面板尚未加载时截获打开请求，挂载后通过 initialRequest 补发，避免首次点击丢事件。
+  // 按需加载：只有真正收到打开/语音请求才开始下载面板 chunk，
+  // 不在所有页面空闲预取（面板约 96KB gzip）。
   useEffect(() => {
     if (blocked) {
       return undefined;
     }
 
     const unsubscribeSearch = subscribeGlobalSearchRequested((payload) => {
-      if (mountedRef.current) {
+      // 面板已挂载并订阅时交给面板自己处理；否则先缓存，等 chunk 就绪后补发。
+      if (panelReadyRef.current) {
         return;
       }
       setInitialRequest(payload);
       setMounted(true);
     });
     const unsubscribeVoice = subscribeAssistantVoiceRequested((payload) => {
-      if (mountedRef.current) {
+      if (panelReadyRef.current) {
         return;
       }
       pendingVoiceRef.current = payload;
@@ -155,9 +133,9 @@ export function GlobalSearchHost() {
     };
   }, [blocked]);
 
-  // 语音请求比面板更早到达时，等面板订阅完成后再补发一次。
+  // 面板 chunk 挂载完成后再补发语音请求：chunk 挂起期间到达的请求不能丢。
   useEffect(() => {
-    if (!mounted || !pendingVoiceRef.current) {
+    if (!panelReady || !pendingVoiceRef.current) {
       return undefined;
     }
 
@@ -165,7 +143,7 @@ export function GlobalSearchHost() {
     pendingVoiceRef.current = null;
     const timer = window.setTimeout(() => publishAssistantVoiceRequested(payload.action), 0);
     return () => window.clearTimeout(timer);
-  }, [mounted]);
+  }, [panelReady]);
 
   if (blocked) {
     return null;
@@ -176,6 +154,7 @@ export function GlobalSearchHost() {
       <GlobalSearchPanel
         initialRequest={initialRequest}
         onInitialRequestConsumed={handleInitialRequestConsumed}
+        onReady={handlePanelReady}
       />
     </SearchPanelBoundary>
   ) : null;

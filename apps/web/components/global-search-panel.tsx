@@ -165,6 +165,7 @@ export function GlobalSearchPanel({
   initialQuery = '',
   initialRequest,
   onInitialRequestConsumed,
+  onReady,
 }: Readonly<{
   variant?: 'overlay' | 'page';
   initialQuery?: string;
@@ -172,6 +173,8 @@ export function GlobalSearchPanel({
   initialRequest?: GlobalSearchRequestedPayload;
   /** 首次打开请求已消费，宿主应清空自己缓存的 payload，避免重挂载时再次弹窗。 */
   onInitialRequestConsumed?: () => void;
+  /** 面板已挂载并订阅事件；宿主收到后停止缓存并补发挂起请求。 */
+  onReady?: () => void;
 }> = {}) {
   const router = useRouter();
   const pathname = usePathname();
@@ -410,13 +413,16 @@ export function GlobalSearchPanel({
   }, [applySearchRequest, initialRequest, onInitialRequestConsumed]);
 
   useEffect(() => {
-    return subscribeGlobalSearchRequested((payload) => {
+    const unsubscribe = subscribeGlobalSearchRequested((payload) => {
       if (!enabledRef.current) {
         return;
       }
       applySearchRequest(payload);
     });
-  }, [applySearchRequest]);
+    // 订阅完成后再通知宿主：chunk 加载期间缓存的请求已经补发，避免首击丢失。
+    onReady?.();
+    return unsubscribe;
+  }, [applySearchRequest, onReady]);
 
   // 顶栏问一问图标长按：打开面板并开始录音；松开 Shift/手指后由同一事件驱动结束并转写。
   useEffect(() => {
