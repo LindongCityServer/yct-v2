@@ -6,10 +6,31 @@
 ## Unreleased
 
 <!-- changelog:unreleased:start -->
-区间：2026-12-15T09:26:49.545Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-16T14:18:51.473Z → 当前时间；已合并 PR 0 个。
 
 本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
 <!-- changelog:unreleased:end -->
+
+## 2.34.1 — 2026-12-16
+
+<!-- changelog:release:2.34.1:start -->
+区间：2.34.0（2026-12-15T09:26:49.545Z） → 2.34.1（2026-12-16T14:18:51.473Z）；已合并 PR 7 个。
+
+### 修复
+- 首页首屏减负，空强提醒不渲染并下沉社交入口（[#88](https://github.com/LindongCityServer/yct-v2/pull/88)，@WangKai-878787，关闭 [#82](https://github.com/LindongCityServer/yct-v2/issues/82)）
+- 地图 HUD 坐标提示按指针类型取词（[#91](https://github.com/LindongCityServer/yct-v2/pull/91)，@WangKai-878787，关闭 [#83](https://github.com/LindongCityServer/yct-v2/issues/83)）
+- 附近类问题与多轮锚点不再被账号预检拦截（[#101](https://github.com/LindongCityServer/yct-v2/pull/101)，@WangKai-878787，关闭 [#99](https://github.com/LindongCityServer/yct-v2/issues/99)）
+
+### 文档
+- refresh README runtime and integrations（[#100](https://github.com/LindongCityServer/yct-v2/pull/100)，@WangKai-878787）
+- 修正自带 Key 的 FAQ 隐私文案（[#117](https://github.com/LindongCityServer/yct-v2/pull/117)，@WangKai-878787，关闭 [#116](https://github.com/LindongCityServer/yct-v2/issues/116)）
+
+### 其他
+- release: 合并 2.34.0 线上版本与体块修复（替代 #65）（[#66](https://github.com/LindongCityServer/yct-v2/pull/66)，@beepingflijo，关闭 [#60](https://github.com/LindongCityServer/yct-v2/issues/60)，关闭 [#62](https://github.com/LindongCityServer/yct-v2/issues/62)）
+- release: 2.34.1（实时导航、语音问一问、管理员 Token 与助手修复）（[#143](https://github.com/LindongCityServer/yct-v2/pull/143)，@beepingflijo）
+<!-- changelog:release:2.34.1:end -->
+
+> 本版本还通过 #143 集成了未单独合并的 PR：#98、#113、#111、#109、#107、#105、#103、#115、#57。
 
 ## 2.34.0 — 2026-12-15
 

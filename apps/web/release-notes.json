@@ -3,6 +3,66 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.34.1",
+      "releasedAt": "2026-12-16T14:18:51.473Z",
+      "sourceFingerprint": "b7c0af54936eac8f0da82b2607f955178aca79586ed170b465ed6b7e29241736",
+      "themes": ["map", "assistant", "admin", "web"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "路线导航支持实时导航：读取本人实时位置，偏航后自动或手动重新规划，并提示位置延迟与离线状态"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "导航页新增语音问一问：长按屏幕任意位置或双击按住 Shift 提问，回答以顶部短句展示并自动朗读"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问与导航播报协同：近提醒打断回答后从句首续播，普通提示按最新导航状态补播"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "导航新增手势提醒与状态提示音：每次导航提醒一次，录音、结束、回答、错误均有短提示"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "本地开发支持个人管理员 Token 登录，并可查看已验证的服务器账号"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问助手支持导航状态问答，并改进实体召回、站点设施与出口、附近锚点及组合查询"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复长按问一问并关闭后地图仍被拖动的问题，录音期间不再自动跟随位置"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "提升公交寻路候选与排序质量，减少漏选与过度绕行"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "问一问在零结果、空回答、引用与链接异常时给出更准确提示"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修正地图 HUD 触屏提示、首页首屏与自带 Key 隐私说明"
+        },
+        { "category": "perf", "breaking": false, "summary": "问一问预检索按意图裁剪并记录分段耗时" }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.34.0",
       "releasedAt": "2026-12-15T09:26:49.545Z",
       "sourceFingerprint": "dc2fdb1fb52085a0c6ede18c06497ba9b4ec6445031dc4b7bf2a224aa35db6f3",
