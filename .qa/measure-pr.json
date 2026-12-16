@@ -1,0 +1,88 @@
+{
+  "repoRoot": "/workspace/yct-v2-frdjhnxk",
+  "buildId": "7mN7B4xgkS6qbM4lFAsx6",
+  "initialScriptCount": 13,
+  "firstLoadGzipKB": 335.3,
+  "topRows": [
+    {
+      "file": "static/chunks/8558-a5962be47ae1c452.js",
+      "gzKB": 124,
+      "rawKB": 460.1
+    },
+    {
+      "file": "static/chunks/13ac4642-54564762d41485c6.js",
+      "gzKB": 61.4,
+      "rawKB": 195.2
+    },
+    {
+      "file": "static/chunks/5214-43f052c8441b0be7.js",
+      "gzKB": 60.1,
+      "rawKB": 217.5
+    },
+    {
+      "file": "static/chunks/polyfills-42372ed130431b0a.js",
+      "gzKB": 38.7,
+      "rawKB": 110
+    },
+    {
+      "file": "static/chunks/app/layout-5a588d7b63276067.js",
+      "gzKB": 17.9,
+      "rawKB": 60.1
+    },
+    {
+      "file": "static/chunks/9153-e9a7043af9e772d7.js",
+      "gzKB": 11.6,
+      "rawKB": 40.4
+    },
+    {
+      "file": "static/chunks/app/page-dc48cd54db4242ab.js",
+      "gzKB": 4.8,
+      "rawKB": 14.9
+    },
+    {
+      "file": "static/chunks/5784-deb5251fb2eef8d4.js",
+      "gzKB": 4.7,
+      "rawKB": 12.5
+    },
+    {
+      "file": "static/chunks/9481-5637801a076d3bea.js",
+      "gzKB": 3.5,
+      "rawKB": 8.5
+    },
+    {
+      "file": "static/chunks/9430-f0fee3a0532d2fc3.js",
+      "gzKB": 3.3,
+      "rawKB": 9.5
+    },
+    {
+      "file": "static/chunks/3341-5fe969e68f1ee51c.js",
+      "gzKB": 3,
+      "rawKB": 8.6
+    },
+    {
+      "file": "static/chunks/webpack-f095c5a66b5705e1.js",
+      "gzKB": 2.2,
+      "rawKB": 4
+    }
+  ],
+  "searchDynamicEntries": [
+    {
+      "key": "components/global-search-host.tsx -> ./global-search-panel",
+      "files": [
+        "static/chunks/9481-5637801a076d3bea.js",
+        "static/chunks/5784-deb5251fb2eef8d4.js",
+        "static/chunks/1687-d410769c6a3939da.js",
+        "static/chunks/7097-94ac3aeb39a6e27e.js",
+        "static/chunks/4699-91d3af2a87258a2d.js",
+        "static/chunks/4082-6157ad63ba7093ba.js"
+      ]
+    }
+  ],
+  "allChunks": {
+    "count": 293,
+    "rawKB": 6498.8,
+    "gzipKB": 1852.2
+  },
+  "htmlHasPanelMarker": false,
+  "htmlBytes": 40689
+}

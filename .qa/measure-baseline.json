@@ -1,0 +1,76 @@
+{
+  "repoRoot": "/workspace/yct-v2-frdjhnxk",
+  "buildId": "huyGDojRD70WU3KNY4vZ7",
+  "initialScriptCount": 16,
+  "firstLoadGzipKB": 427.9,
+  "topRows": [
+    {
+      "file": "static/chunks/8558-5df9f38e25c9641c.js",
+      "gzKB": 123.8,
+      "rawKB": 459.7
+    },
+    {
+      "file": "static/chunks/13ac4642-54564762d41485c6.js",
+      "gzKB": 61.4,
+      "rawKB": 195.2
+    },
+    {
+      "file": "static/chunks/5214-43f052c8441b0be7.js",
+      "gzKB": 60.1,
+      "rawKB": 217.5
+    },
+    {
+      "file": "static/chunks/1687-d410769c6a3939da.js",
+      "gzKB": 57.5,
+      "rawKB": 152.2
+    },
+    {
+      "file": "static/chunks/polyfills-42372ed130431b0a.js",
+      "gzKB": 38.7,
+      "rawKB": 110
+    },
+    {
+      "file": "static/chunks/4082-8874e6a03bcbd282.js",
+      "gzKB": 30.2,
+      "rawKB": 100.4
+    },
+    {
+      "file": "static/chunks/app/layout-dc6a6cfe2e005c97.js",
+      "gzKB": 15.2,
+      "rawKB": 51.6
+    },
+    {
+      "file": "static/chunks/9153-2746971b39bde1ed.js",
+      "gzKB": 11.6,
+      "rawKB": 40.4
+    },
+    {
+      "file": "static/chunks/4622-f59608bb3eb691c8.js",
+      "gzKB": 7.7,
+      "rawKB": 21.7
+    },
+    {
+      "file": "static/chunks/app/page-30753bd1242ac6cf.js",
+      "gzKB": 4.8,
+      "rawKB": 14.9
+    },
+    {
+      "file": "static/chunks/7494-82e158fcdddb01c3.js",
+      "gzKB": 4.5,
+      "rawKB": 11.8
+    },
+    {
+      "file": "static/chunks/4098-94fc8c830872d6af.js",
+      "gzKB": 3.6,
+      "rawKB": 8.8
+    }
+  ],
+  "searchDynamicEntries": [],
+  "allChunks": {
+    "count": 291,
+    "rawKB": 6495.3,
+    "gzipKB": 1850.1
+  },
+  "htmlHasPanelMarker": false,
+  "htmlBytes": 43982
+}

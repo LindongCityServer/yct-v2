@@ -1,0 +1,67 @@
+{
+  "baseUrl": "http://127.0.0.1:39277",
+  "panelChunks": [
+    "9481-5637801a076d3bea.js",
+    "5784-deb5251fb2eef8d4.js",
+    "1687-d410769c6a3939da.js",
+    "7097-94ac3aeb39a6e27e.js",
+    "4699-91d3af2a87258a2d.js",
+    "4082-6157ad63ba7093ba.js"
+  ],
+  "steps": [
+    {
+      "step": "首页首屏（未交互）",
+      "panelChunkRequested": true,
+      "jsRequestCount": 12,
+      "initialConsoleErrors": [],
+      "initialPageErrors": [],
+      "panelDomPresent": false
+    },
+    {
+      "step": "点击问一问入口",
+      "panelOpened": true,
+      "panelChunkRequested": true,
+      "newJsRequests": [
+        "7097-94ac3aeb39a6e27e.js",
+        "4699-91d3af2a87258a2d.js",
+        "4082-6157ad63ba7093ba.js",
+        "1687-d410769c6a3939da.js"
+      ]
+    },
+    {
+      "step": "输入“地铁”检索",
+      "searchWorks": true,
+      "resultsSummary": "实时结果 正在搜索… forum 把这个问题交给问一问 select_all 全部12 article 运营0 location_on 地图 POI0 departure_board 班次0 apps 服务12 menu_book Wiki0 常见问题 help QQ 机器人能随机生成路牌、站牌这些物料吗？ 问一问与 QQ 机器人 · 可以。群里 @机器人 发送 /物料 查看入口：/盲盒 从 19 个系统模板随机一张，/路牌、/楼牌、/站牌、/地铁 按族抽。每张图带编号和二维码，30 天内扫码可回到工作台继续编辑，过期后仍会按原模板打开。生成的是“非正式物料”，改字后需要审核才能下载无水印图；"
+    },
+    {
+      "step": "Escape 关闭面板",
+      "closed": true
+    },
+    {
+      "step": "二次打开面板",
+      "reopened": true
+    },
+    {
+      "step": "/ask 页面渲染",
+      "askRendered": true,
+      "newConsoleErrors": []
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failedRequests": [
+    "503 http://127.0.0.1:39277/api/theme/ldpass",
+    "401 http://127.0.0.1:39277/api/account/locale-preference",
+    "404 http://127.0.0.1:39277/api/material-symbols/help",
+    "404 http://127.0.0.1:39277/api/material-symbols/open_in_new",
+    "404 http://127.0.0.1:39277/api/material-symbols/arrow_outward",
+    "404 http://127.0.0.1:39277/api/material-symbols/forum",
+    "404 http://127.0.0.1:39277/api/material-symbols/open_in_new",
+    "404 http://127.0.0.1:39277/api/material-symbols/help",
+    "503 http://127.0.0.1:39277/api/theme/ldpass",
+    "401 http://127.0.0.1:39277/api/account/locale-preference",
+    "404 http://127.0.0.1:39277/api/material-symbols/help"
+  ],
+  "hydrationIssues": [],
+  "serverLogTail": "▲ Next.js 16.2.9\n- Local:         http://127.0.0.1:39277\n- Network:       http://127.0.0.1:39277\n✓ Ready in 0ms\n(node:31839) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+}
