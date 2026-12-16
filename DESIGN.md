@@ -22,10 +22,10 @@ compatibility:
     - transition-behavior: allow-discrete
     - 原生 CSS 嵌套之外的新语法（@scope、@container style 查询）
 colors:
-  primary: '#168F78'
-  primary-hover: '#0F725F'
+  primary: '#0F7A66'
+  primary-hover: '#0B6553'
   primary-soft: '#E9FBF6'
-  accent-default: '#168F78'
+  accent-default: '#0F7A66'
   accent-red: '#C93A3A'
   accent-gray: '#6F7775'
   secondary: '#2584E8'
@@ -34,7 +34,7 @@ colors:
   neutral-50: '#F7F8F8'
   neutral-100: '#EEF1F1'
   neutral-200: '#DFE5E4'
-  neutral-500: '#7A8684'
+  neutral-500: '#5F6B69'
   neutral-700: '#364240'
   neutral-900: '#111817'
   surface: '#F7F8F8'
@@ -43,7 +43,7 @@ colors:
   surface-selected: '#D9F6ED'
   on-surface: '#111817'
   on-surface-secondary: '#364240'
-  on-surface-muted: '#7A8684'
+  on-surface-muted: '#5F6B69'
   inverse: '#FFFFFF'
   error: '#E5484D'
   metro: '#2584E8'
@@ -223,7 +223,7 @@ components:
 
 ## Colors
 
-- **Primary `#168F78`**：品牌主色，用于当前导航、主按钮、选中态、关键图标。
+- **Primary `#0F7A66`**：品牌主色，用于当前导航、主按钮、选中态、关键图标；与白字对比度 5.26:1，满足 WCAG AA。
 - **Accent**：默认跟随 `ldpass` 主题计划，在青绿色、红色、灰色三个 YCT 映射色之间按时间切换；具体色值由 YCT 设计系统维护，不要求照搬 `ldpass`。用户也可以在设置里改为自定义强调色。
 - **Primary soft `#E9FBF6` / Selected `#D9F6ED`**：用于当前导航背景、轻量提示、选中 chip。
 - **Secondary `#2584E8`**：用于地铁、链接型强调、地图中的蓝色交通信息。

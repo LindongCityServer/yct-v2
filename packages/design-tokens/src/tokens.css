@@ -1,10 +1,10 @@
 :root {
   /* 让原生日期/时间选择器、滚动条跟随站点主题（iOS 16.7 支持）。 */
   color-scheme: light;
-  --yct-color-primary: #168f78;
-  --yct-color-primary-hover: #0f725f;
+  --yct-color-primary: #0f7a66;
+  --yct-color-primary-hover: #0b6553;
   --yct-color-primary-soft: #e9fbf6;
-  --yct-color-accent: #168f78;
+  --yct-color-accent: #0f7a66;
   --yct-color-accent-red: #c93a3a;
   --yct-color-accent-gray: #6f7775;
   /* 品牌标识色：内联 SVG logo/wordmark 直接消费，强调色切换时同步换色。 */
@@ -22,7 +22,7 @@
   --yct-color-surface-selected: color-mix(in srgb, var(--yct-color-primary) 16%, transparent);
   --yct-color-text: #111817;
   --yct-color-text-secondary: #364240;
-  --yct-color-text-muted: #7a8684;
+  --yct-color-text-muted: #5f6b69;
   --yct-color-muted: var(--yct-color-text-muted);
   --yct-color-on-primary: #ffffff;
   --yct-color-border: #dfe5e4;

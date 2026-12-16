@@ -98,7 +98,8 @@
     "format:check": "prettier --check .",
     "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs",
     "poi:volume:check": "tsx --test scripts/checks/verify-poi-volume.ts",
-    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts"
+    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts",
+    "a11y:contrast:check": "tsx --test scripts/checks/verify-color-contrast.mjs scripts/checks/verify-mobile-accessibility.mjs"
   },
   "devDependencies": {
     "@yct/legacy-import": "workspace:*",
