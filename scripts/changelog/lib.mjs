@@ -288,36 +288,13 @@ function fetchClosingIssuesFromGh(pullRequests) {
 }
 
 /**
- * 已关闭但未合并的 PR（release 分支压缩合入 / 被替代关闭）。
- * git 的 first-parent 历史里没有 Merge pull request 记录，只靠 git 会整段漏算。
+ * 读取 `<!-- changelog:ignore #77 原因 -->` 声明的排除项。
+ *
+ * 「已关闭但未合并」的 PR 不再自动纳入覆盖：这类列表既包含经 release 分支合入的真实改动，
+ * 也包含被后续 PR 替代的废弃请求（例如 #65 被 #66 替代）。按 closedAt 计入会把废弃请求
+ * 误判成已交付，并让 `release:prepare` 反复把它写回 CHANGELOG。真正需要排除的编号
+ * 用本注释显式声明，覆盖率只以已合并 PR 为基准。
  */
-export function getClosedPullRequests() {
-  const payload = runGhJson([
-    'pr',
-    'list',
-    '--repo',
-    resolveRepoSlug(),
-    '--state',
-    'closed',
-    '--limit',
-    '300',
-    '--json',
-    'number,title,closedAt,mergedAt,author,url',
-  ]);
-  return payload
-    .filter((item) => item && item.mergedAt == null && item.closedAt)
-    .map((item) => ({
-      number: Number(item.number),
-      title: String(item.title ?? ''),
-      author: item.author?.login ?? null,
-      url: item.url,
-      mergedAt: item.closedAt,
-      closedUnmerged: true,
-      closingIssuesReferences: [],
-    }));
-}
-
-/** 读取 `<!-- changelog:ignore #77 原因 -->` 声明的排除项。 */
 export function parseIgnoredPullNumbers(text) {
   const ignored = new Map();
   for (const match of String(text ?? '').matchAll(/<!--\s*changelog:ignore\s+#(\d+)([^>]*)-->/gu)) {

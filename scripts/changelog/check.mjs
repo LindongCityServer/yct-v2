@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import {
   CHANGELOG_PATH,
   getMergedPullRequests,
-  getClosedPullRequests,
   isShallowRepository,
   latestRelease,
   parseIgnoredPullNumbers,
@@ -13,15 +12,17 @@ import {
 } from './lib.mjs';
 
 const USAGE = `用法：
-  node scripts/changelog/check.mjs [--from <git引用|日期>] [--to <git引用|日期>] [--section <版本号|Unreleased>] [--file <路径>]
+  node scripts/changelog/check.mjs [--from <git引用|日期>] [--to <git引用|日期>] [--section <版本号|Unreleased>] [--file <路径>] [--allow-degraded]
 
-  --from     区间起点，默认 apps/web/release-notes.json 最新版本的 releasedAt。
-  --to       区间终点，默认当前时间。
-  --section  校验的区段，默认 Unreleased。
-  --file     要校验的 CHANGELOG 路径，默认仓库根目录 CHANGELOG.md。
+  --from             区间起点，默认 apps/web/release-notes.json 最新版本的 releasedAt。
+  --to               区间终点，默认当前时间。
+  --section          校验的区段，默认 Unreleased。
+  --file             要校验的 CHANGELOG 路径，默认仓库根目录 CHANGELOG.md。
+  --allow-degraded   允许在 gh 不可用 / 标题降级时继续（默认失败，避免关联 issue 漏检的假通过）。
 
-基准：区间内「已合并的 PR」集合。日志里出现区间外的 PR 只提示，不算失败。
-退出码：0 全覆盖；1 存在缺漏；2 参数或文件错误。`;
+基准：区间内「已合并的 PR」集合；关闭未合并的 PR 不计入，需要排除的编号用
+      <!-- changelog:ignore #N 原因 --> 显式声明。日志里出现区间外的 PR 只提示，不算失败。
+退出码：0 全覆盖；1 存在缺漏；2 参数、文件或 GitHub 元数据不可用。`;
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
@@ -63,16 +64,30 @@ function main() {
     process.exit(2);
   }
 
-  const { pullRequests, ghError, degraded } = getMergedPullRequests({
+  const { pullRequests, degraded } = getMergedPullRequests({
     onGhFailure: (error) => {
-      // 发布门禁对 gh 是硬依赖：经 release 分支压缩合入的 PR 只存在于 GitHub 侧，
-      // 没有凭据时覆盖率会静默漏算（假绿），因此直接失败。
-      console.error(`✖ 无法从 GitHub API 读取 PR 元数据：${error.message}`);
-      console.error('  请设置 GH_TOKEN（CI 用 secrets.GITHUB_TOKEN）后重跑 changelog:check。');
-      process.exit(2);
+      // 发布门禁对 gh 是硬依赖：没有凭据时覆盖率会静默漏算（假绿），默认直接失败。
+      // 只有显式 --allow-degraded 才降级为「仅用 git 数据」并打印风险提示。
+      if (options.strict) {
+        console.error(`✖ 无法从 GitHub API 读取 PR 元数据：${error.message}`);
+        console.error('  请设置 GH_TOKEN（CI 用 secrets.GITHUB_TOKEN）后重跑 changelog:check。');
+        console.error('  确认只能离线校验时显式追加 --allow-degraded。');
+        process.exit(2);
+      }
+      console.warn(`⚠ 无法从 GitHub API 读取 PR 元数据：${error.message}`);
+      console.warn('  --allow-degraded：本次只用 git 合并提交标题校验，结果可能不完整。');
     },
   });
   if (degraded.length > 0) {
+    // 降级标题意味着关联 issue 丢失，门禁照常通过就是假绿；strict 下必须红。
+    if (options.strict) {
+      console.error(`✖ ${degraded.length} 个 PR 只有 git 合并提交标题（gh 元数据缺失）：`);
+      for (const pr of degraded) {
+        console.error(`   #${pr.number} ${pr.title}`);
+      }
+      console.error('  这会让关联 issue 漏检；修复 gh 凭据后重跑，或显式追加 --allow-degraded。');
+      process.exit(2);
+    }
     console.warn(`⚠ ${degraded.length} 个 PR 缺少 GitHub 标题（已退回合并提交标题），仅影响展示。`);
   }
   const changelogText = readFileSync(file, 'utf8');
@@ -82,21 +97,10 @@ function main() {
       `已声明排除：${[...ignored].map(([n, reason]) => `#${n}（${reason}）`).join('、')}`,
     );
   }
-  const expected = (() => {
-    if (ghError) {
-      return selectPullRequests(pullRequests, from, to);
-    }
-    const closed = getClosedPullRequests().filter((item) => !ignored.has(String(item.number)));
-    const merged = selectPullRequests(pullRequests, from, to);
-    const seen = new Set(merged.map((item) => String(item.number)));
-    const mergedOrClosed = [
-      ...merged,
-      ...selectPullRequests(closed, from, to).filter((item) => !seen.has(String(item.number))),
-    ];
-    return mergedOrClosed.map((item) =>
-      ignored.has(String(item.number)) ? { ...item, ignored: true } : item,
-    );
-  })();
+  // 覆盖率只以「已合并 PR」为基准：关闭未合并的 PR（含被替代关闭的）不计入应覆盖。
+  const expected = selectPullRequests(pullRequests, from, to).filter(
+    (item) => !ignored.has(String(item.number)),
+  );
   // 浅克隆时 git 只看到最后一个提交，expected 恒为空 → 覆盖率假绿；直接失败。
   // 刚发布完的区间本来就是 0 个 PR，这种情况只提示，不阻断。
   if (expected.length === 0 && isShallowRepository()) {

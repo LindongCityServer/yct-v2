@@ -2,11 +2,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   CHANGELOG_PATH,
   formatDate,
-  getClosedPullRequests,
   getMergedPullRequests,
   isShallowRepository,
   latestRelease,
-  parseIgnoredPullNumbers,
   resolveRepoSlug,
   parseArgs,
   readReleaseNotes,
@@ -59,17 +57,9 @@ function main() {
   const outPath = options.out ?? CHANGELOG_PATH;
   const existing = existsSync(outPath) ? readFileSync(outPath, 'utf8') : null;
   // 重新生成时以现有 CHANGELOG 的 issue 关联为兜底：gh 未登录也不会把「关闭 #54」这类历史关联丢掉。
-  const ignored = parseIgnoredPullNumbers(existing ?? '');
-  let closedUnmerged = [];
-  if (!ghError) {
-    try {
-      closedUnmerged = getClosedPullRequests().filter((item) => !ignored.has(String(item.number)));
-    } catch (error) {
-      console.warn(`⚠ 无法读取已关闭 PR：${error.message}`);
-    }
-  }
-  const fetched = [...fetchedPullRequests, ...closedUnmerged];
-  const pullRequests = preserveIssueLinks(existing, fetched);
+  // 关闭未合并的 PR 不参与生成：其中包含被替代关闭的废弃请求（如 #65 → #66），
+  // 写进日志会被当成已交付；真实改动由 release 分支的合并记录与手工补充段承载。
+  const pullRequests = preserveIssueLinks(existing, fetchedPullRequests);
 
   const shallow = isShallowRepository();
   if (options.strict && (ghError || degraded.length > 0 || shallow)) {

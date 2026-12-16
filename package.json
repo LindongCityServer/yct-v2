@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @yct/web dev",
-    "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm changelog:check",
+    "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm release:version:check && pnpm changelog:check",
     "typecheck": "pnpm -r typecheck",
     "transit:check": "tsx --test scripts/checks/verify-transit-departure-editor.mjs",
     "transit-network:check": "tsx scripts/checks/verify-transit-network-profiles.ts",
@@ -40,7 +40,9 @@
     "release:freeze-history": "node scripts/freeze-release-history.mjs",
     "changelog:gen": "node scripts/changelog/generate.mjs",
     "release:version:check": "node scripts/checks/verify-release-version.mjs",
+    "release:fingerprint:check": "node scripts/checks/verify-release-fingerprint.mjs",
     "changelog:check": "node scripts/changelog/check.mjs",
+    "release:gates:test": "node --test scripts/changelog/lib.test.mjs scripts/checks/verify-release-fingerprint.test.mjs",
     "brand:icons": "node scripts/generate-icons.mjs",
     "portal:lqip": "node scripts/generate-portal-lqip.mjs",
     "icons:material-symbols:sync": "node scripts/sync-material-symbols-font.mjs",

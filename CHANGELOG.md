@@ -15,35 +15,25 @@
 
 <!-- changelog:unreleased:end -->
 
+<!-- 本 PR 合并前预置：进入 main 后本行即属于 Unreleased 自动覆盖；generate 会在 #142 进入自动区段后自动清掉这条手工条目。 -->
+- 发布门禁补齐版本一致性、源码指纹与覆盖率校验（[#142](https://github.com/LindongCityServer/yct-v2/pull/142)）
+
 ## 2.34.1 — 2026-12-16
 
 <!-- changelog:release:2.34.1:start -->
 
-区间：2.34.0（2026-12-15T09:26:49.545Z） → 2.34.1（2026-12-16T14:18:51.473Z）；已合并 PR 17 个。
+区间：2.34.0（2026-12-15T09:26:49.545Z） → 2.34.1（2026-12-16T14:18:51.473Z）；已合并 PR 7 个。
 
 ### 修复
 
 - 首页首屏减负，空强提醒不渲染并下沉社交入口（[#88](https://github.com/LindongCityServer/yct-v2/pull/88)，@WangKai-878787，关闭 [#82](https://github.com/LindongCityServer/yct-v2/issues/82)）
 - 地图 HUD 坐标提示按指针类型取词（[#91](https://github.com/LindongCityServer/yct-v2/pull/91)，@WangKai-878787，关闭 [#83](https://github.com/LindongCityServer/yct-v2/issues/83)）
 - 附近类问题与多轮锚点不再被账号预检拦截（[#101](https://github.com/LindongCityServer/yct-v2/pull/101)，@WangKai-878787，关闭 [#99](https://github.com/LindongCityServer/yct-v2/issues/99)）
-- 多跳、否定与组合查询的结构化能力（[#113](https://github.com/LindongCityServer/yct-v2/pull/113)）
-- 站点设施与出口属性可检索（[#111](https://github.com/LindongCityServer/yct-v2/pull/111)）
-- 统一站点实体数据口径并新增一致性校验（[#109](https://github.com/LindongCityServer/yct-v2/pull/109)）
-- 零结果与歧义使用结构化检索状态（[#107](https://github.com/LindongCityServer/yct-v2/pull/107)）
-- 回答 URL 与引用断言后校验（[#105](https://github.com/LindongCityServer/yct-v2/pull/105)）
-- 模型空/截断回答降级为确定性条目列表（[#103](https://github.com/LindongCityServer/yct-v2/pull/103)）
-- 实体召回与同名类型消歧（[#98](https://github.com/LindongCityServer/yct-v2/pull/98)）
-- 提升公交寻路候选与排序质量（[#57](https://github.com/LindongCityServer/yct-v2/pull/57)）
-
-### 性能
-
-- 按意图裁剪预检索并补齐分段耗时（[#115](https://github.com/LindongCityServer/yct-v2/pull/115)）
 
 ### 文档
 
 - refresh README runtime and integrations（[#100](https://github.com/LindongCityServer/yct-v2/pull/100)，@WangKai-878787）
 - 修正自带 Key 的 FAQ 隐私文案（[#117](https://github.com/LindongCityServer/yct-v2/pull/117)，@WangKai-878787，关闭 [#116](https://github.com/LindongCityServer/yct-v2/issues/116)）
-- refresh README runtime and integrations（[#77](https://github.com/LindongCityServer/yct-v2/pull/77)）
 
 ### 其他
 

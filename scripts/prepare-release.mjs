@@ -25,6 +25,13 @@ try {
     printUsage();
     process.exit(0);
   }
+  // --amend 只重签「当前已准备版本」；版本级别在新建发布时确定，两者同时出现必然冲突。
+  // 之前 --amend --bump 会先按 bump 算出下一个版本再撞上「不能改版本号」的报错，提示很误导。
+  if (options.amend && options.bump) {
+    throw new Error(
+      '--amend 不能与 --bump 同时使用：--amend 只重签当前已准备版本的源码指纹，版本级别请在新建发布时指定。',
+    );
+  }
 
   const releaseNotes = readReleaseNotesFile();
   const currentManifest = createReleaseManifest({ buildId: 'prepare' });
@@ -301,7 +308,7 @@ function printUsage() {
   --theme <主题>       一个或多个稳定主题标识，逗号分隔
   --change <变更>      category[!]|用户可感知摘要，可重复
   --date <时间>        可选，ISO 日期时间；默认使用当前时间
-  --amend              追加到当前已准备版本并刷新源码指纹
+  --amend              重签当前已准备版本（可追加 --theme/--change，不能与 --bump 同用）
   --dry-run            只输出候选版本，不写入发布清单
   --help               显示此帮助`);
 }

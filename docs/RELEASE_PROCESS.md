@@ -8,7 +8,7 @@
 2. 执行 `pnpm release:prepare --bump <级别> --theme <主题> --change "<类型>|<用户可感知摘要>"`。`--change` 可以重复，类型只能是 `feat`、`fix`、`perf`、`style`，破坏性变更使用 `feat!|...` 等形式。普通发布可省略 `--bump`，默认按 patch 处理；新增核心用户流程、公开 API 或需要单独对外说明的完整能力时显式使用 `--bump minor`。
 3. 检查 `apps/web/release-notes.json` 中生成的版本号和摘要。命令会保存源码指纹，确保清单对应本次构建内容。
 4. 运行正式发布包构建。`pnpm web:artifact` 会强制要求源码指纹与最新发布清单一致。
-5. 如果构建前源码或用户可感知范围发生变化，执行 `pnpm release:prepare --amend --theme <主题> --change "<类型>|<摘要>"`，然后重新构建。`--amend` 默认保留该版本已经记录的 bump；只有确认版本级别判断错误时才重新传入 `--bump`。
+5. 如果构建前源码或用户可感知范围发生变化，执行 `pnpm release:prepare --amend --theme <主题> --change "<类型>|<摘要>"`，然后重新构建。`--amend` 只作用于当前已准备版本、保留其版本号，因此**不能与 `--bump` 同用**（同时传入会直接报错）；需要升版本级别时请新建发布记录。
 
 ### 不要在功能 PR 里预置发布记录
 
@@ -29,9 +29,11 @@
 
 ### 门禁执行位置
 
-- `pnpm build` 链末尾执行 `release:version:check` 与 `changelog:check`。
-- CI 的 `checks` job（P0）执行 `pnpm release:version:check`、`pnpm changelog:check`，并在 `pnpm -r build` 之后；CI 检出使用 `fetch-depth: 0`。
-- `pnpm web:artifact`（`scripts/web-build-artifact.ps1`）在构建前依次执行 `release:version:check` 与 `changelog:check`，再以 `YCT_REQUIRE_PREPARED_RELEASE=true` 调用构建，强制校验 `apps/web/release-notes.json` 最新版本的源码指纹。任一环节失败都不会产出归档。
+- `pnpm build` 链末尾依次执行 `release:version:check` 与 `changelog:check`（Linux / macOS 也能跑，不依赖 PowerShell）。
+- CI 的 `checks` job（P0）依次执行 `release:fingerprint:check`、`release:version:check`、`changelog:check` 与 `release:gates:test`，位置在 `pnpm -r build` 与 `git checkout -- apps/web/next-env.d.ts` 之后；CI 检出使用 `fetch-depth: 0`，并声明 `contents` / `pull-requests` / `issues` 读权限。
+- `release:fingerprint:check` 在 PR 上只在本次改动触及 `apps/web/release-notes.json` 时校验（普通功能 PR 的指纹按设计落后于 main，跳过不算失败）；`--force` 用于打包场景，无条件要求记录指纹等于当前源码。
+- `pnpm web:artifact`（`scripts/web-build-artifact.ps1`）在构建前依次执行 `release:version:check`、`changelog:check` 与 `release:fingerprint:check --force`，再以 `YCT_REQUIRE_PREPARED_RELEASE=true` 调用构建。任一环节失败都不会产出归档。
+- **平台限制**：`web:artifact` 依赖 Windows PowerShell 7、robocopy 与 7-Zip，目前没有 Linux 等价打包入口。Linux 侧只覆盖「门禁 + Next.js 构建」（`pnpm build`、`YCT_REQUIRE_PREPARED_RELEASE=true pnpm --filter @yct/web build`），归档与 staging 仍须在 Windows 发布机执行。
 
 ## 版本规则
 
@@ -60,8 +62,9 @@
 根目录 `CHANGELOG.md` 记录每个版本区间内**经 PR 合并**的改动，条目含 PR 号、标题、作者与关联 issue。本日志只收录经 PR 合并的改动；直接推送到 main 的提交不在此列，脚本也不会为其补条目。
 
 - 生成：`pnpm changelog:gen`，等价于 `node scripts/changelog/generate.mjs`。默认区间为 `apps/web/release-notes.json` 最新版本的 `releasedAt` 到当前时间，也可用 `--from` / `--to` 指定 git 引用或日期。脚本只重写标记之间的自动区段，重复运行结果一致。
-- 校验：`pnpm changelog:check`，等价于 `node scripts/changelog/check.mjs`。以区间内已合并 PR 为唯一基准，缺失时退出码为 1 并打印编号差集；日志中出现区间外的 PR 只提示，不算失败。浅克隆直接退出 2（避免假通过）。
-- 依赖：`gh` / `GH_TOKEN` 用于取 PR 标题与作者，缺失时会显式告警并逐条列出降级条目（`[--strict]` 直接失败）；生成与校验都要求完整 git 历史（`git fetch --unshallow`，CI 用 `fetch-depth: 0`）。
+- 校验：`pnpm changelog:check`，等价于 `node scripts/changelog/check.mjs`。以区间内**已合并 PR** 为唯一基准，缺失时退出码为 1 并打印编号差集；日志中出现区间外的 PR 只提示，不算失败。浅克隆直接退出 2（避免假通过）。
+- 关闭但未合并的 PR **不计入应覆盖**：这类列表里既有经 release 分支合入的真实改动，也有被后续 PR 替代关闭的废弃请求（例如 #65 被 #66 替代）。确实需要排除某个编号时，在 `CHANGELOG.md` 里写 `<!-- changelog:ignore #65 被 #66 替代 -->`，脚本会跳过并在日志中列出声明。
+- 依赖：`gh` / `GH_TOKEN` 用于取 PR 标题、作者与关联 issue（GraphQL `closingIssuesReferences`，CI 需 `issues: read`）。默认即严格模式：gh 不可用或标题降级时 `changelog:check` 直接失败（退出 2），避免关联 issue 漏检的假通过；只有显式 `--allow-degraded` 才降级为「仅用 git 合并提交标题」。生成与校验都要求完整 git 历史（`git fetch --unshallow`，CI 用 `fetch-depth: 0`）。
 - 若 `CHANGELOG.md` 里某版本已有手写标题但没有 `<!-- changelog:release:X:start -->` 标记，生成脚本会报错而不是再插一段重复版本号；补标记或删除手写段后重跑。
 - 发布时先刷新 `Unreleased` 并校验通过，再用 `pnpm release:prepare` 填写用户可感知摘要，两份记录同时保留：`release-notes.json` 面向用户，`CHANGELOG.md` 面向可核查的 PR/issue 追溯。
 - `2.16.0` 之前的版本没有 PR 记录，在 `CHANGELOG.md` 中标记为「历史区间未回溯」，内容以 `apps/web/release-notes.json` 的人工摘要为准。
