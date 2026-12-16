@@ -164,11 +164,14 @@ export function GlobalSearchPanel({
   variant = 'overlay',
   initialQuery = '',
   initialRequest,
+  onInitialRequestConsumed,
 }: Readonly<{
   variant?: 'overlay' | 'page';
   initialQuery?: string;
   /** 宿主懒加载时提前捕获的打开请求，挂载后立即应用，避免首个点击丢事件。 */
   initialRequest?: GlobalSearchRequestedPayload;
+  /** 首次打开请求已消费，宿主应清空自己缓存的 payload，避免重挂载时再次弹窗。 */
+  onInitialRequestConsumed?: () => void;
 }> = {}) {
   const router = useRouter();
   const pathname = usePathname();
@@ -246,6 +249,7 @@ export function GlobalSearchPanel({
   // AI 推荐按需生成：只有用户点“换一批”时才请求模型。
   const [aiSuggestionRequested, setAiSuggestionRequested] = useState(false);
   const enabledRef = useRef(entryPreference.enabled);
+  const consumedInitialRequestRef = useRef(false);
   const aiSuggestionCacheRef = useRef(new Map<string, SearchSuggestion[]>());
   const dataLoadedRef = useRef(false);
   const dataLoadingRef = useRef(false);
@@ -392,14 +396,18 @@ export function GlobalSearchPanel({
   }, []);
 
   useEffect(() => {
-    if (!initialRequest) {
+    if (!initialRequest || consumedInitialRequestRef.current) {
       return;
     }
+
+    // 只消费一次：宿主清空 payload 前即使重复渲染，也不能再次自动打开面板。
+    consumedInitialRequestRef.current = true;
+    onInitialRequestConsumed?.();
 
     if (enabledRef.current) {
       applySearchRequest(initialRequest);
     }
-  }, [applySearchRequest, initialRequest]);
+  }, [applySearchRequest, initialRequest, onInitialRequestConsumed]);
 
   useEffect(() => {
     return subscribeGlobalSearchRequested((payload) => {

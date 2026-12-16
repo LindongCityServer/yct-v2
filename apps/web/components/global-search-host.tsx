@@ -2,8 +2,9 @@
 
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { appPath } from '../lib/app-paths';
+import { useI18n } from '../lib/client-i18n';
 import {
   publishAssistantVoiceRequested,
   subscribeAssistantVoiceRequested,
@@ -22,6 +23,58 @@ const idlePrefetchTimeoutMs = 4000;
 const fallbackPrefetchDelayMs = 2500;
 
 /**
+ * 懒加载面板的本地错误边界。
+ * chunk 下载/解析失败时，抛错只会落到这里，不能冒泡到根级错误页把整页打掉；
+ * 面板之外的页面内容照常可用。
+ */
+class SearchPanelBoundary extends Component<
+  Readonly<{ children: ReactNode }>,
+  Readonly<{ failed: boolean }>
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('[global-search] 搜索面板加载失败，已降级为提示条', error);
+  }
+
+  render() {
+    return this.state.failed ? <SearchPanelFallback /> : this.props.children;
+  }
+}
+
+function SearchPanelFallback() {
+  const { t } = useI18n();
+
+  return (
+    <div
+      role="alert"
+      style={{
+        background: 'var(--yct-color-surface, #fff)',
+        border: '1px solid var(--yct-color-border, #c3cdcb)',
+        borderRadius: '12px',
+        bottom: '24px',
+        boxShadow: '0 8px 24px rgba(17, 24, 23, 0.16)',
+        color: 'var(--yct-color-text, #111817)',
+        fontSize: '13px',
+        left: '50%',
+        maxWidth: 'min(90vw, 420px)',
+        padding: '10px 16px',
+        position: 'fixed',
+        textAlign: 'center',
+        transform: 'translateX(-50%)',
+        zIndex: 60,
+      }}
+    >
+      {t('globalSearch.panelLoadFailed')}
+    </div>
+  );
+}
+
+/**
  * 全局搜索/问一问浮层入口。
  * 独立页面 /ask 自己渲染完整面板，这里跳过挂载，避免两个实例同时写本地对话。
  */
@@ -36,6 +89,11 @@ export function GlobalSearchHost() {
   useEffect(() => {
     mountedRef.current = mounted;
   }, [mounted]);
+
+  // 面板消费完首次打开请求后立即清空，避免重挂载时再次自动弹窗。
+  const handleInitialRequestConsumed = useCallback(() => {
+    setInitialRequest(undefined);
+  }, []);
 
   // 空闲预取 + 首次交互提前加载，避免点击后才开始下载面板代码。
   useEffect(() => {
@@ -106,5 +164,12 @@ export function GlobalSearchHost() {
     return null;
   }
 
-  return mounted ? <GlobalSearchPanel initialRequest={initialRequest} /> : null;
+  return mounted ? (
+    <SearchPanelBoundary>
+      <GlobalSearchPanel
+        initialRequest={initialRequest}
+        onInitialRequestConsumed={handleInitialRequestConsumed}
+      />
+    </SearchPanelBoundary>
+  ) : null;
 }
