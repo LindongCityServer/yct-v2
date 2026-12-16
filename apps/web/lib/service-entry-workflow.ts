@@ -27,6 +27,13 @@ const serviceEntryTransitions: Record<ServiceEntryStatus, ServiceEntryStatus[]> 
   archived: [],
 };
 
+const serviceEntryStatuses = new Set<string>(Object.keys(serviceEntryTransitions));
+
+/** 存储数据可能被手工改坏；状态机读取前先校验，避免索引 undefined 抛 TypeError。 */
+function isServiceEntryStatus(value: unknown): value is ServiceEntryStatus {
+  return typeof value === 'string' && serviceEntryStatuses.has(value);
+}
+
 export interface ServiceEntryActionResult {
   ok: boolean;
   entry?: ServiceEntry;
@@ -223,6 +230,13 @@ export async function archiveServiceEntry(input: {
     return notFound();
   }
 
+  if (!isServiceEntryStatus(entry.status)) {
+    return invalidTransition(`服务入口状态数据不合法：${String(entry.status)}`);
+  }
+  if (entry.status === 'archived') {
+    return invalidTransition('服务入口已归档，不能重复归档。');
+  }
+
   const previousStatus = entry.status as Exclude<ServiceEntryStatus, 'archived'>;
   const transition = transitionServiceEntryStatus(previousStatus, 'archived');
   if (!transition.ok) {
@@ -269,6 +283,13 @@ export async function deleteServiceEntry(input: {
 }
 
 function transitionServiceEntryStatus(current: ServiceEntryStatus, next: ServiceEntryStatus) {
+  if (!isServiceEntryStatus(current) || !isServiceEntryStatus(next)) {
+    return {
+      ok: false,
+      reason: `服务入口状态数据不合法：${String(current)} → ${String(next)}`,
+    };
+  }
+
   if (current === next) {
     return { ok: true };
   }
