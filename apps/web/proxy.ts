@@ -4,6 +4,16 @@ import { appBasePath } from './lib/app-paths';
 const staticAssetPattern =
   /\.(?:avif|css|gif|ico|jpg|jpeg|js|json|map|png|svg|txt|webmanifest|webp|woff2?)$/i;
 
+/**
+ * 公开只读接口在路由内自行声明 `Cache-Control`；代理层不能再统一覆盖为 no-store，
+ * 否则 CDN 与浏览器缓存永远失效。
+ */
+const publiclyCacheableApiPaths = new Set([
+  '/api/map/markers',
+  '/api/map/poi-categories',
+  '/api/travel/schedules',
+]);
+
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const rewrittenPathname = resolveRewrittenPathname(pathname);
@@ -12,10 +22,12 @@ export function proxy(request: NextRequest) {
     : NextResponse.next();
   const isServiceWorker = pathname.endsWith('/sw.js') || pathname === '/sw.js';
   const isAiPublicSurface = isPublicAiSurface(pathname);
+  const isCacheablePublicApi = isPubliclyCacheableApiRequest(request);
 
   if (
     !isAiPublicSurface &&
     !isMapTileProxySurface(request) &&
+    !isCacheablePublicApi &&
     (isServiceWorker ||
       (!pathname.includes('/_next/static/') &&
         !pathname.includes('/_next/image') &&
@@ -26,6 +38,26 @@ export function proxy(request: NextRequest) {
   }
 
   return response;
+}
+
+function isPubliclyCacheableApiRequest(request: NextRequest): boolean {
+  if (request.method !== 'GET') {
+    return false;
+  }
+
+  return publiclyCacheableApiPaths.has(stripBasePath(request.nextUrl.pathname));
+}
+
+function stripBasePath(pathname: string): string {
+  if (!appBasePath) {
+    return pathname;
+  }
+
+  if (pathname === appBasePath) {
+    return '/';
+  }
+
+  return pathname.startsWith(`${appBasePath}/`) ? pathname.slice(appBasePath.length) : pathname;
 }
 
 function isPublicAiSurface(pathname: string): boolean {

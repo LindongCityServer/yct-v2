@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { UnminedCustomMarkerProvider } from '@yct/adapters';
 import type { EntityTranslationRecord, MapMarkerSnapshot, MapSpatialProfile } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
+import { markResponsePubliclyCacheable } from '../../../../lib/http-cache';
 import {
   roadNameTranslationEntityId,
   mapMarkerLabelTranslationEntityId,
@@ -120,7 +121,7 @@ export async function GET() {
       iconBaseUrl,
     };
     await writePublicMapMarkerSnapshot(response).catch(() => undefined);
-    return NextResponse.json(response);
+    return markResponsePubliclyCacheable(NextResponse.json(response), 30);
   } catch (error) {
     const localSnapshot = applyMapMarkerTranslations(
       enrichMapMarkerPlaceRelations(
@@ -151,7 +152,7 @@ export async function GET() {
         iconBaseUrl,
       };
       await writePublicMapMarkerSnapshot(response).catch(() => undefined);
-      return NextResponse.json(response);
+      return markResponsePubliclyCacheable(NextResponse.json(response), 30);
     }
 
     return NextResponse.json(

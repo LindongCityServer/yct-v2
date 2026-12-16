@@ -1,5 +1,6 @@
 import type { TicketableServiceKind, TravelScheduleTimeScope } from '@yct/contracts';
 import { NextResponse } from 'next/server';
+import { markResponsePubliclyCacheable } from '../../../../lib/http-cache';
 import { readTravelScheduleQuery } from '../../../../lib/travel-schedules';
 
 export const dynamic = 'force-dynamic';
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
     timeScope: normalizeTimeScope(url.searchParams.get('timeScope')),
   });
 
-  return NextResponse.json(result);
+  return markResponsePubliclyCacheable(NextResponse.json(result), 30);
 }
 
 function normalizeServiceKind(value: string | null): TicketableServiceKind | 'all' | undefined {

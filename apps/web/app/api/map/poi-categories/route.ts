@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { ApiListResponse, PoiCategory } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
+import { markResponsePubliclyCacheable } from '../../../../lib/http-cache';
 import { readPoiCategories } from '../../../../lib/poi-categories';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
 
@@ -36,5 +37,5 @@ export async function GET() {
     iconBaseUrl: config.unminedMapBaseUrl,
   };
 
-  return NextResponse.json(response);
+  return markResponsePubliclyCacheable(NextResponse.json(response), 300);
 }
