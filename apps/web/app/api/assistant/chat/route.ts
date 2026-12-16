@@ -18,9 +18,9 @@ import {
 } from '../../../../lib/assistant/current-location';
 import { isEasterEggQuery } from '../../../../lib/assistant/easter-egg';
 import {
-  buildDegradedFallbackAnswer,
-  buildDegradedRetryInstruction,
-  isTruncatedAssistantText,
+  buildFallbackAnswer,
+  buildFallbackFollowUps,
+  decideAnswerRecovery,
 } from '../../../../lib/assistant/answer-fallback';
 import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
 import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
@@ -427,43 +427,10 @@ export async function POST(request: NextRequest) {
         query: latestUserMessage.content,
       });
       let toolSyntaxRetried = false;
-      // 空/截断输出只降级重试一次；仍失败则返回确定性条目列表，不再抛 502。
+      // 空/截断输出只原样重试一次；仍失败才走渠道感知的兜底，不改提示与工具。
       let degradedAttempt = false;
       let usedDeterministicFallback = false;
       let firstTokenMs: number | undefined;
-      const rebuildProviderMessages = (systemContext: string) => {
-        const rebuilt: AssistantProviderMessage[] = messages.map((message) => ({
-          role: message.role,
-          content: message.content,
-        }));
-        for (let index = rebuilt.length - 1; index >= 0; index -= 1) {
-          const message = rebuilt[index];
-          if (message?.role !== 'user') {
-            continue;
-          }
-          rebuilt[index] = {
-            role: 'user',
-            content: `${systemContext}\n\n---\n\n用户问题：${message.content ?? ''}`,
-          };
-          break;
-        }
-        providerMessages.splice(0, providerMessages.length, ...rebuilt);
-      };
-      const switchToDegradedAttempt = () => {
-        degradedAttempt = true;
-        toolsEnabled = false;
-        const degradedContext = buildAssistantContextBlock({
-          retrieval: {
-            ...retrieval,
-            references: retrieval.references.slice(0, 6),
-          },
-          page: includePageContext ? page : undefined,
-          viewerPrompt: [viewerPrompt, currentLocationPrompt].filter(Boolean).join('\n'),
-          previousReferences,
-          scheduleIntent: actionableScheduleIntent,
-        });
-        rebuildProviderMessages(`${degradedContext}\n\n${buildDegradedRetryInstruction(locale)}`);
-      };
 
       try {
         while (true) {
@@ -594,19 +561,26 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // 清洗后没有可读内容（例如 `<<<<<<</` 或只剩符号），或正文明显截断时：
-          // 先裁短资料降级重答一次；仍失败则返回已检索条目列表，不再抛 502。
-          const emptyVisible = toolCalls.length === 0 && !isMeaningfulAssistantText(visibleText);
-          const truncatedVisible =
-            toolCalls.length === 0 && !emptyVisible && isTruncatedAssistantText(visibleText);
-          if (emptyVisible || truncatedVisible) {
-            if (!degradedAttempt) {
-              send('reset', { reason: emptyVisible ? 'empty_answer' : 'truncated_answer' });
-              switchToDegradedAttempt();
+          // 只识别真正空/截断的回答；正常以 [1]、表格结尾不触发 reset。
+          const recovery = decideAnswerRecovery({
+            text: visibleText,
+            hadToolCalls: toolCalls.length > 0,
+            retried: degradedAttempt,
+          });
+          if (recovery.action !== 'accept') {
+            if (recovery.action === 'retry') {
+              degradedAttempt = true;
+              send('reset', {
+                reason: recovery.state === 'empty' ? 'empty_answer' : 'truncated_answer',
+              });
+              // 不改系统提示、渠道提示与工具开关，原样重试一次。
               continue;
             }
             send('reset', { reason: 'answer_fallback' });
-            send('delta', { text: buildDegradedFallbackAnswer(mergedReferences, locale) });
+            send('delta', {
+              text: buildFallbackAnswer({ references: mergedReferences, locale, channel }),
+            });
+            finalFollowUps = buildFallbackFollowUps(locale, channel);
             usedDeterministicFallback = true;
             break;
           }
@@ -679,7 +653,7 @@ export async function POST(request: NextRequest) {
             deterministicFallback: usedDeterministicFallback,
           }),
         );
-        send('done', { ok: true, degraded: degradedAttempt });
+        send('done', { ok: true });
       } catch (error) {
         const providerError = error instanceof AssistantProviderError ? error : undefined;
         const message = providerError?.message ?? '问一问暂时不可用，请稍后再试。';

@@ -1,69 +1,115 @@
 import type { LocaleCode } from '@yct/contracts';
 import type { AssistantReference } from './retrieval';
 
-/**
- * 模型输出截断检测：只判断“明显没写完”的结构性信号，
- * 避免把正常短回答误判成截断后反复重试。
- */
-export function isTruncatedAssistantText(value: string): boolean {
-  const trimmed = value.trimEnd();
-  if (!trimmed) {
-    return false;
-  }
+export type AssistantAnswerState = 'complete' | 'empty' | 'truncated';
 
-  // 未闭合的代码块（包括 ```ui 卡片指令）。
+/**
+ * 只识别真正不完整的输出：空内容、未闭合代码块、未闭合引用方括号、
+ * 未闭合粗体、明显半句（停在逗号/冒号/关联词）或未闭合链接目标。
+ *
+ * 正常回答以 `[1]`、表格行 `|`、完整粗体 `**重点**` 结尾都算完整，
+ * 不能据此触发 reset 和二次模型调用。
+ */
+export function classifyAssistantAnswerState(value: string): AssistantAnswerState {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return 'empty';
+  }
   if ((trimmed.match(/```/g) ?? []).length % 2 === 1) {
-    return true;
+    return 'truncated';
   }
-  // 结尾停在 Markdown 结构中间：粗体、链接、引用编号。
-  if (/\*\*$|\]$|\]\($/u.test(trimmed)) {
-    return true;
-  }
-  // 引用编号或链接的方括号未闭合，例如正文停在“参考 [1”。
+  // 只比较方括号数量；`[1]` 是闭合的，不能因为以 `]` 结尾就判截断。
   if ((trimmed.match(/\[/g) ?? []).length > (trimmed.match(/\]/g) ?? []).length) {
-    return true;
+    return 'truncated';
   }
-  // 表格断行：结尾是表格分隔符，且前面已经形成表格行。
-  if (/\|$/u.test(trimmed) && /\|.+\|/su.test(trimmed)) {
-    return true;
-  }
-  // 粗体标记成对出现；仅剩单个 ** 说明输出在强调语义中截断。
   if ((trimmed.match(/\*\*/g) ?? []).length % 2 === 1) {
-    return true;
+    return 'truncated';
   }
-  return false;
+  if (/\]\([^)]*$/u.test(trimmed)) {
+    return 'truncated';
+  }
+  if (/[，、；：,;:]$/u.test(trimmed)) {
+    return 'truncated';
+  }
+  if (/(?:因为|所以|但是|而且|其中|例如|比如|包括|如下)$/u.test(trimmed)) {
+    return 'truncated';
+  }
+  return 'complete';
+}
+
+export type AnswerRecoveryAction = 'accept' | 'retry' | 'fallback';
+
+export interface AnswerRecoveryDecision {
+  action: AnswerRecoveryAction;
+  state: AssistantAnswerState;
 }
 
 /**
- * 降级兜底：不再要求模型组织语言，直接把本轮已检索到的条目返回给用户。
- * 输出保持 200，且带上“模型未生成”的明确提示，方便前端和用户区分。
+ * 路由级降级决策：正常回答直接接受；空/截断只重试一次，仍失败才走兜底。
+ * 本轮有工具调用时先执行工具，不做回答完整性判断。
  */
-export function buildDegradedFallbackAnswer(
-  references: AssistantReference[],
-  locale: LocaleCode,
-): string {
+export function decideAnswerRecovery(input: {
+  text: string;
+  hadToolCalls: boolean;
+  retried: boolean;
+}): AnswerRecoveryDecision {
+  if (input.hadToolCalls) {
+    return { action: 'accept', state: 'complete' };
+  }
+  const state = classifyAssistantAnswerState(input.text);
+  if (state === 'complete') {
+    return { action: 'accept', state };
+  }
+  return { action: input.retried ? 'fallback' : 'retry', state };
+}
+
+/**
+ * 兜底正文沿用既有回答格式：
+ * - 网页端：Markdown 列表 + `[n]` 引用编号，不带站内路径；
+ * - QQ 渠道：短句纯文本，不出现 Markdown、引用编号、链接或网页操作措辞。
+ */
+export function buildFallbackAnswer(input: {
+  references: AssistantReference[];
+  locale: LocaleCode;
+  channel?: 'qq-group' | 'qq-c2c';
+}): string {
+  const { references, locale, channel } = input;
+  const titles = references.map((reference) => reference.title).filter(Boolean);
+
+  if (channel) {
+    return locale === 'en'
+      ? `This time the answer was not completed. Please try again, or search for ${
+          titles.length > 0 ? `“${titles.slice(0, 2).join('” or “')}” ` : 'the place or line '
+        }in Yuchengtong.`
+      : `这次没有生成完整回答。你可以再问一次，或在雨城通里搜一下${
+          titles.length > 0 ? `「${titles.slice(0, 2).join('」「')}」` : '相关地点或线路'
+        }。`;
+  }
+
   const items = references.slice(0, 6);
   if (items.length === 0) {
     return locale === 'en'
-      ? 'The model did not generate a complete answer, and this turn found no station data to list. Please try again or rephrase the question.'
-      : '模型未生成完整回答，本轮也没有检索到可以列出的站内资料。请稍后重试，或换一种问法。';
+      ? 'The model did not generate a complete answer, and this turn found no site data to list. Please try again or rephrase the question.'
+      : '模型没有生成完整回答，本轮也没有检索到可列出的站内资料。你可以换个问法再试。';
   }
-
-  const lines = items.map((reference, index) => {
-    const detail = reference.snippet ? `：${reference.snippet.slice(0, 120)}` : '';
-    const entry = reference.href ? `\n   入口：${reference.href}` : '';
-    return `${index + 1}. **${reference.title}**（${reference.source}）${detail}${entry}`;
-  });
   const heading =
     locale === 'en'
-      ? 'The model did not generate a complete answer. Here is what was retrieved:'
-      : '模型未生成完整回答，先列出本轮已检索到的资料：';
+      ? 'The model did not finish an answer. Here is what this turn already found:'
+      : '模型没有生成完整回答，先列出本轮已检索到的资料：';
+  const lines = items.map((reference) => {
+    const detail = reference.snippet ? `：${reference.snippet.slice(0, 120)}` : '';
+    return `- **${reference.title}**（${reference.source}）${detail} [${reference.id}]`;
+  });
   return [heading, '', ...lines].join('\n');
 }
 
-/** 降级重试时只保留短资料与短答案要求，减少再次截断或空输出的概率。 */
-export function buildDegradedRetryInstruction(locale: LocaleCode): string {
-  return locale === 'en'
-    ? 'The previous answer was empty or truncated. Answer only from the first 6 references, use at most 5 short bullet points, and do not call tools or output UI cards. If the data is insufficient, say which references were found.'
-    : '上一次回答为空或被截断。本轮只使用前 6 条资料，最多用 5 条短列表回答；不要调用工具，也不要输出 ```ui 卡片指令。资料不足时直接说明已找到哪些条目。';
+/** 网页端兜底保留追问建议；QQ 渠道提示禁止追问行，返回空数组。 */
+export function buildFallbackFollowUps(
+  locale: LocaleCode,
+  channel?: 'qq-group' | 'qq-c2c',
+): string[] {
+  if (channel) {
+    return [];
+  }
+  return locale === 'en' ? ['Try again', 'Ask another way'] : ['再试一次', '换个问法'];
 }
