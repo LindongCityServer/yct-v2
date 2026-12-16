@@ -54,13 +54,29 @@ console.log(`▶ 运行（超时 ${timeoutSeconds}s）：${command.join(' ')}`);
 const child = spawn(command[0], command.slice(1), {
   stdio: 'inherit',
   shell: process.platform === 'win32',
+  // POSIX 下放进独立进程组，超时时整组杀掉：只杀直接子进程会留下 pnpm/tsx 派生的孙进程继续跑。
+  detached: process.platform !== 'win32',
 });
+
+/** 终止整棵进程树：先进程组 SIGTERM，宽限期后 SIGKILL；Windows 退回单进程 kill。 */
+function killTree(signal) {
+  if (process.platform === 'win32' || !child.pid) {
+    child.kill(signal);
+    return;
+  }
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    child.kill(signal);
+  }
+}
 
 let timedOut = false;
 const timer = setTimeout(() => {
   timedOut = true;
-  console.error(`\n✖ 超过 ${timeoutSeconds}s 未结束，终止子进程。`);
-  child.kill('SIGKILL');
+  console.error(`\n✖ 超过 ${timeoutSeconds}s 未结束，终止子进程组。`);
+  killTree('SIGTERM');
+  setTimeout(() => killTree('SIGKILL'), 5000).unref();
 }, timeoutSeconds * 1000);
 
 child.on('exit', (code, signal) => {

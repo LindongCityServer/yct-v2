@@ -4,6 +4,9 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  # P1 观测门禁只在定时任务与手动触发时运行，不挂在 PR 上，也不依赖分支保护来「隐式不阻断」。
+  schedule:
+    - cron: '0 20 * * *'
   workflow_dispatch:
 
 permissions:
@@ -46,6 +49,13 @@ jobs:
       - name: Build
         run: pnpm -r build
 
+      # 构建会重写 next-env.d.ts（Next 版本相关），恢复它避免工作区变脏 / 指纹漂移。
+      - name: Restore generated next-env.d.ts
+        run: git checkout -- apps/web/next-env.d.ts
+
+      - name: Map measure gate
+        run: pnpm map:measure:check
+
       - name: Changelog coverage
         run: pnpm changelog:check
 
@@ -86,7 +96,7 @@ jobs:
   # 否则「超时/失败」会被伪装成通过，失去观测意义。
   material-online:
     name: P1 · QQ bot material online check (non-blocking)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
