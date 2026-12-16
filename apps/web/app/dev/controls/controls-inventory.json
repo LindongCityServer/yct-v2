@@ -49772,7 +49772,7 @@
           "types": [],
           "states": [],
           "lines": [
-            281
+            282
           ]
         },
         {
@@ -49786,7 +49786,7 @@
           "types": [],
           "states": [],
           "lines": [
-            282
+            283
           ]
         },
         {
@@ -49801,7 +49801,7 @@
           "types": [],
           "states": [],
           "lines": [
-            283
+            284
           ]
         },
         {
@@ -49815,7 +49815,7 @@
           "types": [],
           "states": [],
           "lines": [
-            286
+            287
           ]
         },
         {
@@ -49832,20 +49832,6 @@
         },
         {
           "owner": "OperationsHome",
-          "element": "span",
-          "kind": "surface",
-          "classes": [
-            "reminder-panel-empty"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            290
-          ]
-        },
-        {
-          "owner": "OperationsHome",
           "element": "ServerStatusPanel",
           "kind": "component",
           "classes": [],
@@ -49853,7 +49839,7 @@
           "types": [],
           "states": [],
           "lines": [
-            296
+            294
           ]
         },
         {
@@ -49867,7 +49853,7 @@
           "types": [],
           "states": [],
           "lines": [
-            303
+            301
           ]
         },
         {
@@ -49881,35 +49867,7 @@
           "types": [],
           "states": [],
           "lines": [
-            304
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "nav",
-          "kind": "surface",
-          "classes": [
-            "operations-social-links"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            306
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "a",
-          "kind": "control",
-          "classes": [
-            "operations-social-link"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            308
+            302
           ]
         },
         {
@@ -49917,13 +49875,14 @@
           "element": "div",
           "kind": "surface",
           "classes": [
-            "category-strip"
+            "category-strip",
+            "operations-category-strip"
           ],
           "roles": [],
           "types": [],
           "states": [],
           "lines": [
-            330
+            305
           ]
         },
         {
@@ -49935,7 +49894,7 @@
           "types": [],
           "states": [],
           "lines": [
-            334
+            312
           ]
         },
         {
@@ -49947,8 +49906,8 @@
           "types": [],
           "states": [],
           "lines": [
-            348,
-            357
+            326,
+            335
           ]
         },
         {
@@ -49962,7 +49921,7 @@
           "types": [],
           "states": [],
           "lines": [
-            350
+            328
           ]
         },
         {
@@ -49974,7 +49933,7 @@
           "types": [],
           "states": [],
           "lines": [
-            351
+            329
           ]
         },
         {
@@ -49988,7 +49947,7 @@
           "types": [],
           "states": [],
           "lines": [
-            353
+            331
           ]
         },
         {
@@ -50000,7 +49959,49 @@
           "types": [],
           "states": [],
           "lines": [
-            362
+            340
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "footer",
+          "kind": "surface",
+          "classes": [
+            "operations-social-footer"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            346
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "nav",
+          "kind": "surface",
+          "classes": [
+            "operations-social-links"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            347
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "a",
+          "kind": "control",
+          "classes": [
+            "operations-social-link"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            349
           ]
         },
         {
@@ -50014,7 +50015,7 @@
           "types": [],
           "states": [],
           "lines": [
-            385
+            389
           ]
         },
         {
@@ -50030,8 +50031,8 @@
           ],
           "states": [],
           "lines": [
-            386,
-            409
+            390,
+            413
           ]
         },
         {
@@ -50045,8 +50046,8 @@
           "types": [],
           "states": [],
           "lines": [
-            393,
-            416
+            397,
+            420
           ]
         },
         {
@@ -50060,7 +50061,7 @@
           "types": [],
           "states": [],
           "lines": [
-            397
+            401
           ]
         },
         {
@@ -50076,7 +50077,7 @@
           ],
           "states": [],
           "lines": [
-            399
+            403
           ]
         },
         {
@@ -50090,7 +50091,7 @@
           "types": [],
           "states": [],
           "lines": [
-            433
+            437
           ]
         },
         {
@@ -50104,7 +50105,7 @@
           "types": [],
           "states": [],
           "lines": [
-            434
+            438
           ]
         },
         {
@@ -50118,7 +50119,7 @@
           "types": [],
           "states": [],
           "lines": [
-            435
+            439
           ]
         },
         {
@@ -50130,8 +50131,8 @@
           "types": [],
           "states": [],
           "lines": [
-            437,
-            442
+            441,
+            446
           ]
         },
         {
@@ -50146,7 +50147,7 @@
           "types": [],
           "states": [],
           "lines": [
-            440
+            444
           ]
         },
         {
@@ -50160,7 +50161,7 @@
           "types": [],
           "states": [],
           "lines": [
-            466
+            470
           ]
         },
         {
@@ -50174,7 +50175,7 @@
           "types": [],
           "states": [],
           "lines": [
-            467
+            471
           ]
         },
         {
@@ -50188,7 +50189,7 @@
           "types": [],
           "states": [],
           "lines": [
-            468
+            472
           ]
         },
         {
@@ -50200,7 +50201,7 @@
           "types": [],
           "states": [],
           "lines": [
-            484
+            488
           ]
         },
         {
@@ -50212,7 +50213,7 @@
           "types": [],
           "states": [],
           "lines": [
-            491
+            495
           ]
         },
         {
@@ -50227,7 +50228,7 @@
           "types": [],
           "states": [],
           "lines": [
-            523
+            527
           ]
         },
         {
@@ -50241,7 +50242,7 @@
           "types": [],
           "states": [],
           "lines": [
-            534
+            538
           ]
         },
         {
@@ -50255,7 +50256,7 @@
           "types": [],
           "states": [],
           "lines": [
-            535
+            539
           ]
         },
         {
@@ -50269,7 +50270,7 @@
           "types": [],
           "states": [],
           "lines": [
-            536
+            540
           ]
         },
         {
@@ -50283,7 +50284,7 @@
           "types": [],
           "states": [],
           "lines": [
-            537
+            541
           ]
         },
         {
@@ -50297,7 +50298,7 @@
           "types": [],
           "states": [],
           "lines": [
-            539
+            543
           ]
         },
         {
@@ -50311,7 +50312,7 @@
           "types": [],
           "states": [],
           "lines": [
-            540
+            544
           ]
         },
         {
@@ -50325,7 +50326,7 @@
           "types": [],
           "states": [],
           "lines": [
-            579
+            583
           ]
         },
         {
@@ -50339,7 +50340,7 @@
           "types": [],
           "states": [],
           "lines": [
-            581
+            585
           ]
         },
         {
@@ -50354,7 +50355,7 @@
           "types": [],
           "states": [],
           "lines": [
-            586
+            590
           ]
         },
         {
@@ -50366,7 +50367,7 @@
           "types": [],
           "states": [],
           "lines": [
-            592
+            596
           ]
         },
         {
@@ -50380,7 +50381,7 @@
           "types": [],
           "states": [],
           "lines": [
-            600
+            604
           ]
         },
         {
@@ -50394,7 +50395,7 @@
           "types": [],
           "states": [],
           "lines": [
-            605
+            609
           ]
         },
         {
@@ -50408,7 +50409,7 @@
           "types": [],
           "states": [],
           "lines": [
-            606
+            610
           ]
         },
         {
@@ -50420,7 +50421,7 @@
           "types": [],
           "states": [],
           "lines": [
-            614
+            618
           ]
         }
       ]
