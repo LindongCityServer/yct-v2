@@ -22,7 +22,17 @@ import {
   buildEntityTypeDisambiguation,
   detectEntityTypeConstraint,
 } from '../../apps/web/lib/assistant/entity-recall';
-import { isBarePlaceCategoryQuery } from '../../apps/web/lib/assistant/place-synonyms';
+import {
+  buildExclusionSnippet,
+  buildWaypointGuidance,
+  detectExclusionQuery,
+  detectWaypointQuery,
+  findLinesExcludingStation,
+} from '../../apps/web/lib/assistant/query-capabilities';
+import {
+  buildPlaceQueryCandidates,
+  isBarePlaceCategoryQuery,
+} from '../../apps/web/lib/assistant/place-synonyms';
 import {
   buildAssistantContextBlock,
   normalizeAssistantPageContext,
@@ -1101,6 +1111,39 @@ await test('类型后缀约束实体类别并给出同名消歧说明', () => {
   assert.equal(detectEntityTypeConstraint('附近有停车场吗'), undefined);
   assert.equal(detectEntityTypeConstraint('去花城广场地铁站怎么走')?.baseName, '花城广场');
   assert.equal(detectEntityTypeConstraint('到临东站公交站')?.baseName, '临东站');
+});
+
+await test('多跳/否定/亲子组合查询有结构化能力', () => {
+  const waypoint = detectWaypointQuery('从临东大学北门坐317到临东站，再换地铁去冰岭西路');
+  assert.equal(waypoint?.origin, '临东大学北门');
+  assert.equal(waypoint?.transfer, '临东站');
+  assert.equal(waypoint?.destination, '冰岭西路');
+  const guidance = buildWaypointGuidance(waypoint!);
+  assert.match(guidance, /暂不支持一次性规划/u);
+  assert.match(guidance, /临东大学北门→临东站/u);
+  assert.match(guidance, /临东站→冰岭西路/u);
+  assert.equal(detectWaypointQuery('从临东站到机场怎么走'), undefined);
+
+  const exclusion = detectExclusionQuery('哪些公交线路不经过临东站');
+  assert.equal(exclusion?.stationName, '临东站');
+  assert.equal(exclusion?.mode, 'bus');
+  const excluded = findLinesExcludingStation(
+    [
+      { name: '3路', mode: 'bus', stationNames: ['临东站', '临东大学'] },
+      { name: '5路', mode: 'bus', stationNames: ['市府广场'] },
+      { name: '1号线', mode: 'metro', stationNames: ['临东站'] },
+    ],
+    exclusion!,
+  );
+  assert.deepEqual(
+    excluded.map((line) => line.name),
+    ['5路'],
+  );
+  assert.match(buildExclusionSnippet(excluded, exclusion!, 'zh-CN'), /只覆盖已收录线路/u);
+
+  const family = buildPlaceQueryCandidates('松山湖附近适合带孩子玩的地方');
+  assert.ok(family.includes('景点'));
+  assert.ok(family.includes('公园绿地'));
 });
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {
