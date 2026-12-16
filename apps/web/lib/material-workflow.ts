@@ -51,10 +51,7 @@ import {
   resolveTransitLineMaterialInput,
   resolveTransitStationMaterialInput,
 } from './material-transit-source';
-import {
-  collectMetroWayfindingTexts,
-  parseMetroWayfindingLayout,
-} from './metro-wayfinding';
+import { collectMetroWayfindingTexts, parseMetroWayfindingLayout } from './metro-wayfinding';
 import { buildMaterialTemplateTextSignature } from './material-text-signature';
 import {
   describeMaterialCanvasLockError,
@@ -400,6 +397,9 @@ export async function prepareMaterialExport(input: {
   actorName?: string;
   ipAddress?: string;
   ipLocation?: string;
+  /** 客户端 IP 取值来源与原始转发头，用于审计取证（见 issue #69）。 */
+  ipSource?: MaterialExportAuditRecord['ipSource'];
+  forwardedForRaw?: string;
   serverAccountVerified: boolean;
   /**
    * 标准清晰度通道：未登录或未验证服务器账号时走这里。
@@ -449,6 +449,8 @@ export async function prepareMaterialExport(input: {
       actorName: input.actorName,
       ipAddress: input.ipAddress,
       ipLocation: input.ipLocation,
+      ipSource: input.ipSource,
+      forwardedForRaw: input.forwardedForRaw,
       templateId: source.templateId,
       templateVersion: source.template.version,
       templateTitle: source.template.title,
@@ -536,6 +538,9 @@ export async function prepareMaterialPreview(input: {
   anonymousLabel: string;
   ipAddress?: string;
   ipLocation?: string;
+  /** 客户端 IP 取值来源与原始转发头，用于审计取证（见 issue #69）。 */
+  ipSource?: MaterialExportAuditRecord['ipSource'];
+  forwardedForRaw?: string;
   /** 客户端已取消（被下一次编辑替换）的预览不写入审计。 */
   signal?: AbortSignal;
 }): Promise<MaterialPreviewResult> {
@@ -591,6 +596,8 @@ export async function prepareMaterialPreview(input: {
         actorName: actorLabel,
         ipAddress: input.ipAddress,
         ipLocation: input.ipLocation,
+        ipSource: input.ipSource,
+        forwardedForRaw: input.forwardedForRaw,
         templateId: source.templateId,
         templateVersion: source.template.version,
         templateTitle: source.template.title,

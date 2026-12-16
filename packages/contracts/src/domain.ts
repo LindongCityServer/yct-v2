@@ -1906,6 +1906,15 @@ export interface MaterialExportAuditRecord {
   actorName?: string;
   ipAddress?: string;
   ipLocation?: string;
+  /**
+   * 客户端 IP 的取值来源（受信反代解析结果）。
+   *
+   * 转发头可被客户端伪造，只有 `x-forwarded-for` / `x-real-ip` 且站点部署在受信反代之后时才可信；
+   * 留存来源便于事后区分「真实来源」与「未知来源」的审计记录。
+   */
+  ipSource?: 'x-forwarded-for' | 'x-real-ip' | 'forwarded' | 'unknown';
+  /** 原始 `X-Forwarded-For`，仅用于取证与排查伪造，不参与取值。 */
+  forwardedForRaw?: string;
   templateId: string;
   templateVersion: number;
   /** 模板 / 版式名称，便于后台直接辨认。 */

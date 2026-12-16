@@ -403,6 +403,17 @@ https://yct.shangxiaoguan.top/sw.js
 https://yct.shangxiaoguan.top/_next/static/...
 ```
 
+### 客户端 IP 与转发头归属
+
+限流键、审计记录里的客户端 IP 只信任**受信反代写入**的转发头，取值规则见 `apps/web/lib/request-client-ip.ts`：
+
+- `X-Forwarded-For` 由 Nginx 用 `$proxy_add_x_forwarded_for` 追加，应用按 `YCT_TRUSTED_PROXY_HOPS`（默认 1）从**右往左**取值；最左侧由客户端自带的地址不再采信。
+- `X-Real-IP` 由 Nginx 用 `$remote_addr` 覆盖写入，仅在缺少 `X-Forwarded-For` 时使用。
+- `X-Forwarded-Host` / `X-Forwarded-Proto` / `X-Forwarded-Port` 同样由反代写入，应用侧不再信任客户端自报值。
+- 站点前没有反代（直接暴露 3300 端口）时，必须把 `YCT_TRUSTED_PROXY_HOPS` 设为 `0`；此时所有客户端 IP 都会记为「未知 IP」，按 IP 的限流会退化为全局计数。
+- 链路多一层 CDN 时把跳数改成 2，否则取值会落到 CDN 回源地址上。
+- 审计记录会同时留存 `ipSource` 与原始 `forwardedForRaw`，用于区分真实来源与伪造尝试。
+
 可以先用 `health` 接口确认当前正在运行的构建号和挂载路径：
 
 ```powershell

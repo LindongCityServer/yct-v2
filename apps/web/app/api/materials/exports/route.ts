@@ -4,7 +4,7 @@ import { materialExportRequestSchema } from '@yct/schemas';
 import { requireActiveLdpassUser } from '../../../../lib/user-auth';
 import { prepareMaterialExport } from '../../../../lib/material-workflow';
 import { consumeMaterialExportRateLimit } from '../../../../lib/material-export-rate-limit';
-import { resolveClientIp } from '../../../../lib/request-client-ip';
+import { resolveClientIpDetails } from '../../../../lib/request-client-ip';
 import { resolveClientIpLocation } from '../../../../lib/client-ip-location';
 import { yctEmbedSessionCookieName, yctSessionCookieName } from '../../../../lib/yct-session';
 import { formatValidationErrorMessage } from '../../../../lib/validation-error-message';
@@ -32,7 +32,8 @@ export async function POST(request: NextRequest) {
     );
   }
   const user = await requireActiveLdpassUser(request);
-  const ipAddress = resolveClientIp(request.headers);
+  const clientIp = resolveClientIpDetails(request.headers);
+  const ipAddress = clientIp.ipAddress;
   // 带会话却被拒（过期、嵌入跨域等）时按原错误返回，不能降级成匿名通道。
   const hasSessionCookie = Boolean(
     request.cookies.get(yctSessionCookieName)?.value ||
@@ -73,6 +74,8 @@ export async function POST(request: NextRequest) {
     actorName,
     ipAddress,
     ipLocation,
+    ipSource: clientIp.source,
+    forwardedForRaw: clientIp.forwardedForRaw,
     serverAccountVerified: user.ok ? user.serverAccountVerified : false,
     standardTier,
     actorType: user.ok ? 'user' : 'anonymous',
