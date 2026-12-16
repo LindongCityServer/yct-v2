@@ -98,8 +98,52 @@ function isAdministrativeAreaRecord(value: unknown): value is AdministrativeArea
   if (!value || typeof value !== 'object') {
     return false;
   }
-  const status = (value as { status?: unknown }).status;
-  return status === 'draft' || status === 'published' || status === 'archived';
+  const area = value as Partial<AdministrativeArea>;
+  if (
+    typeof area.id !== 'string' ||
+    area.id.trim().length === 0 ||
+    typeof area.code !== 'string' ||
+    area.code.trim().length === 0 ||
+    typeof area.name !== 'string' ||
+    area.name.trim().length === 0 ||
+    !['country', 'province', 'prefecture', 'county', 'township', 'custom'].includes(
+      String(area.level),
+    ) ||
+    (area.status !== 'draft' && area.status !== 'published' && area.status !== 'archived')
+  ) {
+    return false;
+  }
+
+  // 只有状态没有边界/名称的占位记录不能算“已发布可用”，否则健康检查会误报 ready。
+  return isBoundary(area.boundary);
+}
+
+function isBoundary(value: AdministrativeArea['boundary'] | undefined): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  switch (value.type) {
+    case 'Rectangle':
+      return isBounds(value.bounds);
+    case 'MultiRectangle':
+      return Array.isArray(value.rectangles) && value.rectangles.length > 0;
+    case 'Polygon':
+      return Array.isArray(value.coordinates) && value.coordinates.length > 0;
+    case 'MultiPolygon':
+      return Array.isArray(value.coordinates) && value.coordinates.length > 0;
+    default:
+      return false;
+  }
+}
+
+function isBounds(value: { minX?: unknown; minZ?: unknown; maxX?: unknown; maxZ?: unknown } | undefined) {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    [value.minX, value.minZ, value.maxX, value.maxZ].every(
+      (item) => typeof item === 'number' && Number.isFinite(item),
+    ),
+  );
 }
 
 export async function listPublishedAdministrativeAreas(): Promise<AdministrativeArea[]> {

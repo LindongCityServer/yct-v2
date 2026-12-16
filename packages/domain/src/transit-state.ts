@@ -17,11 +17,19 @@ export function transitionTransitDataRevisionStatus(
   current: TransitDataRevisionStatus,
   next: TransitDataRevisionStatus,
 ): { ok: true } | { ok: false; reason: string } {
+  const allowed = transitRevisionTransitions[current];
+  if (!allowed) {
+    return {
+      ok: false,
+      reason: `交通数据版本状态不合法：${String(current)}`,
+    };
+  }
+
   if (current === next) {
     return { ok: true };
   }
 
-  if (!transitRevisionTransitions[current].includes(next)) {
+  if (!allowed.includes(next)) {
     return {
       ok: false,
       reason: `交通数据版本不能从 ${current} 转换到 ${next}`,

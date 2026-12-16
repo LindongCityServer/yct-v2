@@ -19,7 +19,10 @@ export interface MapMarkerSnapshotHealth {
 export async function readMapMarkerSnapshotHealth(
   now = Date.now(),
 ): Promise<MapMarkerSnapshotHealth> {
-  const lastRefresh = await readRefreshStatus();
+  const lastRefreshRaw = await readRefreshStatus();
+  const lastRefresh = lastRefreshRaw
+    ? { ...lastRefreshRaw, message: redactLocalPaths(lastRefreshRaw.message) }
+    : undefined;
   const record = await readPublicMapMarkerSnapshot().catch(() => undefined);
   if (!record) {
     return {
@@ -45,4 +48,11 @@ export async function readMapMarkerSnapshotHealth(
     markerCount: record.snapshot.markers.length,
     lastRefresh,
   };
+}
+
+/** 健康接口是公开的：把错误里的部署绝对路径替换掉，只保留可诊断的错误语义。 */
+function redactLocalPaths(message: string): string {
+  return message
+    .replace(/[A-Za-z]:\\[^\s'"]+/gu, '[path]')
+    .replace(/\/(?:[^\s'"/]+\/)+[^\s'"]+/gu, '[path]');
 }

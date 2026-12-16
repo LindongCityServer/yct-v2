@@ -33,6 +33,15 @@ test('状态机允许 superseded 恢复到 published，archived 仍是终态', (
   }
 });
 
+test('非法交通版本状态返回受控失败，不抛 TypeError', () => {
+  const result = transitionTransitDataRevisionStatus('unknown' as never, 'archived');
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? '' : result.reason, /状态不合法/);
+
+  const sameInvalid = transitionTransitDataRevisionStatus('unknown' as never, 'unknown' as never);
+  assert.equal(sameInvalid.ok, false);
+});
+
 test('恢复检查只接受 superseded，已归档版本不能恢复发布', () => {
   assert.deepEqual(
     canRestoreTransitDataRevision({ revisionStatus: 'superseded', validationErrorCount: 0 }),

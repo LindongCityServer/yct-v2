@@ -17,6 +17,9 @@ import {
   readMapMarkerSnapshotHealth,
 } from '../../apps/web/lib/map-marker-snapshot-health.ts';
 import { isMapTileProxySurface, proxy } from '../../apps/web/proxy.ts';
+import * as markersRoute from '../../apps/web/app/api/map/markers/route.ts';
+import * as transitOverviewRoute from '../../apps/web/app/api/v1/public/transit/overview/route.ts';
+import { clearTransitOverviewCache } from '../../apps/web/lib/transit-data.ts';
 import {
   createTileProxyEmptyResponse,
   createTileProxySuccessHeaders,
@@ -212,7 +215,35 @@ test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
       storePath,
       `${JSON.stringify({
         version: 1,
-        areas: [{ id: 'area-1', code: '210100', status: 'published' }],
+        areas: [
+          {
+            id: 'area-incomplete',
+            code: '210100',
+            name: '临东市',
+            level: 'prefecture',
+            status: 'published',
+          },
+        ],
+      })}\n`,
+      'utf8',
+    );
+    const incomplete = await readAdministrativeAreaStoreHealth();
+    assert.equal(incomplete.status, 'invalid');
+
+    await writeFile(
+      storePath,
+      `${JSON.stringify({
+        version: 1,
+        areas: [
+          {
+            id: 'area-1',
+            code: '210100',
+            name: '临东市',
+            level: 'prefecture',
+            status: 'published',
+            boundary: { type: 'Rectangle', bounds: { minX: 0, minZ: 0, maxX: 1, maxZ: 1 } },
+          },
+        ],
       })}\n`,
       'utf8',
     );
@@ -346,7 +377,68 @@ test('地图快照新鲜度区分 missing/stale/ready 且不泄露路径', async
     const ready = await readMapMarkerSnapshotHealth(now);
     assert.equal(ready.status, 'ready');
     assert.equal(ready.ageSeconds, 60);
+
+    await writeFile(
+      path.join(directory, 'map-marker-snapshot-refresh-status.json'),
+      `${JSON.stringify({
+        status: 'failed',
+        checkedAt: new Date(now).toISOString(),
+        completedAt: new Date(now).toISOString(),
+        durationMs: 1000,
+        markerCount: 0,
+        message: "ENOENT: no such file or directory, open '/srv/yct/.yct-data/map.json'",
+      })}\n`,
+      'utf8',
+    );
+    const failedRefresh = await readMapMarkerSnapshotHealth(now);
+    assert.equal(failedRefresh.lastRefresh?.status, 'failed');
+    assert.equal(JSON.stringify(failedRefresh).includes('/srv/yct'), false);
+    assert.match(failedRefresh.lastRefresh?.message ?? '', /\[path\]/);
   });
+});
+
+test('交通存储损坏时 markers/overview 降级而不是 500', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-corrupt-transit-routes-'));
+  const storePath = path.join(directory, 'transit-store.json');
+  await writeFile(storePath, '{broken', 'utf8');
+
+  const previousStore = process.env.YCT_TRANSIT_DATA_STORE_PATH;
+  const previousFetch = globalThis.fetch;
+  process.env.YCT_TRANSIT_DATA_STORE_PATH = storePath;
+  globalThis.fetch = (async () =>
+    new Response(
+      `var UnminedCustomMarkers = { markers: [{ x: 1, z: 2, text: '降级标记' }] };`,
+      { status: 200, headers: { 'content-type': 'text/javascript' } },
+    )) as typeof fetch;
+  clearTransitOverviewCache();
+
+  try {
+    const markersResponse = await markersRoute.GET();
+    assert.notEqual(markersResponse.status, 500);
+    assert.equal(markersResponse.status, 200);
+    const markersBody = (await markersResponse.json()) as {
+      meta: { sourceStatus: string };
+      snapshot: { markers: unknown[] };
+    };
+    assert.equal(markersBody.meta.sourceStatus, 'ready');
+    assert.ok(markersBody.snapshot.markers.length > 0);
+
+    const overviewResponse = await transitOverviewRoute.GET(
+      new Request('https://yct.example/api/v1/public/transit/overview'),
+    );
+    assert.notEqual(overviewResponse.status, 500);
+    assert.equal(overviewResponse.status, 200);
+    const overviewBody = (await overviewResponse.json()) as { data?: { lines?: unknown[] } };
+    assert.ok(Array.isArray(overviewBody.data?.lines));
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousStore === undefined) {
+      delete process.env.YCT_TRANSIT_DATA_STORE_PATH;
+    } else {
+      process.env.YCT_TRANSIT_DATA_STORE_PATH = previousStore;
+    }
+    clearTransitOverviewCache();
+  }
 });
 
 test('瓦片成功响应保持 5 分钟缓存', () => {

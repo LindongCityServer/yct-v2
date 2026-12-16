@@ -441,6 +441,8 @@ Invoke-WebRequest -Uri "https://yct.shangxiaoguan.top/api/health?check=$(Get-Dat
 
 `/api/health` 还返回 `mapMarkerSnapshot` 新鲜度：`status` 为 `missing` / `stale` / `ready`，`ageSeconds` 超过 7200 即 `stale`；`lastRefresh` 记录上一次后台刷新是 `success` 还是 `failed`（含耗时与错误信息）。内部任务只调度后台刷新、不阻塞关键任务，刷新超时上限 120s，因此监控必须看 `stale/missing` 与 `lastRefresh.status = failed`，不能只看任务 HTTP 200。刷新状态文件 `.yct-data/map-marker-snapshot-refresh-status.json` 属于运行时数据，替换部署包时随 `.yct-data` 一起保留。
 
+交通数据存储 `.yct-data/transit-data-store.json` 损坏时，`/api/map/markers` 与 `/api/transit/overview` 按“暂无已发布线网”降级（静态标记 / legacy 数据），不会返回 500；修复文件后自动恢复。
+
 部署包中还会附带一个现成的烟雾检查脚本，可把上面的几步合并成一次检查：
 
 ```powershell
