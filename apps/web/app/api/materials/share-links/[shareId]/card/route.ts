@@ -1,6 +1,17 @@
 import QRCode from 'qrcode';
 import { NextRequest, NextResponse } from 'next/server';
-import { renderMaterialTemplateToPng } from '../../../../../../lib/material-renderer';
+import {
+  renderMaterialTemplateToPng,
+  resolveMaterialOutputSize,
+} from '../../../../../../lib/material-renderer';
+import {
+  consumePublicRenderRateLimit,
+  exceedsPixelBudget,
+  publicRenderVerifiedMaxPixels,
+  tryAcquirePublicRenderSlot,
+  withPublicRenderDeadline,
+} from '../../../../../../lib/public-render-guard';
+import { resolveClientIp } from '../../../../../../lib/request-client-ip';
 import {
   findMaterialTemplateRecord,
   findMaterialTemplateVersion,
@@ -36,6 +47,21 @@ const kindTheme: Record<MaterialShareLinkKind, { color: string; icon: string }> 
  */
 export async function GET(request: NextRequest, context: { params: Promise<{ shareId: string }> }) {
   const { shareId } = await context.params;
+  // 公开分享图同样是匿名可打的高成本渲染入口：先限流，再进渲染闸门。
+  const rateLimit = consumePublicRenderRateLimit(
+    'material-share-card',
+    resolveClientIp(request.headers),
+    { windowMs: 60_000, maximum: 30 },
+  );
+  if (!rateLimit.allowed) {
+    return new NextResponse('请求过于频繁', {
+      status: 429,
+      headers: {
+        'Cache-Control': 'no-store',
+        'Retry-After': String(rateLimit.retryAfterSeconds),
+      },
+    });
+  }
   const share = await findMaterialShareLinkById(shareId);
   if (!share) {
     return new NextResponse('分享记录不存在', { status: 404 });
@@ -63,13 +89,41 @@ export async function GET(request: NextRequest, context: { params: Promise<{ sha
         ],
       }
     : undefined;
-  const rendered = await renderMaterialTemplateToPng({
-    template,
-    values: share.values,
-    canvas: share.canvas,
-    watermark,
-    validation: { allowMissingServerDerivedValues: true },
-  });
+  // 分享记录里的画布由创建时固化：超过像素上限的旧记录直接拒绝，不再重新渲染。
+  const outputSize = resolveMaterialOutputSize(share.canvas);
+  if (exceedsPixelBudget(outputSize.widthPx, outputSize.heightPx, publicRenderVerifiedMaxPixels)) {
+    return new NextResponse('分享图尺寸超出渲染上限', {
+      status: 413,
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
+  const release = tryAcquirePublicRenderSlot();
+  if (!release) {
+    return new NextResponse('渲染繁忙，请稍后重试', {
+      status: 429,
+      headers: { 'Cache-Control': 'no-store', 'Retry-After': '1' },
+    });
+  }
+  let rendered: Awaited<ReturnType<typeof renderMaterialTemplateToPng>>;
+  try {
+    // 并发槽挂在底层渲染上：超时只影响响应，不提前释放仍在占用 CPU 的渲染。
+    const renderPromise = renderMaterialTemplateToPng({
+      template,
+      values: share.values,
+      canvas: share.canvas,
+      watermark,
+      validation: { allowMissingServerDerivedValues: true },
+    }).finally(release);
+    rendered = await withPublicRenderDeadline(renderPromise);
+  } catch (error) {
+    if (error instanceof Error && error.name === 'PublicRenderTimeoutError') {
+      return new NextResponse('分享图渲染超时，请稍后重试', {
+        status: 504,
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    throw error;
+  }
 
   const publicSiteOrigin = resolvePublicSiteOrigin(request, readRuntimeConfig().siteUrl);
   const shareUrl = new URL(

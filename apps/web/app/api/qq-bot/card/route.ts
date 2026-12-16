@@ -1,6 +1,15 @@
 import QRCode from 'qrcode';
 import { NextResponse } from 'next/server';
-import { parseQqBotCardPayload, renderQqBotCardPng, type QqBotCard } from '../../../../lib/qq-bot-card';
+import {
+  consumePublicRenderRateLimit,
+  tryAcquirePublicRenderSlot,
+} from '../../../../lib/public-render-guard';
+import { resolveClientIp } from '../../../../lib/request-client-ip';
+import {
+  parseQqBotCardPayload,
+  renderQqBotCardPng,
+  type QqBotCard,
+} from '../../../../lib/qq-bot-card';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +25,20 @@ export async function GET(request: Request) {
   if (!payload || payload.length > 4096) {
     return new NextResponse('Bad Request', { status: 400 });
   }
+  // 公开接口：先按来源 IP 限流，渲染时再占用全局并发槽，避免匿名请求打满 CPU。
+  const rateLimit = consumePublicRenderRateLimit('qq-bot-card', resolveClientIp(request.headers), {
+    windowMs: 60_000,
+    maximum: 60,
+  });
+  if (!rateLimit.allowed) {
+    return new NextResponse('Too Many Requests', {
+      status: 429,
+      headers: {
+        'Cache-Control': 'no-store, max-age=0',
+        'Retry-After': String(rateLimit.retryAfterSeconds),
+      },
+    });
+  }
 
   const parsed = parseQqBotCardPayload(payload);
   if (!parsed) {
@@ -24,7 +47,23 @@ export async function GET(request: Request) {
 
   try {
     const card = parsed.type === 'poi' ? await enrichPoiCard(parsed) : parsed;
-    const png = renderQqBotCardPng(card);
+    // 卡片 SVG 尺寸由渲染器固定（宽 640，高度按内容自适应），不需要额外的像素预算。
+    const release = tryAcquirePublicRenderSlot();
+    if (!release) {
+      return new NextResponse('Render Busy', {
+        status: 429,
+        headers: {
+          'Cache-Control': 'no-store, max-age=0',
+          'Retry-After': '1',
+        },
+      });
+    }
+    let png: Buffer;
+    try {
+      png = renderQqBotCardPng(card);
+    } finally {
+      release();
+    }
     return new NextResponse(new Uint8Array(png), {
       headers: {
         'Cache-Control': 'no-store, max-age=0',

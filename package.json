@@ -63,6 +63,7 @@
     "qqbot:test": "node --test \"integrations/qq-bot/test/*.test.mjs\"",
     "qqbot:card:build": "node scripts/build-qq-bot-card-renderer.mjs",
     "qqbot:card:check": "node scripts/build-qq-bot-card-renderer.mjs --check",
+    "public:render:check": "tsx --test scripts/checks/verify-public-render-guard.test.ts",
     "qqbot:material:preview": "tsx scripts/preview-qq-bot-material-sampling.ts",
     "qqbot:material:check": "node --experimental-test-module-mocks --import tsx --test scripts/checks/verify-qq-bot-material-cache.test.mjs scripts/checks/verify-qq-bot-material-timeouts.test.ts",
     "qqbot:material:audit": "tsx scripts/audit-qq-bot-material-sampling.ts",
