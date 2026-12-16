@@ -272,7 +272,12 @@ type AuthStatus =
   | 'session_cookie_missing'
   | 'session_unavailable'
   | 'session_error'
-  | 'ldpass_not_configured';
+  | 'ldpass_not_configured'
+  | 'local_token_missing'
+  | 'local_token_invalid'
+  | 'local_token_forbidden'
+  | 'local_token_not_personal'
+  | 'local_token_verify_failed';
 
 export function AccountSettingsPanel({
   auth,
@@ -2028,6 +2033,33 @@ function AccountAuthPanel({
           </>
         )}
       </div>
+
+      {auth.localAdminAuthEnabled ? (
+        <form
+          className="account-local-admin-token-login"
+          method="post"
+          action={appPath('/api/auth/local-admin-token')}
+        >
+          <label className="sr-only" htmlFor="account-local-admin-token">
+            {t('account.auth.localAdminTokenLogin')}
+          </label>
+          <div className="account-local-admin-token-row">
+            <input
+              id="account-local-admin-token"
+              name="token"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={t('account.auth.localAdminTokenPlaceholder')}
+              required
+            />
+            <Button variant="secondary" type="submit" icon="key">
+              {t('account.auth.localAdminTokenLogin')}
+            </Button>
+          </div>
+          <small className="muted">{t('account.auth.localAdminTokenHint')}</small>
+        </form>
+      ) : null}
     </section>
   );
 }
@@ -2035,6 +2067,11 @@ function AccountAuthPanel({
 function authStatusMessage(status: AuthStatus, t: ReturnType<typeof useI18n>['t']): string {
   const messageKeys: Record<AuthStatus, CommonMessageKey> = {
     ldpass_not_configured: 'account.authStatus.ldpassNotConfigured',
+    local_token_forbidden: 'account.authStatus.localTokenForbidden',
+    local_token_invalid: 'account.authStatus.localTokenInvalid',
+    local_token_missing: 'account.authStatus.localTokenMissing',
+    local_token_not_personal: 'account.authStatus.localTokenNotPersonal',
+    local_token_verify_failed: 'account.authStatus.localTokenVerifyFailed',
     logged_out: 'account.authStatus.loggedOut',
     login_success: 'account.authStatus.loginSuccess',
     readonly: 'account.authStatus.readonly',

@@ -34,6 +34,7 @@ export type {
   AssistantStationCard,
   AssistantTool,
   AssistantToolCard,
+  AssistantToolNavigationContext,
   AssistantToolReference,
   AssistantToolResult,
   AssistantToolRunContext,
@@ -147,6 +148,21 @@ export async function runAssistantTool(
 }
 
 /**
+ * 路线规划类工具在导航页的补充说明。
+ * 路线工具本身仍然只用于出发前规划；导航中的“还有多远/下个路口/是否偏航”等状态问题
+ * 先依据本轮“当前导航”上下文回答，不能因为“下个路口”就重新规划路线。
+ */
+const navigationPlanningToolNote =
+  '路线导航中（页面提供了“当前导航”上下文时），用户问“还有多远/下一段/下个路口/是否走反或偏航/终点在哪/播报关了吗”等状态问题时，先依据当前导航上下文回答，不要用本工具重新规划；只有出发前规划或用户明确要求规划一条新路线时才使用本工具。';
+
+function describeToolForModel(tool: AssistantTool<never>): string {
+  if (tool.name === 'plan_route' || tool.name === 'plan_navigation') {
+    return `${tool.description}${navigationPlanningToolNote}`;
+  }
+  return tool.description;
+}
+
+/**
  * OpenAI 兼容的 function calling 定义。
  * - preferredNames：意图层给出的工具优先排在前面；
  * - allowedScopes：按群范围过滤，不传表示不限制（网页与 MCP）；
@@ -168,7 +184,7 @@ export function buildOpenAiToolDefinitions(
     type: 'function' as const,
     function: {
       name: tool.name,
-      description: tool.description,
+      description: describeToolForModel(tool),
       parameters: tool.inputSchema,
     },
   }));
@@ -201,7 +217,7 @@ export function buildAssistantToolPrompt(authenticated = true): string {
 
   return [
     '可用工具（站内只读数据）：',
-    ...visibleTools.map((tool) => `- ${tool.name}：${tool.description}`),
+    ...visibleTools.map((tool) => `- ${tool.name}：${describeToolForModel(tool)}`),
   ].join('\n');
 }
 

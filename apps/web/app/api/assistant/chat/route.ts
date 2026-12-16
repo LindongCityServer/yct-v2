@@ -5,6 +5,8 @@ import {
   buildAssistantChannelPrompt,
   buildAssistantContextBlock,
   buildAssistantSystemPrompt,
+  normalizeAssistantPageContext,
+  resolveAssistantNavigationContext,
   streamAssistantReply,
   type AssistantChannel,
   type AssistantChatMessage,
@@ -17,12 +19,19 @@ import {
   resolveCurrentPlayerLocation,
 } from '../../../../lib/assistant/current-location';
 import { isEasterEggQuery } from '../../../../lib/assistant/easter-egg';
+import { sanitizeAssistantOutput } from '../../../../lib/assistant/output-guard';
+import {
+  buildFallbackAnswer,
+  buildFallbackFollowUps,
+  decideAnswerRecovery,
+} from '../../../../lib/assistant/answer-fallback';
 import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
 import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
 import {
   buildAssistantIntentPrecheck,
   classifyAssistantIntent,
   isNearbyIntent,
+  resolveAssistantNearbyAnchor,
   shouldEnableTools,
   shouldInjectCurrentLocation,
   shouldInjectPageContext,
@@ -189,7 +198,8 @@ export async function POST(request: NextRequest) {
     return errorResponse(400, 'invalid_request', '请先输入问题。');
   }
 
-  const page = normalizePageContext(body.page);
+  // 页面上下文严格白名单归一；page.navigation 只在网页 /map/navigate 保留，QQ 渠道不接入。
+  const page = normalizePageContext(body.page, { allowNavigation: !isBotChannel });
   const channel = gateChannel;
   // 按群范围只来自 QQ 机器人；网页端不传，等于所有范围开启。
   const capabilities = normalizeAssistantCapabilities(body.capabilities);
@@ -265,10 +275,16 @@ export async function POST(request: NextRequest) {
   const actionableScheduleIntent = scheduleIntent?.actionable ? scheduleIntent : undefined;
   const includeCurrentLocation = shouldInjectCurrentLocation(intent);
   const includePageContext = shouldInjectPageContext(intent);
+  // 只有本意图会注入页面上下文时，才把归一后的导航快照交给检索与只读工具；
+  // 寒暄/服务器状态等不拿导航资料，QQ 渠道的 page.navigation 已在归一阶段丢弃。
+  const navigationContext = includePageContext
+    ? resolveAssistantNavigationContext(page)
+    : undefined;
   const locationPrivacy = isGroupChannel ? 'fuzzy' : 'exact';
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
   const runRetrieval =
     shouldRunAssistantRetrieval(intent) || isEasterEggQuery(latestUserMessage.content);
+  const retrievalStartedAt = Date.now();
   const retrieval = runRetrieval
     ? await buildAssistantRetrieval(retrievalQuery, locale, {
         pathname: includePageContext ? page?.pathname : undefined,
@@ -277,9 +293,12 @@ export async function POST(request: NextRequest) {
         currentLocationIntent: includeCurrentLocation,
         locationPrivacy,
         nearbyIntent: isNearbyIntent(intent),
+        nearbyAnchor: resolveAssistantNearbyAnchor(intent),
+        navigation: navigationContext,
         scheduleIntent,
       })
     : createEmptyAssistantRetrieval();
+  const retrievalMs = Date.now() - retrievalStartedAt;
   const baseSystemPrompt = buildAssistantSystemPrompt(locale);
   // 渠道提示放在工具规则之后，用来覆盖网页专属的 Markdown、引用编号和卡片格式。
   const channelPrompt = channel ? buildAssistantChannelPrompt(channel) : '';
@@ -384,6 +403,9 @@ export async function POST(request: NextRequest) {
         sourceStatus: retrieval.sourceStatus,
         asOf: retrieval.asOf,
         generatedAt: retrieval.generatedAt,
+        outcome: retrieval.outcome,
+        failedSources: retrieval.failedSources,
+        similarNames: retrieval.similarNames,
         provider: provider.id,
         model,
         routing: {
@@ -417,6 +439,7 @@ export async function POST(request: NextRequest) {
       let toolsEnabled = shouldEnableTools(intent);
       let round = 0;
       let toolRounds = 0;
+      let firstTokenMs: number | undefined;
       let finalFollowUps: string[] = [];
       // 强制班次查询只在槽位确定且意图确实是班次类问题时启用；
       // 周边/路线/站内帮助/反馈类问法即使夹带“机场/船票”也交给模型正常调用工具。
@@ -426,6 +449,9 @@ export async function POST(request: NextRequest) {
         query: latestUserMessage.content,
       });
       let toolSyntaxRetried = false;
+      // 空/截断输出只原样重试一次；仍失败才走渠道感知的兜底，不改提示与工具。
+      let degradedAttempt = false;
+      let usedDeterministicFallback = false;
 
       try {
         while (true) {
@@ -439,6 +465,7 @@ export async function POST(request: NextRequest) {
               locale,
               pathname: page?.pathname,
               currentLocation: includeCurrentLocation ? currentLocation : undefined,
+              navigation: navigationContext,
               allowedScopes,
               authenticated,
             });
@@ -479,6 +506,7 @@ export async function POST(request: NextRequest) {
               signal: abortController.signal,
             })) {
               if (event.type === 'text') {
+                firstTokenMs ??= Date.now() - retrievalStartedAt;
                 roundText += event.text;
                 const visible = textFilter.push(followUpSplitter.push(event.text));
                 if (visible) {
@@ -555,20 +583,42 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // 清洗后没有可读内容（例如 `<<<<<<</` 或只剩符号）时：
-          // 先关掉工具重答一次，仍为空再明确报错，避免把原始标记发给用户。
-          if (toolCalls.length === 0 && !isMeaningfulAssistantText(visibleText)) {
-            if (toolsEnabled) {
-              toolsEnabled = false;
-              providerMessages.splice(
-                0,
-                providerMessages.length,
-                ...flattenToolHistory(providerMessages),
-              );
-              send('reset', { reason: 'empty_answer' });
+          // 输出后校验：白名单外域名、缺少 Wiki 依据的“Wiki 没有”、否定句挂引用。
+          // 已经流式显示的文字用 reset 收回，再下发修正后的完整正文。
+          if (toolCalls.length === 0 && isMeaningfulAssistantText(visibleText)) {
+            const guarded = sanitizeAssistantOutput(visibleText, mergedReferences);
+            if (guarded.changed) {
+              if (process.env.YCT_ASSISTANT_DEBUG_OUTPUT_GUARD === '1') {
+                console.warn('[assistant-output-guard]', JSON.stringify(guarded.issues));
+              }
+              send('reset', { reason: 'output_guard' });
+              send('delta', { text: guarded.text });
+              visibleText = guarded.text;
+            }
+          }
+
+          // 只识别真正空/截断的回答；正常以 [1]、表格结尾不触发 reset。
+          const recovery = decideAnswerRecovery({
+            text: visibleText,
+            hadToolCalls: toolCalls.length > 0,
+            retried: degradedAttempt,
+          });
+          if (recovery.action !== 'accept') {
+            if (recovery.action === 'retry') {
+              degradedAttempt = true;
+              send('reset', {
+                reason: recovery.state === 'empty' ? 'empty_answer' : 'truncated_answer',
+              });
+              // 不改系统提示、渠道提示与工具开关，原样重试一次。
               continue;
             }
-            throw new AssistantProviderError(502, '模型没有返回可读内容，请重试。');
+            send('reset', { reason: 'answer_fallback' });
+            send('delta', {
+              text: buildFallbackAnswer({ references: mergedReferences, locale, channel }),
+            });
+            finalFollowUps = buildFallbackFollowUps(locale, channel);
+            usedDeterministicFallback = true;
+            break;
           }
 
           if (toolCalls.length === 0 || toolRounds >= maximumToolRounds) {
@@ -594,6 +644,7 @@ export async function POST(request: NextRequest) {
                 locale,
                 pathname: page?.pathname,
                 currentLocation: includeCurrentLocation ? currentLocation : undefined,
+                navigation: navigationContext,
                 allowedScopes,
                 authenticated,
               },
@@ -624,6 +675,22 @@ export async function POST(request: NextRequest) {
         if (finalFollowUps.length > 0) {
           send('followups', { items: finalFollowUps });
         }
+        // 分段耗时埋点：只记录数值，不包含用户问题或模型正文。
+        console.info(
+          '[assistant-latency]',
+          JSON.stringify({
+            provider: provider.id,
+            model,
+            references: mergedReferences.length,
+            contextLength: contextBlock.length,
+            retrievalMs,
+            firstTokenMs,
+            totalMs: Date.now() - retrievalStartedAt,
+            toolRounds,
+            degraded: degradedAttempt,
+            deterministicFallback: usedDeterministicFallback,
+          }),
+        );
         send('done', { ok: true });
       } catch (error) {
         const providerError = error instanceof AssistantProviderError ? error : undefined;
@@ -734,62 +801,15 @@ function normalizeLocale(value: unknown): LocaleCode {
   return value === 'zh-Hant' || value === 'en' ? value : 'zh-CN';
 }
 
-function normalizePageContext(value: unknown): AssistantPageContext | undefined {
-  if (!value || typeof value !== 'object') {
-    return undefined;
-  }
-
-  const candidate = value as Partial<AssistantPageContext>;
-  const pathname = sanitizeString(candidate.pathname, 200);
-  const title = sanitizeString(candidate.title, 200);
-  const search = sanitizeString(candidate.search, 500);
-  const highlights = normalizeHighlights(candidate.highlights);
-  if (!pathname && !title && !search && highlights.length === 0) {
-    return undefined;
-  }
-
-  return {
-    pathname,
-    title,
-    search,
-    ...(highlights.length > 0 ? { highlights } : {}),
-  };
-}
-
-function normalizeHighlights(value: unknown): NonNullable<AssistantPageContext['highlights']> {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const highlights: NonNullable<AssistantPageContext['highlights']> = [];
-  for (const item of value.slice(0, 4)) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-
-    const kind = sanitizeString((item as { kind?: unknown }).kind, 24);
-    const highlightTitle = sanitizeString((item as { title?: unknown }).title, 120);
-    if (!highlightTitle) {
-      continue;
-    }
-
-    highlights.push({
-      kind: kind || 'unknown',
-      title: highlightTitle,
-      detail: sanitizeString((item as { detail?: unknown }).detail, 600) || undefined,
-    });
-  }
-
-  return highlights;
-}
-
-function sanitizeString(value: unknown, maximumLength: number): string {
-  return typeof value === 'string'
-    ? value
-        .replace(/[\u0000-\u001f\u007f]/g, '')
-        .trim()
-        .slice(0, maximumLength)
-    : '';
+/**
+ * 页面上下文白名单归一：实现放在 chat.ts 的纯函数里（便于单测），
+ * 这里保留原函数名并显式传入是否允许 navigation（QQ 渠道一律不允许）。
+ */
+function normalizePageContext(
+  value: unknown,
+  options: { allowNavigation?: boolean } = {},
+): AssistantPageContext | undefined {
+  return normalizeAssistantPageContext(value, options);
 }
 
 function parseToolArguments(value: string): unknown {

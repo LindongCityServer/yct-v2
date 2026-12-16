@@ -8,6 +8,8 @@ export interface MapNavigationRouteIntent {
   destination: [number, number];
   destinationId?: string;
   destinationLabel: string;
+  /** 起点是当前账号位置时，准备页主推实时导航；只是意图提示，不携带实时坐标。 */
+  live?: boolean;
   mode: NavigationRouteMode;
   optionId: string;
   origin: [number, number];
@@ -34,9 +36,11 @@ export function readMapNavigationRouteIntent(
     return null;
   }
 
+  const live = searchParams.get('live') === '1' || searchParams.get('live') === 'true';
   return {
     mode,
     optionId,
+    ...(live ? { live: true } : {}),
     originLabel:
       readLabel(searchParams.get('ol') ?? searchParams.get('originLabel')) ??
       formatCoordinateLabel(origin),
@@ -66,6 +70,9 @@ export function buildMapNavigationSearchParams(intent: MapNavigationRouteIntent)
   if (intent.destinationId) {
     params.set('di', intent.destinationId);
   }
+  if (intent.live) {
+    params.set('live', '1');
+  }
   return params;
 }
 
@@ -73,9 +80,11 @@ export function buildMapNavigationPath(intent: MapNavigationRouteIntent): string
   return `/map/navigate?${buildMapNavigationSearchParams(intent).toString()}`;
 }
 
-/** 从共享的路线意图拼出可直接打开原路线卡的 /map 链接。 */
+/** 从共享的路线意图拼出可直接打开原路线卡的 /map 链接；live 只是导航页偏好，不带回地图。 */
 export function buildMapRoutePlanPath(intent: MapNavigationRouteIntent): string {
-  return `/map?${buildMapNavigationSearchParams(intent).toString()}`;
+  const params = buildMapNavigationSearchParams(intent);
+  params.delete('live');
+  return `/map?${params.toString()}`;
 }
 
 function parseCoordinatePair(value: string | null): [number, number] | null {
