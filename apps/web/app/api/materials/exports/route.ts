@@ -31,7 +31,8 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-  const user = await requireActiveLdpassUser(request);
+  // 物料导出属于敏感写：带会话的请求要回查临东通，匿名通道保持原逻辑。
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   const ipAddress = resolveClientIp(request.headers);
   // 带会话却被拒（过期、嵌入跨域等）时按原错误返回，不能降级成匿名通道。
   const hasSessionCookie = Boolean(

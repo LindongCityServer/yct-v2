@@ -35,11 +35,17 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Production build
+        run: pnpm --filter @yct/web build
+
       - name: POI volume regressions
         run: pnpm poi:volume:check
 
       - name: POI area kind regressions
         run: pnpm poi:area-kind:check
+
+      - name: Session revalidation regressions
+        run: pnpm session:revalidation:check
 
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check

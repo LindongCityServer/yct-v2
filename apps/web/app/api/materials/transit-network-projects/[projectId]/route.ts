@@ -12,7 +12,7 @@ interface RouteContext {
 }
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
-  const user = await requireActiveLdpassUser(request);
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   if (!user.ok) return user.response;
   const contentLength = Number(request.headers.get('content-length') ?? '0');
   if (Number.isFinite(contentLength) && contentLength > 8 * 1024 * 1024) {
@@ -43,7 +43,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 }
 
 export async function DELETE(request: NextRequest, context: RouteContext) {
-  const user = await requireActiveLdpassUser(request);
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   if (!user.ok) return user.response;
   const { projectId } = await context.params;
   const result = await removeMaterialTransitNetworkProject({

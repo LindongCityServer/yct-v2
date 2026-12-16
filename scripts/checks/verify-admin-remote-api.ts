@@ -22,6 +22,7 @@ assert.equal(
   resolveRemoteAdminResource('/api/admin/travel/schedule-revisions/rev-1/trips'),
   'schedules',
 );
+assert.equal(resolveRemoteAdminResource('/api/admin/sessions/revoke'), 'sessions');
 assert.equal(resolveRemoteAdminResource('/api/admin/memberships'), undefined);
 assert.equal(resolveRemoteAdminResource('/api/admin/remote/batch'), undefined);
 

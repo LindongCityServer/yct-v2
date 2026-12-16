@@ -6,7 +6,8 @@ import { requireActiveLdpassUser } from '../../../../lib/user-auth';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
-  const user = await requireActiveLdpassUser(request);
+  // 乘车码涉及乘车扣费，必须回查临东通，不能凭 7 天前的本地会话放行。
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   if (!user.ok) {
     return markResponseNoStore(user.response);
   }
