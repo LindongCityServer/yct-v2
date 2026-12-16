@@ -1,5 +1,12 @@
 import { z } from 'zod';
+import type {
+  ContentAssetKind,
+  ContentAssetStatus,
+  ContentPublishMode,
+  ContentRevisionStatus,
+} from '@yct/contracts';
 import {
+  type AssertExactSchemaType,
   idSchema,
   isoDateTimeSchema,
   markdownSchema,
@@ -11,6 +18,7 @@ export const contentRevisionStatusSchema = z.enum([
   'draft',
   'pending_review',
   'approved',
+  'scheduled',
   'rejected',
   'published',
   'archived',
@@ -24,6 +32,24 @@ export const contentAssetStatusSchema = z.enum([
 ]);
 export const contentAssetKindSchema = z.enum(['image', 'attachment']);
 export const contentPublishModeSchema = z.enum(['immediate', 'scheduled']);
+
+// schema 与 @yct/contracts 的取值必须保持一一对应，漂移时编译失败。
+const _contentRevisionStatusParity: AssertExactSchemaType<
+  z.infer<typeof contentRevisionStatusSchema>,
+  ContentRevisionStatus
+> = true;
+const _contentAssetStatusParity: AssertExactSchemaType<
+  z.infer<typeof contentAssetStatusSchema>,
+  ContentAssetStatus
+> = true;
+const _contentAssetKindParity: AssertExactSchemaType<
+  z.infer<typeof contentAssetKindSchema>,
+  ContentAssetKind
+> = true;
+const _contentPublishModeParity: AssertExactSchemaType<
+  z.infer<typeof contentPublishModeSchema>,
+  ContentPublishMode
+> = true;
 
 export const contentRevisionDraftSchema = z.object({
   title: nonEmptyTextSchema,

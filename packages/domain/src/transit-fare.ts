@@ -104,6 +104,24 @@ function quoteContinuousRailFare(
   legs: TransitFareLeg[],
   profile: TransitFareProfile,
 ): TransitFareBreakdownItem {
+  // 单段轨道线路若配置了固定票价，按配置票价计价；
+  // 跨线连续轨道沿用里程分段票价（线路级票价无法表达跨线合并计费）。
+  if (legs.length === 1) {
+    const leg = legs[0];
+    const configuredAmount = parseConfiguredFixedFare(leg?.configuredFareText);
+    if (leg && configuredAmount !== undefined) {
+      return {
+        modes: [leg.mode],
+        lineIds: [leg.lineId],
+        lineNames: [leg.lineName],
+        rule: 'rail_configured',
+        status: 'exact',
+        amount: configuredAmount,
+        sourceText: leg.configuredFareText,
+      };
+    }
+  }
+
   const distanceBlocks = legs.reduce((total, leg) => total + Math.max(0, leg.distanceBlocks), 0);
   const distanceKilometers = distanceBlocks / blocksPerKilometer;
   return {
@@ -121,7 +139,18 @@ function quoteSingleLegFare(
   leg: TransitFareLeg,
   profile: TransitFareProfile,
 ): TransitFareBreakdownItem {
+  const configuredAmount = parseConfiguredFixedFare(leg.configuredFareText);
+
   if (leg.mode === 'ferry') {
+    if (configuredAmount !== undefined) {
+      return createSingleLegBreakdown(leg, {
+        rule: 'ferry_configured',
+        status: 'exact',
+        amount: configuredAmount,
+        sourceText: leg.configuredFareText,
+      });
+    }
+
     return createSingleLegBreakdown(leg, {
       rule: 'ferry_flat',
       status: 'exact',
@@ -129,7 +158,6 @@ function quoteSingleLegFare(
     });
   }
 
-  const configuredAmount = parseConfiguredFixedFare(leg.configuredFareText);
   if (leg.mode === 'bus' && !leg.configuredFareText?.trim()) {
     return createSingleLegBreakdown(leg, {
       rule: 'bus_default_flat',

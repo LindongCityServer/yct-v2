@@ -62,7 +62,8 @@ interface AdminContentRecord {
     categoryId: string;
     markdown: string;
     assetIds: string[];
-    status: 'draft' | 'pending_review' | 'approved' | 'rejected' | 'published' | 'archived';
+    status:
+      'draft' | 'pending_review' | 'approved' | 'scheduled' | 'rejected' | 'published' | 'archived';
     publishedAt?: string;
     scheduledAt?: string;
     reviewReason?: string;
@@ -144,6 +145,7 @@ const contentStatusFilterOptions: Array<{
   { value: 'draft', label: '草稿' },
   { value: 'pending_review', label: '待审核' },
   { value: 'approved', label: '已通过' },
+  { value: 'scheduled', label: '定时发布' },
   { value: 'rejected', label: '已驳回' },
   { value: 'published', label: '已发布' },
   { value: 'archived', label: '已归档' },
@@ -309,7 +311,8 @@ export function AdminOperationsPanel({
     [editingContentId, records],
   );
   const editingPublishedScheduledContent = Boolean(
-    currentEditingContentRecord?.revision.status === 'published' &&
+    (currentEditingContentRecord?.revision.status === 'published' ||
+      currentEditingContentRecord?.revision.status === 'scheduled') &&
     currentEditingContentRecord.revision.scheduledAt,
   );
   const contentReviewPreviewById = useMemo(
@@ -335,6 +338,7 @@ export function AdminOperationsPanel({
           draft: 0,
           pending_review: 0,
           approved: 0,
+          scheduled: 0,
           rejected: 0,
           published: 0,
           archived: 0,
@@ -3504,7 +3508,10 @@ function recordMatchesContentSearch(
 }
 
 function isScheduledPublishedContentRecord(record: AdminContentRecord): boolean {
-  if (record.revision.status !== 'published' || !record.revision.publishedAt) {
+  if (
+    (record.revision.status !== 'published' && record.revision.status !== 'scheduled') ||
+    !record.revision.publishedAt
+  ) {
     return false;
   }
 
@@ -3534,6 +3541,11 @@ function formatBytes(value: number): string {
 }
 
 function statusLabel(record: AdminContentRecord): string {
+  if (record.revision.status === 'scheduled') {
+    const effectiveAt = record.revision.scheduledAt ?? record.revision.publishedAt;
+    return effectiveAt && new Date(effectiveAt).getTime() > Date.now() ? '定时发布' : '已发布';
+  }
+
   if (
     record.revision.status === 'published' &&
     record.revision.publishedAt &&
@@ -3546,6 +3558,7 @@ function statusLabel(record: AdminContentRecord): string {
     draft: '草稿',
     pending_review: '待审核',
     approved: '已通过',
+    scheduled: '定时发布',
     rejected: '已驳回',
     published: '已发布',
     archived: '已归档',

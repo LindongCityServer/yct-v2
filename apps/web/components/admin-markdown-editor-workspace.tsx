@@ -1075,6 +1075,7 @@ function contentStatusLabel(status: AdminContentRecord['revision']['status']): s
     draft: '草稿',
     pending_review: '待审核',
     approved: '已通过',
+    scheduled: '定时发布',
     rejected: '已驳回',
     published: '已发布',
     archived: '已归档',

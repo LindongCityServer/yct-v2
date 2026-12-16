@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { optionalHttpUrlSchema } from './common';
+import type {
+  TicketableServiceKind,
+  TransportMode,
+  TravelOperatingPattern,
+  TravelTripAvailability,
+} from '@yct/contracts';
+import { type AssertExactSchemaType, optionalHttpUrlSchema } from './common';
 import { idSchema } from './common';
 
 const transitModeSchema = z.enum(['metro', 'tram', 'bus', 'coach', 'ferry', 'railway', 'custom']);
@@ -10,6 +16,20 @@ const travelTripAvailabilitySchema = z.enum([
   'ticketing_unavailable',
   'not_connected',
 ]);
+
+// schema 与 @yct/contracts 的取值必须保持一一对应，漂移时编译失败。
+const _transitModeParity: AssertExactSchemaType<
+  z.infer<typeof transitModeSchema>,
+  Exclude<TransportMode, 'walk'>
+> = true;
+const _ticketableServiceKindParity: AssertExactSchemaType<
+  z.infer<typeof ticketableServiceKindSchema>,
+  TicketableServiceKind
+> = true;
+const _travelTripAvailabilityParity: AssertExactSchemaType<
+  z.infer<typeof travelTripAvailabilitySchema>,
+  TravelTripAvailability
+> = true;
 const colorHexSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 const materialSymbolNameSchema = z
   .string()
@@ -312,6 +332,11 @@ const travelOperatingDateSchema = z
   .refine(isRealCalendarDate, '日期不存在，请检查年月日');
 
 const travelOperatingPatternSchema = z.enum(['WORKDAY', 'WEEKEND', 'HOLIDAY', 'MAKEUP_WORKDAY']);
+
+const _travelOperatingPatternParity: AssertExactSchemaType<
+  z.infer<typeof travelOperatingPatternSchema>,
+  TravelOperatingPattern
+> = true;
 
 const travelOperatingBufferDaySchema = z
   .object({

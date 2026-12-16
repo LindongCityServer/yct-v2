@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+/**
+ * 断言 Zod 推断类型与契约类型完全一致。
+ * 任一侧多出或缺少取值都会得到 `never`，让漂移在编译期而不是运行时暴露。
+ */
+export type AssertExactSchemaType<Actual, Expected> = [Actual] extends [Expected]
+  ? [Expected] extends [Actual]
+    ? true
+    : never
+  : never;
+
 export const idSchema = z.string().trim().min(1).max(128);
 export const isoDateTimeSchema = z.string().datetime({ offset: true });
 export const urlSchema = z.string().url();

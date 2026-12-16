@@ -151,15 +151,20 @@ export async function updateContentDraft(input: {
     'draft',
     'pending_review',
     'approved',
+    'scheduled',
     'rejected',
     'published',
   ]);
   if (!editableStatuses.has(record.revision.status)) {
-    return invalidTransition('只有草稿、待审核、待发布、已发布或已驳回的内容可以继续编辑。');
+    return invalidTransition(
+      '只有草稿、待审核、待发布、定时发布、已发布或已驳回的内容可以继续编辑。',
+    );
   }
 
   const publishedScheduledAt =
-    record.revision.status === 'published' ? record.revision.scheduledAt : undefined;
+    record.revision.status === 'published' || record.revision.status === 'scheduled'
+      ? record.revision.scheduledAt
+      : undefined;
   if (publishedScheduledAt && !input.scheduledAt) {
     return invalidTransition('已发布的定时内容必须保留定时发布时间。');
   }
@@ -181,7 +186,10 @@ export async function updateContentDraft(input: {
   const poiBindingsChanged =
     JSON.stringify(previousPoiMarkerIds) !== JSON.stringify(nextPoiMarkerIds);
 
-  if (record.revision.status === 'published' && publishedContentChanged) {
+  if (
+    (record.revision.status === 'published' || record.revision.status === 'scheduled') &&
+    publishedContentChanged
+  ) {
     const assetRecords = await findContentAssetRecordsByIds(assetIds);
     const foundAssetIds = new Set(assetRecords.map((assetRecord) => assetRecord.asset.id));
     const missingAssetIds = assetIds.filter((assetId) => !foundAssetIds.has(assetId));
@@ -202,21 +210,21 @@ export async function updateContentDraft(input: {
   }
 
   const previousStatus = record.revision.status as
-    'draft' | 'pending_review' | 'approved' | 'rejected' | 'published';
-  const nextStatus =
-    record.revision.status === 'published'
-      ? 'published'
+    'draft' | 'pending_review' | 'approved' | 'scheduled' | 'rejected' | 'published';
+  const nextStatus: ContentRevisionStatus =
+    record.revision.status === 'published' || record.revision.status === 'scheduled'
+      ? record.revision.status
       : record.revision.status === 'draft'
         ? record.revision.status
-        : transitionContentRevisionStatus('rejected', 'draft').status;
+        : 'draft';
   const nextScheduledAt =
-    nextStatus === 'published'
+    nextStatus === 'published' || nextStatus === 'scheduled'
       ? publishedScheduledAt
         ? (input.scheduledAt ?? publishedScheduledAt)
         : record.revision.scheduledAt
       : undefined;
   const nextPublishedAt =
-    nextStatus === 'published'
+    nextStatus === 'published' || nextStatus === 'scheduled'
       ? publishedScheduledAt
         ? nextScheduledAt
         : record.revision.publishedAt
@@ -379,7 +387,7 @@ export async function publishContentRevision(input: {
   const now = new Date().toISOString();
   const publishedAt = input.mode === 'scheduled' ? (input.scheduledAt ?? now) : now;
   const updated = await updateContentRecord(input.contentId, (current) => {
-    const nextRecord = withRevisionStatus(current, 'published', {
+    const nextRecord = withRevisionStatus(current, publishCheck.status, {
       scheduledAt: input.mode === 'scheduled' ? input.scheduledAt : undefined,
       publishedAt,
     });
