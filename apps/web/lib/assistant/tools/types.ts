@@ -137,11 +137,39 @@ export type AssistantToolCard =
   | AssistantWeatherCard
   | AssistantListCard;
 
+/**
+ * 传入只读工具的导航上下文子集：`/map/navigate` 页面的本轮导航快照。
+ * 只用于 `nearby_places` 的 `current`/`destination` 锚点等只读计算；
+ * 不用于授权，也不包含他人位置；QQ/MCP 不会传入。
+ */
+export interface AssistantToolNavigationContext {
+  phase: 'prepare' | 'running' | 'paused' | 'arrived';
+  simulated: boolean;
+  mode: 'walk' | 'taxi';
+  currentRoadLabel?: string;
+  origin: { label: string; coordinate: [number, number] };
+  destination: { label: string; coordinate: [number, number] };
+  position?: {
+    x: number;
+    z: number;
+    observedAt: string;
+    ageSeconds: number;
+    presence?: 'online' | 'offline';
+    stale?: boolean;
+    source: 'live' | 'simulated';
+  };
+}
+
 export interface AssistantToolRunContext {
   locale: LocaleCode;
   pathname?: string;
   /** 仅在意图层确认需要本人位置时传入；供“从我这里出发”的路线工具使用。 */
   currentLocation?: { playerName: string; x: number; z: number };
+  /**
+   * 仅 `/map/navigate` 导航页传入（来自已归一的 page.navigation）。
+   * 供 `nearby_places` 用导航当前位置/终点做锚点；不是授权依据。
+   */
+  navigation?: AssistantToolNavigationContext;
   /** 按群范围过滤后的允许范围；MCP 不传，表示不限制。 */
   allowedScopes?: AssistantScope[];
   /**

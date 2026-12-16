@@ -9,8 +9,13 @@ import {
 } from '../../map-spatial-query';
 import { readPoiCategories } from '../../poi-categories';
 import { readTransitOverview } from '../../transit-data';
-import { buildPlaceQueryCandidates } from '../place-synonyms';
-import { buildMarkerSearchValues, buildMarkerSnippet, rankSearchMatches } from '../retrieval';
+import { buildPlaceQueryCandidates, isBarePlaceCategoryQuery } from '../place-synonyms';
+import {
+  buildMarkerSearchValues,
+  buildMarkerSnippet,
+  rankSearchMatches,
+  resolveNavigationNearbyAnchor,
+} from '../retrieval';
 import {
   emptyToolResult,
   type AssistantTool,
@@ -63,6 +68,8 @@ export const searchPlacesTool: AssistantTool<SearchPlacesInput> = {
       limit,
       {
         allowLoose: true,
+        // 裸类别词走宽召回；具体实体名仍走严格候选。
+        strictEntity: !isBarePlaceCategoryQuery(query),
         getLooseValues: (marker) => [marker.label, ...Object.values(marker.localizedLabels ?? {})],
         extraCandidates: placeCandidates,
       },
@@ -101,16 +108,58 @@ interface NearbyPlacesInput {
   limit?: number;
 }
 
+/** 导航页专用锚点别名：current = 导航当前位置（模拟时为模拟位置），destination = 导航终点。 */
+const navigationAnchorAliases: Record<string, 'current' | 'destination'> = {
+  current: 'current',
+  'navigation-current': 'current',
+  'nav-current': 'current',
+  'current-location': 'current',
+  当前位置: 'current',
+  导航当前位置: 'current',
+  导航位置: 'current',
+  我的位置: 'current',
+  我: 'current',
+  我这: 'current',
+  destination: 'destination',
+  'navigation-destination': 'destination',
+  'nav-destination': 'destination',
+  终点: 'destination',
+  目的地: 'destination',
+  导航终点: 'destination',
+  导航目的地: 'destination',
+  终点位置: 'destination',
+  终点附近: 'destination',
+  目的地附近: 'destination',
+};
+
+/** 供测试与检索层检查：把模型传入的 anchor 文本映射成导航锚点别名。 */
+export function resolveNavigationAnchorAlias(
+  anchorText: string,
+): 'current' | 'destination' | undefined {
+  return navigationAnchorAliases[anchorText.trim().toLocaleLowerCase()];
+}
+
+/** 锚点文本恰好等于导航终点名称（或反之）时，用终点坐标锚点。 */
+function isNavigationDestinationLabel(anchorText: string, destinationLabel: string): boolean {
+  const anchor = anchorText.replace(/\s+/gu, '');
+  const label = destinationLabel.replace(/\s+/gu, '');
+  return label.length >= 2 && (anchor === label || anchor === `终点（${label}）`);
+}
+
 export const nearbyPlacesTool: AssistantTool<NearbyPlacesInput> = {
   name: 'nearby_places',
   scope: 'map',
   title: '周边地点',
   description:
-    '以某个地点为圆心，按距离查找周边地点。适合“XX 附近有什么”“XX 周边有哪些超市”这类问题。距离单位是地图格。',
+    '以某个地点为圆心，按距离查找周边地点。适合“XX 附近有什么”“XX 周边有哪些超市”这类问题。距离单位是地图格。在路线导航页（/map/navigate）可用 anchor="current" 以导航当前位置（模拟导航时为模拟位置）或 anchor="destination" 以导航终点（支持坐标型目的地）为锚点；用户问“我附近/附近有什么”用 current，“终点附近/目的地附近”用 destination。',
   inputSchema: {
     type: 'object',
     properties: {
-      anchor: { type: 'string', description: '锚点地点名称或地点 ID。' },
+      anchor: {
+        type: 'string',
+        description:
+          '锚点地点名称或地点 ID；在路线导航页也可用 "current"（导航当前位置）或 "destination"（导航终点，支持坐标型目的地）。',
+      },
       radius: {
         type: 'number',
         description: '搜索半径（地图格）；不传时按距离取最近的 N 个地点，与站内问一问一致。',
@@ -137,9 +186,39 @@ export const nearbyPlacesTool: AssistantTool<NearbyPlacesInput> = {
       return emptyToolResult('地图地点数据暂不可用，无法计算周边。');
     }
 
-    const anchor = resolveAnchor(anchorText, spatial.markers);
-    if (!anchor) {
-      return emptyToolResult(`没有找到锚点地点“${anchorText}”，无法计算周边。`);
+    // 导航页锚点：只使用 context.navigation 里的本人当前导航位置/终点（由调用方从已归一的
+    // page.navigation 传入），不读取他人位置，也不会在导航不可用时退回账号最后位置。
+    // 模型有时直接把用户说的终点地名当 anchor（例如“市政府附近”）；与导航终点同名时
+    // 也按终点坐标解析，这样坐标型目的地（地图里没有同名地点）同样能算周边。
+    let navigationAnchorKind = resolveNavigationAnchorAlias(anchorText);
+    if (
+      !navigationAnchorKind &&
+      context.navigation &&
+      isNavigationDestinationLabel(anchorText, context.navigation.destination.label)
+    ) {
+      navigationAnchorKind = 'destination';
+    }
+    let anchor: SpatialMarker | undefined;
+    let anchorNote = '';
+    if (navigationAnchorKind) {
+      if (!context.navigation) {
+        return emptyToolResult(
+          '当前不在路线导航页，无法用“导航当前位置/终点”作为锚点；请改用具体地点名称或地点 ID。',
+        );
+      }
+      const resolved = resolveNavigationNearbyAnchor(context.navigation, navigationAnchorKind);
+      if (!resolved) {
+        return emptyToolResult(
+          '当前导航没有可用的当前位置（导航可能尚未开始，或位置暂未获取），无法按当前位置计算周边；可以改用终点或具体地点作为锚点。',
+        );
+      }
+      anchor = resolved.marker;
+      anchorNote = resolved.note;
+    } else {
+      anchor = resolveAnchor(anchorText, spatial.markers);
+      if (!anchor) {
+        return emptyToolResult(`没有找到锚点地点“${anchorText}”，无法计算周边。`);
+      }
     }
 
     const result = queryNearbyMarkers(spatial, {
@@ -151,8 +230,8 @@ export const nearbyPlacesTool: AssistantTool<NearbyPlacesInput> = {
     if (!result || result.items.length === 0) {
       return emptyToolResult(
         Number.isFinite(radius)
-          ? `“${anchor.label}”周边 ${radius} 格内没有收录其他地点。`
-          : `“${anchor.label}”周边没有收录其他地点。`,
+          ? `“${anchor.label}”周边 ${radius} 格内没有收录其他地点${anchorNote ? `（${anchorNote}）` : ''}。`
+          : `“${anchor.label}”周边没有收录其他地点${anchorNote ? `（${anchorNote}）` : ''}。`,
       );
     }
 
@@ -161,15 +240,23 @@ export const nearbyPlacesTool: AssistantTool<NearbyPlacesInput> = {
         Number.isFinite(radius)
           ? `“${anchor.label}”周边 ${radius} 格内找到 ${result.items.length} 个地点（按距离排序）：`
           : `“${anchor.label}”周边最近的 ${result.items.length} 个地点（不限半径）：`,
+        anchorNote ? `说明：${anchorNote}。` : '',
         ...formatPlaceLines(result.items, 'distance'),
-      ].join('\n'),
+      ]
+        .filter(Boolean)
+        .join('\n'),
       references: [
         {
           title: `${anchor.label}周边`,
           source: '周边',
-          snippet: Number.isFinite(radius)
-            ? `半径 ${radius} 格内共 ${result.items.length} 个地点，按距离排序`
-            : `共 ${result.items.length} 个最近地点，按距离排序`,
+          snippet: [
+            anchorNote,
+            Number.isFinite(radius)
+              ? `半径 ${radius} 格内共 ${result.items.length} 个地点，按距离排序`
+              : `共 ${result.items.length} 个最近地点，按距离排序`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
           tone: 'place',
         },
         ...result.items.map((item) => toPlaceReference(item, '周边', `距${anchor.label}`)),

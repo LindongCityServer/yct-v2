@@ -830,6 +830,50 @@ function buildImmediateActionReminder(input: {
   return undefined;
 }
 
+/**
+ * 回答结束后的“按最新情况补播一次”：
+ * - 若下一动作已进入近/早/预览提醒范围，直接复用即时提醒（含 near 提示音标记）；
+ * - 否则按当前密度报一次下一动作与距离（简洁档也补一句，避免回答期间完全漏掉转向）。
+ * 没有下一动作（已在终点或尾段）时返回 undefined，由调用方决定是否回退到缓存播报。
+ */
+export function buildNavigationCatchUpPrompt(input: {
+  density: NavigationVoiceDensity;
+  distance: number;
+  elapsedSeconds: number;
+  index: NavigationIndex;
+  speed?: number;
+  t: Translate;
+}): NavigationVoicePrompt | undefined {
+  const reminder = buildImmediateActionReminder(input);
+  if (reminder) {
+    return {
+      key: 'catch-up',
+      kind: 'action',
+      text: reminder.text,
+      ...(reminder.cue ? { cue: reminder.cue } : {}),
+    };
+  }
+  const view = getNavigationView(input.index, input.distance);
+  const next = view.nextAction;
+  if (!next) {
+    return undefined;
+  }
+  const distanceText = getApproximateNavigationDistance(next.globalDistance - input.distance);
+  return {
+    key: 'catch-up',
+    kind: 'action',
+    text: input.t('map.navigation.voice.actionAhead', {
+      action: getNavigationActionInstructionLabel(
+        next,
+        input.distance,
+        input.t,
+        input.density === 'detailed',
+      ),
+      distance: distanceText,
+    }),
+  };
+}
+
 /** 把当前位置已经越过的下一动作提醒并入“开始导航”或上车/下车等特殊指令。 */
 function appendImmediateActionReminder(
   base: NavigationVoicePrompt,
@@ -868,6 +912,27 @@ export function buildNavigationStartPrompt(input: {
           minutes: Math.max(1, Math.round(input.totalMinutes)),
         })
       : input.t('map.navigation.voice.start');
+  return appendImmediateActionReminder({ key: 'start', kind: 'action', text: startText }, input);
+}
+
+/**
+ * 实时导航开始提示：位置可能已在路线中段，播报“剩余”而不是“全程”。
+ * 首个动作已在提醒范围内时同样并入同一句，避免开始提示覆盖后丢失。
+ */
+export function buildLiveNavigationStartPrompt(input: {
+  density: NavigationVoiceDensity;
+  distance: number;
+  elapsedSeconds: number;
+  index: NavigationIndex;
+  speed?: number;
+  t: Translate;
+  remainingDistance: number;
+  remainingMinutes: number;
+}): NavigationVoicePrompt {
+  const startText = input.t('map.navigation.voice.startLiveTrip', {
+    distance: getApproximateNavigationDistance(input.remainingDistance),
+    minutes: Math.max(1, Math.round(input.remainingMinutes)),
+  });
   return appendImmediateActionReminder({ key: 'start', kind: 'action', text: startText }, input);
 }
 

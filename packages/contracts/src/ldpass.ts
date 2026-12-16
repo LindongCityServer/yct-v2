@@ -286,6 +286,12 @@ export interface AdminApiTokenListResponse {
     ldpassUserId: string;
     username: string;
     role: YctAdminRole;
+    /**
+     * 仅返回 Token Owner 自己的已验证服务器账号绑定快照（来自 YctUserLink）。
+     * 供本地开发管理员 Token 登录解析真实游戏账号；不返回其他管理员的绑定。
+     */
+    serverAccountName?: string;
+    serverAccountVerified?: boolean;
   };
   canManageOthers: boolean;
   scope: 'self' | 'all';

@@ -6,6 +6,7 @@ import {
   buildNetworkHealthSummaryReference,
   getTransitLineOperationStatusLabel,
 } from '../extra-retrieval';
+import { isBarePlaceCategoryQuery } from '../place-synonyms';
 import { buildStationSnippet, rankSearchMatches } from '../retrieval';
 import { normalizeLineName } from '../entity-normalize';
 import { emptyToolResult, type AssistantTool, type AssistantToolResult } from './types';
@@ -47,6 +48,8 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
     ]);
 
     const references: AssistantToolResult['references'] = [];
+    // 纯线路号（999路/881路支线）必须整名命中；站名（临东站）和裸类别词（车站）按正文宽召回。
+    const lineNumberOnly = /^\s*\d{1,4}路(?:区间|支线)?\s*$/u.test(query);
 
     if (kind !== 'station') {
       const lines = rankSearchMatches(
@@ -60,6 +63,7 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
           ...line.stationNames,
         ],
         limit,
+        { strictEntity: lineNumberOnly },
       );
       for (const line of lines) {
         const stationNames = line.stationNames.slice(0, 40);
@@ -94,6 +98,8 @@ export const searchTransitTool: AssistantTool<SearchTransitInput> = {
         query,
         (station) => [station.lineName, station.stationName],
         limit,
+        // 站点名由“线路 · 站点”组成，裸站名与类别词都要宽召回，不能按整串严格匹配。
+        { strictEntity: lineNumberOnly && !isBarePlaceCategoryQuery(query) },
       );
       const lineIds = new Map(overview.lines.map((line) => [line.name, line.id]));
       const lineStatuses = new Map(overview.lines.map((line) => [line.name, line.operationStatus]));

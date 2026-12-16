@@ -5920,6 +5920,10 @@ export function MapStage() {
             mapCenterCoordinates={[mapView.centerX, mapView.centerZ]}
             secondaryPoiIndex={secondaryPoiIndex}
             navigationAvailable={webglRenderAvailable}
+            liveOrigin={Boolean(
+              currentAccountLocationMarker &&
+              routePlanDraft.originId === currentAccountLocationMarker.id,
+            )}
             options={currentRoutePlanOptions}
             sortMode={routePlanSortMode}
             status={currentRoutePlanStatus}
@@ -9763,6 +9767,7 @@ function RoutePlanDraftCard({
   mapCenterCoordinates,
   secondaryPoiIndex,
   navigationAvailable,
+  liveOrigin = false,
   options,
   sortMode,
   status,
@@ -9793,6 +9798,8 @@ function RoutePlanDraftCard({
   mapCenterCoordinates: [number, number];
   secondaryPoiIndex: ReadonlyMap<string, SecondaryPoiLink[]>;
   navigationAvailable: boolean;
+  /** 当前草稿起点是否就是当前登录玩家的位置；用于给导航链接加 live=1。 */
+  liveOrigin?: boolean;
   options: RoutePlanOption[];
   sortMode: RoutePlanSortMode;
   status: RoutePlanStatus;
@@ -9828,6 +9835,7 @@ function RoutePlanDraftCard({
               ? undefined
               : draft.destinationId,
             destinationLabel: draft.destinationLabel,
+            ...(liveOrigin ? { live: true } : {}),
             mode: selectedNavigationMode,
             optionId: selectedOption.id,
             origin: draft.origin,

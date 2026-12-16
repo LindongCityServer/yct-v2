@@ -7,6 +7,10 @@ export interface RuntimeConfig {
   localAdminAuthEnabled: boolean;
   localAdminUserId: string;
   localAdminUsername: string;
+  /** 本地管理员 Token 登录校验生产端个人 Token 的基地址（仅 development 使用）。 */
+  localAdminTokenVerifyBaseUrl: string;
+  /** 本地管理员 Token 登录校验生产端 Token 的超时（毫秒）。 */
+  localAdminTokenVerifyTimeoutMs: number;
   ldpassBaseUrl?: string;
   ldpassClientId?: string;
   ldpassYctProviderApiKey?: string;
@@ -65,6 +69,12 @@ export interface RuntimeConfig {
   mapSpatialProfileStorePath: string;
   administrativeAreaStorePath: string;
   playerLocationStorePath: string;
+  /** 导航实时位置窄接口的短 single-flight 缓存（毫秒）；0 表示不缓存同步结果，仍合并并发请求。 */
+  liveNavigationCacheMs: number;
+  /** 实时位置超过该时长开始提示“可能不是最新”（仍算 ready），由前端按 freshness.warnAfterMs 展示。 */
+  liveNavigationStaleWarnMs: number;
+  /** 实时位置超过该时长视为过期（stale），不再用于实时导航。 */
+  liveNavigationStaleMs: number;
   notificationPreferenceStorePath: string;
   pushSubscriptionStorePath: string;
   pushDeliveryStorePath: string;
@@ -136,6 +146,15 @@ export function readRuntimeConfig(): RuntimeConfig {
       parseBoolean(process.env.YCT_LOCAL_ADMIN_AUTH_ENABLED, true),
     localAdminUserId: emptyToUndefined(process.env.YCT_LOCAL_ADMIN_USER_ID) ?? 'local-admin',
     localAdminUsername: emptyToUndefined(process.env.YCT_LOCAL_ADMIN_USERNAME) ?? '本地管理员',
+    localAdminTokenVerifyBaseUrl:
+      emptyToUndefined(process.env.YCT_LOCAL_ADMIN_TOKEN_VERIFY_BASE_URL) ??
+      'https://yct.shangxiaoguan.top',
+    localAdminTokenVerifyTimeoutMs: parseIntegerInRange(
+      process.env.YCT_LOCAL_ADMIN_TOKEN_VERIFY_TIMEOUT_MS,
+      8000,
+      1000,
+      30000,
+    ),
     ldpassBaseUrl: emptyToUndefined(process.env.LDPASS_BASE_URL),
     ldpassClientId: emptyToUndefined(process.env.LDPASS_CLIENT_ID),
     ldpassYctProviderApiKey: emptyToUndefined(process.env.LDPASS_YCT_PROVIDER_API_KEY),
@@ -348,6 +367,22 @@ export function readRuntimeConfig(): RuntimeConfig {
     playerLocationStorePath: resolveRuntimePath(
       process.env.YCT_PLAYER_LOCATION_STORE_PATH,
       '.yct-data/player-location-store.json',
+    ),
+    // 短缓存只给导航本人位置接口；地图/采集器仍使用 player-location-workflow 的 8s 缓存。
+    // 0 表示不缓存同步结果（仍做 single-flight）；上限 10s，避免把实时位置缓存过久。
+    liveNavigationCacheMs: parseIntegerInRange(process.env.YCT_NAV_LIVE_CACHE_MS, 2_500, 0, 10_000),
+    // 建议 warn < stale；若配反则不会出现“警告但仍可用”的区间（ready 直到 stale 直接过期）。
+    liveNavigationStaleWarnMs: parseIntegerInRange(
+      process.env.YCT_NAV_LIVE_STALE_WARN_MS,
+      15_000,
+      1_000,
+      300_000,
+    ),
+    liveNavigationStaleMs: parseIntegerInRange(
+      process.env.YCT_NAV_LIVE_STALE_MS,
+      30_000,
+      1_000,
+      600_000,
     ),
     notificationPreferenceStorePath: resolveRuntimePath(
       process.env.YCT_NOTIFICATION_PREFERENCE_STORE_PATH,
