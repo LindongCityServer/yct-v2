@@ -56,6 +56,13 @@ jobs:
       - name: Map measure gate
         run: pnpm map:measure:check
 
+      # 53 个校验脚本里只跑 14 个时，修复等于没进发布链路；这两组是发布高风险面。
+      - name: Metro checks
+        run: pnpm metro:check
+
+      - name: Assistant checks
+        run: pnpm assistant:check
+
       - name: Changelog coverage
         run: pnpm changelog:check
 
@@ -96,7 +103,7 @@ jobs:
   # 否则「超时/失败」会被伪装成通过，失去观测意义。
   material-online:
     name: P1 · QQ bot material online check (non-blocking)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
