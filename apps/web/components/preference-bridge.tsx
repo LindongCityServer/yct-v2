@@ -23,7 +23,11 @@ import {
   subscribeMaterialPreferenceChanged,
   type MaterialPreference,
 } from '../lib/client-material-preference';
-import { writeThemePreferenceCookie, type ThemeMode } from '../lib/theme-preference-cookie';
+import {
+  readThemePreferenceCookie,
+  writeThemePreferenceCookie,
+  type ThemeMode,
+} from '../lib/theme-preference-cookie';
 
 export type { ThemeMode } from '../lib/theme-preference-cookie';
 
@@ -177,7 +181,12 @@ export function applyMaterialPreference(preference: MaterialPreference) {
 
 export function readThemeMode(): ThemeMode {
   const value = window.localStorage.getItem(preferenceKeys.theme);
-  return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
+  if (value === 'light' || value === 'dark' || value === 'system') {
+    return value;
+  }
+
+  // localStorage 丢失时回退到服务端首屏用的 cookie，避免水合后主题被重置成 system。
+  return readThemePreferenceCookie() ?? 'system';
 }
 
 export function readAccentMode(): AccentMode {

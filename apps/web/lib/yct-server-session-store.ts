@@ -51,15 +51,69 @@ export async function createYctServerSession(input: {
 export async function readYctServerSession(
   sessionId: string | undefined,
 ): Promise<StoredYctServerSession | undefined> {
+  const lookup = await readYctServerSessionState(sessionId);
+  return lookup.status === 'ok' ? lookup.session : undefined;
+}
+
+export type YctServerSessionLookup =
+  | { status: 'ok'; session: StoredYctServerSession }
+  | { status: 'missing' }
+  | { status: 'corrupted' };
+
+/**
+ * 区分「没有会话」与「会话存储损坏」：
+ * 后台守卫需要在前者展示登录引导，在后者展示“暂时无法校验”，
+ * 不能把存储损坏当成未登录把用户踢回登录页。
+ */
+export async function readYctServerSessionState(
+  sessionId: string | undefined,
+): Promise<YctServerSessionLookup> {
   const normalizedSessionId = sessionId?.trim();
   if (!normalizedSessionId) {
-    return undefined;
+    return { status: 'missing' };
+  }
+
+  const store = await readStoreSnapshotForLookup();
+  if (store === 'corrupted') {
+    return { status: 'corrupted' };
+  }
+  if (store === 'missing') {
+    return { status: 'missing' };
   }
 
   const now = new Date();
-  const snapshot = await readStoreSnapshot();
-  const session = snapshot.sessions.find((item) => item.id === normalizedSessionId);
-  return session && !isExpired(session, now) ? session : undefined;
+  const session = store.sessions.find((item) => item.id === normalizedSessionId);
+  return session && !isExpired(session, now)
+    ? { status: 'ok', session }
+    : { status: 'missing' };
+}
+
+/**
+ * 与 readStoreSnapshot 的差别：文件存在但内容非法时返回 corrupted，
+ * 而不是静默当成空存储；文件不存在才是 missing。
+ */
+async function readStoreSnapshotForLookup(): Promise<
+  YctServerSessionStoreSnapshot | 'missing' | 'corrupted'
+> {
+  let source: string;
+  try {
+    source = await readFile(resolveStorePath(), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return 'missing';
+    }
+    throw error;
+  }
+
+  try {
+    const parsed = JSON.parse(source) as Partial<YctServerSessionStoreSnapshot>;
+    if (!Array.isArray(parsed.sessions)) {
+      return 'corrupted';
+    }
+    return { version: 1, sessions: parsed.sessions };
+  } catch {
+    return 'corrupted';
+  }
 }
 
 export async function deleteYctServerSession(sessionId: string | undefined): Promise<void> {

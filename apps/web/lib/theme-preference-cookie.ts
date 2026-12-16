@@ -11,12 +11,39 @@ export function normalizeThemeMode(value: string | null | undefined): ThemeMode 
   return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
 }
 
+function isThemeMode(value: string): value is ThemeMode {
+  return value === 'light' || value === 'dark' || value === 'system';
+}
+
+/**
+ * 读取主题 cookie。
+ * localStorage 被清空（隐私模式、手动清理、跨设备）时用它回退，
+ * 否则水合后会按默认 system 覆盖首屏已经渲染好的主题。
+ */
+export function readThemePreferenceCookie(): ThemeMode | undefined {
+  if (typeof document === 'undefined') {
+    return undefined;
+  }
+
+  const prefix = `${themePreferenceCookieName}=`;
+  for (const part of document.cookie.split(';')) {
+    const entry = part.trim();
+    if (entry.startsWith(prefix)) {
+      const value = decodeURIComponent(entry.slice(prefix.length));
+      return isThemeMode(value) ? value : undefined;
+    }
+  }
+
+  return undefined;
+}
+
 export function writeThemePreferenceCookie(mode: ThemeMode): void {
   if (typeof document === 'undefined') {
     return;
   }
 
-  document.cookie = `${themePreferenceCookieName}=${mode}; path=/; max-age=31536000; samesite=lax`;
+  const secure = window.location.protocol === 'https:' ? '; secure' : '';
+  document.cookie = `${themePreferenceCookieName}=${mode}; path=/; max-age=31536000; samesite=lax${secure}`;
 }
 
 /** 首屏内联脚本：在样式生效前把 localStorage 的偏好同步到 <html> 与 cookie。 */
