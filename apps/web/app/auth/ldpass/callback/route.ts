@@ -80,6 +80,8 @@ export async function GET(request: NextRequest) {
     const yctSession = await createYctServerSession({
       ldpassSession: session,
       snapshot,
+      // 登录是顶层跳转，父域 Cookie 能被本站读到；抄存一份供嵌入 iframe 复核使用。
+      ldpassSessionToken: request.cookies.get(ldpassSessionCookieName)?.value,
     });
     return finish(snapshot.authenticated ? 'login_success' : 'readonly', yctSession.id);
   } catch {

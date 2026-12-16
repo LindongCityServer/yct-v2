@@ -309,21 +309,52 @@ foreach ($relativePath in @(
 
 ### 临东通会话复核与父域 Cookie 前置
 
-敏感写操作（乘车码、物料导出、POI 投稿、票务订单创建/取消、后台管理接口）会按 60 秒 TTL 回查 ldpass。回查依赖浏览器把临东通会话 Cookie `ldpass_session` 带到本站，因此 ldpass 侧必须满足：
+敏感写操作（乘车码、物料导出、POI 投稿、票务订单创建/取消、后台管理接口）会按 60 秒 TTL 回查 ldpass。回查优先使用浏览器带来的 `ldpass_session` Cookie；登录时还会把该令牌抄存一份到服务端会话，供跨站 iframe 中没有第三方 Cookie 时继续复核。
 
-- `Domain=.shangxiaoguan.top`（或同时覆盖 ldpass 与 yct 的父域），否则本站读不到该 Cookie；
-- `Path=/`；
-- HTTPS 部署必须带 `Secure`；
-- 普通网页端可用 `SameSite=Lax`；跨站 iframe 嵌入场景需要 `SameSite=None; Secure`，或把宿主与本站部署到同站域名。
+#### 1. ldpass 侧必须满足的 Cookie 属性
 
-未满足时的行为：
+已核对 ldpass 源码：`apps/api/src/shared/auth/cookie.ts` 的 `resolveCookieDomain()` 只在配置了 `AUTH_COOKIE_DOMAIN` 时才下发父域 Cookie，否则是 host-only；`.env.example` 的默认值是 `.example.com` 占位符。生产必须确认：
 
-- 读不到 Cookie：返回 401 `session_revalidation_required`（`recoverable: true`），**保留本地会话**，重新登录即可恢复；
-- ldpass 明确返回未认证 / 用户不一致：吊销本地会话并返回 401 `session_revoked`；
-- 回查超过 3 秒或网络失败：返回 503（`session_revalidation_timeout` / `session_revalidation_unavailable`），不放行敏感写；
-- 嵌入通道不再静默跳过：读不到 Cookie 时与普通网页端一样要求重新登录，并在错误文案中提示第三方 Cookie 策略。
+- `AUTH_COOKIE_DOMAIN=.shangxiaoguan.top`（同时覆盖 ldpass 与 yct；浏览器会按父域共享）
+- `AUTH_COOKIE_SECURE=true`（HTTPS）
+- 下发结果：`Domain=.shangxiaoguan.top; Path=/; Secure; HttpOnly; SameSite=Lax`
+- 跨站 iframe 场景：`SameSite=None; Secure`，或把宿主与本站部署到同站域名
+- ldpass 的 `deliveryMode=embedded` 分支会下发 host-only + `Partitioned` 的客户端会话 Cookie，不能被本站读取，因此 yct 的登录入口必须保持顶层跳转，不能改成 iframe 内登录
+
+#### 2. 上线前实测项（生产环境执行，沙箱无法代替）
+
+1. 浏览器登录 ldpass，打开 DevTools → Application → Cookies，确认 `ldpass_session` 的 Domain 为 `.shangxiaoguan.top`、Path 为 `/`、Secure 为 true、SameSite 为 `Lax`（或 `None`）。
+2. 在 DevTools → Network 中复制登录响应的 `Set-Cookie`，在本机执行：
+
+   ```powershell
+   pnpm exec tsx scripts/checks/verify-ldpass-cookie.ts "<粘贴的 Set-Cookie>"
+   ```
+
+   脚本会校验 Domain/Path/Secure/SameSite；不满足时退出码为 1 并给出修改项。
+
+3. 在 yct 站点执行一次登录，确认 `/api/auth/ldpass/client-session` 返回 `authenticated: true`；再打开一次敏感操作（乘车码或导出），确认没有 `session_revalidation_required`。
+4. 在 FluentOS / KJ OS 宿主真机里打开嵌入页，重复第 3 步；若宿主浏览器拦截第三方 Cookie，服务端应使用登录时抄存的令牌完成复核。宿主不支持第三方 Cookie 且登录时也没有读到父域 Cookie 时，敏感写会返回可恢复的 401，而不是静默放行。
+5. 记录实测的会话总量（`.yct-data/yct-account-sessions.json` 的 `sessions` 数量），作为容量基线；复核时间戳只写进程内存，不再随会话量放大写盘。
+
+#### 3. 缺失时的可恢复路径
+
+- 读不到 Cookie：返回 401 `session_revalidation_required`（`recoverable: true`），**保留本地会话**；修好 ldpass 的 `AUTH_COOKIE_DOMAIN` 后重新登录即可恢复，不会要求用户清空数据。
+- ldpass 明确返回未认证 / 用户不一致：吊销本地会话并返回 401 `session_revoked`，同时写入会话结束事件与 `console.warn` 审计日志。
+- 回查超过 3 秒或网络失败：返回 503（`session_revalidation_timeout` / `session_revalidation_unavailable`），不放行敏感写。
+- 嵌入通道：优先用服务端抄存的 `ldpass_session` 令牌复核；没有任何可用令牌时返回可恢复的 401，并在文案中提示第三方 Cookie 策略，不再静默跳过。
 
 管理端 Cookie 会话同样执行复核；使用 `YCT_ADMIN_API_TOKEN` 或个人 Token 的运维调用不走该复核。需要即时失效时调用 `POST /api/admin/sessions/revoke`（body `{ "ldpassUserId": "..." }` 或 `{ "sessionId": "..." }`），该资源已加入远程批量管理白名单（resource `sessions`）；后台页面暂无单独入口，按后续迭代补充。
+
+#### 4. 复核性能
+
+复核时间戳存在进程内 TTL 缓存，不写回会话 JSON。压测脚本：
+
+```powershell
+pnpm exec tsx scripts/checks/bench-session-revalidation.ts 5000
+pnpm exec tsx scripts/checks/bench-session-revalidation.ts 20000
+```
+
+输出 `before_ms`（旧实现：全量重写 JSON）与 `after_ms`（新实现：内存写入），用于发布前回归。
 
 ### 需要迁移哪些数据
 

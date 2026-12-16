@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireYctAdmin } from '../../../../../lib/admin-auth';
+import { endYctSession } from '../../../../../lib/auth-workflow';
 import {
   readYctServerSession,
   revokeYctServerSession,
@@ -52,7 +53,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (session) {
+      await endYctSession({ snapshot: session.snapshot, reason: 'system' });
+    }
     const revoked = await revokeYctServerSession(sessionId);
+    console.warn('管理端吊销本地会话：', {
+      scope: 'session',
+      sessionId,
+      targetLdpassUserId: session?.ldpassSession.user?.id,
+      actorLdpassUserId: admin.ldpassUserId,
+      revoked,
+    });
     return NextResponse.json({ scope: 'session', revoked });
   }
 
@@ -67,5 +78,11 @@ export async function POST(request: NextRequest) {
   }
 
   const revoked = await revokeYctServerSessionsForLdpassUser(ldpassUserId);
+  console.warn('管理端批量吊销本地会话：', {
+    scope: 'user',
+    ldpassUserId,
+    revoked,
+    actorLdpassUserId: admin.ldpassUserId,
+  });
   return NextResponse.json({ scope: 'user', revoked });
 }

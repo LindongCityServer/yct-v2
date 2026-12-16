@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { LdpassIdentityProvider } from '@yct/adapters';
-import { ensureYctUserLinkForLdpassSession } from './auth-workflow';
+import { ensureYctUserLinkForLdpassSession, endYctSession } from './auth-workflow';
 import {
   LdpassSessionRevalidationTimeoutError,
   decideSessionRevalidation,
@@ -15,6 +15,7 @@ import {
   type StoredYctServerSession,
   markYctServerSessionRevalidated,
   readYctServerSession,
+  readYctServerSessionRevalidatedAt,
   revokeYctServerSession,
 } from './yct-server-session-store';
 import {
@@ -162,13 +163,17 @@ export async function revalidateSensitiveLdpassSession(input: {
   const config = readRuntimeConfig();
   const ldpassSession = input.serverSession.ldpassSession;
   const ldpassUser = ldpassSession.user;
-  const ldpassCookie = input.request.cookies.get(ldpassSessionCookieName)?.value?.trim();
+  // 优先用浏览器带来的父域 Cookie；嵌入 iframe 里第三方 Cookie 被拦截时，
+  // 回退到登录时抄存在服务端的令牌，避免嵌入通道的敏感写永久 401。
+  const requestCookie = input.request.cookies.get(ldpassSessionCookieName)?.value?.trim();
+  const ldpassCookie = requestCookie ?? input.serverSession.ldpassSessionToken?.trim();
   const decision = decideSessionRevalidation({
     ldpassConfigured: Boolean(config.ldpassBaseUrl && config.ldpassClientId),
     localAdmin: isLocalAdminUser(ldpassUser),
     fromEmbeddedCookie: input.fromEmbeddedCookie,
     hasLdpassSessionCookie: Boolean(ldpassCookie),
-    revalidatedAt: input.serverSession.revalidatedAt,
+    // 复核时间戳只存在进程内存，不写会话 JSON（见 #76 复审 H1）。
+    revalidatedAt: readYctServerSessionRevalidatedAt(input.sessionId),
   });
 
   if (decision.action === 'skip') {
@@ -201,11 +206,16 @@ export async function revalidateSensitiveLdpassSession(input: {
     });
 
     if (outcome.action === 'revoke') {
+      console.warn('临东通会话复核失败，吊销本地会话：', {
+        sessionId: input.sessionId,
+        reason: outcome.reason,
+      });
+      await endYctSession({ snapshot: input.serverSession.snapshot, reason: 'system' });
       await revokeYctServerSession(input.sessionId);
       return sessionRevokedResponse();
     }
 
-    await markYctServerSessionRevalidated(input.sessionId);
+    markYctServerSessionRevalidated(input.sessionId);
     return null;
   } catch (error) {
     if (error instanceof LdpassSessionRevalidationTimeoutError) {

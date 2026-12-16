@@ -13,7 +13,7 @@ import { requireActiveLdpassUser } from '../../../../../lib/user-auth';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
-  const user = await requireActiveLdpassUser(request);
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   if (!user.ok) {
     return user.response;
   }

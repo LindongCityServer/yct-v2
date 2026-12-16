@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const user = await requireActiveLdpassUser(request);
+  const user = await requireActiveLdpassUser(request, { revalidate: true });
   if (!user.ok) {
     return user.response;
   }
