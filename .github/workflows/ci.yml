@@ -53,6 +53,9 @@ jobs:
       - name: Release fingerprint gate
         # 改了 release-notes.json（即重签过指纹）就必须与当前源码一致；普通 PR 自动跳过。
         # 必须在 build 之后、并紧跟 next-env.d.ts 还原，否则构建产物会让指纹漂移。
+        # push 到 main 时用 github.event.before 作为比对基线，避免 `main...HEAD` 恒空而跳过。
+        env:
+          RELEASE_GATE_BASE: ${{ github.event.before }}
         run: pnpm release:fingerprint:check
 
       - name: Release gates

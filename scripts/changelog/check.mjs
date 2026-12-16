@@ -47,16 +47,38 @@ function main() {
     process.exit(2);
   }
 
+  // `--section 2.34.1` 也应该校验那个版本的区间，而不是仍然用最新版本的 releasedAt：
+  // 否则历史区段的「应覆盖」恒为 0，等于永远绿（应覆盖 7 / 覆盖 8 这类假通过）。
+  const sectionRelease = Array.isArray(notes.releases)
+    ? notes.releases.find((release) => release.version === options.section)
+    : null;
+  const sectionPrevious = sectionRelease
+    ? notes.releases[notes.releases.indexOf(sectionRelease) + 1]
+    : null;
   const from = options.from
     ? resolveBoundary(options.from)
-    : {
-        ref: null,
-        date: new Date(latestRelease(notes).releasedAt),
-        label: latestRelease(notes).releasedAt,
-      };
+    : sectionRelease
+      ? {
+          ref: null,
+          date: sectionPrevious ? new Date(sectionPrevious.releasedAt) : new Date(0),
+          label: sectionPrevious
+            ? `${sectionPrevious.version}（${sectionPrevious.releasedAt}）`
+            : '（无前序版本）',
+        }
+      : {
+          ref: null,
+          date: new Date(latestRelease(notes).releasedAt),
+          label: latestRelease(notes).releasedAt,
+        };
   const to = options.to
     ? resolveBoundary(options.to)
-    : { ref: null, date: new Date(), label: '当前时间' };
+    : sectionRelease
+      ? {
+          ref: null,
+          date: new Date(sectionRelease.releasedAt),
+          label: `${sectionRelease.version}（${sectionRelease.releasedAt}）`,
+        }
+      : { ref: null, date: new Date(), label: '当前时间' };
 
   const sectionText = extractSection(readFileSync(file, 'utf8'), options.section);
   if (sectionText === null) {
@@ -146,7 +168,7 @@ function main() {
   if (missingIssues.length > 0) {
     console.log('');
     console.log(
-      `警告：以下关联 issue 未在日志中出现（不计失败）：#${sortNumbers(missingIssues).join(' #')}`,
+      `以下关联 issue 未在日志中出现（按失败处理）：#${sortNumbers(missingIssues).join(' #')}`,
     );
   }
   if (extraPullRequests.length > 0) {
@@ -160,14 +182,22 @@ function main() {
     console.log(`提示：日志中的 issue 不在本次区间：#${sortNumbers(extraIssues).join(' #')}`);
   }
 
-  if (missingPullRequests.length > 0) {
+  if (missingPullRequests.length > 0 || missingIssues.length > 0) {
     console.log('');
+    if (missingIssues.length > 0) {
+      // 关联 issue 是「这个 PR 到底解决了什么」的唯一线索；只告警等于默许漏收，
+      // 历史「应覆盖 7 / 覆盖 8」就是这种假通过。默认按失败处理。
+      console.log(
+        `缺失关联 issue（${missingIssues.length}）：#${sortNumbers(missingIssues).join(' #')}`,
+      );
+      console.log('  处理方式：重跑 scripts/changelog/generate.mjs，或手工补 `关闭 [#N](...)`。');
+    }
     console.log('结果：未覆盖，请重新运行 scripts/changelog/generate.mjs 或手工补齐缺失条目。');
     process.exit(1);
   }
 
   console.log('');
-  console.log('结果：已覆盖区间内全部已合并 PR。');
+  console.log('结果：已覆盖区间内全部已合并 PR 与关联 issue。');
 }
 
 function extractSection(text, name) {

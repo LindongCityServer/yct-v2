@@ -351,11 +351,18 @@ export function getMergedPullRequests({ onGhFailure } = {}) {
           if (!fallback) {
             return item;
           }
+          // 关联 issue 只能来自 gh（GraphQL closingIssuesReferences）：合并提交正文通常没有
+          // `Closes #N`。漏掉这一步会让 expectedIssues 恒为 0，issue 覆盖永远「全绿」。
+          const issues =
+            (fallback.closingIssuesReferences?.length ?? 0) > 0
+              ? fallback.closingIssuesReferences
+              : item.closingIssuesReferences;
           return {
             ...item,
             title: fallback.title || item.title,
             url: fallback.url || item.url,
             author: fallback.author || item.author,
+            closingIssuesReferences: issues ?? [],
           };
         });
   const all = [...merged, ...releaseBranchOnly];

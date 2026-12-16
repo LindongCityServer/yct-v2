@@ -41,10 +41,33 @@ export function decideFingerprintGate({ stored, actual, releaseNotesChanged, for
   if (stored !== actual) {
     return {
       status: 'failed',
-      detail: '指纹与当前源码不一致：重签后又改了文件，或本次改动没有随 release:prepare --amend 重签。',
+      detail:
+        '指纹与当前源码不一致：重签后又改了文件，或本次改动没有随 release:prepare --amend 重签。',
     };
   }
   return { status: 'ok', detail: '源码指纹与当前工作区一致。' };
+}
+
+/**
+ * 决定比对基线。push 到 main 时 GITHUB_BASE_REF 为空，必须用 `github.event.before`
+ * （本次推送前的提交）作为基线；全零 before 表示新分支，按强制校验处理。
+ * 纯函数，便于单测。
+ */
+export function pickBaseRef({ explicit, pushBefore, pullBase }) {
+  if (explicit) {
+    return { base: explicit, forced: false };
+  }
+  const before = String(pushBefore ?? '').trim();
+  if (before && !/^0+$/u.test(before)) {
+    return { base: before, forced: false };
+  }
+  if (before) {
+    return { base: null, forced: true };
+  }
+  if (pullBase) {
+    return { base: `origin/${pullBase}`, forced: false };
+  }
+  return { base: 'origin/main', forced: false };
 }
 
 function runGit(args) {
@@ -97,18 +120,28 @@ function main(argv) {
   let releaseNotesChanged = true;
   let baseLabel = '--force';
   if (!force) {
-    const candidate =
-      base ?? (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : 'origin/main');
-    try {
-      releaseNotesChanged =
-        runGit(['diff', '--name-only', `${candidate}...HEAD`, '--', RELEASE_NOTES_REPO_PATH]).length >
-        0;
-      baseLabel = candidate;
-    } catch {
-      console.error(`✖ 无法与基线分支 ${candidate} 比较：本地没有该引用。`);
-      console.error('  请先 git fetch origin <branch>（CI 用 actions/checkout 的 fetch-depth: 0），');
-      console.error('  或显式传 --base，打包场景传 --force。');
-      process.exit(2);
+    const picked = pickBaseRef({
+      explicit: base,
+      pushBefore: process.env.RELEASE_GATE_BASE,
+      pullBase: process.env.GITHUB_BASE_REF,
+    });
+    if (picked.forced) {
+      console.log('没有可比对的历史提交（全零 before），按强制校验处理。');
+    } else {
+      const candidate = picked.base;
+      try {
+        releaseNotesChanged =
+          runGit(['diff', '--name-only', `${candidate}...HEAD`, '--', RELEASE_NOTES_REPO_PATH])
+            .length > 0;
+        baseLabel = candidate;
+      } catch {
+        console.error(`✖ 无法与基线 ${candidate} 比较：本地没有该引用。`);
+        console.error(
+          '  请先 git fetch origin <branch>（CI 用 actions/checkout 的 fetch-depth: 0），',
+        );
+        console.error('  或显式传 --base，打包场景传 --force。');
+        process.exit(2);
+      }
     }
   }
 
@@ -135,7 +168,8 @@ function main(argv) {
   console.log(`✅ ${result.detail}`);
 }
 
-const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedDirectly =
+  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
   main(process.argv.slice(2));
 }
