@@ -54,6 +54,12 @@ export interface AssistantIntentInput {
   hasAccountContext: boolean;
   page?: AssistantPageContext;
   highlights?: AssistantPageHighlight[];
+  /** 上一轮回答的引用；只用来复用地点锚点，不参与账号与权限判断。 */
+  previousReferences?: Array<{ title: string; source: string }>;
+  /** 本轮之前的用户原话；多轮追问优先从用户原话取锚点，避免拿预检卡片当锚点。 */
+  previousUserQueries?: string[];
+  /** 当前请求是否已有可用的本人位置记录（已登录/已验证且授权）。 */
+  hasLocation?: boolean;
 }
 
 export type AssistantIntentReference = Omit<AssistantReference, 'id'>;
@@ -259,6 +265,21 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
     });
   }
 
+  // 买票/购票是公开票务需求，优先于“去某地买…”的目的地周边分类。
+  if (!ownsTicketPattern.test(query) && ticketPurchasePattern.test(query)) {
+    return createResult('public_info', 'medium', 'public_info.ticket_purchase', {
+      toolHints: ['search_places', 'search_site_content'],
+    });
+  }
+
+  // “去临东站坐车，想先吃早饭”“去松山湖玩”是公开地点周边需求，不需要账号位置。
+  const visitAnchor = extractPlaceVisitAnchor(query);
+  if (visitAnchor && !isSelfAnchor(visitAnchor)) {
+    return createResult('public_info', 'medium', 'public_info.place_nearby', {
+      toolHints: ['nearby_places'],
+    });
+  }
+
   const nearbyIntentPattern =
     nearbyWordPattern.test(query) ||
     nearestWordPattern.test(query) ||
@@ -295,13 +316,33 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
       });
     }
 
-    // 没有显式锚点的“附近有什么”默认按“我附近”处理；
-    // 群聊会在预检阶段直接提示私聊，不读取账号位置。
-    return createResult('nearby', 'medium', 'nearby.implicit_self', {
-      needsAccount: true,
-      needsLocation: true,
-      privateOnly: true,
-      toolHints: [],
+    // 没有显式锚点但有本人位置记录时，直接用位置检索，不再追问“以哪里为中心”。
+    if (input.hasLocation) {
+      return createResult('nearby', 'high', 'nearby.self_anchor', {
+        needsLocation: true,
+        toolHints: ['nearby_places'],
+      });
+    }
+
+    // 上一轮已经问过“市府广场”，第二轮的“附近有停车场吗”优先复用用户原话里的锚点。
+    const previousUserAnchor = findPreviousUserAnchor(input.previousUserQueries);
+    if (previousUserAnchor) {
+      return createResult('public_info', 'medium', 'public_info.place_nearby', {
+        toolHints: ['nearby_places'],
+      });
+    }
+
+    const previousAnchor = findPreviousReferenceAnchor(input.previousReferences);
+    if (previousAnchor) {
+      return createResult('public_info', 'medium', 'public_info.place_nearby', {
+        toolHints: ['nearby_places'],
+      });
+    }
+
+    // 没有显式锚点、页面锚点和上一轮锚点时，先问“以哪里为中心”，
+    // 不能默认读取账号位置，更不能直接要求登录。
+    return createResult('nearby', 'medium', 'nearby.anchor_required', {
+      toolHints: ['nearby_places'],
     });
   }
 
@@ -388,6 +429,34 @@ export function buildAssistantIntentPrecheck(input: {
     };
   }
 
+  // 没有锚点的“附近有什么”：公开周边检索即可，先问中心地点，不要账号位置。
+  if (result.reasonCode === 'nearby.anchor_required') {
+    if (input.hasLocation) {
+      // 已经有本人位置时不需要再追问中心点。
+      return undefined;
+    }
+    if (channel === 'qq-c2c' || channel === 'qq-group') {
+      return {
+        text: '想查哪个地点附近？直接告诉我一个地点就行，例如“临东站附近有什么”。',
+        references: [],
+        reasonCode: 'precheck.nearby_anchor_required',
+      };
+    }
+    return {
+      text: '想查哪个地点附近？请告诉我一个明确的地点，例如“临东站附近有什么”，或打开地图选择起点后再问。',
+      references: [
+        {
+          title: '在地图上选择起点',
+          source: '地图',
+          href: '/map',
+          snippet: '打开地图后可以手动定位或选择周边中心点',
+          tone: 'place',
+        },
+      ],
+      reasonCode: 'precheck.nearby_anchor_required',
+    };
+  }
+
   if (result.needsAccount && !input.hasAccountContext) {
     if (channel === 'qq-c2c' || channel === 'qq-group') {
       return {
@@ -398,6 +467,22 @@ export function buildAssistantIntentPrecheck(input: {
         references: [],
         reasonCode: 'precheck.account_required',
         action: { type: 'bind_qq', scope: channel === 'qq-group' ? 'group' : 'c2c' },
+      };
+    }
+    if (result.needsLocation && !result.needsProfile) {
+      // 网页会话已经通过门禁，只是拿不到本人位置记录：不能再说“请先登录”。
+      return {
+        text: '网页会话已经建立，但还不能读取你本人的位置记录（需要验证服务器账号）。可以打开地图手动设置起点，或完成服务器账号验证后再问“我附近”。',
+        references: [
+          {
+            title: '在地图上手动定位',
+            source: '当前位置',
+            href: '/map',
+            snippet: '手动设置起点后即可查询周边与路线',
+            tone: 'place',
+          },
+        ],
+        reasonCode: 'precheck.location_missing',
       };
     }
     return {
@@ -470,7 +555,7 @@ function buildMissingLocationText(intent: AssistantIntent): string {
 export function isNearbyIntent(result: AssistantIntentResult): boolean {
   return [
     'nearby.self_anchor',
-    'nearby.implicit_self',
+    'nearby.anchor_required',
     'public_info.place_nearby',
     'public_info.page_anchor',
   ].includes(result.reasonCode);
@@ -650,6 +735,80 @@ function extractNearbyAnchor(query: string): string | undefined {
 
 function isSelfAnchor(anchor: string): boolean {
   return !anchor || selfAnchorPattern.test(anchor);
+}
+
+/**
+ * “去临东站坐车/去松山湖玩”没有写“附近”，但真实需求是目的地周边。
+ * 只取目的地本身，不把“坐车/吃早饭”等动作当锚点。
+ */
+function extractPlaceVisitAnchor(query: string): string | undefined {
+  const match =
+    /(?:去|到|在)\s*([^，。！？?、；;]{2,12}?)\s*(?:附近|周边|周围|坐车|乘车|换乘|吃|逛逛|玩|买|住)/u.exec(
+      query,
+    );
+  return match?.[1]?.replace(anchorPrefixPattern, '').trim() || undefined;
+}
+
+/** 从用户上一轮原话里取地名锚点；预检卡片和网页操作措辞不参与。 */
+function findPreviousUserAnchor(queries: string[] | undefined): string | undefined {
+  for (const query of [...(queries ?? [])].reverse()) {
+    const explicitAnchor = extractNearbyAnchor(query) ?? extractPlaceVisitAnchor(query);
+    if (explicitAnchor && !isSelfAnchor(explicitAnchor)) {
+      return explicitAnchor;
+    }
+    const bareAnchor = extractBarePlaceAnchor(query);
+    if (bareAnchor && !isSelfAnchor(bareAnchor)) {
+      return bareAnchor;
+    }
+  }
+  return undefined;
+}
+
+/** “市府广场”“市府广场在哪”这类裸地名原话也能作为下一轮周边锚点。 */
+function extractBarePlaceAnchor(query: string): string | undefined {
+  const compact = query
+    .replace(/[\s\u3000，。！？?、；;：:（）()]/gu, '')
+    .replace(/^(?:请问|问一下|想问)/u, '');
+  const candidate = compact
+    .replace(/(?:在哪里|在哪|怎么走|怎么去|如何走|怎么坐车|位置)$/u, '')
+    .trim();
+  if (candidate.length < 2 || candidate.length > 12) {
+    return undefined;
+  }
+  // 带班次、票务、疑问或自我指代的原话不是裸地名，不能当地名锚点。
+  if (
+    /(?:几点|班次|首班|末班|多久|多远|票价|多少钱|怎么|什么|哪|是否|能不能|可以|附近|周边|周围|我|这里|那里)/u.test(
+      candidate,
+    )
+  ) {
+    return undefined;
+  }
+  return /^[\p{Script=Han}A-Za-z0-9·]+$/u.test(candidate) ? candidate : undefined;
+}
+
+/** 上一轮引用只在没有用户原话时兜底；预检卡片（地图/当前位置）不能当锚点。 */
+const anchorReferenceSourcePattern = /^(?:地点|周边|沿线|站点|线路)$/u;
+
+function findPreviousReferenceAnchor(
+  references: Array<{ title: string; source: string }> | undefined,
+): string | undefined {
+  for (const reference of [...(references ?? [])].reverse()) {
+    if (!anchorReferenceSourcePattern.test(reference.source.trim())) {
+      continue;
+    }
+    let title = reference.title.trim();
+    if (reference.source === '站点' && title.includes(' · ')) {
+      title = title.split(' · ').at(-1)?.trim() ?? title;
+    }
+    title = title
+      .replace(/\s*发车时刻$/u, '')
+      .replace(/(?:附近|周边|沿线)$/u, '')
+      .trim();
+    if (title.length >= 2 && title.length <= 20) {
+      return title;
+    }
+  }
+  return undefined;
 }
 
 function findPageAnchor(
