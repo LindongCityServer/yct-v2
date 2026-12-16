@@ -1088,6 +1088,23 @@ Assert-YctPathInsideRoot -Root $root -Path $outputRoot
 
 if (-not $SkipBuild) {
   $pnpm = Get-YctPnpmCommand
+  # 发布门禁必须在打包链路里，而不只是 `pnpm --filter @yct/web build`：
+  # 版本真源 / CHANGELOG 覆盖率 / 源码指纹不通过时直接失败，避免打出与发布说明不一致的包。
+  # 指纹在 PR 上默认按「是否改了发布清单」决定是否校验；打包场景必须无条件校验（--force）。
+  foreach ($gate in @(
+    @("release:version:check"),
+    @("changelog:check"),
+    @("release:fingerprint:check", "--force")
+  )) {
+    $gateName = $gate -join " "
+    $gateExitCode = Invoke-YctCommand `
+      -FilePath $pnpm `
+      -Arguments $gate `
+      -WorkingDirectory $root
+    if ($gateExitCode -ne 0) {
+      throw "Release gate $gateName failed with exit code $gateExitCode."
+    }
+  }
   $previousPublicBasePath = $env:NEXT_PUBLIC_YCT_BASE_PATH
   $previousServerBasePath = $env:YCT_BASE_PATH
   $previousBuildId = $env:NEXT_PUBLIC_YCT_BUILD_ID

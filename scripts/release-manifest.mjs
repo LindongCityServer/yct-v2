@@ -243,14 +243,33 @@ export function calculateNextReleaseVersion(previousRelease, nextRelease, previo
   );
 }
 
+/**
+ * 参与源码指纹的路径必须按「码点序」排序，不能用 localeCompare：
+ * `localeCompare` 的结果依赖运行环境的 locale（C / en_US / zh_CN 对大小写、重音、
+ * 连字符的顺序不一致），同一份源码在不同机器上会算出不同指纹，CI 与发布机就会
+ * 互相判成「发布后源码被改动」。
+ */
+export function sortFingerprintPaths(paths) {
+  return [...paths].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+}
+
+/** 发布清单自身与 Next 生成的文件不参与指纹：后者由构建写入，和源码内容无关。 */
+const FINGERPRINT_EXCLUDED_PATHS = new Set([
+  RELEASE_NOTES_REPO_PATH,
+  'apps/web/next-env.d.ts',
+]);
+
 export function getSourceFingerprint() {
-  const output = execGit(['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
-  const paths = output
-    .split('\0')
-    .filter(Boolean)
-    .map((path) => path.replaceAll('\\', '/'))
-    .filter((path) => path !== RELEASE_NOTES_REPO_PATH)
-    .sort((left, right) => left.localeCompare(right));
+  // 只取 index 里的 tracked 文件：未跟踪文件（构建产物、临时脚本、本机配置）
+  // 不应影响「源码是否变化」的判定。
+  const output = execGit(['ls-files', '-z', '--cached']);
+  const paths = sortFingerprintPaths(
+    output
+      .split('\0')
+      .filter(Boolean)
+      .map((path) => path.replaceAll('\\', '/'))
+      .filter((path) => !FINGERPRINT_EXCLUDED_PATHS.has(path)),
+  );
   const fingerprint = createHash('sha256');
 
   for (const path of paths) {
@@ -260,7 +279,12 @@ export function getSourceFingerprint() {
     if (!existsSync(absolutePath)) {
       fingerprint.update('deleted');
     } else if (lstatSync(absolutePath).isFile()) {
-      fingerprint.update(createHash('sha256').update(readFileSync(absolutePath)).digest('hex'));
+      // 统一按 LF 计算：Windows 检出（CRLF）与 CI（LF）必须得到同一个指纹。
+      const content = readFileSync(absolutePath);
+      const normalized = content.includes(0x0d)
+        ? Buffer.from(content.toString('latin1').replaceAll('\r\n', '\n'), 'latin1')
+        : content;
+      fingerprint.update(createHash('sha256').update(normalized).digest('hex'));
     } else {
       fingerprint.update('non-file');
     }

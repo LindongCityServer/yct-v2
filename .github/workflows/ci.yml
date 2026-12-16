@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: read
+  # changelog:gen/check 需要读 PR 元数据（标题、作者、关联 issue）
+  pull-requests: read
+  # GraphQL 取 closingIssuesReferences 需要 issue 读权限；缺权限会退化成「无关联 issue」的假通过
+  issues: read
 
 jobs:
   checks:
@@ -17,6 +21,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # changelog:check 依赖完整合并历史；默认浅克隆会恒判「本区间无 PR」
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -34,6 +41,32 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - name: Build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm -r build
+
+      - name: Restore generated next-env.d.ts
+        run: git checkout -- apps/web/next-env.d.ts
+
+      - name: Release fingerprint gate
+        # 改了 release-notes.json（即重签过指纹）就必须与当前源码一致；普通 PR 自动跳过。
+        # 必须在 build 之后、并紧跟 next-env.d.ts 还原，否则构建产物会让指纹漂移。
+        # push 到 main 时用 github.event.before 作为比对基线，避免 `main...HEAD` 恒空而跳过。
+        env:
+          RELEASE_GATE_BASE: ${{ github.event.before }}
+        run: pnpm release:fingerprint:check
+
+      - name: Release gates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pnpm release:version:check
+          pnpm changelog:check
+
+      - name: Release gate unit tests
+        run: pnpm release:gates:test
 
       - name: POI volume regressions
         run: pnpm poi:volume:check
