@@ -1438,6 +1438,7 @@ Notes:
   $stageNginxRoot = Join-Path $stageRoot "nginx"
   New-Item -ItemType Directory -Force -Path $stageNginxRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-root-locations.conf") -Destination (Join-Path $stageNginxRoot "yct-root-locations.conf") -Force
+  Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-http-redirect.conf") -Destination (Join-Path $stageNginxRoot "yct-http-redirect.conf") -Force
   Write-YctUtf8File -Path (Join-Path $stageRoot "DEPLOYMENT.txt") -Content $deploymentNotes
   Remove-YctRuntimeEnvironmentFiles -StageRoot $stageRoot
 }

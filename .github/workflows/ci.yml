@@ -56,6 +56,9 @@ jobs:
       - name: Breakpoint registry
         run: pnpm ui:breakpoints:check
 
+      - name: Security response headers
+        run: pnpm security:headers:check
+
       - name: UI primitives tests
         run: pnpm ui:primitives:test
 
