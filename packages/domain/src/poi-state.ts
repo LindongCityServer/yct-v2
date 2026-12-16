@@ -14,6 +14,14 @@ export function transitionPoiSubmissionStatus(
   current: PoiSubmissionStatus,
   next: PoiSubmissionStatus,
 ): StateTransitionResult<PoiSubmissionStatus> {
+  if (!isPoiSubmissionStatus(current)) {
+    return {
+      ok: false,
+      status: current,
+      reason: `POI 投稿状态不合法：${String(current)}`,
+    };
+  }
+
   if (current === next) {
     return { ok: true, status: next };
   }
@@ -27,4 +35,8 @@ export function transitionPoiSubmissionStatus(
   }
 
   return { ok: true, status: next };
+}
+
+function isPoiSubmissionStatus(value: unknown): value is PoiSubmissionStatus {
+  return typeof value === 'string' && Object.hasOwn(poiSubmissionTransitions, value);
 }

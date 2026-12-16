@@ -4,6 +4,8 @@ import { appPath } from './app-paths';
 
 export interface RuntimeConfig {
   siteUrl: string;
+  /** 内部任务访问本机服务的 Origin；不能依赖公网域名与端口猜测。 */
+  internalTaskOrigin: string;
   localAdminAuthEnabled: boolean;
   localAdminUserId: string;
   localAdminUsername: string;
@@ -141,6 +143,9 @@ function resolveRuntimePath(value: string | undefined, fallback?: string): strin
 export function readRuntimeConfig(): RuntimeConfig {
   return {
     siteUrl: emptyToUndefined(process.env.YCT_PUBLIC_SITE_URL) ?? 'http://localhost:3000',
+    internalTaskOrigin:
+      emptyToUndefined(process.env.YCT_INTERNAL_TASK_ORIGIN) ??
+      `http://127.0.0.1:${emptyToUndefined(process.env.PORT) ?? '3300'}`,
     localAdminAuthEnabled:
       process.env.NODE_ENV === 'development' &&
       parseBoolean(process.env.YCT_LOCAL_ADMIN_AUTH_ENABLED, true),

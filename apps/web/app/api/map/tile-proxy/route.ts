@@ -10,6 +10,11 @@ import {
   fillMapTileTemplate,
   type MapTileProxySource,
 } from '../../../../lib/map-tile-templates';
+import {
+  createTileProxyEmptyResponse,
+  createTileProxySuccessHeaders,
+  createTileProxyUnavailableResponse,
+} from '../../../../lib/map-tile-proxy-response';
 import { resolveTileImageResponse } from '../../../../lib/tile-image-response';
 import {
   pickUnminedTileImageFormat,
@@ -22,8 +27,6 @@ export const dynamic = 'force-dynamic';
 const tileCoordinatePattern = /^-?\d+$/;
 /** 上游瓦片超时：避免源站无响应时请求长期占住 Node 进程，拖慢工作台与地图打开。 */
 const upstreamTileTimeoutMs = 10_000;
-const transparentTileSvg =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"></svg>';
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -51,7 +54,7 @@ export async function GET(request: NextRequest) {
           message: '瓦片请求缺少有效参数：需要 source、z、x、y（可选 xd、yd）。',
         },
       },
-      { status: 400 },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
@@ -59,7 +62,7 @@ export async function GET(request: NextRequest) {
   if (!template) {
     return NextResponse.json(
       { meta: { status: 'not_configured', message: '瓦片代理源尚未配置。' } },
-      { status: 404 },
+      { status: 404, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
@@ -71,24 +74,24 @@ export async function GET(request: NextRequest) {
       signal: AbortSignal.timeout(upstreamTileTimeoutMs),
     });
     if (upstreamResponse.status === 404 || upstreamResponse.status === 204) {
-      return createTransparentTileResponse('not-found');
+      return createTileProxyEmptyResponse('not-found');
     }
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
-      return createTransparentTileResponse(`upstream-${upstreamResponse.status}`);
+      return createTileProxyUnavailableResponse(`upstream-${upstreamResponse.status}`);
     }
 
     const image = await resolveTileImageResponse(upstreamResponse);
     if (!image) {
-      return createTransparentTileResponse('invalid-content-type');
+      return createTileProxyUnavailableResponse('invalid-content-type');
     }
 
     return new Response(image.body, {
       status: 200,
-      headers: createTileResponseHeaders(image.contentType, upstreamResponse.headers),
+      headers: createTileProxySuccessHeaders(image.contentType, upstreamResponse.headers),
     });
   } catch {
-    return createTransparentTileResponse('upstream-unavailable');
+    return createTileProxyUnavailableResponse('upstream-unavailable');
   }
 }
 
@@ -206,38 +209,4 @@ async function resolveSourceTemplate(source: MapTileProxySource): Promise<string
   }
 
   return null;
-}
-
-function createTileResponseHeaders(
-  contentType: string,
-  upstreamHeaders?: Headers,
-  emptyReason?: string,
-): Headers {
-  const headers = new Headers({
-    'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
-    'Content-Type': contentType,
-  });
-
-  const etag = upstreamHeaders?.get('etag');
-  if (etag) {
-    headers.set('ETag', etag);
-  }
-
-  const lastModified = upstreamHeaders?.get('last-modified');
-  if (lastModified) {
-    headers.set('Last-Modified', lastModified);
-  }
-
-  if (emptyReason) {
-    headers.set('X-YCT-Tile-Empty', emptyReason);
-  }
-
-  return headers;
-}
-
-function createTransparentTileResponse(emptyReason: string): Response {
-  return new Response(transparentTileSvg, {
-    status: 200,
-    headers: createTileResponseHeaders('image/svg+xml; charset=utf-8', undefined, emptyReason),
-  });
 }

@@ -19,7 +19,6 @@ import {
 } from '../../../../lib/map-transit-line-coordinates';
 import { readTransitLinePoiMarkers } from '../../../../lib/map-transit-line-markers';
 import { enrichMapMarkerPlaceRelations } from '../../../../lib/map-place-relations';
-import { writePublicMapMarkerSnapshot } from '../../../../lib/map-marker-public-snapshot-store';
 import { applyLegacyMapMarkerOverrides } from '../../../../lib/legacy-map-marker-override-store';
 import { readMapSpatialProfile } from '../../../../lib/map-spatial-profile-store';
 import {
@@ -119,7 +118,6 @@ export async function GET() {
       snapshot: mergedSnapshot,
       iconBaseUrl,
     };
-    await writePublicMapMarkerSnapshot(response).catch(() => undefined);
     return NextResponse.json(response);
   } catch (error) {
     const localSnapshot = applyMapMarkerTranslations(
@@ -150,7 +148,6 @@ export async function GET() {
         snapshot: localSnapshot,
         iconBaseUrl,
       };
-      await writePublicMapMarkerSnapshot(response).catch(() => undefined);
       return NextResponse.json(response);
     }
 

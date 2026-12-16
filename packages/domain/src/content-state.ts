@@ -27,10 +27,30 @@ const contentAssetTransitions: Record<ContentAssetStatus, ContentAssetStatus[]> 
   archived: [],
 };
 
+const contentRevisionStatuses = new Set<string>(Object.keys(contentRevisionTransitions));
+const contentAssetStatuses = new Set<string>(Object.keys(contentAssetTransitions));
+
+/** 存储数据可能被手工改坏；状态机读取前先校验，避免索引 undefined 抛 TypeError。 */
+export function isContentRevisionStatus(value: unknown): value is ContentRevisionStatus {
+  return typeof value === 'string' && contentRevisionStatuses.has(value);
+}
+
+export function isContentAssetStatus(value: unknown): value is ContentAssetStatus {
+  return typeof value === 'string' && contentAssetStatuses.has(value);
+}
+
 export function transitionContentRevisionStatus(
   current: ContentRevisionStatus,
   next: ContentRevisionStatus,
 ): StateTransitionResult<ContentRevisionStatus> {
+  if (!isContentRevisionStatus(current) || !isContentRevisionStatus(next)) {
+    return {
+      ok: false,
+      status: current,
+      reason: `内容修订状态数据不合法：${String(current)} → ${String(next)}`,
+    };
+  }
+
   if (current === next) {
     return { ok: true, status: next };
   }
@@ -50,6 +70,14 @@ export function transitionContentAssetStatus(
   current: ContentAssetStatus,
   next: ContentAssetStatus,
 ): StateTransitionResult<ContentAssetStatus> {
+  if (!isContentAssetStatus(current) || !isContentAssetStatus(next)) {
+    return {
+      ok: false,
+      status: current,
+      reason: `内容素材状态数据不合法：${String(current)} → ${String(next)}`,
+    };
+  }
+
   if (current === next) {
     return { ok: true, status: next };
   }
