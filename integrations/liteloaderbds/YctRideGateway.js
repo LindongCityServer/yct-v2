@@ -29,6 +29,9 @@ if (config) {
         config.gatewayUrl,
         {
           'x-yct-ride-gateway-token': config.gatewayToken,
+          // 服务端按 5 分钟窗口校验时间戳，并对 nonce 去重，防止请求被截获后重放。
+          'x-yct-ride-gateway-timestamp': String(Date.now()),
+          'x-yct-ride-gateway-nonce': createUuid(),
         },
         payload,
         'application/json',

@@ -60,10 +60,16 @@ if (-not [string]::IsNullOrWhiteSpace($Now)) {
 }
 
 $jsonBody = $body | ConvertTo-Json -Depth 5
+# 内部任务接口要求时间戳 + 一次性 nonce，防止令牌泄露后无限重放。
+$requestHeaders = @{
+  Authorization = "Bearer $TaskToken"
+  "x-yct-task-timestamp" = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+  "x-yct-task-nonce" = [guid]::NewGuid().ToString()
+}
 $response = Invoke-RestMethod `
   -Method Post `
   -Uri $targetUrl `
-  -Headers @{ Authorization = "Bearer $TaskToken" } `
+  -Headers $requestHeaders `
   -ContentType "application/json; charset=utf-8" `
   -Body $jsonBody
 

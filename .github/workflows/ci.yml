@@ -44,6 +44,9 @@ jobs:
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 
+      - name: Internal token replay regressions
+        run: pnpm internal:replay:check
+
       - name: QQ bot regressions
         run: pnpm qqbot:test
 

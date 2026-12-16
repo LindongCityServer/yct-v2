@@ -4,6 +4,7 @@ import {
   readInternalTaskBoolean,
   readInternalTaskJsonBody,
   readInternalTaskLimit,
+  readInternalTaskNow,
   readInternalTaskString,
 } from '../../../../../lib/internal-task-auth';
 import { runInternalTasks as runInternalTasksWorkflow } from '../../../../../lib/internal-task-runner';
@@ -26,7 +27,7 @@ async function handleInternalTasksRequest(request: NextRequest, source: unknown)
   const sharedLimit = readInternalTaskLimit(source);
   const eventLimit = readInternalTaskLimit(source, 'eventLimit') ?? sharedLimit;
   const pushLimit = readInternalTaskLimit(source, 'pushLimit') ?? sharedLimit;
-  const now = readInternalTaskString(source, 'now');
+  const now = readInternalTaskNow(source);
   const syncOperationsReminders = readInternalTaskBoolean(source, 'syncOperationsReminders') ?? true;
   const forceOperationsReminderRefresh =
     readInternalTaskBoolean(source, 'forceOperationsReminderRefresh') ?? false;

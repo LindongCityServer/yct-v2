@@ -79,6 +79,8 @@ LDPASS_RIDE_CODE_EXPIRES_IN_SECONDS=120
 LDPASS_RIDE_CODE_AUTHORIZATION_EXPIRES_IN_SECONDS=14400
 LDPASS_RIDE_WEBHOOK_SECRET=<ldpass-webhook-secret>
 YCT_RIDE_GATEWAY_TOKEN=<long-random-device-gateway-secret>
+# 仅设备固件尚未升级、无法携带时间戳/nonce 时临时设为 true
+YCT_RIDE_GATEWAY_ALLOW_LEGACY_TOKEN=false
 ```
 
 `LDPASS_RIDE_CODE_VERIFICATION_METHOD` 当前必须使用 `pin`。服务器账号验证仍承担“YCT 账号与 Minecraft 玩家绑定”的身份作用，但不再被误用为延迟扣款确认。
@@ -135,7 +137,7 @@ execute as @p[r=2] run yctgate exit <exit-device-id>
 
 `@p[r=2]` 必须覆盖实际触发区域且避免把远处无关玩家选为最近玩家。插件将执行者的 `realName`、设备 ID、事件 UUID 和服务器时间提交给 YCT。它不会保存卡号、PIN、ldpass API Key 或 Webhook Secret。
 
-插件通过 ScriptEngine HTTP API 的 `x-yct-ride-gateway-token` 请求头发送设备网关令牌；此插件只能指向 HTTPS 的 YCT 地址。YCT 同时接受 JSON 正文中的 `gatewayToken`，供不能设置 Header 的其他桥接程序使用。
+插件通过 ScriptEngine HTTP API 的 `x-yct-ride-gateway-token` 请求头发送设备网关令牌，并同时发送 `x-yct-ride-gateway-timestamp`（毫秒时间戳）与 `x-yct-ride-gateway-nonce`（一次性 UUID）。服务端只接受 5 分钟窗口内的请求，同一 nonce 只处理一次，防止请求被截获后重放；此插件只能指向 HTTPS 的 YCT 地址。YCT 同时接受 JSON 正文中的 `gatewayToken` / `gatewayTimestamp` / `gatewayNonce`，供不能设置 Header 的其他桥接程序使用。尚未升级的设备可临时设置 `YCT_RIDE_GATEWAY_ALLOW_LEGACY_TOKEN=true` 只带令牌放行，升级完成后应关闭。
 
 ## 无插件受限桥接
 
@@ -144,6 +146,8 @@ execute as @p[r=2] run yctgate exit <exit-device-id>
 ```json
 {
   "gatewayToken": "<YCT_RIDE_GATEWAY_TOKEN>",
+  "gatewayTimestamp": "<unix-ms>",
+  "gatewayNonce": "<uuid-v4>",
   "deviceEventId": "<uuid-v4>",
   "deviceId": "<registered-device-id>",
   "operation": "entry",

@@ -15,7 +15,10 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-  const unauthorized = authorizeRideGatewayRequest(request, input.gatewayToken);
+  const unauthorized = authorizeRideGatewayRequest(request, input.gatewayToken, {
+    timestamp: input.gatewayTimestamp,
+    nonce: input.gatewayNonce,
+  });
   if (unauthorized) {
     return unauthorized;
   }
@@ -47,6 +50,8 @@ async function readGateEventBody(request: NextRequest): Promise<{
   playerName: string;
   occurredAt: string;
   gatewayToken?: string;
+  gatewayTimestamp?: string;
+  gatewayNonce?: string;
 } | null> {
   let body: unknown;
   try {
@@ -84,6 +89,8 @@ async function readGateEventBody(request: NextRequest): Promise<{
     playerName,
     occurredAt: new Date(occurredAt).toISOString(),
     gatewayToken: readOptionalString(record.gatewayToken, 1, 512),
+    gatewayTimestamp: readOptionalString(record.gatewayTimestamp, 1, 64),
+    gatewayNonce: readOptionalString(record.gatewayNonce, 1, 200),
   };
 }
 

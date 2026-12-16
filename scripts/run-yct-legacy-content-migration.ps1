@@ -137,10 +137,16 @@ Write-Host "- Legacy HTML directory: $legacyContentRoot ($($legacyHtmlFiles.Coun
 Write-Host "- Endpoint: $targetUrl"
 
 try {
+  # 内部任务接口要求时间戳 + 一次性 nonce，防止令牌泄露后无限重放。
+  $requestHeaders = @{
+    Authorization = "Bearer $resolvedTaskToken"
+    "x-yct-task-timestamp" = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+    "x-yct-task-nonce" = [guid]::NewGuid().ToString()
+  }
   $response = Invoke-RestMethod `
     -Method Post `
     -Uri $targetUrl `
-    -Headers @{ Authorization = "Bearer $resolvedTaskToken" } `
+    -Headers $requestHeaders `
     -ContentType "application/json; charset=utf-8" `
     -Body $body
 } catch {

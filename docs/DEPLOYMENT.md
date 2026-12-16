@@ -189,10 +189,16 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\init-yct-admin.ps1 -LdpassUserId
 Invoke-RestMethod `
   -Method Post `
   -Uri "https://yct.shangxiaoguan.top/api/internal/operations/reminders/sync" `
-  -Headers @{ Authorization = "Bearer <YCT_INTERNAL_TASK_TOKEN>" } `
+  -Headers @{
+    Authorization = "Bearer <YCT_INTERNAL_TASK_TOKEN>"
+    "x-yct-task-timestamp" = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+    "x-yct-task-nonce" = [guid]::NewGuid().ToString()
+  } `
   -ContentType "application/json" `
   -Body '{"force":"false"}'
 ```
+
+内部任务接口要求 `x-yct-task-timestamp` 与 `x-yct-task-nonce`：时间戳必须落在服务端 5 分钟窗口内，同一 nonce 在窗口内只能使用一次，否则返回 401。仓库内的调用脚本已统一携带这两个头。
 
 说明：
 
