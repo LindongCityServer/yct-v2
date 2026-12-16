@@ -247,6 +247,7 @@ export function OperationsHome({
                     decoding="async"
                     deferPlaceholder={!isActive}
                     fetchPriority={isActive ? 'high' : 'low'}
+                    maxDisplayWidth={1920}
                   />
                 ) : null}
                 <div className="hero-copy">
@@ -599,6 +600,7 @@ function FeedList({ items, t }: Readonly<{ items: OperationsFeedItem[]; t: Trans
                 loading="lazy"
                 decoding="async"
                 fetchPriority="low"
+                maxDisplayWidth={640}
               />
             ) : (
               <span className="material-symbols-outlined">

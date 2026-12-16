@@ -1,7 +1,9 @@
 /* 从 apps/web/app/globals.css 按顺序拆出（10-base）：本文件顺序参与全局级联，勿调换 layout.tsx 的 import 顺序。 */
 @font-face {
   font-family: 'HarmonyOS Sans SC';
-  src: url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Regular.ttf') format('truetype');
+  src:
+    url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Regular.woff2') format('woff2'),
+    url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Regular.ttf') format('truetype');
   font-display: swap;
   font-style: normal;
   font-weight: 400;
@@ -9,7 +11,9 @@
 
 @font-face {
   font-family: 'HarmonyOS Sans SC';
-  src: url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Medium.ttf') format('truetype');
+  src:
+    url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Medium.woff2') format('woff2'),
+    url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Medium.ttf') format('truetype');
   font-display: swap;
   font-style: normal;
   font-weight: 500 600;
@@ -17,7 +21,9 @@
 
 @font-face {
   font-family: 'HarmonyOS Sans SC';
-  src: url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Bold.ttf') format('truetype');
+  src:
+    url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Bold.woff2') format('woff2'),
+    url('../fonts/harmonyos-sans/HarmonyOS_Sans_SC_Bold.ttf') format('truetype');
   font-display: swap;
   font-style: normal;
   font-weight: 700 900;
@@ -25,7 +31,9 @@
 
 @font-face {
   font-family: 'Telegraph Handwriting';
-  src: url('/fonts/telegraph/telegraph-handwriting.ttf') format('truetype');
+  src:
+    url('../fonts/telegraph/telegraph-handwriting.woff2') format('woff2'),
+    url('/fonts/telegraph/telegraph-handwriting.ttf') format('truetype');
   font-display: swap;
   font-style: normal;
   font-weight: 400;
@@ -33,7 +41,9 @@
 
 @font-face {
   font-family: 'Telegraph Dot Matrix';
-  src: url('/fonts/telegraph/telegraph-dot-matrix.otf') format('opentype');
+  src:
+    url('../fonts/telegraph/telegraph-dot-matrix.woff2') format('woff2'),
+    url('/fonts/telegraph/telegraph-dot-matrix.otf') format('opentype');
   font-display: swap;
   font-style: normal;
   font-weight: 400;
@@ -42,7 +52,9 @@
 /* 怀旧楼牌使用的金书宋体：浏览器预览通过系统字体渲染，导出仍由服务端转成路径。 */
 @font-face {
   font-family: 'YctChillJinshuSong';
-  src: url('/fonts/chill-jinshu-song-wide-bold.otf') format('opentype');
+  src:
+    url('../fonts/chill-jinshu-song-wide-bold.woff2') format('woff2'),
+    url('/fonts/chill-jinshu-song-wide-bold.otf') format('opentype');
   font-display: swap;
   font-style: normal;
   font-weight: 400;
@@ -5605,7 +5617,9 @@ img.map-player-list-avatar.is-offline {
 /* 呼和浩特：传统蒙古文（胡都木文）竖排站名 / 线路名 */
 @font-face {
   font-family: 'Noto Sans Mongolian';
-  src: url('../fonts/noto-sans-mongolian/NotoSansMongolian-Regular.ttf') format('truetype');
+  src:
+    url('../fonts/noto-sans-mongolian/NotoSansMongolian-Regular.woff2') format('woff2'),
+    url('../fonts/noto-sans-mongolian/NotoSansMongolian-Regular.ttf') format('truetype');
   font-display: swap;
   font-style: normal;
   font-weight: 400;

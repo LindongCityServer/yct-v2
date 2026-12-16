@@ -41,6 +41,9 @@ jobs:
       - name: POI area kind regressions
         run: pnpm poi:area-kind:check
 
+      - name: Asset payload budget
+        run: pnpm assets:budget:check
+
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 
