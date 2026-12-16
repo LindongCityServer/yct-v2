@@ -32,6 +32,10 @@ const nextConfig = {
   assetPrefix: normalizedBasePath || undefined,
   env: {
     NEXT_PUBLIC_YCT_BASE_PATH: normalizedBasePath,
+    // content-assets 不在 public 里，优化器只能抓同源绝对地址；构建期把公开站点地址
+    // 注入客户端，SSR 与 CSR 才能算出同一个优化地址（未配置时两边都回退原图）。
+    NEXT_PUBLIC_YCT_PUBLIC_SITE_URL:
+      process.env.NEXT_PUBLIC_YCT_PUBLIC_SITE_URL ?? process.env.YCT_PUBLIC_SITE_URL ?? '',
     NEXT_PUBLIC_YCT_RELEASE_VERSION: releaseManifest.currentVersion,
     YCT_RELEASE_MANIFEST: JSON.stringify(releaseManifest),
   },

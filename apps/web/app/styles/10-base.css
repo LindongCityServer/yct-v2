@@ -49,16 +49,9 @@
   font-weight: 400;
 }
 
-/* 怀旧楼牌使用的金书宋体：浏览器预览通过系统字体渲染，导出仍由服务端转成路径。 */
-@font-face {
-  font-family: 'YctChillJinshuSong';
-  src:
-    url('../fonts/chill-jinshu-song-wide-bold.woff2') format('woff2'),
-    url('/fonts/chill-jinshu-song-wide-bold.otf') format('opentype');
-  font-display: swap;
-  font-style: normal;
-  font-weight: 400;
-}
+/* 怀旧楼牌使用的金书宋体：源码 OTF 的 format 14 cmap 不合法（OTS 拒绝），
+   浏览器即便下载也会丢弃并回退系统字体，因此不再声明 @font-face；
+   浏览器预览按系统字体渲染，导出仍由服务端用 public/fonts 的 OTF 转成路径。 */
 
 @font-face {
   font-family: 'Material Symbols Outlined';
