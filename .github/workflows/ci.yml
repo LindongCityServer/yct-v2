@@ -32,6 +32,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Assert Node.js runtime meets engines
+        run: |
+          node -v
+          pnpm engines:check
+
       - name: Typecheck
         run: pnpm typecheck
 
