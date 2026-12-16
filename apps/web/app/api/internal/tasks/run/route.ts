@@ -28,7 +28,8 @@ async function handleInternalTasksRequest(request: NextRequest, source: unknown)
   const eventLimit = readInternalTaskLimit(source, 'eventLimit') ?? sharedLimit;
   const pushLimit = readInternalTaskLimit(source, 'pushLimit') ?? sharedLimit;
   const now = readInternalTaskNow(source);
-  const syncOperationsReminders = readInternalTaskBoolean(source, 'syncOperationsReminders') ?? true;
+  const syncOperationsReminders =
+    readInternalTaskBoolean(source, 'syncOperationsReminders') ?? true;
   const forceOperationsReminderRefresh =
     readInternalTaskBoolean(source, 'forceOperationsReminderRefresh') ?? false;
   const actorId = readInternalTaskString(source, 'actorId');
