@@ -169,6 +169,8 @@ export interface RoutePlanOption {
   arrivalSortMinutes?: number;
   /** 可直接用于路线导航的结构化子段与动作点；仅步行/打车等路面方案提供。 */
   navigation?: RouteNavigationPlan;
+  /** 方案总里程相对起终点直线距离的绕行比例，供统一评分惩罚过度绕行。 */
+  detourRatio?: number;
 }
 
 export interface RoutePlanRoadLabel {

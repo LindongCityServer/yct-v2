@@ -18,6 +18,7 @@ import {
 import { findActiveAdminByLdpassUserId } from '../../../../lib/admin-membership-store';
 import { readAdminMembershipDirectory } from '../../../../lib/admin-membership-workflow';
 import { publishDomainEvent } from '../../../../lib/app-event-bus';
+import { findYctUserLinkByLdpassUserId } from '../../../../lib/yct-user-link-store';
 import { formatValidationErrorMessage } from '../../../../lib/validation-error-message';
 
 export const dynamic = 'force-dynamic';
@@ -46,17 +47,23 @@ export async function GET(request: NextRequest) {
   }
 
   const ownerLdpassUserId = wantsAll ? undefined : requestedOwner || admin.ldpassUserId;
-  const records = await listAdminApiTokens({ ownerLdpassUserId });
+  const [records, viewerLink] = await Promise.all([
+    listAdminApiTokens({ ownerLdpassUserId }),
+    findYctUserLinkByLdpassUserId(admin.ldpassUserId).catch(() => undefined),
+  ]);
   const items: AdminApiTokenListItem[] = records.map((record) => ({
     ...toAdminApiTokenSummary(record),
     status: getAdminApiTokenStatus(record),
   }));
+  const viewerServerAccountName = viewerLink?.serverAccountNameSnapshot?.trim();
   const response: AdminApiTokenListResponse = {
     items,
     viewer: {
       ldpassUserId: admin.ldpassUserId,
       username: admin.username,
       role: admin.membership.role,
+      ...(viewerServerAccountName ? { serverAccountName: viewerServerAccountName } : {}),
+      ...(viewerLink ? { serverAccountVerified: viewerLink.serverAccountVerifiedSnapshot } : {}),
     },
     canManageOthers,
     scope: wantsAll ? 'all' : 'self',

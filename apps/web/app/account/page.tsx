@@ -63,6 +63,11 @@ function normalizeAuthStatus(value: string) {
     'session_unavailable',
     'session_error',
     'ldpass_not_configured',
+    'local_token_missing',
+    'local_token_invalid',
+    'local_token_forbidden',
+    'local_token_not_personal',
+    'local_token_verify_failed',
   ] as const;
 
   return knownStatuses.find((status) => status === value);

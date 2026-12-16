@@ -3,6 +3,7 @@ import { formatReferenceDate, type AssistantRetrieval } from './retrieval';
 import { resolveMaterialWorkspace } from './material-workspaces';
 import type { AssistantProvider } from './providers';
 import type { AssistantPreviousReference } from './conversation';
+import { isAssistantNavigationPagePath } from './intent';
 import type { ScheduleIntent } from './schedule-intent';
 
 export interface AssistantChatMessage {
@@ -38,12 +39,93 @@ export interface AssistantPageHighlight {
   detail?: string;
 }
 
+export type AssistantNavigationPhase = 'prepare' | 'running' | 'paused' | 'arrived';
+export type AssistantNavigationMode = 'walk' | 'taxi';
+export type AssistantNavigationVoiceMode = 'off' | 'concise' | 'standard' | 'detailed';
+export type AssistantNavigationPositionSource = 'live' | 'simulated';
+export type AssistantNavigationPresence = 'online' | 'offline';
+/** 目前只有自动重新规划成功的通知。 */
+export type AssistantNavigationRouteEvent = 'replanned';
+
+export interface AssistantNavigationEndpoint {
+  label: string;
+  /** 地图坐标 [x, z]，单位地图格。 */
+  coordinate: [number, number];
+}
+
+export interface AssistantNavigationProgress {
+  distance: number;
+  totalDistance: number;
+  remainingDistance: number;
+  remainingMinutes: number;
+  /** 0 基下标；提示词里展示为 index + 1 / legCount。 */
+  legIndex: number;
+  legCount: number;
+  /** 0 基下标；提示词里展示为 index + 1 / stepCount。 */
+  stepIndex: number;
+  stepCount: number;
+}
+
+export interface AssistantNavigationNextAction {
+  label: string;
+  /** 动作要进入的道路名（不是当前所在道路）。 */
+  roadLabel?: string;
+  /** 距离下一动作还有多少格。 */
+  distance: number;
+  followingLabel?: string;
+  followingDistance?: number;
+}
+
+export interface AssistantNavigationPosition {
+  x: number;
+  z: number;
+  /** 位置观测时间（ISO 字符串）。 */
+  observedAt: string;
+  ageSeconds: number;
+  presence?: AssistantNavigationPresence;
+  stale?: boolean;
+  source: AssistantNavigationPositionSource;
+}
+
+export interface AssistantNavigationOffRoute {
+  distance: number;
+  suspectedWrongWay?: boolean;
+}
+
+/**
+ * `/map/navigate` 导航页在每次问一问请求里带上的当前导航快照。
+ *
+ * 只作提示词/只读工具资料，不用于授权、计费或账号判断；导航页只在网页端提供，
+ * QQ 渠道不会接收该字段。模拟导航的 position.source 必须是 `simulated`。
+ */
+export interface AssistantNavigationContext {
+  phase: AssistantNavigationPhase;
+  simulated: boolean;
+  mode: AssistantNavigationMode;
+  optionId?: string;
+  title?: string;
+  summary?: string;
+  roadLabels?: string[];
+  /** 当前所在道路（不是下一动作要进入的道路）。 */
+  currentRoadLabel?: string;
+  origin: AssistantNavigationEndpoint;
+  destination: AssistantNavigationEndpoint;
+  progress: AssistantNavigationProgress;
+  nextAction?: AssistantNavigationNextAction;
+  voiceMode: AssistantNavigationVoiceMode;
+  position?: AssistantNavigationPosition;
+  offRoute?: AssistantNavigationOffRoute;
+  routeEvent?: AssistantNavigationRouteEvent;
+}
+
 export interface AssistantPageContext {
   pathname: string;
   title: string;
   search: string;
   /** 当前页面正在查看的线路、站点或地点，由页面主动上报。 */
   highlights?: AssistantPageHighlight[];
+  /** 仅 `/map/navigate` 的导航页提供；其他页面、QQ 渠道会被服务端丢弃。 */
+  navigation?: AssistantNavigationContext;
 }
 
 export type AssistantProviderErrorKind =
@@ -140,6 +222,509 @@ export function buildAssistantChannelPrompt(channel: AssistantChannel): string {
   ].join('\n');
 }
 
+const maximumNavigationCoordinate = 100_000;
+const maximumNavigationDistance = 1_000_000;
+const maximumNavigationAgeSeconds = 604_800;
+const maximumNavigationRoadLabels = 6;
+const maximumPageHighlights = 4;
+
+/**
+ * 取得当前生效的导航上下文：只有 `/map/navigate` 的 `page.navigation` 才算数。
+ * 页面上下文只作提示词/只读工具资料，不能用于授权或计费。
+ */
+export function resolveAssistantNavigationContext(
+  page: AssistantPageContext | undefined,
+): AssistantNavigationContext | undefined {
+  if (!page || !isAssistantNavigationPagePath(page.pathname)) {
+    return undefined;
+  }
+  return page.navigation;
+}
+
+/**
+ * 服务端白名单归一 `page.navigation`：枚举、有限数字、坐标范围、字符串长度与数组长度。
+ * 未知字段一律丢弃；核心字段（阶段/模式/起终点/进度/播报模式/是否模拟）缺失或非法时
+ * 整个 navigation 丢弃，宁可没有导航上下文也不展示错误状态。
+ */
+export function normalizeAssistantNavigationContext(
+  value: unknown,
+): AssistantNavigationContext | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const phase = record.phase;
+  if (phase !== 'prepare' && phase !== 'running' && phase !== 'paused' && phase !== 'arrived') {
+    return undefined;
+  }
+  if (typeof record.simulated !== 'boolean') {
+    return undefined;
+  }
+  const simulated = record.simulated;
+  const mode = record.mode;
+  if (mode !== 'walk' && mode !== 'taxi') {
+    return undefined;
+  }
+  const voiceMode = record.voiceMode;
+  if (
+    voiceMode !== 'off' &&
+    voiceMode !== 'concise' &&
+    voiceMode !== 'standard' &&
+    voiceMode !== 'detailed'
+  ) {
+    return undefined;
+  }
+  const origin = normalizeNavigationEndpoint(record.origin, '起点');
+  const destination = normalizeNavigationEndpoint(record.destination, '终点');
+  const progress = normalizeNavigationProgress(record.progress);
+  if (!origin || !destination || !progress) {
+    return undefined;
+  }
+
+  const optionId = sanitizeContextString(record.optionId, 160);
+  const title = sanitizeContextString(record.title, 160);
+  const summary = sanitizeContextString(record.summary, 300);
+  const currentRoadLabel = sanitizeContextString(record.currentRoadLabel, 60);
+  const roadLabels = normalizeNavigationRoadLabels(record.roadLabels);
+  const nextAction = normalizeNavigationNextAction(record.nextAction);
+  const position = normalizeNavigationPosition(record.position, simulated);
+  const offRoute = normalizeNavigationOffRoute(record.offRoute);
+  const routeEvent = record.routeEvent === 'replanned' ? 'replanned' : undefined;
+
+  return {
+    phase,
+    simulated,
+    mode,
+    voiceMode,
+    origin,
+    destination,
+    progress,
+    ...(optionId ? { optionId } : {}),
+    ...(title ? { title } : {}),
+    ...(summary ? { summary } : {}),
+    ...(currentRoadLabel ? { currentRoadLabel } : {}),
+    ...(roadLabels.length > 0 ? { roadLabels } : {}),
+    ...(nextAction ? { nextAction } : {}),
+    ...(position ? { position } : {}),
+    ...(offRoute ? { offRoute } : {}),
+    ...(routeEvent ? { routeEvent } : {}),
+  };
+}
+
+/** 白名单归一整个页面上下文；`page.navigation` 仅在 `/map/navigate` 且允许时保留。 */
+export function normalizeAssistantPageContext(
+  value: unknown,
+  options: { allowNavigation?: boolean } = {},
+): AssistantPageContext | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const candidate = value as Record<string, unknown>;
+  const pathname = sanitizeContextString(candidate.pathname, 200);
+  const title = sanitizeContextString(candidate.title, 200);
+  const search = sanitizeContextString(candidate.search, 500);
+  const highlights = normalizePageHighlights(candidate.highlights);
+  const navigation =
+    options.allowNavigation !== false && isAssistantNavigationPagePath(pathname)
+      ? normalizeAssistantNavigationContext(candidate.navigation)
+      : undefined;
+  if (!pathname && !title && !search && highlights.length === 0 && !navigation) {
+    return undefined;
+  }
+
+  return {
+    pathname,
+    title,
+    search,
+    ...(highlights.length > 0 ? { highlights } : {}),
+    ...(navigation ? { navigation } : {}),
+  };
+}
+
+function normalizeNavigationEndpoint(
+  value: unknown,
+  fallbackLabel: string,
+): AssistantNavigationEndpoint | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const coordinate = normalizeNavigationCoordinate(record.coordinate);
+  if (!coordinate) {
+    return undefined;
+  }
+  return {
+    label: sanitizeContextString(record.label, 80) || fallbackLabel,
+    coordinate,
+  };
+}
+
+function normalizeNavigationCoordinate(value: unknown): [number, number] | undefined {
+  if (!Array.isArray(value) || value.length !== 2) {
+    return undefined;
+  }
+  const [x, z] = value;
+  if (!isNavigationCoordinateValue(x) || !isNavigationCoordinateValue(z)) {
+    return undefined;
+  }
+  return [roundNavigationCoordinate(x), roundNavigationCoordinate(z)];
+}
+
+function isNavigationCoordinateValue(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    Math.abs(value) <= maximumNavigationCoordinate
+  );
+}
+
+function roundNavigationCoordinate(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function normalizeNavigationProgress(value: unknown): AssistantNavigationProgress | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const distance = clampNavigationNumber(record.distance, 0, maximumNavigationDistance);
+  const totalDistance = clampNavigationNumber(record.totalDistance, 0, maximumNavigationDistance);
+  const remainingDistance = clampNavigationNumber(
+    record.remainingDistance,
+    0,
+    maximumNavigationDistance,
+  );
+  const remainingMinutes = clampNavigationNumber(record.remainingMinutes, 0, 10_000);
+  // 准备态可能还没有步骤（前端允许 count=0）；缺失或非数字才丢弃整个导航上下文。
+  const legCount = clampNavigationInteger(record.legCount, 0, 999);
+  const stepCount = clampNavigationInteger(record.stepCount, 0, 999);
+  if (
+    distance === undefined ||
+    totalDistance === undefined ||
+    remainingDistance === undefined ||
+    remainingMinutes === undefined ||
+    legCount === undefined ||
+    stepCount === undefined
+  ) {
+    return undefined;
+  }
+  // 0 基下标：count 已知且 >0 时收敛到有效范围，避免提示词出现“第 9/3 段”。
+  const legIndex = clampNavigationInteger(record.legIndex, 0, Math.max(0, legCount - 1));
+  const stepIndex = clampNavigationInteger(record.stepIndex, 0, Math.max(0, stepCount - 1));
+  if (legIndex === undefined || stepIndex === undefined) {
+    return undefined;
+  }
+  return {
+    distance: roundNavigationNumber(distance),
+    totalDistance: roundNavigationNumber(totalDistance),
+    remainingDistance: roundNavigationNumber(remainingDistance),
+    remainingMinutes: roundNavigationNumber(remainingMinutes),
+    legIndex,
+    legCount,
+    stepIndex,
+    stepCount,
+  };
+}
+
+function normalizeNavigationNextAction(value: unknown): AssistantNavigationNextAction | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const label = sanitizeContextString(record.label, 120);
+  const distance = clampNavigationNumber(record.distance, 0, maximumNavigationDistance);
+  if (!label || distance === undefined) {
+    return undefined;
+  }
+  const roadLabel = sanitizeContextString(record.roadLabel, 60);
+  const followingLabel = sanitizeContextString(record.followingLabel, 120);
+  const followingDistance = clampNavigationNumber(
+    record.followingDistance,
+    0,
+    maximumNavigationDistance,
+  );
+  return {
+    label,
+    distance: roundNavigationNumber(distance),
+    ...(roadLabel ? { roadLabel } : {}),
+    ...(followingLabel ? { followingLabel } : {}),
+    ...(followingDistance === undefined
+      ? {}
+      : { followingDistance: roundNavigationNumber(followingDistance) }),
+  };
+}
+
+function normalizeNavigationPosition(
+  value: unknown,
+  simulated: boolean,
+): AssistantNavigationPosition | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  if (!isNavigationCoordinateValue(record.x) || !isNavigationCoordinateValue(record.z)) {
+    return undefined;
+  }
+  const observedAt = sanitizeContextString(record.observedAt, 40);
+  if (!observedAt || Number.isNaN(Date.parse(observedAt))) {
+    return undefined;
+  }
+  const ageSeconds = clampNavigationNumber(record.ageSeconds, 0, maximumNavigationAgeSeconds);
+  if (ageSeconds === undefined) {
+    return undefined;
+  }
+  const source =
+    record.source === 'live' || record.source === 'simulated' ? record.source : undefined;
+  if (!source) {
+    return undefined;
+  }
+  const presence =
+    record.presence === 'online' || record.presence === 'offline' ? record.presence : undefined;
+  const stale = typeof record.stale === 'boolean' ? record.stale : undefined;
+  return {
+    x: roundNavigationCoordinate(record.x),
+    z: roundNavigationCoordinate(record.z),
+    observedAt,
+    ageSeconds: Math.round(ageSeconds),
+    ...(presence ? { presence } : {}),
+    ...(stale === undefined ? {} : { stale }),
+    // 模拟导航永远不能把位置标成实时；实时导航保留调用方给出来源（可能是过期/模拟兜底）。
+    source: simulated ? 'simulated' : source,
+  };
+}
+
+function normalizeNavigationOffRoute(value: unknown): AssistantNavigationOffRoute | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const distance = clampNavigationNumber(record.distance, 0, maximumNavigationDistance);
+  if (distance === undefined) {
+    return undefined;
+  }
+  const suspectedWrongWay =
+    typeof record.suspectedWrongWay === 'boolean' ? record.suspectedWrongWay : undefined;
+  if (distance <= 0 && suspectedWrongWay !== true) {
+    return undefined;
+  }
+  return {
+    distance: roundNavigationNumber(distance),
+    ...(suspectedWrongWay === undefined ? {} : { suspectedWrongWay }),
+  };
+}
+
+function normalizeNavigationRoadLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value.slice(0, maximumNavigationRoadLabels)) {
+    const label = sanitizeContextString(item, 60);
+    if (!label || seen.has(label)) {
+      continue;
+    }
+    seen.add(label);
+    labels.push(label);
+  }
+  return labels;
+}
+
+function normalizePageHighlights(value: unknown): AssistantPageHighlight[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const highlights: AssistantPageHighlight[] = [];
+  for (const item of value.slice(0, maximumPageHighlights)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const kind = sanitizeContextString(record.kind, 24);
+    const title = sanitizeContextString(record.title, 120);
+    if (!title) {
+      continue;
+    }
+    const detail = sanitizeContextString(record.detail, 600);
+    highlights.push({ kind: kind || 'unknown', title, ...(detail ? { detail } : {}) });
+  }
+  return highlights;
+}
+
+function clampNavigationNumber(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function clampNavigationInteger(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  return Math.min(maximum, Math.max(minimum, Math.round(value)));
+}
+
+function roundNavigationNumber(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function sanitizeContextString(value: unknown, maximumLength: number): string {
+  return typeof value === 'string'
+    ? value
+        .replace(/[\u0000-\u001f\u007f]/g, '')
+        .trim()
+        .slice(0, maximumLength)
+    : '';
+}
+
+const navigationPhaseLabels: Record<AssistantNavigationPhase, string> = {
+  prepare: '准备中（导航尚未开始）',
+  running: '导航中',
+  paused: '已暂停',
+  arrived: '已到达',
+};
+
+const navigationModeLabels: Record<AssistantNavigationMode, string> = {
+  walk: '步行',
+  taxi: '打车',
+};
+
+const navigationVoiceModeLabels: Record<AssistantNavigationVoiceMode, string> = {
+  off: '关闭',
+  concise: '简洁',
+  standard: '标准',
+  detailed: '详细',
+};
+
+/** 把导航快照格式化成提示词块；没有导航上下文时返回空串。 */
+export function buildAssistantNavigationContextBlock(
+  navigation: AssistantNavigationContext | undefined,
+): string {
+  if (!navigation) {
+    return '';
+  }
+  const { progress } = navigation;
+  const lines: string[] = [
+    '当前导航（本轮上下文；导航状态与进度以此为准，历史对话中的旧进度、旧位置已过期）：',
+    `- 模式：${
+      navigation.simulated
+        ? '模拟导航（按估算速度演示，不代表玩家真实位置）'
+        : '实时导航（跟随玩家实时位置）'
+    }；阶段：${navigationPhaseLabels[navigation.phase]}；方式：${navigationModeLabels[navigation.mode]}`,
+  ];
+  const routeText = [navigation.title, navigation.summary].filter(Boolean).join('；');
+  if (routeText) {
+    lines.push(`- 路线：${routeText}`);
+  }
+  lines.push(`- 起点：${navigation.origin.label}；终点：${navigation.destination.label}`);
+  if (navigation.currentRoadLabel) {
+    lines.push(`- 当前所在道路：${navigation.currentRoadLabel}`);
+  }
+  if (navigation.roadLabels && navigation.roadLabels.length > 0) {
+    lines.push(`- 沿途道路：${navigation.roadLabels.join('、')}`);
+  }
+  // 准备态可能还没有步骤（count=0）；此时不展示“第 1/0 段/步”。
+  const progressPositionParts: string[] = [];
+  if (progress.legCount > 0) {
+    progressPositionParts.push(`当前第 ${progress.legIndex + 1}/${progress.legCount} 段`);
+  }
+  if (progress.stepCount > 0) {
+    progressPositionParts.push(`第 ${progress.stepIndex + 1}/${progress.stepCount} 步`);
+  }
+  lines.push(
+    `- 进度：已走约 ${Math.round(progress.distance)} 格 / 全程约 ${Math.round(progress.totalDistance)} 格；距终点约 ${Math.round(progress.remainingDistance)} 格、约 ${Math.round(progress.remainingMinutes)} 分钟${
+      progressPositionParts.length > 0 ? `；${progressPositionParts.join('、')}` : ''
+    }`,
+  );
+  if (navigation.nextAction) {
+    const nextAction = navigation.nextAction;
+    let line = `- 下一动作：约 ${Math.round(nextAction.distance)} 格后${nextAction.label}`;
+    if (nextAction.roadLabel && !nextAction.label.includes(nextAction.roadLabel)) {
+      line += `（进入${nextAction.roadLabel}）`;
+    }
+    if (nextAction.followingLabel) {
+      line += `；随后${nextAction.followingLabel}${
+        nextAction.followingDistance === undefined
+          ? ''
+          : `（约 ${Math.round(nextAction.followingDistance)} 格后）`
+      }`;
+    }
+    lines.push(line);
+  } else if (navigation.phase !== 'arrived') {
+    lines.push('- 下一动作：未提供');
+  }
+  lines.push(`- 位置：${formatNavigationPositionForPrompt(navigation)}`);
+  if (navigation.offRoute) {
+    lines.push(
+      `- 偏航：已偏离路线约 ${Math.round(navigation.offRoute.distance)} 格${
+        navigation.offRoute.suspectedWrongWay
+          ? '，疑似方向相反（可能走反，只提示“看起来/疑似”，不要断言精确朝向）'
+          : ''
+      }`,
+    );
+  }
+  if (navigation.routeEvent === 'replanned') {
+    lines.push('- 最近事件：本轮导航已按当前位置重新规划路线（routeEvent=replanned）');
+  }
+  lines.push(`- 播报：${navigationVoiceModeLabels[navigation.voiceMode]}`);
+  lines.push(
+    '导航作答规则（以下规则覆盖前面的引用编号、Markdown、卡片、追问与长度要求；本轮只输出一句话）：',
+  );
+  lines.push(
+    '1. 只依据上面的“当前导航”和本轮用户问题回答导航状态；以本轮上下文为准，历史中的旧进度、旧位置已过期，不要沿用或混用；若同时给出“账号最后记录位置”，它仅供参考，一律以本轮导航位置为准；没有提供的路名、距离、转向、播报状态不要编造，缺失就直说“未提供/无法确定”。',
+  );
+  lines.push(
+    '2. 只给 1 句、约 60–80 字（最多不超过 90 字）；需要并列时用分号分成两小句；先给结论；不要 Markdown、列表、标题、粗体、代码块、引用编号 [1]、```ui 卡片指令和 [[followups]] 行。',
+  );
+  lines.push(
+    '3. 模拟导航必须明确说“模拟”（模拟进度/模拟位置不是真实定位）；实时位置已过期、离线或未提供时必须明说，不能把旧位置或账号最后位置说成实时位置，也不要基于过期/离线位置判断到达或给出精确剩余；偏航时先说明已偏离约多少格并建议重新规划或回到路线，不要继续按下一动作指路；阶段为准备中时说导航尚未开始，已到达时说已到达。',
+  );
+  lines.push(
+    '4. 不执行任何动作：用户要求你改目的地、切换或重新规划路线、切换实时/模拟模式、开关/切换播报、暂停/继续、退出或开始导航、开关自动重新规划时，只用一句话说明当前不支持由问一问代为操作（例如请用导航页按钮、在“更多”里调整或返回路线规划；导航自身的偏航自动重新规划除外，可说明其状态）；不要假装已经执行。若用户问“怎么操作”，按当前页面能力简短说明，不要套用“不支持”。',
+  );
+  lines.push(
+    '5. “下个路口/下一段/还剩多远/还要多久/是不是走反/终点在哪/播报关了吗”等导航中的问题，先依据当前导航上下文回答；不要因为“下个路口/下一段”调用 plan_route、plan_navigation 重新规划，也不要声称缺少账号位置或要求用户重新定位。',
+  );
+  lines.push(
+    '6. 需要外部资料（如沿途/附近地点、公告）时可以调用只读工具，但只把工具结果压缩成符合第 2 条的短结论；不要输出工具引用编号、卡片指令或追问。',
+  );
+  lines.push(
+    '7. 用户问“我附近/附近有什么/终点附近有什么”时，以本轮导航位置或导航终点为锚点：模拟位置要说明是模拟；实时位置过期/离线要说明；不要用账号最后记录位置代替模拟进度。用户问“我在哪”时，若当前导航是模拟的，必须说明这是模拟进度/模拟位置。',
+  );
+  lines.push(
+    '8. 不要主动复述 X/Z 坐标，除非用户明确问坐标；回答里只给地名、道路、距离（格）和分钟。',
+  );
+  return lines.join('\n');
+}
+
+function formatNavigationPositionForPrompt(navigation: AssistantNavigationContext): string {
+  const position = navigation.position;
+  if (!position) {
+    return navigation.phase === 'prepare'
+      ? '未提供当前位置（导航尚未开始）'
+      : '未提供当前位置（位置暂不可用）';
+  }
+  const simulatedPosition = navigation.simulated || position.source === 'simulated';
+  if (simulatedPosition) {
+    return `模拟位置 X ${position.x}，Z ${position.z}（模拟进度，不是玩家真实位置；记录时间 ${position.observedAt}，约 ${Math.round(position.ageSeconds)} 秒前）`;
+  }
+  const presence =
+    position.presence === 'online' ? '在线' : position.presence === 'offline' ? '离线' : '未知';
+  const stale = position.stale === true || position.ageSeconds > 30;
+  const aging = !stale && position.ageSeconds > 15;
+  const state = stale ? '已过期' : aging ? '偏旧（可能已过期）' : '新鲜';
+  return `实时位置 X ${position.x}，Z ${position.z}；更新于 ${position.observedAt}（约 ${Math.round(position.ageSeconds)} 秒前）；玩家状态：${presence}；位置状态：${state}`;
+}
+
 /**
  * 易变上下文：当前时间、提问者身份、当前页面与检索资料。
  * 由调用方拼到用户消息末尾，保证系统提示与历史记录构成稳定的可缓存前缀。
@@ -176,6 +761,10 @@ export function buildAssistantContextBlock(input: {
         .filter(Boolean)
         .join('\n')
     : '当前页面：未知。';
+  // 导航页才有导航块；导航规则会覆盖引用、Markdown、卡片与长度要求。
+  const navigationBlock = buildAssistantNavigationContextBlock(
+    resolveAssistantNavigationContext(page),
+  );
 
   const previousReferenceBlock =
     previousReferences.length > 0
@@ -208,6 +797,7 @@ export function buildAssistantContextBlock(input: {
     `当前时间是 ${formatBeijingNow()}（北京时间）。`,
     viewerPrompt,
     pageBlock,
+    navigationBlock,
     previousReferenceBlock,
     scheduleBlock,
     [

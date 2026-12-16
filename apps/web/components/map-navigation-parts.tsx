@@ -14,6 +14,7 @@ import type {
 import { Button, ButtonLink, IconButton } from './ui/button';
 import { Modal } from './ui/modal';
 import { SegmentedControl } from './ui/segmented-control';
+import { SwitchControl } from './ui/switch';
 
 const speedOptions = [1, 2, 4, 8] as const;
 type NavigationSpeed = (typeof speedOptions)[number];
@@ -25,9 +26,11 @@ export interface NavigationProgressRailProps {
   onSeekStart?: () => void;
   ticks?: number[];
   value: number;
+  /** 实时导航由玩家位置驱动进度，只展示进度、不允许拖动或键盘 seek。 */
+  readOnly?: boolean;
 }
 
-/** 竖向行程进度条：拖动即暂停并跳到对应位置。 */
+/** 竖向行程进度条：模拟模式拖动即暂停并跳到对应位置；实时模式只读展示。 */
 export function NavigationProgressRail({
   label,
   max,
@@ -35,6 +38,7 @@ export function NavigationProgressRail({
   onSeekStart,
   ticks = [],
   value,
+  readOnly = false,
 }: NavigationProgressRailProps) {
   const { t } = useI18n();
   const railRef = useRef<HTMLDivElement | null>(null);
@@ -89,20 +93,20 @@ export function NavigationProgressRail({
   return (
     <div
       ref={railRef}
-      className="map-navigation-progress-rail"
-      role="slider"
-      tabIndex={0}
+      className={`map-navigation-progress-rail${readOnly ? ' is-readonly' : ''}`}
+      role={readOnly ? 'progressbar' : 'slider'}
+      tabIndex={readOnly ? undefined : 0}
       aria-label={label}
-      aria-orientation="vertical"
+      aria-orientation={readOnly ? undefined : 'vertical'}
       aria-valuemin={0}
       aria-valuemax={Math.max(1, Math.round(max))}
       aria-valuenow={Math.round(value)}
       aria-valuetext={t('map.route.distance.blocks', { count: Math.round(value) })}
-      onKeyDown={handleKeyDown}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerEnd}
-      onPointerCancel={handlePointerEnd}
+      onKeyDown={readOnly ? undefined : handleKeyDown}
+      onPointerDown={readOnly ? undefined : handlePointerDown}
+      onPointerMove={readOnly ? undefined : handlePointerMove}
+      onPointerUp={readOnly ? undefined : handlePointerEnd}
+      onPointerCancel={readOnly ? undefined : handlePointerEnd}
     >
       <div className="map-navigation-progress-track" ref={trackRef} aria-hidden="true">
         {/* 蓝色标记「尚未走过」的路段：从当前位置一直延伸到终点，已走过的部分保留中性轨道。 */}
@@ -247,6 +251,12 @@ export function NavigationStepsModal({
 }
 
 export interface NavigationMoreModalProps {
+  askReminderAvailable?: boolean;
+  askReminderEnabled?: boolean;
+  autoReplan?: boolean;
+  liveMode?: boolean;
+  onAskReminderChange?: (enabled: boolean) => void;
+  onAutoReplanChange?: (enabled: boolean) => void;
   onBackToPlan: () => void;
   onClose: () => void;
   onSatelliteChange: (enabled: boolean) => void;
@@ -278,6 +288,12 @@ function NavigationOptionLabel({ icon, label }: { icon: string; label: string })
 }
 
 export function NavigationMoreModal({
+  askReminderAvailable = false,
+  askReminderEnabled = true,
+  autoReplan = true,
+  liveMode = false,
+  onAskReminderChange,
+  onAutoReplanChange,
   onBackToPlan,
   onClose,
   onSatelliteChange,
@@ -384,6 +400,24 @@ export function NavigationMoreModal({
           ]}
         />
       </div>
+      {askReminderAvailable ? (
+        <div className="map-navigation-more-section map-navigation-ask-reminder-switches">
+          <div className="map-navigation-more-switch-row">
+            <div>
+              <span className="map-navigation-more-section-label">
+                {t('map.navigation.more.askReminder')}
+              </span>
+              <p className="map-navigation-more-hint">{t('map.navigation.more.askReminderHint')}</p>
+            </div>
+            <SwitchControl
+              label={t('map.navigation.more.askReminder')}
+              labelTitle={t('map.navigation.more.askReminder')}
+              checked={askReminderEnabled}
+              onChange={(event) => onAskReminderChange?.(event.currentTarget.checked)}
+            />
+          </div>
+        </div>
+      ) : null}
       <div className="map-navigation-more-section">
         <span className="map-navigation-more-section-label">{t('map.navigation.voiceGender')}</span>
         <SegmentedControl
@@ -497,21 +531,40 @@ export function NavigationMoreModal({
           ]}
         />
       </div>
-      <div className="map-navigation-more-section">
-        <span className="map-navigation-more-section-label">{t('map.navigation.speed')}</span>
-        <SegmentedControl
-          wrapperClassName="map-navigation-speed-control"
-          ariaLabel={t('map.navigation.speed')}
-          value={String(speed) as `${NavigationSpeed}`}
-          onChange={(value) => onSpeedChange(Number(value) as NavigationSpeed)}
-          options={speedOptions.map((value) => ({
-            value: String(value) as `${NavigationSpeed}`,
-            label: `${value}×`,
-            ariaLabel: `${t('map.navigation.speed')} ${value}×`,
-            title: `${t('map.navigation.speed')} ${value}×`,
-          }))}
-        />
-      </div>
+      {liveMode ? (
+        <div className="map-navigation-more-section">
+          <div className="map-navigation-more-switch-row">
+            <div>
+              <span className="map-navigation-more-section-label">
+                {t('map.navigation.live.autoReplan')}
+              </span>
+              <p className="map-navigation-more-hint">{t('map.navigation.live.autoReplanHint')}</p>
+            </div>
+            <SwitchControl
+              label={t('map.navigation.live.autoReplan')}
+              labelTitle={t('map.navigation.live.autoReplan')}
+              checked={autoReplan}
+              onChange={(event) => onAutoReplanChange?.(event.currentTarget.checked)}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="map-navigation-more-section">
+          <span className="map-navigation-more-section-label">{t('map.navigation.speed')}</span>
+          <SegmentedControl
+            wrapperClassName="map-navigation-speed-control"
+            ariaLabel={t('map.navigation.speed')}
+            value={String(speed) as `${NavigationSpeed}`}
+            onChange={(value) => onSpeedChange(Number(value) as NavigationSpeed)}
+            options={speedOptions.map((value) => ({
+              value: String(value) as `${NavigationSpeed}`,
+              label: `${value}×`,
+              ariaLabel: `${t('map.navigation.speed')} ${value}×`,
+              title: `${t('map.navigation.speed')} ${value}×`,
+            }))}
+          />
+        </div>
+      )}
       <div className="map-navigation-more-links">
         <Button variant="secondary" icon="map" onClick={onBackToPlan}>
           {t('map.navigation.more.backToPlan')}

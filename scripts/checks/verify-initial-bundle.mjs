@@ -14,8 +14,8 @@ const panel = await readFile(panelPath, 'utf8');
 const layout = await readFile(join(webRoot, 'app', 'layout.tsx'), 'utf8');
 
 // 首屏脚本（含 polyfill、共享运行时与首页 chunk）的 gzip 预算，单位字节。
-// 取值来自当前构建实测约 325KB，留出约 10% 余量；超过就说明有代码漏回首包。
-const firstLoadBudgetBytes = 360 * 1024;
+// 合并 2.34.1 后实测约 334KB，留约 14% 余量；超过就说明有代码漏回首包。
+const firstLoadBudgetBytes = 380 * 1024;
 
 async function collectFiles(directory) {
   const files = [];

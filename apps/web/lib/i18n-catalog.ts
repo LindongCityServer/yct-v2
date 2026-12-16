@@ -87,6 +87,10 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.ldpassAccount': '临东通账号',
     'account.auth.localAdminLogin': '本地管理员登录',
     'account.auth.localAdminLoginHint': '仅用于本机开发，不会绕过后台 API 鉴权。',
+    'account.auth.localAdminTokenHint':
+      '仅本机开发：粘贴个人管理员 Token（本地或生产端）。生产 Token 会转发到生产接口校验并读取创建者身份；Token 不保存到浏览器。缺少本地绑定快照时，以 Token 所有者用户名作为服务器账号（仅联调）。',
+    'account.auth.localAdminTokenLogin': '管理员 Token 登录',
+    'account.auth.localAdminTokenPlaceholder': '粘贴个人管理员 Token（yct_admin_…）',
     'account.auth.login': '使用临东通登录',
     'account.auth.logout': '退出雨城通',
     'account.auth.readonlyStatus': '账号状态：{status}',
@@ -94,6 +98,13 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.serverVerified': '服务器账号已验证',
     'account.auth.serverVerifiedWithName': '服务器账号已验证：{name}',
     'account.authStatus.ldpassNotConfigured': '临东通登录尚未配置。',
+    'account.authStatus.localTokenForbidden': '该 Token 的所有者当前不是有效管理员。',
+    'account.authStatus.localTokenInvalid': '管理员 Token 无效、已过期或已撤销。',
+    'account.authStatus.localTokenMissing': '请输入管理员 Token。',
+    'account.authStatus.localTokenNotPersonal':
+      '全局引导 Token 没有创建者账号，请使用个人管理员 Token。',
+    'account.authStatus.localTokenVerifyFailed':
+      '无法连接生产环境验证管理员 Token，请检查网络或验证地址配置。',
     'account.authStatus.loggedOut': '已退出雨城通本地会话。',
     'account.authStatus.loginSuccess': '已完成临东通登录。',
     'account.authStatus.readonly': '当前账号只能进入只读账号页。',
@@ -853,6 +864,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.legal': '备案与说明',
     'map.navigation.loading': '正在准备路线导航…',
     'map.navigation.more': '更多',
+    'map.navigation.more.askReminder': '问一问手势提醒',
+    'map.navigation.more.askReminderHint':
+      '导航时偶尔提示并语音提醒可长按屏幕问一问；每次导航用过一次后停止。',
     'map.navigation.more.backToPlan': '返回路线规划',
     'map.navigation.more.changelog': '版本更新',
     'map.navigation.more.title': '更多',
@@ -862,7 +876,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.overview': '路线概览',
     'map.navigation.pause': '暂停',
     'map.navigation.play': '继续',
-    'map.navigation.prepare.note': '按规划路线与估算用时演示，不跟随玩家实时位置。',
+    'map.navigation.prepare.note': '实时导航跟随绑定玩家位置；模拟导航按估算用时演示。',
     'map.navigation.prepare.title': '准备导航',
     'map.navigation.prepare.total': '全程 {distance} · 约 {minutes} 分钟',
     'map.navigation.progress': '行程进度',
@@ -883,6 +897,39 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.sound.unsupported': '当前浏览器不支持语音播报。',
     'map.navigation.speed': '速度',
     'map.navigation.start': '开始导航',
+    'map.navigation.startLive': '实时导航',
+    'map.navigation.startSimulation': '模拟导航',
+    'map.navigation.arrivedLive': '已到达目的地附近',
+    'map.navigation.live.age.hours': '{hours} 小时前',
+    'map.navigation.live.age.minutes': '{minutes} 分钟前',
+    'map.navigation.live.age.seconds': '{seconds} 秒前',
+    'map.navigation.live.autoReplan': '自动重新规划',
+    'map.navigation.live.autoReplanHint': '偏离路线后按当前位置自动重算到终点。',
+    'map.navigation.live.badge': '实时',
+    'map.navigation.live.blocked.binding': '当前账号未绑定已验证的服务器账号',
+    'map.navigation.live.blocked.login': '登录并绑定已验证的服务器账号后可用',
+    'map.navigation.live.checking': '正在检查实时位置…',
+    'map.navigation.live.expired': '位置已过期',
+    'map.navigation.live.loginAction': '去登录/绑定',
+    'map.navigation.live.noRecord': '还没有该玩家的位置记录',
+    'map.navigation.live.offline': '玩家已离线',
+    'map.navigation.live.offRoute': '已偏离路线约 {distance} 格',
+    'map.navigation.live.originLabel': '当前位置',
+    'map.navigation.live.paused': '实时进度已暂停',
+    'map.navigation.live.pausedHint': '位置更新已暂停，恢复后继续跟随。',
+    'map.navigation.live.ready': '实时：{name} · {age}',
+    'map.navigation.live.replan': '重新规划',
+    'map.navigation.live.replanFailed': '无法重新规划路线，请重试或返回路线规划。',
+    'map.navigation.live.replanning': '正在按当前位置重新规划…',
+    'map.navigation.live.replanned': '已按当前位置重新规划',
+    'map.navigation.live.retry': '重试',
+    'map.navigation.live.simulated': '模拟',
+    'map.navigation.live.stale': '位置已过期（{age}）',
+    'map.navigation.live.startFailed': '无法获取实时位置，请重试或改用模拟导航。',
+    'map.navigation.live.starting': '正在获取当前位置…',
+    'map.navigation.live.unavailable': '实时位置服务暂不可用',
+    'map.navigation.live.unknownError': '实时位置暂不可用，请稍后重试。',
+    'map.navigation.voice.startLiveTrip': '开始实时导航。剩余约 {distance}，约 {minutes} 分钟。',
     'map.navigation.steps': '完整步骤',
     'map.navigation.steps.close': '关闭',
     'map.navigation.steps.current': '当前',
@@ -1229,6 +1276,140 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'nav.operations': '运营',
     'nav.services': '服务',
     'nav.travel': '出行',
+    'navigationAsk.action.login': '去登录',
+    'navigationAsk.action.openAsk': '打开完整问一问',
+    'navigationAsk.action.openSettings': '去设置',
+    'navigationAsk.context.routeDetail':
+      '当前第 {step}/{steps} 步；下一段：{nextAction}；剩余 {distance} 格/约 {minutes} 分钟',
+    'navigationAsk.context.routeDetailArrived': '已到达终点；全程约 {distance} 格',
+    'navigationAsk.context.routeDetailNoNext':
+      '当前第 {step}/{steps} 步；剩余 {distance} 格/约 {minutes} 分钟',
+    'navigationAsk.context.routeDetailPrepare': '尚未开始；全程约 {distance} 格/约 {minutes} 分钟',
+    'navigationAsk.context.routeTitle': '{mode} 从{origin}到{destination}',
+    'navigationAsk.context.routeTitleSimulated': '模拟·{mode} 从{origin}到{destination}',
+    'navigationAsk.error.busy': '问一问当前使用人数较多，请稍后再试。',
+    'navigationAsk.error.denied': '没有获得麦克风权限，请在浏览器地址栏允许后重试。',
+    'navigationAsk.error.deviceUnavailable': '没有找到可用的麦克风，或麦克风被其他程序占用。',
+    'navigationAsk.error.empty': '没有听清问题，请长按再说一次。',
+    'navigationAsk.error.emptyAnswer': '问一问没有返回内容，请再试一次。',
+    'navigationAsk.error.failed': '问一问暂时不可用，请稍后再试。',
+    'navigationAsk.error.insecure': '语音输入需要 HTTPS 或 localhost 环境。',
+    'navigationAsk.error.invalidKey': '模型或语音 Key 无效或没有权限，请到设置里检查。',
+    'navigationAsk.error.keyMissing':
+      '语音识别还没有可用的 DeepSeek Key，请到设置里配置，或打开完整问一问。',
+    'navigationAsk.error.loginRequired': '语音问一问需要先用临东通登录。',
+    'navigationAsk.error.micFailed': '麦克风启动失败，请检查设备后重试。',
+    'navigationAsk.error.network': '网络连接失败，请检查网络后再试。',
+    'navigationAsk.error.noModelKey': '还没有可用的模型 Key，请到设置里配置，或打开完整问一问。',
+    'navigationAsk.error.timeout': '问一问响应超时，请稍后再试。',
+    'navigationAsk.error.tooLong': '录音过长，请控制在 2 分钟以内。',
+    'navigationAsk.error.tooShort': '说话时间太短，请长按说完再松开。',
+    'navigationAsk.error.unsupported': '当前浏览器不支持语音输入。',
+    'navigationAsk.reminder.spoken':
+      '长按屏幕任意位置，可以问一问路线和路况。电脑上也可以双击并按住 Shift。',
+    'navigationAsk.reminder.text': '长按屏幕任意位置，可以问一问；电脑上双击并按住 Shift 也可以。',
+    'navigationAsk.local.arrived': '已到达终点，本次导航已结束。',
+    'navigationAsk.local.arrivedSimulated': '模拟导航已到达终点，本次导航已结束。',
+    'navigationAsk.local.destination.arrived': '终点是{destination}，已到达。',
+    'navigationAsk.local.destination.arrivedSimulated': '终点是{destination}，模拟导航已到达。',
+    'navigationAsk.local.destination.live':
+      '终点是{destination}，沿路线还有约 {distance} 格、约 {minutes} 分钟',
+    'navigationAsk.local.destination.liveOffRoute':
+      '终点是{destination}，沿路线还有约 {distance} 格；当前已偏离路线约 {offRouteDistance} 格',
+    'navigationAsk.local.destination.noPosition':
+      '终点是{destination}；还没有收到最新位置，暂时无法估算距离。',
+    'navigationAsk.local.destination.offline':
+      '终点是{destination}；位置当前离线，暂时无法估算距离。',
+    'navigationAsk.local.destination.prepare':
+      '终点是{destination}；这条路线全程约 {distance} 格、约 {minutes} 分钟。',
+    'navigationAsk.local.destination.prepareSimulated':
+      '终点是{destination}；模拟路线全程约 {distance} 格、约 {minutes} 分钟。',
+    'navigationAsk.local.destination.simulated':
+      '终点是{destination}；模拟进度距终点约 {distance} 格。',
+    'navigationAsk.local.destination.stale':
+      '终点是{destination}；位置已过期（最后更新约 {seconds} 秒前），暂时无法估算距离。',
+    'navigationAsk.local.destination.staleNoAge':
+      '终点是{destination}；位置已过期，暂时无法估算距离。',
+    'navigationAsk.local.freshness.delayed': '位置更新于 {seconds} 秒前，可能略有延迟',
+    'navigationAsk.local.freshness.recent': '位置刚刚更新',
+    'navigationAsk.local.freshness.updated': '位置更新于 {seconds} 秒前',
+    'navigationAsk.local.gap.next': '提示下一段',
+    'navigationAsk.local.gap.position': '确定当前位置',
+    'navigationAsk.local.gap.remaining': '估算剩余距离和时间',
+    'navigationAsk.local.gap.wrongWay': '判断是否走反',
+    'navigationAsk.local.mode.live': '当前为实时导航（{mode}），进度跟随你的最新位置。',
+    'navigationAsk.local.mode.prepare': '准备页尚未开始导航；将使用实时导航（{mode}）。',
+    'navigationAsk.local.mode.prepareSimulated': '准备页尚未开始导航；将使用模拟导航（{mode}）。',
+    'navigationAsk.local.mode.simulated':
+      '当前为模拟导航（{mode}），按估算用时演示，不跟随实时位置。',
+    'navigationAsk.local.next.live': '前方约 {distance} 格{label}',
+    'navigationAsk.local.next.liveFollowing':
+      '前方约 {distance} 格{label}；随后约 {followingDistance} 格{followingLabel}',
+    'navigationAsk.local.next.none': '当前没有下一段转向提示；可能已接近终点，可点开步骤查看。',
+    'navigationAsk.local.next.noneSimulated': '模拟导航中当前没有下一段提示；可能已到终点附近。',
+    'navigationAsk.local.next.offRoute': '已偏离路线约 {distance} 格，建议重新规划或回到路线。',
+    'navigationAsk.local.next.offRouteSimulated':
+      '模拟导航中已偏离路线约 {distance} 格，建议回到路线或重新规划。',
+    'navigationAsk.local.next.offRouteWrongWay':
+      '看起来在往回走，且已偏离路线约 {distance} 格；建议重新规划或回到路线。',
+    'navigationAsk.local.next.prepare': '导航尚未开始；开始后先是约 {distance} 格{label}。',
+    'navigationAsk.local.next.prepareSimulated':
+      '导航尚未开始；模拟路线开始后先是约 {distance} 格{label}。',
+    'navigationAsk.local.next.simulated': '模拟进度：前方约 {distance} 格{label}。',
+    'navigationAsk.local.next.simulatedFollowing':
+      '模拟进度：前方约 {distance} 格{label}；随后约 {followingDistance} 格{followingLabel}。',
+    'navigationAsk.local.noPosition': '还没有收到最新位置，暂时无法{action}。',
+    'navigationAsk.local.offline': '位置当前离线，暂时无法{action}。',
+    'navigationAsk.local.period': '。',
+    'navigationAsk.local.position.arrived': '已到达终点：{destination}。',
+    'navigationAsk.local.position.arrivedSimulated': '模拟导航已到达终点：{destination}。',
+    'navigationAsk.local.position.noRoad':
+      '正在前往{destination}的路上，距终点约 {distance} 格、约 {minutes} 分钟',
+    'navigationAsk.local.position.offRoute':
+      '已偏离路线约 {offRouteDistance} 格，距终点约 {distance} 格、约 {minutes} 分钟',
+    'navigationAsk.local.position.prepare': '导航尚未开始，当前在准备页；起点是{origin}。',
+    'navigationAsk.local.position.prepareSimulated':
+      '模拟导航尚未开始，当前在准备页；起点是{origin}。',
+    'navigationAsk.local.position.road': '在{road}上，距终点约 {distance} 格、约 {minutes} 分钟',
+    'navigationAsk.local.position.simulated':
+      '模拟导航中，当前位置为模拟进度；距终点约 {distance} 格、约 {minutes} 分钟。',
+    'navigationAsk.local.remaining.live': '还有约 {distance} 格、约 {minutes} 分钟',
+    'navigationAsk.local.remaining.prepare':
+      '导航尚未开始；这条路线全程约 {distance} 格、约 {minutes} 分钟。',
+    'navigationAsk.local.remaining.prepareSimulated':
+      '导航尚未开始；模拟路线全程约 {distance} 格、约 {minutes} 分钟。',
+    'navigationAsk.local.remaining.simulated':
+      '模拟进度：距终点约 {distance} 格、约 {minutes} 分钟。',
+    'navigationAsk.local.separator': '；',
+    'navigationAsk.local.stale': '位置已过期（最后更新约 {seconds} 秒前），暂时无法{action}。',
+    'navigationAsk.local.staleNoAge': '位置已过期，暂时无法{action}。',
+    'navigationAsk.local.unknownOrigin': '起点',
+    'navigationAsk.local.unknownPlace': '终点',
+    'navigationAsk.local.voiceMode': '导航播报当前为{voice}。',
+    'navigationAsk.local.voiceMode.simulated': '模拟导航中，导航播报当前为{voice}。',
+    'navigationAsk.local.wrongWay.normal': '没有，按当前位置仍在沿路线前进。',
+    'navigationAsk.local.wrongWay.offRoute':
+      '目前不在路线上（已偏离约 {distance} 格），无法判断是否走反；建议回到路线或重新规划。',
+    'navigationAsk.local.wrongWay.offRouteSuspected':
+      '看起来在往回走，且已偏离路线约 {distance} 格；请确认方向或重新规划。',
+    'navigationAsk.local.wrongWay.prepare':
+      '导航尚未开始，无法判断是否走反；开始后我会按位置提示。',
+    'navigationAsk.local.wrongWay.prepareSimulated': '模拟导航尚未开始，无法判断是否走反。',
+    'navigationAsk.local.wrongWay.simulated': '模拟导航中进度仍在沿路线前进，看起来没有走反。',
+    'navigationAsk.local.wrongWay.simulatedOffRoute':
+      '模拟导航中已偏离路线约 {distance} 格，无法判断是否走反。',
+    'navigationAsk.local.wrongWay.suspected': '看起来在往回走，请确认方向并回到路线。',
+    'navigationAsk.mode.taxi': '打车',
+    'navigationAsk.mode.walk': '步行',
+    'navigationAsk.overlayAria': '导航问一问',
+    'navigationAsk.state.listening': '正在听…松开结束',
+    'navigationAsk.state.requesting': '正在请求麦克风…',
+    'navigationAsk.state.thinking': '正在想…',
+    'navigationAsk.state.transcribing': '正在识别…',
+    'navigationAsk.voice.concise': '简洁',
+    'navigationAsk.voice.detailed': '详细',
+    'navigationAsk.voice.off': '关闭',
+    'navigationAsk.voice.standard': '标准',
     'offline.actions': '离线相关入口',
     'offline.description':
       '可以继续打开近期访问过的运营信息、线路、站点详情和服务入口。恢复联网后，雨城通会重新读取最新数据。',
@@ -1547,7 +1728,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'settings.appearanceLanguage': '外观与语言',
     'settings.assistant.allPages': '在所有页面显示搜索与问一问入口',
     'settings.assistant.allPagesNote':
-      '打开后，二级页面顶栏也会显示入口按钮，方便触屏用户；一级页面始终保留入口。管理后台的二级页面除外。',
+      '打开后，二级页面顶栏也会显示入口按钮，方便触屏用户；导航页可长按屏幕任意位置或双击按住 Shift 使用问一问（不显示入口按钮），独立页 /ask 除外。一级页面始终保留入口。管理后台的二级页面除外。',
     'settings.assistant.aiSuggestions': '使用 AI 生成推荐项',
     'settings.assistant.aiSuggestionsNote':
       '开启后会结合当前页面内容，用你配置的模型生成推荐项；关闭时只用站内数据生成。',
@@ -2613,6 +2794,10 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.ldpassAccount': '臨東通帳號',
     'account.auth.localAdminLogin': '本機管理員登入',
     'account.auth.localAdminLoginHint': '僅用於本機開發，不會略過後台 API 驗證。',
+    'account.auth.localAdminTokenHint':
+      '僅本機開發：貼上個人管理員 Token（本機或生產端）。生產 Token 會轉送到生產介面驗證並讀取建立者身分；Token 不儲存到瀏覽器。缺少本機綁定快照時，以 Token 所有者使用者名稱作為伺服器帳號（僅聯調）。',
+    'account.auth.localAdminTokenLogin': '管理員 Token 登入',
+    'account.auth.localAdminTokenPlaceholder': '貼上個人管理員 Token（yct_admin_…）',
     'account.auth.login': '使用臨東通登入',
     'account.auth.logout': '登出雨城通',
     'account.auth.readonlyStatus': '帳號狀態：{status}',
@@ -2620,6 +2805,13 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.serverVerified': '伺服器帳號已驗證',
     'account.auth.serverVerifiedWithName': '伺服器帳號已驗證：{name}',
     'account.authStatus.ldpassNotConfigured': '臨東通登入尚未設定。',
+    'account.authStatus.localTokenForbidden': '該 Token 的所有者目前不是有效管理員。',
+    'account.authStatus.localTokenInvalid': '管理員 Token 無效、已過期或已撤銷。',
+    'account.authStatus.localTokenMissing': '請輸入管理員 Token。',
+    'account.authStatus.localTokenNotPersonal':
+      '全域引導 Token 沒有建立者帳號，請使用個人管理員 Token。',
+    'account.authStatus.localTokenVerifyFailed':
+      '無法連線生產環境驗證管理員 Token，請檢查網路或驗證位址設定。',
     'account.authStatus.loggedOut': '已登出雨城通本機會話。',
     'account.authStatus.loginSuccess': '已完成臨東通登入。',
     'account.authStatus.readonly': '目前帳號只能進入唯讀帳號頁。',
@@ -3379,6 +3571,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.legal': '備案與說明',
     'map.navigation.loading': '正在準備路線導航…',
     'map.navigation.more': '更多',
+    'map.navigation.more.askReminder': '問一問手勢提醒',
+    'map.navigation.more.askReminderHint':
+      '導航時偶爾提示並語音提醒可長按螢幕問一問；每次導航用過一次後停止。',
     'map.navigation.more.backToPlan': '返回路線規劃',
     'map.navigation.more.changelog': '版本更新',
     'map.navigation.more.title': '更多',
@@ -3388,7 +3583,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.overview': '路線概覽',
     'map.navigation.pause': '暫停',
     'map.navigation.play': '繼續',
-    'map.navigation.prepare.note': '依規劃路線與估算用時演示，不跟隨玩家即時位置。',
+    'map.navigation.prepare.note': '即時導航跟隨綁定玩家位置；模擬導航按估算用時演示。',
     'map.navigation.prepare.title': '準備導航',
     'map.navigation.prepare.total': '全程 {distance} · 約 {minutes} 分鐘',
     'map.navigation.progress': '行程進度',
@@ -3409,6 +3604,39 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.sound.unsupported': '目前瀏覽器不支援語音播報。',
     'map.navigation.speed': '速度',
     'map.navigation.start': '開始導航',
+    'map.navigation.startLive': '即時導航',
+    'map.navigation.startSimulation': '模擬導航',
+    'map.navigation.arrivedLive': '已到達目的地附近',
+    'map.navigation.live.age.hours': '{hours} 小時前',
+    'map.navigation.live.age.minutes': '{minutes} 分鐘前',
+    'map.navigation.live.age.seconds': '{seconds} 秒前',
+    'map.navigation.live.autoReplan': '自動重新規劃',
+    'map.navigation.live.autoReplanHint': '偏離路線後按目前位置自動重算到終點。',
+    'map.navigation.live.badge': '即時',
+    'map.navigation.live.blocked.binding': '目前帳號未綁定已驗證的伺服器帳號',
+    'map.navigation.live.blocked.login': '登入並綁定已驗證的伺服器帳號後可用',
+    'map.navigation.live.checking': '正在檢查即時位置…',
+    'map.navigation.live.expired': '位置已過期',
+    'map.navigation.live.loginAction': '去登入/綁定',
+    'map.navigation.live.noRecord': '還沒有該玩家的位置記錄',
+    'map.navigation.live.offline': '玩家已離線',
+    'map.navigation.live.offRoute': '已偏離路線約 {distance} 格',
+    'map.navigation.live.originLabel': '目前位置',
+    'map.navigation.live.paused': '即時進度已暫停',
+    'map.navigation.live.pausedHint': '位置更新已暫停，恢復後繼續跟隨。',
+    'map.navigation.live.ready': '即時：{name} · {age}',
+    'map.navigation.live.replan': '重新規劃',
+    'map.navigation.live.replanFailed': '無法重新規劃路線，請重試或返回路線規劃。',
+    'map.navigation.live.replanning': '正在按目前位置重新規劃…',
+    'map.navigation.live.replanned': '已按目前位置重新規劃',
+    'map.navigation.live.retry': '重試',
+    'map.navigation.live.simulated': '模擬',
+    'map.navigation.live.stale': '位置已過期（{age}）',
+    'map.navigation.live.startFailed': '無法取得即時位置，請重試或改用模擬導航。',
+    'map.navigation.live.starting': '正在取得目前位置…',
+    'map.navigation.live.unavailable': '即時位置服務暫不可用',
+    'map.navigation.live.unknownError': '即時位置暫不可用，請稍後重試。',
+    'map.navigation.voice.startLiveTrip': '開始即時導航。剩餘約 {distance}，約 {minutes} 分鐘。',
     'map.navigation.steps': '完整步驟',
     'map.navigation.steps.close': '關閉',
     'map.navigation.steps.current': '目前',
@@ -3755,6 +3983,140 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'nav.operations': '營運',
     'nav.services': '服務',
     'nav.travel': '出行',
+    'navigationAsk.action.login': '前往登入',
+    'navigationAsk.action.openAsk': '開啟完整問一問',
+    'navigationAsk.action.openSettings': '前往設定',
+    'navigationAsk.context.routeDetail':
+      '目前第 {step}/{steps} 步；下一段：{nextAction}；剩餘 {distance} 格/約 {minutes} 分鐘',
+    'navigationAsk.context.routeDetailArrived': '已到達終點；全程約 {distance} 格',
+    'navigationAsk.context.routeDetailNoNext':
+      '目前第 {step}/{steps} 步；剩餘 {distance} 格/約 {minutes} 分鐘',
+    'navigationAsk.context.routeDetailPrepare': '尚未開始；全程約 {distance} 格/約 {minutes} 分鐘',
+    'navigationAsk.context.routeTitle': '{mode} 從{origin}到{destination}',
+    'navigationAsk.context.routeTitleSimulated': '模擬·{mode} 從{origin}到{destination}',
+    'navigationAsk.error.busy': '問一問目前使用人數較多，請稍後再試。',
+    'navigationAsk.error.denied': '沒有取得麥克風權限，請在瀏覽器位址列允許後重試。',
+    'navigationAsk.error.deviceUnavailable': '找不到可用的麥克風，或麥克風被其他程式占用。',
+    'navigationAsk.error.empty': '沒有聽清問題，請長按再說一次。',
+    'navigationAsk.error.emptyAnswer': '問一問沒有回傳內容，請再試一次。',
+    'navigationAsk.error.failed': '問一問暫時不可用，請稍後再試。',
+    'navigationAsk.error.insecure': '語音輸入需要 HTTPS 或 localhost 環境。',
+    'navigationAsk.error.invalidKey': '模型或語音 Key 無效或沒有權限，請到設定裡檢查。',
+    'navigationAsk.error.keyMissing':
+      '語音辨識還沒有可用的 DeepSeek Key，請到設定裡填寫，或開啟完整問一問。',
+    'navigationAsk.error.loginRequired': '語音問一問需要先用臨東通登入。',
+    'navigationAsk.error.micFailed': '麥克風啟動失敗，請檢查裝置後重試。',
+    'navigationAsk.error.network': '網路連線失敗，請檢查網路後再試。',
+    'navigationAsk.error.noModelKey': '還沒有可用的模型 Key，請到設定裡填寫，或開啟完整問一問。',
+    'navigationAsk.error.timeout': '問一問回應逾時，請稍後再試。',
+    'navigationAsk.error.tooLong': '錄音過長，請控制在 2 分鐘以內。',
+    'navigationAsk.error.tooShort': '說話時間太短，請長按說完再放開。',
+    'navigationAsk.error.unsupported': '目前瀏覽器不支援語音輸入。',
+    'navigationAsk.reminder.spoken':
+      '長按螢幕任意位置，可以問一問路線和路況。電腦上也可以雙擊並按住 Shift。',
+    'navigationAsk.reminder.text': '長按螢幕任意位置，可以問一問；電腦上雙擊並按住 Shift 也可以。',
+    'navigationAsk.local.arrived': '已到達終點，本次導航已結束。',
+    'navigationAsk.local.arrivedSimulated': '模擬導航已到達終點，本次導航已結束。',
+    'navigationAsk.local.destination.arrived': '終點是{destination}，已到達。',
+    'navigationAsk.local.destination.arrivedSimulated': '終點是{destination}，模擬導航已到達。',
+    'navigationAsk.local.destination.live':
+      '終點是{destination}，沿路線還有約 {distance} 格、約 {minutes} 分鐘',
+    'navigationAsk.local.destination.liveOffRoute':
+      '終點是{destination}，沿路線還有約 {distance} 格；目前偏離路線約 {offRouteDistance} 格',
+    'navigationAsk.local.destination.noPosition':
+      '終點是{destination}；還沒有收到最新位置，暫時無法估算距離。',
+    'navigationAsk.local.destination.offline':
+      '終點是{destination}；位置目前離線，暫時無法估算距離。',
+    'navigationAsk.local.destination.prepare':
+      '終點是{destination}；這條路線全程約 {distance} 格、約 {minutes} 分鐘。',
+    'navigationAsk.local.destination.prepareSimulated':
+      '終點是{destination}；模擬路線全程約 {distance} 格、約 {minutes} 分鐘。',
+    'navigationAsk.local.destination.simulated':
+      '終點是{destination}；模擬進度距終點約 {distance} 格。',
+    'navigationAsk.local.destination.stale':
+      '終點是{destination}；位置已過期（最後更新約 {seconds} 秒前），暫時無法估算距離。',
+    'navigationAsk.local.destination.staleNoAge':
+      '終點是{destination}；位置已過期，暫時無法估算距離。',
+    'navigationAsk.local.freshness.delayed': '位置更新於 {seconds} 秒前，可能略有延遲',
+    'navigationAsk.local.freshness.recent': '位置剛剛更新',
+    'navigationAsk.local.freshness.updated': '位置更新於 {seconds} 秒前',
+    'navigationAsk.local.gap.next': '提示下一段',
+    'navigationAsk.local.gap.position': '確定目前位置',
+    'navigationAsk.local.gap.remaining': '估算剩餘距離和時間',
+    'navigationAsk.local.gap.wrongWay': '判斷是否走反',
+    'navigationAsk.local.mode.live': '目前為即時導航（{mode}），進度跟隨你的最新位置。',
+    'navigationAsk.local.mode.prepare': '準備頁尚未開始導航；將使用即時導航（{mode}）。',
+    'navigationAsk.local.mode.prepareSimulated': '準備頁尚未開始導航；將使用模擬導航（{mode}）。',
+    'navigationAsk.local.mode.simulated':
+      '目前為模擬導航（{mode}），依估算用時演示，不跟隨即時位置。',
+    'navigationAsk.local.next.live': '前方約 {distance} 格{label}',
+    'navigationAsk.local.next.liveFollowing':
+      '前方約 {distance} 格{label}；隨後約 {followingDistance} 格{followingLabel}',
+    'navigationAsk.local.next.none': '目前沒有下一段轉向提示；可能已接近終點，可點開步驟查看。',
+    'navigationAsk.local.next.noneSimulated': '模擬導航中目前沒有下一段提示；可能已到終點附近。',
+    'navigationAsk.local.next.offRoute': '已偏離路線約 {distance} 格，建議重新規劃或回到路線。',
+    'navigationAsk.local.next.offRouteSimulated':
+      '模擬導航中已偏離路線約 {distance} 格，建議回到路線或重新規劃。',
+    'navigationAsk.local.next.offRouteWrongWay':
+      '看起來在往回走，且已偏離路線約 {distance} 格；建議重新規劃或回到路線。',
+    'navigationAsk.local.next.prepare': '導航尚未開始；開始後先是約 {distance} 格{label}。',
+    'navigationAsk.local.next.prepareSimulated':
+      '導航尚未開始；模擬路線開始後先是約 {distance} 格{label}。',
+    'navigationAsk.local.next.simulated': '模擬進度：前方約 {distance} 格{label}。',
+    'navigationAsk.local.next.simulatedFollowing':
+      '模擬進度：前方約 {distance} 格{label}；隨後約 {followingDistance} 格{followingLabel}。',
+    'navigationAsk.local.noPosition': '還沒有收到最新位置，暫時無法{action}。',
+    'navigationAsk.local.offline': '位置目前離線，暫時無法{action}。',
+    'navigationAsk.local.period': '。',
+    'navigationAsk.local.position.arrived': '已到達終點：{destination}。',
+    'navigationAsk.local.position.arrivedSimulated': '模擬導航已到達終點：{destination}。',
+    'navigationAsk.local.position.noRoad':
+      '正在前往{destination}的路上，距終點約 {distance} 格、約 {minutes} 分鐘',
+    'navigationAsk.local.position.offRoute':
+      '已偏離路線約 {offRouteDistance} 格，距終點約 {distance} 格、約 {minutes} 分鐘',
+    'navigationAsk.local.position.prepare': '導航尚未開始，目前在準備頁；起點是{origin}。',
+    'navigationAsk.local.position.prepareSimulated':
+      '模擬導航尚未開始，目前在準備頁；起點是{origin}。',
+    'navigationAsk.local.position.road': '在{road}上，距終點約 {distance} 格、約 {minutes} 分鐘',
+    'navigationAsk.local.position.simulated':
+      '模擬導航中，目前位置為模擬進度；距終點約 {distance} 格、約 {minutes} 分鐘。',
+    'navigationAsk.local.remaining.live': '還有約 {distance} 格、約 {minutes} 分鐘',
+    'navigationAsk.local.remaining.prepare':
+      '導航尚未開始；這條路線全程約 {distance} 格、約 {minutes} 分鐘。',
+    'navigationAsk.local.remaining.prepareSimulated':
+      '導航尚未開始；模擬路線全程約 {distance} 格、約 {minutes} 分鐘。',
+    'navigationAsk.local.remaining.simulated':
+      '模擬進度：距終點約 {distance} 格、約 {minutes} 分鐘。',
+    'navigationAsk.local.separator': '；',
+    'navigationAsk.local.stale': '位置已過期（最後更新約 {seconds} 秒前），暫時無法{action}。',
+    'navigationAsk.local.staleNoAge': '位置已過期，暫時無法{action}。',
+    'navigationAsk.local.unknownOrigin': '起點',
+    'navigationAsk.local.unknownPlace': '終點',
+    'navigationAsk.local.voiceMode': '導航播報目前為{voice}。',
+    'navigationAsk.local.voiceMode.simulated': '模擬導航中，導航播報目前為{voice}。',
+    'navigationAsk.local.wrongWay.normal': '沒有，按目前位置仍在沿路線前進。',
+    'navigationAsk.local.wrongWay.offRoute':
+      '目前不在路線上（已偏離約 {distance} 格），無法判斷是否走反；建議回到路線或重新規劃。',
+    'navigationAsk.local.wrongWay.offRouteSuspected':
+      '看起來在往回走，且已偏離路線約 {distance} 格；請確認方向或重新規劃。',
+    'navigationAsk.local.wrongWay.prepare':
+      '導航尚未開始，無法判斷是否走反；開始後我會依位置提示。',
+    'navigationAsk.local.wrongWay.prepareSimulated': '模擬導航尚未開始，無法判斷是否走反。',
+    'navigationAsk.local.wrongWay.simulated': '模擬導航中進度仍在沿路線前進，看起來沒有走反。',
+    'navigationAsk.local.wrongWay.simulatedOffRoute':
+      '模擬導航中已偏離路線約 {distance} 格，無法判斷是否走反。',
+    'navigationAsk.local.wrongWay.suspected': '看起來在往回走，請確認方向並回到路線。',
+    'navigationAsk.mode.taxi': '乘車',
+    'navigationAsk.mode.walk': '步行',
+    'navigationAsk.overlayAria': '導航問一問',
+    'navigationAsk.state.listening': '正在聽…放開結束',
+    'navigationAsk.state.requesting': '正在請求麥克風…',
+    'navigationAsk.state.thinking': '正在想…',
+    'navigationAsk.state.transcribing': '正在辨識…',
+    'navigationAsk.voice.concise': '簡潔',
+    'navigationAsk.voice.detailed': '詳細',
+    'navigationAsk.voice.off': '關閉',
+    'navigationAsk.voice.standard': '標準',
     'offline.actions': '離線相關入口',
     'offline.description':
       '可以繼續開啟近期訪問過的營運資訊、線路、站點詳情和服務入口。恢復連線後，雨城通會重新讀取最新資料。',
@@ -4073,7 +4435,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'settings.appearanceLanguage': '外觀與語言',
     'settings.assistant.allPages': '在所有頁面顯示搜尋與問一問入口',
     'settings.assistant.allPagesNote':
-      '開啟後，二級頁面頂欄也會顯示入口按鈕，方便觸控使用者；一級頁面始終保留入口。管理後台的二級頁面除外。',
+      '開啟後，二級頁面頂欄也會顯示入口按鈕，方便觸控使用者；導航頁可長按螢幕任意位置或雙擊按住 Shift 使用問一問（不顯示入口按鈕），獨立頁 /ask 除外。一級頁面始終保留入口。管理後台的二級頁面除外。',
     'settings.assistant.aiSuggestions': '使用 AI 產生推薦項',
     'settings.assistant.aiSuggestionsNote':
       '開啟後會結合目前頁面內容，用你設定的模型產生推薦項；關閉時只用站內資料產生。',
@@ -5148,6 +5510,10 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.localAdminLogin': 'Local admin sign-in',
     'account.auth.localAdminLoginHint':
       'Available only for local development and still uses normal API authorization.',
+    'account.auth.localAdminTokenHint':
+      'Local development only: paste a personal admin token (local or production). Production tokens are verified by calling the production API and signing in as the token owner; the token is not saved in the browser. Without a verified binding snapshot, the token owner username is used as the server account for local testing.',
+    'account.auth.localAdminTokenLogin': 'Admin token sign-in',
+    'account.auth.localAdminTokenPlaceholder': 'Paste a personal admin token (yct_admin_…)',
     'account.auth.login': 'Sign in with LDPASS',
     'account.auth.logout': 'Sign out of Yuchengtong',
     'account.auth.readonlyStatus': 'Account status: {status}',
@@ -5155,6 +5521,13 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.serverVerified': 'Server account verified',
     'account.auth.serverVerifiedWithName': 'Server account verified: {name}',
     'account.authStatus.ldpassNotConfigured': 'LDPASS sign-in is not configured.',
+    'account.authStatus.localTokenForbidden': 'The token owner is not an active admin.',
+    'account.authStatus.localTokenInvalid': 'The admin token is invalid, expired, or revoked.',
+    'account.authStatus.localTokenMissing': 'Enter an admin token.',
+    'account.authStatus.localTokenNotPersonal':
+      'The global bootstrap token has no creator account. Use a personal admin token.',
+    'account.authStatus.localTokenVerifyFailed':
+      'Could not reach the production API to verify the admin token. Check network access or the verification URL configuration.',
     'account.authStatus.loggedOut': 'Signed out of the local Yuchengtong session.',
     'account.authStatus.loginSuccess': 'LDPASS sign-in completed.',
     'account.authStatus.readonly': 'This account can only open the read-only account page.',
@@ -5949,6 +6322,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.legal': 'Filing and notices',
     'map.navigation.loading': 'Preparing route navigation…',
     'map.navigation.more': 'More',
+    'map.navigation.more.askReminder': 'Ask gesture reminder',
+    'map.navigation.more.askReminderHint':
+      'Occasionally shows and speaks a hint to press and hold the screen to ask. Stops for this navigation once you try it.',
     'map.navigation.more.backToPlan': 'Back to route planning',
     'map.navigation.more.changelog': 'Release notes',
     'map.navigation.more.title': 'More',
@@ -5960,7 +6336,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.pause': 'Pause',
     'map.navigation.play': 'Resume',
     'map.navigation.prepare.note':
-      'Plays back the planned route at an estimated pace. It does not follow your real location.',
+      'Live navigation follows your bound player position; simulation plays back the estimated route.',
     'map.navigation.prepare.title': 'Ready to navigate',
     'map.navigation.prepare.total': '{distance} total · about {minutes} min',
     'map.navigation.progress': 'Route progress',
@@ -5982,6 +6358,42 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.sound.unsupported': 'Speech guidance is not supported in this browser.',
     'map.navigation.speed': 'Speed',
     'map.navigation.start': 'Start navigation',
+    'map.navigation.startLive': 'Live navigation',
+    'map.navigation.startSimulation': 'Simulate',
+    'map.navigation.arrivedLive': 'Arrived near destination',
+    'map.navigation.live.age.hours': '{hours} h ago',
+    'map.navigation.live.age.minutes': '{minutes} min ago',
+    'map.navigation.live.age.seconds': '{seconds}s ago',
+    'map.navigation.live.autoReplan': 'Auto reroute',
+    'map.navigation.live.autoReplanHint':
+      'Reroute from your current position when you leave the route.',
+    'map.navigation.live.badge': 'Live',
+    'map.navigation.live.blocked.binding': 'This account is not bound to a verified server account',
+    'map.navigation.live.blocked.login': 'Sign in and bind a verified server account to use this',
+    'map.navigation.live.checking': 'Checking live position…',
+    'map.navigation.live.expired': 'Position expired',
+    'map.navigation.live.loginAction': 'Sign in / bind',
+    'map.navigation.live.noRecord': 'No position recorded for this player yet',
+    'map.navigation.live.offline': 'Player is offline',
+    'map.navigation.live.offRoute': 'Off route by about {distance} blocks',
+    'map.navigation.live.originLabel': 'Current position',
+    'map.navigation.live.paused': 'Live progress paused',
+    'map.navigation.live.pausedHint':
+      'Position updates are paused; guidance resumes when they return.',
+    'map.navigation.live.ready': 'Live: {name} · {age}',
+    'map.navigation.live.replan': 'Reroute',
+    'map.navigation.live.replanFailed': 'Could not reroute. Retry or return to route planning.',
+    'map.navigation.live.replanning': 'Rerouting from your current position…',
+    'map.navigation.live.replanned': 'Rerouted from your current position',
+    'map.navigation.live.retry': 'Retry',
+    'map.navigation.live.simulated': 'Simulated',
+    'map.navigation.live.stale': 'Position is stale ({age})',
+    'map.navigation.live.startFailed': 'Could not fetch live position. Retry or use simulation.',
+    'map.navigation.live.starting': 'Fetching your current position…',
+    'map.navigation.live.unavailable': 'Live position service unavailable',
+    'map.navigation.live.unknownError': 'Live position is unavailable. Try again later.',
+    'map.navigation.voice.startLiveTrip':
+      'Starting live navigation. About {distance} remaining, about {minutes} minutes.',
     'map.navigation.steps': 'All steps',
     'map.navigation.steps.close': 'Close',
     'map.navigation.steps.current': 'Current',
@@ -6346,6 +6758,166 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'nav.operations': 'Updates',
     'nav.services': 'Services',
     'nav.travel': 'Travel',
+    'navigationAsk.action.login': 'Sign in',
+    'navigationAsk.action.openAsk': 'Open full Ask',
+    'navigationAsk.action.openSettings': 'Open settings',
+    'navigationAsk.context.routeDetail':
+      'Step {step}/{steps}; next: {nextAction}; {distance} blocks / about {minutes} min left',
+    'navigationAsk.context.routeDetailArrived': 'Arrived; about {distance} blocks in total',
+    'navigationAsk.context.routeDetailNoNext':
+      'Step {step}/{steps}; {distance} blocks / about {minutes} min left',
+    'navigationAsk.context.routeDetailPrepare':
+      'Not started; about {distance} blocks / {minutes} min in total',
+    'navigationAsk.context.routeTitle': '{mode} from {origin} to {destination}',
+    'navigationAsk.context.routeTitleSimulated': 'Simulated {mode} from {origin} to {destination}',
+    'navigationAsk.error.busy': 'Ask is busy right now. Please try again later.',
+    'navigationAsk.error.denied':
+      'Microphone permission was not granted. Allow it in the browser and try again.',
+    'navigationAsk.error.deviceUnavailable':
+      'No microphone was found, or it is in use by another app.',
+    'navigationAsk.error.empty': 'I did not catch a question. Hold and try again.',
+    'navigationAsk.error.emptyAnswer': 'Ask returned no content. Please try again.',
+    'navigationAsk.error.failed': 'Ask is temporarily unavailable. Please try again later.',
+    'navigationAsk.error.insecure': 'Voice input requires HTTPS or localhost.',
+    'navigationAsk.error.invalidKey':
+      'The model or voice key is invalid or lacks permission. Check it in settings.',
+    'navigationAsk.error.keyMissing':
+      'Voice recognition has no DeepSeek key yet. Configure one in settings or open full Ask.',
+    'navigationAsk.error.loginRequired': 'Voice ask requires signing in with LDPASS first.',
+    'navigationAsk.error.micFailed':
+      'The microphone failed to start. Check your device and try again.',
+    'navigationAsk.error.network': 'Network request failed. Check your connection and try again.',
+    'navigationAsk.error.noModelKey':
+      'No model key is available yet. Configure one in settings or open full Ask.',
+    'navigationAsk.error.timeout': 'Ask timed out. Please try again later.',
+    'navigationAsk.error.tooLong': 'Recording is too long. Keep it under 2 minutes.',
+    'navigationAsk.error.tooShort': 'That was too short. Hold, speak, then release.',
+    'navigationAsk.error.unsupported': 'Voice input is not supported in this browser.',
+    'navigationAsk.reminder.spoken':
+      'Press and hold anywhere on the screen to ask about your route. On desktop, you can also double-tap and hold Shift.',
+    'navigationAsk.reminder.text':
+      'Press and hold anywhere on the screen to ask; on desktop, double-tap and hold Shift.',
+    'navigationAsk.local.arrived': 'You have arrived; navigation has ended.',
+    'navigationAsk.local.arrivedSimulated':
+      'Simulated navigation has arrived; this navigation has ended.',
+    'navigationAsk.local.destination.arrived': 'Destination is {destination}; you have arrived.',
+    'navigationAsk.local.destination.arrivedSimulated':
+      'Destination is {destination}; simulated navigation has arrived.',
+    'navigationAsk.local.destination.live':
+      'Destination is {destination}, about {distance} blocks and {minutes} min along the route',
+    'navigationAsk.local.destination.liveOffRoute':
+      'Destination is {destination}, about {distance} blocks along the route; you are about {offRouteDistance} blocks off route',
+    'navigationAsk.local.destination.noPosition':
+      'Destination is {destination}; no recent position yet, so cannot estimate the distance.',
+    'navigationAsk.local.destination.offline':
+      'Destination is {destination}; position is offline, so cannot estimate the distance.',
+    'navigationAsk.local.destination.prepare':
+      'Destination is {destination}; the route is about {distance} blocks and {minutes} min in total.',
+    'navigationAsk.local.destination.prepareSimulated':
+      'Destination is {destination}; the simulated route is about {distance} blocks and {minutes} min in total.',
+    'navigationAsk.local.destination.simulated':
+      'Destination is {destination}; simulated progress is about {distance} blocks away.',
+    'navigationAsk.local.destination.stale':
+      'Destination is {destination}; position is stale (last updated about {seconds} s ago), so cannot estimate the distance.',
+    'navigationAsk.local.destination.staleNoAge':
+      'Destination is {destination}; position is stale, so cannot estimate the distance.',
+    'navigationAsk.local.freshness.delayed':
+      'position updated {seconds} s ago, may be slightly delayed',
+    'navigationAsk.local.freshness.recent': 'position just updated',
+    'navigationAsk.local.freshness.updated': 'position updated {seconds} s ago',
+    'navigationAsk.local.gap.next': 'give the next turn',
+    'navigationAsk.local.gap.position': 'locate you',
+    'navigationAsk.local.gap.remaining': 'estimate distance/time',
+    'navigationAsk.local.gap.wrongWay': 'judge wrong-way',
+    'navigationAsk.local.mode.live':
+      'This is live navigation ({mode}); progress follows your latest position.',
+    'navigationAsk.local.mode.prepare':
+      'Still on the prepare screen; live navigation ({mode}) will be used.',
+    'navigationAsk.local.mode.prepareSimulated':
+      'Still on the prepare screen; simulated navigation ({mode}) will be used.',
+    'navigationAsk.local.mode.simulated':
+      'This is simulated navigation ({mode}); it plays back the estimated route and does not follow your real position.',
+    'navigationAsk.local.next.live': 'In about {distance} blocks: {label}',
+    'navigationAsk.local.next.liveFollowing':
+      'In about {distance} blocks: {label}; then about {followingDistance} blocks: {followingLabel}',
+    'navigationAsk.local.next.none':
+      'No next turn right now; you may be near the destination, or open the steps to check.',
+    'navigationAsk.local.next.noneSimulated':
+      'Simulated navigation has no next turn right now; you may be near the destination.',
+    'navigationAsk.local.next.offRoute':
+      'You are about {distance} blocks off route; replan or return to the route.',
+    'navigationAsk.local.next.offRouteSimulated':
+      'Simulated navigation is about {distance} blocks off route; return to the route or replan.',
+    'navigationAsk.local.next.offRouteWrongWay':
+      'You seem to be heading back and are about {distance} blocks off route; replan or return to the route.',
+    'navigationAsk.local.next.prepare':
+      'Navigation has not started; the first move is in about {distance} blocks: {label}.',
+    'navigationAsk.local.next.prepareSimulated':
+      'Navigation has not started; the simulated route first moves in about {distance} blocks: {label}.',
+    'navigationAsk.local.next.simulated':
+      'Simulated progress: in about {distance} blocks: {label}.',
+    'navigationAsk.local.next.simulatedFollowing':
+      'Simulated progress: in about {distance} blocks: {label}; then about {followingDistance} blocks: {followingLabel}.',
+    'navigationAsk.local.noPosition': 'No recent position yet; cannot {action}.',
+    'navigationAsk.local.offline': 'Position is offline; cannot {action}.',
+    'navigationAsk.local.period': '.',
+    'navigationAsk.local.position.arrived': 'Arrived at {destination}.',
+    'navigationAsk.local.position.arrivedSimulated':
+      'Simulated navigation arrived at {destination}.',
+    'navigationAsk.local.position.noRoad':
+      'Heading to {destination}, about {distance} blocks and {minutes} min to go',
+    'navigationAsk.local.position.offRoute':
+      'About {offRouteDistance} blocks off route, about {distance} blocks and {minutes} min to the destination',
+    'navigationAsk.local.position.prepare':
+      'Navigation has not started; you are on the prepare screen (start: {origin}).',
+    'navigationAsk.local.position.prepareSimulated':
+      'Simulated navigation has not started; you are on the prepare screen (start: {origin}).',
+    'navigationAsk.local.position.road':
+      'On {road}, about {distance} blocks and {minutes} min to the destination',
+    'navigationAsk.local.position.simulated':
+      'Simulated navigation: current position is simulated progress; about {distance} blocks and {minutes} min to the destination.',
+    'navigationAsk.local.remaining.live': 'About {distance} blocks and {minutes} min left',
+    'navigationAsk.local.remaining.prepare':
+      'Navigation has not started; the route is about {distance} blocks and {minutes} min in total.',
+    'navigationAsk.local.remaining.prepareSimulated':
+      'Navigation has not started; the simulated route is about {distance} blocks and {minutes} min in total.',
+    'navigationAsk.local.remaining.simulated':
+      'Simulated progress: about {distance} blocks and {minutes} min to the destination.',
+    'navigationAsk.local.separator': '; ',
+    'navigationAsk.local.stale':
+      'Position is stale (last updated about {seconds} s ago); cannot {action}.',
+    'navigationAsk.local.staleNoAge': 'Position is stale; cannot {action}.',
+    'navigationAsk.local.unknownOrigin': 'the start',
+    'navigationAsk.local.unknownPlace': 'the destination',
+    'navigationAsk.local.voiceMode': 'Voice guidance is currently {voice}.',
+    'navigationAsk.local.voiceMode.simulated':
+      'Simulated navigation: voice guidance is currently {voice}.',
+    'navigationAsk.local.wrongWay.normal': 'No, you are still moving along the route.',
+    'navigationAsk.local.wrongWay.offRoute':
+      'You are off route by about {distance} blocks, so I cannot judge wrong-way; return to the route or replan.',
+    'navigationAsk.local.wrongWay.offRouteSuspected':
+      'You seem to be heading back and are off route by about {distance} blocks; check your direction or replan.',
+    'navigationAsk.local.wrongWay.prepare':
+      'Navigation has not started, so I cannot tell your direction yet; I will guide you once it starts.',
+    'navigationAsk.local.wrongWay.prepareSimulated':
+      'Simulated navigation has not started, so I cannot tell your direction yet.',
+    'navigationAsk.local.wrongWay.simulated':
+      'Simulated progress is still moving along the route; it does not look like you are going the wrong way.',
+    'navigationAsk.local.wrongWay.simulatedOffRoute':
+      'Simulated navigation is about {distance} blocks off route, so I cannot tell whether you are going the wrong way.',
+    'navigationAsk.local.wrongWay.suspected':
+      'You seem to be heading back; check your direction and return to the route.',
+    'navigationAsk.mode.taxi': 'taxi',
+    'navigationAsk.mode.walk': 'walk',
+    'navigationAsk.overlayAria': 'Navigation ask',
+    'navigationAsk.state.listening': 'Listening… release to stop',
+    'navigationAsk.state.requesting': 'Requesting microphone…',
+    'navigationAsk.state.thinking': 'Thinking…',
+    'navigationAsk.state.transcribing': 'Transcribing…',
+    'navigationAsk.voice.concise': 'concise',
+    'navigationAsk.voice.detailed': 'detailed',
+    'navigationAsk.voice.off': 'off',
+    'navigationAsk.voice.standard': 'standard',
     'offline.actions': 'Offline shortcuts',
     'offline.description':
       'You can continue opening recently visited updates, lines, station details, and service entries. YCT will refresh the latest data after the connection is restored.',
@@ -6675,7 +7247,7 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'settings.appearanceLanguage': 'Appearance and Language',
     'settings.assistant.allPages': 'Show the search and Ask entry on all pages',
     'settings.assistant.allPagesNote':
-      'When enabled, secondary page headers also show the entry button for touch users. Primary pages always keep the entry; admin sub-pages are excluded.',
+      'When enabled, secondary page headers also show the entry button for touch users; on the navigation page, press and hold anywhere or double-tap and hold Shift to ask (no entry button is shown), while the standalone /ask page is excluded. Primary pages always keep the entry; admin sub-pages are excluded.',
     'settings.assistant.aiSuggestions': 'Generate suggestions with AI',
     'settings.assistant.aiSuggestionsNote':
       'Uses your configured model to suggest items from the current page. When off, suggestions come from site data only.',

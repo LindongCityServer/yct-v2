@@ -27,6 +27,10 @@ import {
   type MapDynamicSymbol,
 } from '../lib/map-marker-presentation';
 import { resolveMapMarkerIconUrl } from '../lib/map-marker-icon-url';
+import {
+  isNavigationAskGesturePending,
+  navigationAskGestureStartEventName,
+} from '../lib/navigation-ask/gesture';
 import { resolvePoiSemanticColor } from '../lib/map-poi-semantic-colors';
 import { formatTransitLineShortLabel } from '../lib/transit-line-label';
 import { getTransitPoiMarkerModes } from '../lib/transit-station-mode';
@@ -5847,6 +5851,30 @@ export function Map3DView({
       longPressPointerId = null;
     };
 
+    /**
+     * 长按屏幕问一问真正成立时，地图立刻结束这次拖拽/环绕并释放指针捕获。
+     * 否则地图内部 dragging 会残留，松手后鼠标移动仍会平移/旋转地图（虚空拖动）。
+     */
+    const cancelDragForAskGesture = () => {
+      cancelLongPress();
+      dragging = false;
+      orbiting = false;
+      twoFingerState = null;
+      moved = 0;
+      longPressFired = false;
+      for (const pointerId of [...activePointers.keys()]) {
+        if (canvas.hasPointerCapture(pointerId)) {
+          try {
+            canvas.releasePointerCapture(pointerId);
+          } catch {
+            // 指针捕获可能已被释放。
+          }
+        }
+      }
+      activePointers.clear();
+    };
+    window.addEventListener(navigationAskGestureStartEventName, cancelDragForAskGesture);
+
     const beginTwoFingerState = () => {
       const points = [...activePointers.values()].filter((item) => item.pointerType === 'touch');
       if (points.length < 2) return;
@@ -5919,6 +5947,8 @@ export function Map3DView({
         longPressTimer = window.setTimeout(() => {
           longPressTimer = null;
           if (longPressPointerId !== event.pointerId) return;
+          // 正在长按屏幕问一问：这次触摸归问一问，不触发 POI 详情。
+          if (isNavigationAskGesturePending()) return;
           // 长按期间手指移动超过阈值就当作拖动，不进入详情。
           if (moved > 8) return;
           longPressFired = true;
@@ -6958,6 +6988,7 @@ export function Map3DView({
       container.removeEventListener('yct:map3d-focus-fit', focusFitHandler);
       container.removeEventListener('yct:map3d-flat-change', flatChangeHandler);
       container.removeEventListener('yct:map3d-hover', hoveredPageHandler);
+      window.removeEventListener(navigationAskGestureStartEventName, cancelDragForAskGesture);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
