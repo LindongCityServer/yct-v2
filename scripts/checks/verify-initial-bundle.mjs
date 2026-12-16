@@ -4,8 +4,8 @@ import { cpSync } from 'node:fs';
 import { access, mkdtemp, readdir, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
-import test from 'node:test';
+import { dirname, join, relative } from 'node:path';
+import test, { after } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 const webRoot = join(import.meta.dirname, '..', '..', 'apps', 'web');
@@ -199,31 +199,55 @@ async function startServerWithRetry(attempts = 3) {
   throw lastError;
 }
 
-async function startServer(port) {
-  // 直接跑部署产物入口，而不是 `next start`：首包门禁要和真正上线的 standalone 一致。
-  const standaloneRoot = join(nextRoot, 'standalone', 'apps', 'web');
-  const serverEntry = join(standaloneRoot, 'server.js');
-  assert.ok(
-    await pathExists(serverEntry),
-    `找不到 standalone 入口 ${serverEntry}，请先 pnpm --filter @yct/web build`,
-  );
+const releaseStandaloneRoot = join(nextRoot, 'standalone', 'apps', 'web');
 
-  // standalone 不自带 .next/static，部署时会单独拷贝；不补这一步浏览器拿不到 JS，
-  // 页面不会 hydration，首击用例就会假失败。
-  const standaloneStatic = join(standaloneRoot, '.next', 'static');
-  if (!(await pathExists(standaloneStatic))) {
-    try {
-      await symlink(join(nextRoot, 'static'), standaloneStatic, 'dir');
-    } catch {
-      // 并行运行时会互相补齐，另一个进程已建好就直接复用。
-      if (!(await pathExists(standaloneStatic))) {
-        cpSync(join(nextRoot, 'static'), standaloneStatic, { recursive: true });
+/**
+ * 发布用的 standalone 目录不能被门禁改动。
+ * 每次运行复制一份到临时目录，序列与静态资源链接都只建在副本里，跑完即删。
+ */
+let standaloneCopyPromise;
+function getStandaloneCopy() {
+  if (!standaloneCopyPromise) {
+    standaloneCopyPromise = (async () => {
+      assert.ok(
+        await pathExists(join(releaseStandaloneRoot, 'server.js')),
+        `找不到 standalone 入口 ${join(releaseStandaloneRoot, 'server.js')}，请先 pnpm --filter @yct/web build`,
+      );
+      const tempRoot = await mkdtemp(join(tmpdir(), 'yct-standalone-'));
+      const copyRoot = join(tempRoot, 'web');
+      cpSync(releaseStandaloneRoot, copyRoot, {
+        recursive: true,
+        dereference: false,
+        verbatimSymlinks: true,
+      });
+
+      // standalone 不自带 .next/static；只在副本里建相对链接，换目录/换机器仍可用，
+      // 也避免把绝对路径链接写进发布目录。
+      const staticLink = join(copyRoot, '.next', 'static');
+      if (!(await pathExists(staticLink))) {
+        await symlink(relative(dirname(staticLink), join(nextRoot, 'static')), staticLink, 'dir');
       }
-    }
+      return { copyRoot, tempRoot };
+    })();
   }
+  return standaloneCopyPromise;
+}
+
+after(async () => {
+  if (!standaloneCopyPromise) {
+    return;
+  }
+  const { tempRoot } = await standaloneCopyPromise;
+  await rm(tempRoot, { force: true, maxRetries: 5, recursive: true }).catch(() => undefined);
+});
+
+async function startServer(port) {
+  // 跑临时副本，不碰发布目录：服务端会在 cwd 下写 .yct-data，跑完随副本一起删除。
+  const { copyRoot } = await getStandaloneCopy();
+  const serverEntry = join(copyRoot, 'server.js');
 
   const child = spawn(process.execPath, [serverEntry], {
-    cwd: standaloneRoot,
+    cwd: copyRoot,
     env: {
       ...process.env,
       NEXT_TELEMETRY_DISABLED: '1',
@@ -249,6 +273,23 @@ async function startServer(port) {
   }
 
   return { url, stop: () => child.kill('SIGTERM'), port };
+}
+
+async function snapshotDirectory(directory) {
+  const entries = new Map();
+  const walk = async (current) => {
+    for (const entry of await readdir(current, { withFileTypes: true })) {
+      const target = join(current, entry.name);
+      if (entry.isDirectory()) {
+        await walk(target);
+      } else {
+        const info = await stat(target);
+        entries.set(relative(directory, target), `${info.size}:${Math.trunc(info.mtimeMs)}`);
+      }
+    }
+  };
+  await walk(directory);
+  return entries;
 }
 
 test('构建产物：面板 chunk 不在首屏脚本，首包 gzip 在预算内', async (t) => {
@@ -838,4 +879,45 @@ test('从未打开过面板：双击 Shift 并按住可进入语音', async (t) 
     'chunk 加载完成后语音手势仍未打开面板',
   );
   t.diagnostic('从未打开过面板时双击 Shift 并按住可进入语音并打开面板');
+});
+
+// 在任何用例启动服务之前记录发布目录快照，用于断言门禁没有污染产物。
+const releaseSnapshotBefore = (await pathExists(releaseStandaloneRoot))
+  ? await snapshotDirectory(releaseStandaloneRoot)
+  : null;
+
+test('门禁不改动发布目录，包内不含 .yct-data', async (t) => {
+  if (!releaseSnapshotBefore) {
+    const message = '缺少 .next/standalone 发布产物，先运行 pnpm --filter @yct/web build';
+    if (process.env.CI === 'true') {
+      assert.fail(message);
+    }
+    t.skip(message);
+    return;
+  }
+
+  const releaseSnapshotAfter = await snapshotDirectory(releaseStandaloneRoot);
+  const added = [...releaseSnapshotAfter.keys()].filter((file) => !releaseSnapshotBefore.has(file));
+  const changed = [...releaseSnapshotAfter.entries()]
+    .filter(([file, value]) => releaseSnapshotBefore.has(file) && releaseSnapshotBefore.get(file) !== value)
+    .map(([file]) => file);
+  const removed = [...releaseSnapshotBefore.keys()].filter(
+    (file) => !releaseSnapshotAfter.has(file),
+  );
+
+  assert.deepEqual(added, [], `门禁在发布目录新增了文件：${added.slice(0, 5).join(', ')}`);
+  assert.deepEqual(changed, [], `门禁改动了发布目录文件：${changed.slice(0, 5).join(', ')}`);
+  assert.deepEqual(removed, [], `门禁删除了发布目录文件：${removed.slice(0, 5).join(', ')}`);
+
+  assert.equal(
+    await pathExists(join(releaseStandaloneRoot, '.yct-data')),
+    false,
+    '发布目录里不应有运行时数据 .yct-data',
+  );
+  assert.equal(
+    await pathExists(join(releaseStandaloneRoot, '.next', 'static')),
+    false,
+    '发布目录不应留下门禁创建的 .next/static 链接（应为打包含内的相对复制）',
+  );
+  t.diagnostic('发布目录快照一致，无 .yct-data 与门禁残留链接');
 });

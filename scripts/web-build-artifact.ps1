@@ -390,7 +390,9 @@ function Copy-YctDirectoryTree {
     # /E copies subdirectories including empty ones, /DCOPY:DAT preserves directory
     # timestamps, and the log switches keep the output silent.
     $robocopyArguments = @(
-      "/E", "/DCOPY:DAT", "/R:2", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"
+      "/E", "/DCOPY:DAT", "/R:2", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP",
+      # 运行时数据目录不进发布包。
+      "/XD", ".yct-data"
     )
     if ($ExcludeJunctions) {
       $robocopyArguments += "/XJ"
@@ -429,10 +431,41 @@ function Assert-YctNoRuntimeEnvironmentFiles {
       ForEach-Object { [System.IO.Path]::GetRelativePath($StageRoot, $_.FullName) }
     throw "Deployment staging contains runtime environment files: $($relativePaths -join ', ')"
   }
+
+  # 运行时数据（会话、POI 快照、别名等）绝不能进发布包：
+  # 历史上门禁直接跑在 standalone 目录时会在这里生成 .yct-data，统一剔除后再断言。
+  $runtimeDataDirs = @(
+    Get-ChildItem -LiteralPath $StageRoot -Recurse -Force -Directory -Filter ".yct-data" -ErrorAction SilentlyContinue
+  )
+  foreach ($runtimeDataDir in $runtimeDataDirs) {
+    Remove-Item -LiteralPath $runtimeDataDir.FullName -Recurse -Force
+  }
+  $remainingRuntimeDataDirs = @(
+    Get-ChildItem -LiteralPath $StageRoot -Recurse -Force -Directory -Filter ".yct-data" -ErrorAction SilentlyContinue
+  )
+  if ($remainingRuntimeDataDirs.Count -gt 0) {
+    throw "Deployment staging still contains runtime data directories: .yct-data"
+  }
 }
 
-function Copy-YctPublicAssets {
+# 发布包必须可整体搬目录：`.next\static` 只能是真实目录，
+# 不能是构建目录的绝对路径链接（否则换机器/换目录后静态资源全部 404）。
+function Assert-YctStagingRelocatable {
   param(
+    [Parameter(Mandatory = $true)][string]$StageRoot
+  )
+
+  $stagedStatic = Join-Path $StageRoot "apps\web\.next\static"
+  if (-not (Test-Path -LiteralPath $stagedStatic)) {
+    throw "Deployment staging is missing .next\static: $stagedStatic"
+  }
+  $staticItem = Get-Item -LiteralPath $stagedStatic -Force
+  if (($staticItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "Deployment staging .next\static is a link instead of a real directory; the bundle would not be relocatable."
+  }
+}
+
+function Copy-YctPublicAssets {  param(
     [Parameter(Mandatory = $true)][string]$Source,
     [Parameter(Mandatory = $true)][string]$Destination
   )
@@ -1164,6 +1197,7 @@ if ($SkipStaging) {
   # the whole expensive build and staging pass had already succeeded. Re-running the
   # cleanup here makes the skip path idempotent instead of dependent on branch history.
   Remove-YctRuntimeEnvironmentFiles -StageRoot $stageRoot
+  Assert-YctStagingRelocatable -StageRoot $stageRoot
 } else {
   if (-not (Test-Path -LiteralPath $standaloneRoot)) {
     throw "Standalone output is missing. Check apps/web/next.config.mjs output: 'standalone'."
@@ -1469,6 +1503,7 @@ Notes:
   Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-root-locations.conf") -Destination (Join-Path $stageNginxRoot "yct-root-locations.conf") -Force
   Write-YctUtf8File -Path (Join-Path $stageRoot "DEPLOYMENT.txt") -Content $deploymentNotes
   Remove-YctRuntimeEnvironmentFiles -StageRoot $stageRoot
+  Assert-YctStagingRelocatable -StageRoot $stageRoot
 }
 
 Assert-YctNoRuntimeEnvironmentFiles -StageRoot $stageRoot
