@@ -19,6 +19,7 @@ import {
   resolveCurrentPlayerLocation,
 } from '../../../../lib/assistant/current-location';
 import { isEasterEggQuery } from '../../../../lib/assistant/easter-egg';
+import { sanitizeAssistantOutput } from '../../../../lib/assistant/output-guard';
 import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
 import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
 import {
@@ -567,6 +568,20 @@ export async function POST(request: NextRequest) {
               continue;
             } else {
               throw new AssistantProviderError(502, '模型回答里混入了工具调用标记，请重试。');
+            }
+          }
+
+          // 输出后校验：白名单外域名、缺少 Wiki 依据的“Wiki 没有”、否定句挂引用。
+          // 已经流式显示的文字用 reset 收回，再下发修正后的完整正文。
+          if (toolCalls.length === 0 && isMeaningfulAssistantText(visibleText)) {
+            const guarded = sanitizeAssistantOutput(visibleText, mergedReferences);
+            if (guarded.changed) {
+              if (process.env.YCT_ASSISTANT_DEBUG_OUTPUT_GUARD === '1') {
+                console.warn('[assistant-output-guard]', JSON.stringify(guarded.issues));
+              }
+              send('reset', { reason: 'output_guard' });
+              send('delta', { text: guarded.text });
+              visibleText = guarded.text;
             }
           }
 

@@ -51,6 +51,7 @@ import {
   detectClarificationState,
   findSimilarEntityNames,
 } from '../../apps/web/lib/assistant/retrieval-outcome';
+import { sanitizeAssistantOutput } from '../../apps/web/lib/assistant/output-guard';
 import {
   buildAssistantContextBlock,
   normalizeAssistantPageContext,
@@ -1301,6 +1302,46 @@ await test('零结果状态区分近名、澄清、降级与不可用', () => {
     /暂时无法检索/,
   );
   assert.match(buildOutcomeGuidance({ outcome: 'empty' }), /没有匹配/);
+});
+
+await test('输出后校验：白名单外域名、Wiki 断言与否定句引用', () => {
+  const references = [
+    {
+      id: 1,
+      title: '临东站',
+      source: '地点',
+      href: '/map?marker=marker-1',
+      snippet: '地铁站',
+    },
+    {
+      id: 2,
+      title: '临东站',
+      source: 'Wiki',
+      href: 'https://wiki.shangxiaoguan.top/wiki/临东站',
+      snippet: '条目',
+    },
+  ];
+  const fabricated = sanitizeAssistantOutput(
+    '打开 [地图](https://yuchengtong.map/map?marker=marker-1)，或看 https://evil.example.com/x',
+    references,
+  );
+  assert.match(fabricated.text, /\[\u5730\u56fe\]\(\/map\?marker=marker-1\)/u);
+  assert.doesNotMatch(fabricated.text, /yuchengtong\.map|evil\.example/u);
+
+  const noWiki = sanitizeAssistantOutput('Wiki 中也没有找到相关资料 [1][2]。', [references[0]!]);
+  assert.match(noWiki.text, /站内没有找到/u);
+  assert.doesNotMatch(noWiki.text, /Wiki/u);
+  assert.doesNotMatch(noWiki.text, /\[\d+\]/u);
+
+  const withWiki = sanitizeAssistantOutput('Wiki 中没有找到相关资料。', references);
+  assert.match(withWiki.text, /Wiki 中没有找到/u);
+  assert.equal(withWiki.changed, false);
+
+  const allowed = sanitizeAssistantOutput(
+    '条目在 [Wiki](https://wiki.shangxiaoguan.top/wiki/临东站) 里。',
+    references,
+  );
+  assert.equal(allowed.changed, false);
 });
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {
