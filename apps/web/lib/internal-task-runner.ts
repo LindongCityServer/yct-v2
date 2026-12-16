@@ -107,7 +107,7 @@ export async function runInternalTasks(
   });
 
   // 快照刷新只调度不等待，避免地图源慢请求阻塞事件/通知/票务等关键任务。
-  const mapMarkerSnapshot = triggerPublicMapMarkerSnapshotRefresh();
+  const mapMarkerSnapshot = await triggerPublicMapMarkerSnapshotRefresh();
 
   const events = await replayPendingAppEvents(input.eventLimit);
   const notifications = await processDuePushDeliveries({
@@ -166,7 +166,8 @@ function inferInternalTaskRunStatus(input: {
     input.events.failed > 0 ||
     input.notifications.failed > 0 ||
     input.playerLocations.status === 'not_configured' ||
-    input.playerLocations.status === 'unavailable'
+    input.playerLocations.status === 'unavailable' ||
+    input.mapMarkerSnapshot.lastRefresh?.status === 'failed'
   ) {
     return 'warning';
   }
@@ -202,6 +203,9 @@ function buildInternalTaskRunStatusSummary(input: {
   }
   parts.push(input.playerLocations.message);
   parts.push(input.mapMarkerSnapshot.message);
+  if (input.mapMarkerSnapshot.lastRefresh?.status === 'failed') {
+    parts.push(`上次地图标记快照刷新失败：${input.mapMarkerSnapshot.lastRefresh.message}`);
+  }
   if (input.ticketing.expiredOrderCount > 0 || input.ticketing.expiredHoldCount > 0) {
     parts.push(
       `已清理过期订单 ${input.ticketing.expiredOrderCount} 条、过期占座 ${input.ticketing.expiredHoldCount} 条`,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -191,6 +192,156 @@ test('状态机对相同状态直接放行，归档入口必须显式拒绝 arch
   const archiveSource = source.slice(archiveStart, archiveEnd);
   assert.match(archiveSource, /revision\.status === 'archived'/);
   assert.match(archiveSource, /expectedStatus: revision\.status/);
+});
+
+test('存储损坏时拒绝写入，不把现有数据覆盖为空', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-transit-corrupt-'));
+  const storePath = path.join(directory, 'transit-store.json');
+  await writeFile(storePath, '{broken', 'utf8');
+
+  const previousStorePath = process.env.YCT_TRANSIT_DATA_STORE_PATH;
+  process.env.YCT_TRANSIT_DATA_STORE_PATH = storePath;
+  try {
+    await assert.rejects(
+      updateTransitDataRevision('any', (current) => current),
+      /不是合法 JSON/,
+    );
+    assert.equal(await readFile(storePath, 'utf8'), '{broken');
+  } finally {
+    if (previousStorePath === undefined) {
+      delete process.env.YCT_TRANSIT_DATA_STORE_PATH;
+    } else {
+      process.env.YCT_TRANSIT_DATA_STORE_PATH = previousStorePath;
+    }
+  }
+});
+
+test('并发归档与编辑只有一个成功，归档不会被静默覆盖', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-transit-concurrent-'));
+  const storePath = path.join(directory, 'transit-store.json');
+  const previousStorePath = process.env.YCT_TRANSIT_DATA_STORE_PATH;
+  process.env.YCT_TRANSIT_DATA_STORE_PATH = storePath;
+
+  try {
+    for (let round = 0; round < 10; round += 1) {
+      await writeFile(
+        storePath,
+        `${JSON.stringify({
+          version: 1,
+          revisions: [
+            {
+              revisionId: 'revision-published',
+              datasetId: 'dataset-1',
+              status: 'published',
+              title: '初始标题',
+              importedAt: '2026-12-15T00:00:00.000Z',
+            },
+          ],
+        })}\n`,
+        'utf8',
+      );
+
+      const [archived, edited] = await Promise.all([
+        updateTransitDataRevision(
+          'revision-published',
+          (current) => ({ ...current, status: 'archived' }),
+          { expectedStatus: 'published' },
+        ),
+        updateTransitDataRevision(
+          'revision-published',
+          (current) => ({ ...current, title: `并发编辑-${round}` }),
+          { expectedStatus: 'published' },
+        ),
+      ]);
+
+      assert.equal(
+        [archived, edited].filter(Boolean).length,
+        1,
+        '并发归档与编辑必须只有一个成功，另一个返回 409 空结果',
+      );
+      const stored = JSON.parse(await readFile(storePath, 'utf8')) as {
+        revisions: Array<{ status: string; title: string }>;
+      };
+      assert.equal(
+        stored.revisions[0]?.status,
+        archived ? 'archived' : 'published',
+        '最终状态必须与唯一成功的调用一致',
+      );
+      if (!archived) {
+        assert.equal(stored.revisions[0]?.title, `并发编辑-${round}`);
+      }
+    }
+  } finally {
+    if (previousStorePath === undefined) {
+      delete process.env.YCT_TRANSIT_DATA_STORE_PATH;
+    } else {
+      process.env.YCT_TRANSIT_DATA_STORE_PATH = previousStorePath;
+    }
+  }
+});
+
+test('跨进程并发归档与编辑同样只有一个成功（文件锁）', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-transit-cross-process-'));
+  const storePath = path.join(directory, 'transit-store.json');
+  const workerPath = path.join(directory, 'worker.mts');
+  await writeFile(
+    storePath,
+    `${JSON.stringify({
+      version: 1,
+      revisions: [
+        {
+          revisionId: 'revision-published',
+          datasetId: 'dataset-1',
+          status: 'published',
+          title: '初始标题',
+          importedAt: '2026-12-15T00:00:00.000Z',
+        },
+      ],
+    })}\n`,
+    'utf8',
+  );
+  await writeFile(
+    workerPath,
+    `import { updateTransitDataRevision } from ${JSON.stringify(
+      path.join(repositoryRoot, 'apps/web/lib/transit-data-store.ts'),
+    )};
+const [storePath, role] = process.argv.slice(2);
+process.env.YCT_TRANSIT_DATA_STORE_PATH = storePath;
+const result =
+  role === 'archive'
+    ? await updateTransitDataRevision('revision-published', (current) => ({ ...current, status: 'archived' }), { expectedStatus: 'published' })
+    : await updateTransitDataRevision('revision-published', (current) => ({ ...current, title: '跨进程编辑' }), { expectedStatus: 'published' });
+console.log(JSON.stringify({ ok: Boolean(result) }));
+`,
+    'utf8',
+  );
+
+  const runWorker = (role: string) =>
+    new Promise<boolean>((resolve, reject) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', workerPath, storePath, role], {
+        cwd: repositoryRoot,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      let errorOutput = '';
+      child.stdout.on('data', (chunk) => (output += chunk));
+      child.stderr.on('data', (chunk) => (errorOutput += chunk));
+      child.on('error', reject);
+      child.on('exit', (code) => {
+        if (code !== 0) {
+          reject(new Error(`worker ${role} 退出码 ${code}: ${errorOutput}`));
+          return;
+        }
+        resolve(output.includes('"ok":true'));
+      });
+    });
+
+  const results = await Promise.all([runWorker('archive'), runWorker('edit')]);
+  assert.equal(results.filter(Boolean).length, 1, '跨进程并发只能有一个调用成功');
+  const stored = JSON.parse(await readFile(storePath, 'utf8')) as {
+    revisions: Array<{ status: string }>;
+  };
+  assert.ok(['archived', 'published'].includes(stored.revisions[0]?.status ?? ''));
 });
 
 test('恢复流程显式调用状态迁移并传入期望状态', async () => {

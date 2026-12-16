@@ -439,7 +439,7 @@ Invoke-WebRequest -Uri "https://yct.shangxiaoguan.top/api/health?check=$(Get-Dat
 
 `status` 为 `missing`（文件不存在）、`invalid`（JSON 损坏/条目非法）、`empty`（无已发布数据）或 `ready`；公开 `/api/map/administrative-areas` 与这里使用同一判定：`invalid` 返回 503，`missing/empty` 返回 200 + `meta.sourceStatus = not_configured`。监控应针对 `publishedCount = 0` 告警。
 
-`/api/health` 还返回 `mapMarkerSnapshot` 新鲜度：`status` 为 `missing` / `stale` / `ready`，`ageSeconds` 超过 7200 即 `stale`。内部任务只调度后台刷新、不阻塞关键任务，因此监控必须看 `stale/missing`，不能只看任务 HTTP 200。
+`/api/health` 还返回 `mapMarkerSnapshot` 新鲜度：`status` 为 `missing` / `stale` / `ready`，`ageSeconds` 超过 7200 即 `stale`；`lastRefresh` 记录上一次后台刷新是 `success` 还是 `failed`（含耗时与错误信息）。内部任务只调度后台刷新、不阻塞关键任务，刷新超时上限 120s，因此监控必须看 `stale/missing` 与 `lastRefresh.status = failed`，不能只看任务 HTTP 200。刷新状态文件 `.yct-data/map-marker-snapshot-refresh-status.json` 属于运行时数据，替换部署包时随 `.yct-data` 一起保留。
 
 部署包中还会附带一个现成的烟雾检查脚本，可把上面的几步合并成一次检查：
 

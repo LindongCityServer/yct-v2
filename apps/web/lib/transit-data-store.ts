@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { TransitDataRevision, TransitDataRevisionStatus } from '@yct/contracts';
 import type { LegacyTransitSnapshot } from './legacy-transit';
@@ -41,6 +41,7 @@ export async function createTransitDataRevision(input: {
   actorId: string;
   validation: TransitDataRevision['validation'];
 }): Promise<TransitDataRevision> {
+  return withStoreLock(async () => {
   const storeSnapshot = await readSnapshot();
   const now = new Date().toISOString();
   const revision: TransitDataRevision = {
@@ -65,6 +66,7 @@ export async function createTransitDataRevision(input: {
     revisions: [revision, ...storeSnapshot.revisions],
   });
   return revision;
+  });
 }
 
 export async function updateTransitDataRevision(
@@ -72,24 +74,27 @@ export async function updateTransitDataRevision(
   updater: (revision: TransitDataRevision) => TransitDataRevision,
   options: { expectedStatus?: TransitDataRevisionStatus } = {},
 ): Promise<TransitDataRevision | undefined> {
-  const snapshot = await readSnapshot();
-  const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
-  if (!existing) {
-    return undefined;
-  }
-  // 归档等状态迁移必须带期望状态，避免读-改-写之间状态已变化时重复写入。
-  if (options.expectedStatus && existing.status !== options.expectedStatus) {
-    return undefined;
-  }
+  // 锁覆盖整个读-改-写；expectedStatus 在锁内校验，才能真互斥。
+  return withStoreLock(async () => {
+    const snapshot = await readSnapshot();
+    const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
+    if (!existing) {
+      return undefined;
+    }
+    // 归档等状态迁移必须带期望状态，避免读-改-写之间状态已变化时重复写入。
+    if (options.expectedStatus && existing.status !== options.expectedStatus) {
+      return undefined;
+    }
 
-  const updated = updater(existing);
-  await writeSnapshot({
-    ...snapshot,
-    revisions: snapshot.revisions.map((revision) =>
-      revision.revisionId === revisionId ? updated : revision,
-    ),
+    const updated = updater(existing);
+    await writeSnapshot({
+      ...snapshot,
+      revisions: snapshot.revisions.map((revision) =>
+        revision.revisionId === revisionId ? updated : revision,
+      ),
+    });
+    return updated;
   });
-  return updated;
 }
 
 export async function publishTransitDataRevisionAtomically(
@@ -97,6 +102,7 @@ export async function publishTransitDataRevisionAtomically(
   updater: (revision: TransitDataRevision) => TransitDataRevision,
   options: { expectedStatus?: TransitDataRevisionStatus } = {},
 ): Promise<TransitDataRevision | undefined> {
+  return withStoreLock(async () => {
   const snapshot = await readSnapshot();
   const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
   if (!existing) {
@@ -124,6 +130,7 @@ export async function publishTransitDataRevisionAtomically(
     }),
   });
   return updated;
+  });
 }
 
 export function withTransitDataRevisionStatus(
@@ -141,22 +148,97 @@ export function withTransitDataRevisionStatus(
 async function readSnapshot(): Promise<TransitDataStoreSnapshot> {
   const storePath = resolveStorePath();
 
+  let source: string;
   try {
-    const source = await readFile(storePath, 'utf8');
-    const parsed = JSON.parse(source) as TransitDataStoreSnapshot;
-    return {
-      version: 1,
-      revisions: Array.isArray(parsed.revisions) ? parsed.revisions : [],
-    };
-  } catch {
-    return emptySnapshot;
+    source = await readFile(storePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return emptySnapshot;
+    }
+    throw new Error('交通数据存储读取失败，已拒绝写入以保护现有数据。');
   }
+
+  let parsed: Partial<TransitDataStoreSnapshot>;
+  try {
+    parsed = JSON.parse(source) as Partial<TransitDataStoreSnapshot>;
+  } catch {
+    throw new Error('交通数据存储不是合法 JSON，已拒绝写入以保护现有数据。');
+  }
+  if (!Array.isArray(parsed.revisions)) {
+    throw new Error('交通数据存储结构异常，已拒绝写入以保护现有数据。');
+  }
+  return { version: 1, revisions: parsed.revisions };
 }
 
 async function writeSnapshot(snapshot: TransitDataStoreSnapshot): Promise<void> {
   const storePath = resolveStorePath();
   await mkdir(path.dirname(storePath), { recursive: true });
-  await writeFile(storePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+  const temporaryPath = `${storePath}.${randomUUID()}.tmp`;
+  await writeFile(temporaryPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+  // 原子替换：读请求永远看到完整 JSON，不会读到写了一半的文件。
+  await rename(temporaryPath, storePath);
+}
+
+let lockQueue: Promise<void> = Promise.resolve();
+const storeLockTimeoutMs = 5_000;
+const storeLockStaleMs = 30_000;
+
+async function withStoreLock<T>(run: () => Promise<T>): Promise<T> {
+  const previous = lockQueue;
+  let releaseQueue!: () => void;
+  lockQueue = new Promise<void>((resolve) => {
+    releaseQueue = resolve;
+  });
+  await previous;
+  try {
+    const releaseFileLock = await acquireFileLock();
+    try {
+      return await run();
+    } finally {
+      await releaseFileLock();
+    }
+  } finally {
+    releaseQueue();
+  }
+}
+
+async function acquireFileLock(): Promise<() => Promise<void>> {
+  const storePath = resolveStorePath();
+  const lockPath = `${storePath}.lock`;
+  await mkdir(path.dirname(storePath), { recursive: true });
+  const deadline = Date.now() + storeLockTimeoutMs;
+
+  for (;;) {
+    try {
+      const handle = await open(lockPath, 'wx');
+      await handle.writeFile(
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }),
+        'utf8',
+      );
+      return async () => {
+        await handle.close().catch(() => {});
+        await unlink(lockPath).catch(() => {});
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw error;
+      }
+      try {
+        const info = await stat(lockPath);
+        if (Date.now() - info.mtimeMs > storeLockStaleMs) {
+          await unlink(lockPath).catch(() => {});
+          continue;
+        }
+      } catch {
+        // 锁文件刚被释放，立即重试。
+        continue;
+      }
+      if (Date.now() > deadline) {
+        throw new Error('交通数据存储繁忙，请稍后重试。');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
 }
 
 function resolveStorePath(): string {

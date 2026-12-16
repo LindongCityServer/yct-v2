@@ -177,6 +177,7 @@ YCT_MAP_SHARE_LINK_STORE_PATH=.yct-data/map-share-links.json
 - `YCT_INTERNAL_TASK_ORIGIN` 是内部任务访问本机服务的 Origin，默认 `http://127.0.0.1:${PORT:-3300}`，
   只填 `协议://主机:端口`，不要带 basePath（代码会用 `appPath` 追加），也不要填公网域名；
   地图标记快照刷新不再依赖 `YCT_PUBLIC_SITE_URL`。Windows 计划任务里的 `-Origin` 应与该值保持一致。
+- 地图标记快照刷新是异步任务，上限 120s；成功/失败写入 `.yct-data/map-marker-snapshot-refresh-status.json`，并通过 `/api/health.mapMarkerSnapshot.lastRefresh` 暴露。
 - `YCT_ADMIN_API_TOKEN` 是可选的全局引导 Token（等价超级管理员，至少 16 位，按密码保管）；日常使用
   建议在后台 `/admin/api-tokens` 为每个管理员生成个人 Token。个人 Token 只保存 SHA-256 哈希，
   支持过期与撤销；`YCT_ADMIN_API_TOKEN_STORE_PATH` 是个人 Token 持久化文件，必须和 `.yct-data`

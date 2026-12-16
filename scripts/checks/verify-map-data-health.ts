@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { readAdministrativeAreaStoreHealth } from '../../apps/web/lib/administrative-area-store.ts';
 import * as administrativeAreasRoute from '../../apps/web/app/api/map/administrative-areas/route.ts';
 import {
+  publicMapMarkerSnapshotRefreshTimeoutMs,
   refreshPublicMapMarkerSnapshotFromApi,
   triggerPublicMapMarkerSnapshotRefresh,
 } from '../../apps/web/lib/map-marker-snapshot-refresh.ts';
@@ -110,17 +111,45 @@ test('快照刷新只调度不阻塞关键任务，并有并发去重', async ()
 
   const startedAt = Date.now();
   try {
-    const first = triggerPublicMapMarkerSnapshotRefresh(50);
+    const first = await triggerPublicMapMarkerSnapshotRefresh(50);
     assert.equal(first.status, 'scheduled');
     assert.ok(Date.now() - startedAt < 100, '调度应立即返回');
 
-    const second = triggerPublicMapMarkerSnapshotRefresh(50);
+    const second = await triggerPublicMapMarkerSnapshotRefresh(50);
     assert.equal(second.status, 'skipped');
   } finally {
     resolveFetch(new Response('', { status: 500 }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     globalThis.fetch = previousFetch;
   }
+});
+
+test('快照刷新失败写入状态并在 health 可见，默认超时 120s', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'yct-marker-refresh-status-'));
+  const storePath = path.join(directory, 'map-marker-public-snapshot.json');
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('', { status: 502 })) as typeof fetch;
+
+  await withEnv('YCT_MAP_MARKER_PUBLIC_SNAPSHOT_STORE_PATH', storePath, async () => {
+    try {
+      const trigger = await triggerPublicMapMarkerSnapshotRefresh(50);
+      assert.equal(trigger.timeoutMs, 50);
+      assert.equal(trigger.lastRefresh, undefined);
+
+      const deadline = Date.now() + 2_000;
+      let health = await readMapMarkerSnapshotHealth();
+      while (health.lastRefresh?.status !== 'failed' && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        health = await readMapMarkerSnapshotHealth();
+      }
+      assert.equal(health.lastRefresh?.status, 'failed');
+      assert.match(health.lastRefresh?.message ?? '', /502/);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
+
+  assert.equal(publicMapMarkerSnapshotRefreshTimeoutMs, 120_000);
 });
 
 test('GET /api/map/markers 不再直接写快照，刷新由内部任务负责', async () => {
@@ -135,7 +164,7 @@ test('GET /api/map/markers 不再直接写快照，刷新由内部任务负责',
     'utf8',
   );
   assert.match(internalTask, /triggerPublicMapMarkerSnapshotRefresh\(\)/);
-  assert.doesNotMatch(internalTask, /await\s+triggerPublicMapMarkerSnapshotRefresh\(\)/);
+  assert.doesNotMatch(internalTask, /await\s+refreshPublicMapMarkerSnapshotFromApi\(\)/);
 });
 
 test('行政区划健康检查区分 missing/invalid/empty/ready', async () => {
