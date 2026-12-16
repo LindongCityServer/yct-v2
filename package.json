@@ -31,6 +31,7 @@
     "map:history:check": "tsx --test scripts/checks/verify-map-history.ts",
     "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
+    "ride:webhook:check": "tsx --test scripts/checks/verify-ride-webhook-replay.test.ts",
     "release:prepare": "node scripts/prepare-release.mjs",
     "release:freeze-history": "node scripts/freeze-release-history.mjs",
     "changelog:gen": "node scripts/changelog/generate.mjs",

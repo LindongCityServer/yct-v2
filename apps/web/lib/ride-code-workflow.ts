@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { LdpassActionLinkProvider } from '@yct/adapters';
 import type { RideCodeSession, RideGateOperation } from '@yct/contracts';
 import { getAppEventBus, publishDomainEvent } from './app-event-bus';
+import { planRideAuthorizationSync } from './ride-code-authorization-sync';
 import { calculateRideFare, findEnabledRideGateDevice } from './ride-gate-config-store';
 import {
   createRideCodeSession,
@@ -503,34 +504,19 @@ async function synchronizeRideAuthorization(input: {
   authorizationExpiresAt: string;
   occurredAt: string;
 }): Promise<void> {
-  const statusMap: Record<typeof input.status, RideCodeSession['status']> = {
-    Authorized: 'authorized',
-    Entered: 'entered',
-    Captured: 'captured',
-    Released: 'released',
-    Expired: 'expired',
-  };
-  await updateRideCodeSession(input.sessionId, (current) => ({
-    ...current,
-    status: shouldKeepRideCodeSessionStatus(current.status, statusMap[input.status])
-      ? current.status
-      : statusMap[input.status],
-    actionLinkId: input.actionLinkId ?? current.actionLinkId,
-    authorizationId: input.authorizationId,
-    selectedPassId: input.passId,
-    maximumFareValue: input.maximumFareValue,
-    authorizationExpiresAt: input.authorizationExpiresAt,
-    fareValue:
-      input.status === 'Captured' && input.capturedValue !== undefined
-        ? (input.capturedValue ?? undefined)
-        : current.fareValue,
-    capturedAt: input.status === 'Captured' ? input.occurredAt : current.capturedAt,
-    releasedAt:
-      input.status === 'Released' || input.status === 'Expired'
-        ? input.occurredAt
-        : current.releasedAt,
-    updatedAt: input.occurredAt,
-  }));
+  // 金额与授权标识的写入规则集中在 planRideAuthorizationSync：
+  // 非 Authorized 阶段不得改写授权单号/票价上限，Captured 金额必须通过票价上限校验。
+  await updateRideCodeSession(input.sessionId, (current) => {
+    const plan = planRideAuthorizationSync(current, input);
+    if (!plan.applied) {
+      console.warn(
+        '[ride-code] 忽略不安全的授权同步事件',
+        JSON.stringify({ sessionId: input.sessionId, status: input.status, reason: plan.reason }),
+      );
+      return current;
+    }
+    return plan.session;
+  });
 }
 
 async function markRideCodeSessionFailed(
@@ -569,16 +555,6 @@ function resolveTrustedActionUrl(actionPath: string, baseUrl: string): string {
 
 function appendEventId(eventIds: string[], eventId: string): string[] {
   return eventIds.includes(eventId) ? eventIds : [...eventIds, eventId].slice(-100);
-}
-
-function shouldKeepRideCodeSessionStatus(
-  current: RideCodeSession['status'],
-  incoming: RideCodeSession['status'],
-): boolean {
-  if (current === 'captured' || current === 'released' || current === 'expired') {
-    return incoming !== current;
-  }
-  return current === 'entered' && incoming === 'authorized';
 }
 
 function compareDecimalStrings(left: string, right: string): number {
