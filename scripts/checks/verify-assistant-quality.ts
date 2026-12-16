@@ -34,6 +34,14 @@ import {
   isBarePlaceCategoryQuery,
 } from '../../apps/web/lib/assistant/place-synonyms';
 import {
+  buildFacilityMissingGuidance,
+  detectStationFacilityQuery,
+  findStationExits,
+  findStationMention,
+  findStationsWithFacility,
+  normalizeFacilityType,
+} from '../../apps/web/lib/assistant/station-facilities';
+import {
   buildAssistantContextBlock,
   normalizeAssistantPageContext,
   type AssistantNavigationContext,
@@ -1144,6 +1152,83 @@ await test('多跳/否定/亲子组合查询有结构化能力', () => {
   const family = buildPlaceQueryCandidates('松山湖附近适合带孩子玩的地方');
   assert.ok(family.includes('景点'));
   assert.ok(family.includes('公园绿地'));
+});
+
+await test('站点设施倒排与出口距离可检索', () => {
+  const stations = [
+    {
+      sourceId: 's1',
+      lineName: '10号线',
+      stationName: '临东站',
+      layers: [],
+      facilities: [{ type: 'nursing_room', floor: 'B1' }],
+      exits: [{ code: 'A', description: '东进站口', placeMarkerId: 'entrance-a' }],
+      transfers: [],
+      surroundingStationNames: [],
+    },
+    {
+      sourceId: 's2',
+      lineName: '10号线',
+      stationName: '方形广场',
+      layers: [],
+      facilities: [{ type: 'nursing-room' }],
+      exits: [],
+      transfers: [],
+      surroundingStationNames: [],
+    },
+    {
+      sourceId: 's3',
+      lineName: '3号线',
+      stationName: '临东站',
+      layers: [],
+      facilities: [],
+      exits: [{ code: 'B', placeMarkerId: 'entrance-b' }],
+      transfers: [],
+      surroundingStationNames: [],
+    },
+  ];
+  const facilityQuery = detectStationFacilityQuery('哪个地铁站有母婴室');
+  assert.equal(facilityQuery?.label, '母婴室');
+  assert.equal(normalizeFacilityType('nursing_room'), 'nursing-room');
+  const matches = findStationsWithFacility(stations as never, 'nursing-room');
+  assert.deepEqual(
+    matches.map((match) => match.stationName),
+    ['方形广场', '临东站'],
+  );
+  assert.match(buildFacilityMissingGuidance('母婴室'), /未登记/);
+
+  const exits = findStationExits({
+    stationName: '临东站',
+    stations: stations as never,
+    markers: [
+      {
+        id: 'station',
+        label: '临东站',
+        categoryId: 'metro-station',
+        geometry: { type: 'Point', coordinates: [0, 0] },
+      },
+      {
+        id: 'entrance-a',
+        label: '东进站口',
+        categoryId: 'metro-entrance',
+        geometry: { type: 'Point', coordinates: [95, 0] },
+      },
+      {
+        id: 'entrance-b',
+        label: 'B 出口',
+        categoryId: 'metro-entrance',
+        geometry: { type: 'Point', coordinates: [107, 0] },
+      },
+    ],
+  });
+  assert.deepEqual(
+    exits.map((exit) => [exit.code, exit.distance]),
+    [
+      ['A', 95],
+      ['B', 107],
+    ],
+  );
+  assert.equal(findStationMention('离临东站最近的地铁出口', stations as never), '临东站');
 });
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {

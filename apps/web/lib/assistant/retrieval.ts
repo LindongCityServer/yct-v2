@@ -78,6 +78,15 @@ import {
   findLinesExcludingStation,
 } from './query-capabilities';
 
+import {
+  buildFacilityMissingGuidance,
+  detectStationFacilityQuery,
+  findStationExits,
+  findStationMention,
+  findStationsWithFacility,
+  isExitQuery,
+} from './station-facilities';
+
 export interface AssistantReference {
   id: number;
   title: string;
@@ -313,6 +322,7 @@ export async function buildAssistantRetrieval(
   const statuses: DataSourceStatus[] = [];
   const entityRecallNotes: string[] = [];
   const capabilityNotes: string[] = [];
+  const stationAttributeNotes: string[] = [];
 
   if (!normalizedQuery) {
     return {
@@ -692,6 +702,78 @@ export async function buildAssistantRetrieval(
     });
   }
 
+  // 站点设施/出口是结构化属性，不能只在命中站名时作为附属文本带出。
+  if (stationsResult.status === 'fulfilled' && stationsResult.value.items.length > 0) {
+    const stations = stationsResult.value.items;
+    const markers =
+      markersResult.status === 'fulfilled' && markersResult.value
+        ? markersResult.value.snapshot.markers
+        : [];
+    const facilityQuery = detectStationFacilityQuery(query);
+    if (facilityQuery) {
+      const facilityStations = findStationsWithFacility(stations, facilityQuery.type);
+      if (facilityStations.length > 0) {
+        addReference({
+          title: `设有${facilityQuery.label}的站点`,
+          source: '站点设施',
+          tone: 'station',
+          snippet:
+            facilityStations
+              .slice(0, 12)
+              .map(
+                (station) =>
+                  `${station.stationName}${
+                    station.lineNames.length > 0 ? `（${station.lineNames.join('、')}）` : ''
+                  }${station.floors.length > 0 ? ` ${station.floors.join('/')}` : ''}`,
+              )
+              .join('；') +
+            (facilityStations.length > 12 ? ` 等 ${facilityStations.length} 个站点` : ''),
+        });
+      } else {
+        stationAttributeNotes.push(buildFacilityMissingGuidance(facilityQuery.label));
+      }
+    }
+
+    if (isExitQuery(query)) {
+      const stationName = findStationMention(query, stations);
+      if (stationName) {
+        const exits = findStationExits({ stationName, stations, markers });
+        if (exits.length > 0) {
+          addReference({
+            title: `${stationName} 出口`,
+            source: '站点出口',
+            tone: 'station',
+            snippet: exits
+              .map(
+                (exit) =>
+                  `${exit.code}${
+                    exit.description ? `（${exit.description}）` : ''
+                  }${exit.floor ? ` ${exit.floor}` : ''}${
+                    exit.distance !== undefined ? ` 距站 ${exit.distance} 格` : ''
+                  }`,
+              )
+              .join('；'),
+          });
+          for (const exit of exits.slice(0, 5)) {
+            addReference({
+              title: `${stationName} ${exit.code} 出口`,
+              source: '站点出口',
+              href: exit.markerId ? `/map?marker=${encodeURIComponent(exit.markerId)}` : undefined,
+              tone: 'station',
+              snippet: [
+                exit.description,
+                exit.floor,
+                exit.distance !== undefined ? `距站 ${exit.distance} 格（直线）` : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            });
+          }
+        }
+      }
+    }
+  }
+
   // 多段行程没有对应工具：给出分段指引，不交给模型编造直达方案。
   const waypointQuery = detectWaypointQuery(query);
   if (waypointQuery) {
@@ -950,9 +1032,12 @@ export async function buildAssistantRetrieval(
     }
     // 锚点名称本身可能带“超市/医院”等词，判断分类前先把它去掉。
     const anchorLabel = alongTarget?.label ?? anchor?.label;
-    const placeCategories = buildPlaceQueryCandidates(
-      anchorLabel ? query.split(anchorLabel).join(' ') : query,
-    );
+    const nearbyQueryText = anchorLabel ? query.split(anchorLabel).join(' ') : query;
+    const placeCategories = buildPlaceQueryCandidates(nearbyQueryText);
+    // 只问“地铁出口”时把出口当作可检索类别，而不是只查地铁站。
+    if (placeCategories.length === 0 && isExitQuery(nearbyQueryText)) {
+      placeCategories.push('地铁出入口', 'metro-entrance');
+    }
 
     if (alongTarget) {
       const along = queryAlongLineMarkers(spatialContext, {
@@ -1472,6 +1557,7 @@ export async function buildAssistantRetrieval(
       buildContextText(references, { timedOut, unavailable }),
       entityRecallNotes.length > 0 ? `实体召回说明：${entityRecallNotes.join(' ')}` : '',
       capabilityNotes.length > 0 ? `组合查询能力说明：${capabilityNotes.join(' ')}` : '',
+      stationAttributeNotes.length > 0 ? `站点属性说明：${stationAttributeNotes.join(' ')}` : '',
       sourceTimeoutNames.length > 0
         ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
         : '',
