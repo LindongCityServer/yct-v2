@@ -51,10 +51,7 @@ import {
   resolveTransitLineMaterialInput,
   resolveTransitStationMaterialInput,
 } from './material-transit-source';
-import {
-  collectMetroWayfindingTexts,
-  parseMetroWayfindingLayout,
-} from './metro-wayfinding';
+import { collectMetroWayfindingTexts, parseMetroWayfindingLayout } from './metro-wayfinding';
 import { buildMaterialTemplateTextSignature } from './material-text-signature';
 import {
   describeMaterialCanvasLockError,
@@ -408,7 +405,10 @@ export async function prepareMaterialExport(input: {
   standardTier?: boolean;
   /** 事件里的操作者类型：未登录导出记为 anonymous，登录用户记为 user。 */
   actorType?: 'user' | 'anonymous';
+  /** 请求级追踪 ID，写入审计记录并与响应头对应。 */
+  requestId?: string;
 }): Promise<MaterialExportResult> {
+  const startedAt = Date.now();
   if (input.standardTier && input.request.mode !== 'manual') {
     return forbidden('未登录或未验证服务器账号时，只能导出文本未修改的地铁导视物料。');
   }
@@ -463,6 +463,8 @@ export async function prepareMaterialExport(input: {
       outputHeightPx: rendered.heightPx,
       outputSha256: createHash('sha256').update(rendered.png).digest('hex'),
       requestedAt: now,
+      requestId: input.requestId,
+      durationMs: Date.now() - startedAt,
     };
     await appendMaterialExportAuditRecord(audit);
     await emitEvent('MaterialExportRequested', input.actorType ?? 'user', input.actorId, {

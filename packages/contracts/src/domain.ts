@@ -1923,6 +1923,10 @@ export interface MaterialExportAuditRecord {
   outputHeightPx: number;
   outputSha256: string;
   requestedAt: ISODateTimeString;
+  /** 请求级追踪 ID，便于把审计记录与访问日志、错误日志关联起来。 */
+  requestId?: string;
+  /** 本次渲染总耗时（毫秒），用于观察导出成本。 */
+  durationMs?: number;
 }
 
 export type MaterialShareLinkKind =

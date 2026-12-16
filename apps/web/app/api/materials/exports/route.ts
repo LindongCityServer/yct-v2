@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { materialExportRequestSchema } from '@yct/schemas';
 import { requireActiveLdpassUser } from '../../../../lib/user-auth';
@@ -44,20 +44,20 @@ export async function POST(request: NextRequest) {
   }
   // 标准清晰度通道：未登录或未验证服务器账号。允许导出未修改文本的导视，但压到 128 px/m 以内。
   const standardTier = !user.ok || !user.serverAccountVerified;
-  if (standardTier && parsed.data.mode === 'manual') {
-    // 登录用户按账号限流，避免同一出口 IP 下的其他玩家被连坐。
-    const limitKey = user.ok ? `user:${user.ldpassUserId}` : `ip:${ipAddress || 'unknown'}`;
-    const limit = consumeMaterialExportRateLimit(limitKey);
-    if (!limit.allowed) {
-      return NextResponse.json(
-        {
-          error: 'material_export_rate_limited',
-          message: `未登录下载过于频繁，请 ${limit.retryAfterSeconds} 秒后再试。`,
-        },
-        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
-      );
-    }
+  // 限流覆盖所有导出模式：高清晰度、服务器模板同样会触发 resvg 渲染，
+  // 不能只在标准档 manual 上计数。按「账号/IP + 模式」分桶，避免跨模式互相挤占。
+  const limitKey = `${user.ok ? `user:${user.ldpassUserId}` : `ip:${ipAddress || 'unknown'}`}:${parsed.data.mode}`;
+  const limit = consumeMaterialExportRateLimit(limitKey);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      {
+        error: 'material_export_rate_limited',
+        message: `导出请求过于频繁，请 ${limit.retryAfterSeconds} 秒后再试。`,
+      },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+    );
   }
+  const requestId = randomUUID();
   const actorId = user.ok
     ? user.ldpassUserId
     : // 匿名审计按 IP 哈希记录，既能追溯来源又不直接落明文地址。
@@ -76,6 +76,7 @@ export async function POST(request: NextRequest) {
     serverAccountVerified: user.ok ? user.serverAccountVerified : false,
     standardTier,
     actorType: user.ok ? 'user' : 'anonymous',
+    requestId,
   });
   if (!result.ok) {
     return NextResponse.json(result, { status: result.status ?? 400 });
@@ -92,6 +93,7 @@ export async function POST(request: NextRequest) {
       'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(result.fileName)}`,
       'Cache-Control': 'no-store',
       'X-Yct-Material-Export-Id': result.audit?.id ?? '',
+      'X-Yct-Request-Id': requestId,
     },
   });
 }
