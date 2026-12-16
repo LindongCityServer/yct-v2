@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import {
+  acceptsGzip,
   createCachedJsonResponse,
   mapMarkerCacheControl,
   mapPoiCategoryCacheControl,
@@ -29,21 +30,25 @@ function buildMarkerPayload(count: number) {
   };
 }
 
-test('首屏分级超时：底图最短、标记放宽、非关键路径独立降级', () => {
+test('首屏分级超时：底图 5s、标记 8s、非关键 6s，且均只影响自己', () => {
   assert.equal(mapFirstScreenTimeouts.tiles, 5_000);
-  assert.equal(mapFirstScreenTimeouts.markers, 12_000);
-  assert.equal(mapFirstScreenTimeouts.deferred, 8_000);
+  assert.equal(mapFirstScreenTimeouts.markers, 8_000);
+  assert.equal(mapFirstScreenTimeouts.deferred, 6_000);
   assert.ok(mapFirstScreenTimeouts.tiles < mapFirstScreenTimeouts.markers);
   assert.ok(mapFirstScreenTimeouts.deferred < mapFirstScreenTimeouts.markers);
-  // 总等待时间不再是最慢接口的 20s 累加：首屏关键路径上限取标记超时。
-  assert.ok(Math.max(mapFirstScreenTimeouts.tiles, mapFirstScreenTimeouts.markers) <= 12_000);
+  // 关键路径上限是标记超时；即使触发一次重试，最坏 8s + 6s = 14s，仍低于旧的 20s。
+  assert.ok(
+    Math.max(mapFirstScreenTimeouts.tiles, mapFirstScreenTimeouts.markers) +
+      mapFirstScreenTimeouts.deferred <=
+      14_000,
+  );
 });
 
-test('标记 JSON 按 Accept-Encoding gzip，体积显著下降且可还原', async () => {
+test('标记 JSON 按 Accept-Encoding 异步 gzip，体积显著下降且可还原', async () => {
   const payload = buildMarkerPayload(1035);
   const identityBytes = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
 
-  const response = createCachedJsonResponse(
+  const response = await createCachedJsonResponse(
     new Request('https://example.com/api/map/markers', {
       headers: { 'accept-encoding': 'gzip, deflate, br' },
     }),
@@ -68,9 +73,37 @@ test('标记 JSON 按 Accept-Encoding gzip，体积显著下降且可还原', as
   );
 });
 
+test('Accept-Encoding 协商：q=0 明确拒绝时不压缩，通配符按质量值决定', async () => {
+  const payload = buildMarkerPayload(20);
+  const cases: Array<[string | null, boolean]> = [
+    ['gzip, deflate, br', true],
+    ['gzip;q=0', false],
+    ['gzip;q=0, *;q=1', false],
+    ['*;q=1', true],
+    ['*;q=0', false],
+    ['deflate', false],
+    [null, false],
+  ];
+  for (const [header, expected] of cases) {
+    const request = new Request('https://example.com/api/map/markers', {
+      headers: header ? { 'accept-encoding': header } : {},
+    });
+    assert.equal(acceptsGzip(request), expected, `Accept-Encoding: ${header}`);
+
+    const response = await createCachedJsonResponse(request, payload, {
+      cacheControl: mapMarkerCacheControl,
+    });
+    assert.equal(
+      response.headers.get('Content-Encoding') === 'gzip',
+      expected,
+      `响应压缩应与协商一致：${header}`,
+    );
+  }
+});
+
 test('不支持 gzip 时返回明文，仍带缓存头', async () => {
   const payload = buildMarkerPayload(20);
-  const response = createCachedJsonResponse(
+  const response = await createCachedJsonResponse(
     new Request('https://example.com/api/map/markers'),
     payload,
     { cacheControl: mapMarkerCacheControl },
@@ -82,7 +115,7 @@ test('不支持 gzip 时返回明文，仍带缓存头', async () => {
 });
 
 test('小响应不压缩，失败响应 no-store', async () => {
-  const small = createCachedJsonResponse(
+  const small = await createCachedJsonResponse(
     new Request('https://example.com/api/map/poi-categories', {
       headers: { 'accept-encoding': 'gzip' },
     }),
@@ -91,7 +124,7 @@ test('小响应不压缩，失败响应 no-store', async () => {
   );
   assert.equal(small.headers.get('Content-Encoding'), null);
 
-  const failed = createCachedJsonResponse(
+  const failed = await createCachedJsonResponse(
     new Request('https://example.com/api/map/markers', {
       headers: { 'accept-encoding': 'gzip' },
     }),
@@ -102,11 +135,11 @@ test('小响应不压缩，失败响应 no-store', async () => {
   assert.equal(failed.headers.get('Cache-Control'), 'no-store');
 });
 
-test('地图接口缓存策略允许 stale-while-revalidate', () => {
+test('缓存策略保持运营发布 1 分钟内可见，不设置更长的 s-maxage', () => {
   for (const cacheControl of [mapMarkerCacheControl, mapPoiCategoryCacheControl]) {
     assert.match(cacheControl, /^public/u);
+    assert.match(cacheControl, /max-age=60/u);
     assert.match(cacheControl, /stale-while-revalidate=\d+/u);
+    assert.doesNotMatch(cacheControl, /s-maxage/u);
   }
-  assert.match(mapMarkerCacheControl, /max-age=60/u);
-  assert.match(mapPoiCategoryCacheControl, /max-age=300/u);
 });

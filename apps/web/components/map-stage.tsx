@@ -1423,7 +1423,8 @@ export function MapStage() {
       controllers.add(controller);
       const timer = window.setTimeout(() => controller.abort(), timeoutMs);
       timers.add(timer);
-      return fetch(appPath(path), { cache: 'no-store', signal: controller.signal })
+      // 使用浏览器默认缓存语义：标记/分类接口带 max-age + SWR，不能再被 no-store 抵消。
+      return fetch(appPath(path), { cache: 'default', signal: controller.signal })
         .then(async (response) => ({
           ok: response.ok,
           data: (await response.json()) as T,
@@ -1439,23 +1440,36 @@ export function MapStage() {
     async function loadMapData() {
       setLoadStatus('loading');
 
-      // 关键路径：底图 5s、标记 12s（标记首次构建道路图较慢）。两者并行且各自超时，
-      // 底图先到就先渲染，标记超时只降级标记层，不再让整屏一起等。
+      // 关键路径：底图 5s、标记 8s。空间参数与底图同批请求并在 ready 之前落地，
+      // 否则路网图会先用默认 Y/容差建一次，等参数到达后再重建一次。
       const markerRequest = requestJson<MarkerResponse>(
         '/api/map/markers',
         mapFirstScreenTimeouts.markers,
       );
-      const tileResult = await requestJson<ApiListResponse<TileProviderDescriptor>>(
+      const tileRequest = requestJson<ApiListResponse<TileProviderDescriptor>>(
         '/api/map/tile-providers',
         mapFirstScreenTimeouts.tiles,
       );
+      const spatialProfileRequest = requestJson<MapSpatialProfileResponse>(
+        '/api/map/spatial-profile',
+        mapFirstScreenTimeouts.tiles,
+      );
+
+      const tileResult = await tileRequest;
       if (!cancelled && tileResult.data) {
         setTileResponse(tileResult.data);
       }
 
-      const markerResult = await markerRequest;
+      const [markerResult, spatialProfileResult] = await Promise.all([
+        markerRequest,
+        spatialProfileRequest,
+      ]);
       if (cancelled) {
         return;
+      }
+
+      if (spatialProfileResult.data?.profile) {
+        setMapSpatialProfile(spatialProfileResult.data.profile);
       }
 
       let markers: MarkerResponse | null =
@@ -1471,10 +1485,6 @@ export function MapStage() {
           '/api/map/poi-categories',
           mapFirstScreenTimeouts.deferred,
         ),
-        requestJson<MapSpatialProfileResponse>(
-          '/api/map/spatial-profile',
-          mapFirstScreenTimeouts.deferred,
-        ),
         requestJson<AdministrativeAreaResponse>(
           '/api/map/administrative-areas',
           mapFirstScreenTimeouts.deferred,
@@ -1482,7 +1492,7 @@ export function MapStage() {
       ]);
 
       if (!markers && tilesReady) {
-        // 冷启动首次构建道路图可能超过 12s；服务端此时多半已经算完，重试一次可命中热缓存。
+        // 生产 P95 为 4.25s；超过 8s 多半是冷启动，服务端此时已接近算完，重试一次命中热缓存。
         const retry = await requestJson<MarkerResponse>(
           '/api/map/markers',
           mapFirstScreenTimeouts.deferred,
@@ -1499,17 +1509,14 @@ export function MapStage() {
       setLoadStatus(tilesReady && markers ? 'ready' : 'unavailable');
       setMapCompletedReload(exploreReload);
 
-      // 非关键路径：POI 分类、空间参数与行政区失败静默降级。
-      const [categoryResult, spatialProfileResult, areaResult] = await deferredRequest;
+      // 非关键路径：POI 分类与行政区失败静默降级。
+      const [categoryResult, areaResult] = await deferredRequest;
       if (cancelled) {
         return;
       }
 
       if (categoryResult.ok && categoryResult.data && Array.isArray(categoryResult.data.items)) {
         setCategoryResponse(categoryResult.data);
-      }
-      if (spatialProfileResult.data?.profile) {
-        setMapSpatialProfile(spatialProfileResult.data.profile);
       }
       if (areaResult.data && Array.isArray(areaResult.data.items)) {
         setAdministrativeAreas(areaResult.data.items);

@@ -6,9 +6,13 @@
 ## Unreleased
 
 <!-- changelog:unreleased:start -->
-区间：2026-12-15T09:26:49.545Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-15T09:26:49.545Z → 当前时间；已合并 PR 1 个。
 
-本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+### 其他
+- Merge pull request #101 from LindongCityServer/fix/assistant-nearby-precheck-multiturn（[#101](https://github.com/LindongCityServer/yct-v2/pull/101)，@beepingflijo）
+
+### 性能
+- 分级加载首屏接口，压缩并缓存标记快照（[#130](https://github.com/LindongCityServer/yct-v2/pull/130)，@WangKai-878787）
 <!-- changelog:unreleased:end -->
 
 ## 2.34.0 — 2026-12-15
