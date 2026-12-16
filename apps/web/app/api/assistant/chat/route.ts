@@ -20,6 +20,11 @@ import {
 } from '../../../../lib/assistant/current-location';
 import { isEasterEggQuery } from '../../../../lib/assistant/easter-egg';
 import { sanitizeAssistantOutput } from '../../../../lib/assistant/output-guard';
+import {
+  buildFallbackAnswer,
+  buildFallbackFollowUps,
+  decideAnswerRecovery,
+} from '../../../../lib/assistant/answer-fallback';
 import { resolveAssistantRequestAuth } from '../../../../lib/assistant/default-key';
 import { consumeAssistantDefaultKeyRateLimit } from '../../../../lib/assistant/default-key-rate-limit';
 import {
@@ -279,6 +284,7 @@ export async function POST(request: NextRequest) {
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
   const runRetrieval =
     shouldRunAssistantRetrieval(intent) || isEasterEggQuery(latestUserMessage.content);
+  const retrievalStartedAt = Date.now();
   const retrieval = runRetrieval
     ? await buildAssistantRetrieval(retrievalQuery, locale, {
         pathname: includePageContext ? page?.pathname : undefined,
@@ -292,6 +298,7 @@ export async function POST(request: NextRequest) {
         scheduleIntent,
       })
     : createEmptyAssistantRetrieval();
+  const retrievalMs = Date.now() - retrievalStartedAt;
   const baseSystemPrompt = buildAssistantSystemPrompt(locale);
   // 渠道提示放在工具规则之后，用来覆盖网页专属的 Markdown、引用编号和卡片格式。
   const channelPrompt = channel ? buildAssistantChannelPrompt(channel) : '';
@@ -441,6 +448,10 @@ export async function POST(request: NextRequest) {
         query: latestUserMessage.content,
       });
       let toolSyntaxRetried = false;
+      // 空/截断输出只原样重试一次；仍失败才走渠道感知的兜底，不改提示与工具。
+      let degradedAttempt = false;
+      let usedDeterministicFallback = false;
+      let firstTokenMs: number | undefined;
 
       try {
         while (true) {
@@ -495,6 +506,7 @@ export async function POST(request: NextRequest) {
               signal: abortController.signal,
             })) {
               if (event.type === 'text') {
+                firstTokenMs ??= Date.now() - retrievalStartedAt;
                 roundText += event.text;
                 const visible = textFilter.push(followUpSplitter.push(event.text));
                 if (visible) {
@@ -585,20 +597,28 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // 清洗后没有可读内容（例如 `<<<<<<</` 或只剩符号）时：
-          // 先关掉工具重答一次，仍为空再明确报错，避免把原始标记发给用户。
-          if (toolCalls.length === 0 && !isMeaningfulAssistantText(visibleText)) {
-            if (toolsEnabled) {
-              toolsEnabled = false;
-              providerMessages.splice(
-                0,
-                providerMessages.length,
-                ...flattenToolHistory(providerMessages),
-              );
-              send('reset', { reason: 'empty_answer' });
+          // 只识别真正空/截断的回答；正常以 [1]、表格结尾不触发 reset。
+          const recovery = decideAnswerRecovery({
+            text: visibleText,
+            hadToolCalls: toolCalls.length > 0,
+            retried: degradedAttempt,
+          });
+          if (recovery.action !== 'accept') {
+            if (recovery.action === 'retry') {
+              degradedAttempt = true;
+              send('reset', {
+                reason: recovery.state === 'empty' ? 'empty_answer' : 'truncated_answer',
+              });
+              // 不改系统提示、渠道提示与工具开关，原样重试一次。
               continue;
             }
-            throw new AssistantProviderError(502, '模型没有返回可读内容，请重试。');
+            send('reset', { reason: 'answer_fallback' });
+            send('delta', {
+              text: buildFallbackAnswer({ references: mergedReferences, locale, channel }),
+            });
+            finalFollowUps = buildFallbackFollowUps(locale, channel);
+            usedDeterministicFallback = true;
+            break;
           }
 
           if (toolCalls.length === 0 || toolRounds >= maximumToolRounds) {
@@ -655,6 +675,21 @@ export async function POST(request: NextRequest) {
         if (finalFollowUps.length > 0) {
           send('followups', { items: finalFollowUps });
         }
+        // 分段耗时与降级标记只写结构化日志，不包含用户问题或模型正文。
+        console.info(
+          '[assistant-chat]',
+          JSON.stringify({
+            provider: provider.id,
+            model,
+            references: mergedReferences.length,
+            contextLength: contextBlock.length,
+            retrievalMs,
+            firstTokenMs,
+            durationMs: Date.now() - retrievalStartedAt,
+            degraded: degradedAttempt,
+            deterministicFallback: usedDeterministicFallback,
+          }),
+        );
         send('done', { ok: true });
       } catch (error) {
         const providerError = error instanceof AssistantProviderError ? error : undefined;

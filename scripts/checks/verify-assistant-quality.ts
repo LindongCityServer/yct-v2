@@ -51,6 +51,12 @@ import {
   detectClarificationState,
   findSimilarEntityNames,
 } from '../../apps/web/lib/assistant/retrieval-outcome';
+import {
+  buildFallbackAnswer,
+  buildFallbackFollowUps,
+  classifyAssistantAnswerState,
+  decideAnswerRecovery,
+} from '../../apps/web/lib/assistant/answer-fallback';
 import { sanitizeAssistantOutput } from '../../apps/web/lib/assistant/output-guard';
 import {
   buildAssistantContextBlock,
@@ -1342,6 +1348,72 @@ await test('输出后校验：白名单外域名、Wiki 断言与否定句引用
     references,
   );
   assert.equal(allowed.changed, false);
+});
+
+await test('路由级回答恢复：正常 [n]/表格不降级，空与真截断才重试', () => {
+  // 正常回答：以引用编号、表格行、完整粗体结尾都不算截断。
+  assert.equal(classifyAssistantAnswerState('末班车 22:00。[1]'), 'complete');
+  assert.equal(classifyAssistantAnswerState('| 线路 | 首班 |\n| --- | --- |'), 'complete');
+  assert.equal(classifyAssistantAnswerState('**重点是换乘。**'), 'complete');
+  assert.equal(
+    decideAnswerRecovery({ text: '末班车 22:00。[1]', hadToolCalls: false, retried: false }).action,
+    'accept',
+  );
+  assert.equal(
+    decideAnswerRecovery({
+      text: '| 线路 | 首班 |\n| --- | --- |',
+      hadToolCalls: false,
+      retried: false,
+    }).action,
+    'accept',
+  );
+
+  // 空内容：第一次重试，第二次兜底；有工具调用时先继续工具。
+  assert.equal(classifyAssistantAnswerState('   '), 'empty');
+  assert.equal(
+    decideAnswerRecovery({ text: '', hadToolCalls: false, retried: false }).action,
+    'retry',
+  );
+  assert.equal(
+    decideAnswerRecovery({ text: '', hadToolCalls: false, retried: true }).action,
+    'fallback',
+  );
+  assert.equal(
+    decideAnswerRecovery({ text: '', hadToolCalls: true, retried: false }).action,
+    'accept',
+  );
+
+  // 真正截断：未闭合代码块/方括号/粗体/半句。
+  assert.equal(classifyAssistantAnswerState('开头\n```ui\n{"type":"place_list"'), 'truncated');
+  assert.equal(classifyAssistantAnswerState('参考 [1'), 'truncated');
+  assert.equal(classifyAssistantAnswerState('这是未闭合的**粗体'), 'truncated');
+  assert.equal(classifyAssistantAnswerState('首班 06:00，'), 'truncated');
+  assert.equal(
+    decideAnswerRecovery({ text: '参考 [1', hadToolCalls: false, retried: false }).action,
+    'retry',
+  );
+
+  const references = [
+    {
+      id: 1,
+      title: '3路',
+      source: '线路',
+      href: '/map?line=3',
+      snippet: '首班 06:00，末班 22:00',
+    },
+  ];
+  const webFallback = buildFallbackAnswer({ references, locale: 'zh-CN' });
+  assert.match(webFallback, /模型没有生成完整回答/);
+  assert.match(webFallback, /3路/);
+  assert.match(webFallback, /\[1\]/);
+  assert.doesNotMatch(webFallback, /\/map\?line=3/);
+  assert.deepEqual(buildFallbackFollowUps('zh-CN'), ['再试一次', '换个问法']);
+
+  const qqFallback = buildFallbackAnswer({ references, locale: 'zh-CN', channel: 'qq-group' });
+  assert.match(qqFallback, /雨城通里搜一下/);
+  assert.doesNotMatch(qqFallback, /\[1\]|\/map|打开|页面|入口|按钮/);
+  assert.deepEqual(buildFallbackFollowUps('zh-CN', 'qq-group'), []);
+  assert.match(buildFallbackAnswer({ references: [], locale: 'zh-CN' }), /没有检索到/);
 });
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {
