@@ -12,6 +12,14 @@ import {
 } from '../../apps/web/lib/map-tile-templates.ts';
 import { resolveTileImageResponse } from '../../apps/web/lib/tile-image-response.ts';
 import {
+  createTileResponseHeaders,
+  emptyTileCacheControl,
+  isTileCoordinateWithinBounds,
+  isTileZoomWithinBounds,
+  transparentTilePng,
+  tileCacheControl,
+} from '../../apps/web/lib/tile-proxy-policy.ts';
+import {
   pickUnminedTileImageFormat,
   readUnminedMapMetadata,
   zoomRangeFromMetadata,
@@ -184,6 +192,88 @@ test('properties 读取缩放范围与 webp 格式，源站不可用时返回 nu
 
   assert.equal(zoomRangeFromMetadata(null), undefined);
   assert.equal(zoomRangeFromMetadata({ minZoom: 3, maxZoom: -8, imageFormat: null }), undefined);
+});
+
+test('代理只透传 png/jpeg/webp，SVG/GIF/AVIF 一律回退占位', async () => {
+  const pngWithParams = await resolveTileImageResponse(
+    new Response(pngBytes, { headers: { 'Content-Type': 'image/png; charset=binary' } }),
+  );
+  assert.equal(pngWithParams?.contentType, 'image/png');
+
+  const webp = await resolveTileImageResponse(
+    new Response(webpBytes, { headers: { 'Content-Type': 'image/webp' } }),
+  );
+  assert.equal(webp?.contentType, 'image/webp');
+
+  const jpeg = await resolveTileImageResponse(
+    new Response(jpegBytes, { headers: { 'Content-Type': 'image/jpeg' } }),
+  );
+  assert.equal(jpeg?.contentType, 'image/jpeg');
+
+  const svg = await resolveTileImageResponse(
+    new Response('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>', {
+      headers: { 'Content-Type': 'image/svg+xml' },
+    }),
+  );
+  assert.equal(svg, null);
+
+  const gif = await resolveTileImageResponse(
+    new Response(gifBytes, { headers: { 'Content-Type': 'image/gif' } }),
+  );
+  assert.equal(gif, null);
+
+  const avif = await resolveTileImageResponse(
+    new Response(avifBytes, { headers: { 'Content-Type': 'image/avif' } }),
+  );
+  assert.equal(avif, null);
+
+  // 声明 image/svg+xml 但内容是 PNG：按文件头纠正为 png，而不是直接拒绝。
+  const mislabeled = await resolveTileImageResponse(
+    new Response(pngBytes, { headers: { 'Content-Type': 'image/svg+xml' } }),
+  );
+  assert.equal(mislabeled?.contentType, 'image/png');
+});
+
+test('透明占位是 PNG，正常瓦片长缓存、缺图与错误体 no-store', () => {
+  assert.deepEqual([...transparentTilePng.slice(0, 8)], [...pngBytes.slice(0, 8)]);
+
+  const success = createTileResponseHeaders({
+    contentType: 'image/webp',
+    etag: 'W/"tile"',
+    lastModified: 'Tue, 15 Dec 2026 00:00:00 GMT',
+  });
+  assert.equal(success.get('Cache-Control'), tileCacheControl);
+  assert.match(success.get('Cache-Control') ?? '', /s-maxage=3600/u);
+  assert.match(success.get('Cache-Control') ?? '', /stale-while-revalidate=86400/u);
+  assert.equal(success.get('ETag'), 'W/"tile"');
+  assert.equal(success.get('X-Content-Type-Options'), 'nosniff');
+
+  const empty = createTileResponseHeaders({
+    contentType: 'image/png',
+    cacheControl: emptyTileCacheControl,
+    emptyReason: 'not-found',
+  });
+  assert.equal(empty.get('Cache-Control'), 'no-store');
+  assert.equal(empty.get('X-YCT-Tile-Empty'), 'not-found');
+  assert.equal(empty.get('X-Content-Type-Options'), 'nosniff');
+
+  // 历史瓦片头同样禁止嗅探。
+  const history = createHistoryTileHeaders('2026-12-14', { contentType: 'image/webp' });
+  assert.equal(history.get('X-Content-Type-Options'), 'nosniff');
+});
+
+test('uNmINeD 坐标允许负数，只拒绝超出量级的构造请求', () => {
+  assert.equal(isTileZoomWithinBounds('-8'), true);
+  assert.equal(isTileZoomWithinBounds('3'), true);
+  assert.equal(isTileZoomWithinBounds('-20'), false);
+  assert.equal(isTileZoomWithinBounds('20'), false);
+  assert.equal(isTileZoomWithinBounds('1.5'), false);
+
+  assert.equal(isTileCoordinateWithinBounds('-5'), true);
+  assert.equal(isTileCoordinateWithinBounds('31250'), true);
+  assert.equal(isTileCoordinateWithinBounds('-10000000'), true);
+  assert.equal(isTileCoordinateWithinBounds('10000001'), false);
+  assert.equal(isTileCoordinateWithinBounds('9007199254740992'), false);
 });
 
 test('历史瓦片响应头保留 webp 类型，ETag 仍按版本隔离', () => {
