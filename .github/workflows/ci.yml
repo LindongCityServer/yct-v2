@@ -41,6 +41,12 @@ jobs:
       - name: POI area kind regressions
         run: pnpm poi:area-kind:check
 
+      - name: Web build
+        run: pnpm --filter @yct/web build
+
+      - name: Initial bundle split
+        run: pnpm bundle:initial:check
+
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 

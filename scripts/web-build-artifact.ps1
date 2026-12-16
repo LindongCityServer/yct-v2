@@ -1107,6 +1107,16 @@ if (-not $SkipBuild) {
     if ($buildExitCode -ne 0) {
       throw "Next.js build failed with exit code $buildExitCode."
     }
+
+    # 首包门禁：直接对刚构建出的 standalone 产物跑（面板 chunk 挂起首击用例 + 首屏 gzip 预算），
+    # 保证发布包不会因为「代码漏回首包」或「首击丢失」被静默发出去。
+    $bundleCheckExitCode = Invoke-YctCommand `
+      -FilePath "node" `
+      -Arguments @("scripts\checks\verify-initial-bundle.mjs") `
+      -WorkingDirectory $root
+    if ($bundleCheckExitCode -ne 0) {
+      throw "Initial bundle check failed with exit code $bundleCheckExitCode."
+    }
   } finally {
     $env:NEXT_PUBLIC_YCT_BASE_PATH = $previousPublicBasePath
     $env:YCT_BASE_PATH = $previousServerBasePath

@@ -1594,6 +1594,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.mode.search': '搜索',
     'globalSearch.noMatch': '没有找到匹配结果',
     'globalSearch.pageDisabled': '问一问入口已在设置中关闭，可在账号设置里重新开启。',
+    'globalSearch.panelLoadFailed': '搜索面板加载失败，页面其它内容仍可正常使用。',
+    'globalSearch.panelRetry': '重试',
     'globalSearch.placeholder': '搜索地点、班次、资讯，或直接提问…',
     'globalSearch.placeholderAsk': '描述你的问题，Enter 发送…',
     'globalSearch.resultCount': '共 {count} 条结果',
@@ -4300,6 +4302,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.mode.search': '搜尋',
     'globalSearch.noMatch': '沒有找到符合結果',
     'globalSearch.pageDisabled': '問一問入口已在設定中關閉，可在帳號設定裡重新開啟。',
+    'globalSearch.panelLoadFailed': '搜尋面板載入失敗，頁面其他內容仍可正常使用。',
+    'globalSearch.panelRetry': '重試',
     'globalSearch.placeholder': '搜尋地點、班次、資訊，或直接提問…',
     'globalSearch.placeholderAsk': '描述你的問題，Enter 傳送…',
     'globalSearch.resultCount': '共 {count} 筆結果',
@@ -7104,6 +7108,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.noMatch': 'No matching results',
     'globalSearch.pageDisabled':
       'Ask is turned off in settings. You can re-enable it in account settings.',
+    'globalSearch.panelLoadFailed':
+      'The search panel failed to load. The rest of the page still works.',
+    'globalSearch.panelRetry': 'Retry',
     'globalSearch.placeholder': 'Search places, schedules, updates, or ask directly…',
     'globalSearch.placeholderAsk': 'Describe your question, press Enter to send…',
     'globalSearch.resultCount': '{count} results',
