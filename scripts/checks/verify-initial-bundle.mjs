@@ -610,9 +610,10 @@ test('chunk 失败可重试：不把失败状态永久缓存', async (t) => {
     20_000,
     '点击后面板 chunk 没有被请求',
   );
+  // 停止点击，等边界稳定在失败态；持续点击会不断 reset 边界，看不到重试按钮。
+  await delay(1500);
   await waitFor(
-    async () =>
-      evaluate(cdp, `document.body.innerText.includes('搜索面板加载失败') || Boolean(document.querySelector('[role="alert"]'))`),
+    async () => evaluate(cdp, `document.body.innerText.includes('搜索面板加载失败')`),
     20_000,
     'chunk 加载失败后没有出现可恢复的兜底提示',
   );
@@ -627,30 +628,33 @@ test('chunk 失败可重试：不把失败状态永久缓存', async (t) => {
 
   // 停止拦截，点击重试：先重挂载面板，仍失败则整页刷新后重新加载。
   await cdp.send('Fetch.disable');
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const opened = await evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`);
-    if (opened) {
+  let recovered = false;
+  for (let attempt = 0; attempt < 8 && !recovered; attempt += 1) {
+    recovered = await evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`);
+    if (recovered) {
       break;
     }
-    await evaluate(
+    const hasRetry = await evaluate(
       cdp,
-      `(() => {
-        const retry = [...document.querySelectorAll('button')].find((item) => item.textContent?.includes('重试'));
-        if (retry) retry.click();
-        return true;
-      })()`,
+      `Boolean([...document.querySelectorAll('button')].find((item) => item.textContent?.includes('重试')))`,
     );
-    await delay(1500);
-    if (await evaluate(cdp, `Boolean(document.querySelector('button.assistant-entry-long-press'))`)) {
+    if (hasRetry) {
+      await evaluate(
+        cdp,
+        `(() => {
+          const retry = [...document.querySelectorAll('button')].find((item) => item.textContent?.includes('重试'));
+          if (retry) retry.click();
+          return true;
+        })()`,
+      );
+    } else if (
+      await evaluate(cdp, `Boolean(document.querySelector('button.assistant-entry-long-press'))`)
+    ) {
       await clickEntry(cdp);
     }
-    await delay(800);
+    await delay(1200);
+    recovered = await evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`);
   }
-
-  await waitFor(
-    async () => evaluate(cdp, `Boolean(document.querySelector('.global-search-panel'))`),
-    30_000,
-    '重试后搜索仍然永久不可用',
-  );
+  assert.ok(recovered, '重试后搜索仍然永久不可用');
   t.diagnostic('chunk 失败后出现重试入口，重试/刷新后搜索恢复');
 });
