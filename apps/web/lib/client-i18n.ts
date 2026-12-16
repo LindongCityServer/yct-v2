@@ -39,6 +39,13 @@ type MapCategoryMessageKey =
 
 export type CommonMessageKey =
   | MapCategoryMessageKey
+  | 'admin.forbidden.title'
+  | 'admin.forbidden.description'
+  | 'admin.loginRequired.title'
+  | 'admin.loginRequired.description'
+  | 'admin.loginRequired.action'
+  | 'admin.unavailable.title'
+  | 'admin.unavailable.description'
   | 'account.offlinePackage.area'
   | 'account.offlinePackage.bounds'
   | 'account.offlinePackage.close'

@@ -105,7 +105,8 @@
     "format:check": "prettier --check .",
     "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs",
     "poi:volume:check": "tsx --test scripts/checks/verify-poi-volume.ts",
-    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts"
+    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts",
+    "admin:guard:check": "tsx --test scripts/checks/verify-admin-guard-hydration.mjs"
   },
   "devDependencies": {
     "@yct/legacy-import": "workspace:*",

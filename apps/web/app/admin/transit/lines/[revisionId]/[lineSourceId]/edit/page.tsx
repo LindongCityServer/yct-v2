@@ -1,5 +1,6 @@
 import { AdminTransitLineMapEditor } from '../../../../../../../components/admin-transit-line-map-editor';
 import { getPageMetadata } from '../../../../../../../lib/site-metadata';
+import { requireAdminPageAccess } from '../../../../../../../lib/admin-access';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -11,6 +12,11 @@ export default async function AdminTransitLineMapEditorPage({
 }: Readonly<{
   params: Promise<{ lineSourceId: string; revisionId: string }>;
 }>) {
+  // 布局与页面并行渲染，页面自己也要确认授权，避免未授权时 RSC 仍下发页面树。
+  if (!(await requireAdminPageAccess())) {
+    return null;
+  }
+
   const { lineSourceId, revisionId } = await params;
   return <AdminTransitLineMapEditor lineSourceId={lineSourceId} revisionId={revisionId} />;
 }
