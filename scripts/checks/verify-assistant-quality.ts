@@ -42,6 +42,11 @@ import {
   normalizeFacilityType,
 } from '../../apps/web/lib/assistant/station-facilities';
 import {
+  buildStationLineIndex,
+  checkStationDescriptionConsistency,
+  reconcileDescriptionWithLines,
+} from '../../apps/web/lib/assistant/station-consistency';
+import {
   buildAssistantContextBlock,
   normalizeAssistantPageContext,
   type AssistantNavigationContext,
@@ -1229,6 +1234,39 @@ await test('站点设施倒排与出口距离可检索', () => {
     ],
   );
   assert.equal(findStationMention('离临东站最近的地铁出口', stations as never), '临东站');
+});
+
+await test('站点描述与结构化线路集合冲突时以实体为准', () => {
+  const stations = [
+    { stationName: '临东站', lineName: '3号线', transfers: [{ line: '10号线' }] },
+    { stationName: '临东站', lineName: '10号线', transfers: [{ line: '3号线' }] },
+  ];
+  const conflict = checkStationDescriptionConsistency({
+    description: '6 号线和 10 号线换乘',
+    stations,
+  });
+  assert.equal(conflict.conflict, true);
+  assert.deepEqual(conflict.structuredLines, ['3号线', '10号线']);
+  assert.match(
+    reconcileDescriptionWithLines({
+      description: '6 号线和 10 号线换乘',
+      structuredLines: conflict.structuredLines,
+    }) ?? '',
+    /以结构化站点实体为准/u,
+  );
+  assert.equal(
+    reconcileDescriptionWithLines({
+      description: '3 号线和 10 号线换乘',
+      structuredLines: conflict.structuredLines,
+    }),
+    '3 号线和 10 号线换乘',
+  );
+  const index = buildStationLineIndex(stations);
+  assert.deepEqual(index.get('临东站'), ['3号线', '10号线']);
+  assert.equal(
+    checkStationDescriptionConsistency({ description: '3 号线和 10 号线', stations }).conflict,
+    false,
+  );
 });
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {

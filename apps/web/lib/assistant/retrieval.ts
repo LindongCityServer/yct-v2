@@ -87,6 +87,8 @@ import {
   isExitQuery,
 } from './station-facilities';
 
+import { buildStationLineIndex, reconcileDescriptionWithLines } from './station-consistency';
+
 export interface AssistantReference {
   id: number;
   title: string;
@@ -504,6 +506,28 @@ export async function buildAssistantRetrieval(
   }
   const resolveCategoryColor = (categoryId: string | undefined) =>
     categoryId ? categoryColors.get(categoryId) : undefined;
+  // 站点 POI 描述是生成时快照，线路集合以结构化站点实体为准。
+  const stationLineIndex =
+    stationsResult.status === 'fulfilled'
+      ? buildStationLineIndex(stationsResult.value.items)
+      : new Map<string, string[]>();
+  const stationConsistencyNotes: string[] = [];
+  const buildConsistentMarkerSnippet = (marker: SpatialMarker): string => {
+    const structuredLines = stationLineIndex.get(marker.label) ?? [];
+    const description =
+      structuredLines.length > 0
+        ? reconcileDescriptionWithLines({
+            description: marker.description,
+            structuredLines,
+          })
+        : marker.description;
+    if (description !== marker.description) {
+      stationConsistencyNotes.push(
+        `「${marker.label}」的 POI 描述线路集合与结构化站点实体不一致，已以站点实体（${structuredLines.join('、')}）为准。`,
+      );
+    }
+    return buildMarkerSnippet({ ...marker, description }, categoryNames, locale);
+  };
 
   const highlights = options.highlights ?? [];
   const workspaceId = resolveMaterialWorkspace(options.pathname);
@@ -928,7 +952,7 @@ export async function buildAssistantRetrieval(
             asOf: markersResult.value.snapshot.fetchedAt,
             color: marker.accentColor,
             tone: 'place',
-            snippet: buildMarkerSnippet(marker, categoryNames, locale),
+            snippet: buildConsistentMarkerSnippet(marker),
           });
         }
         continue;
@@ -1373,7 +1397,7 @@ export async function buildAssistantRetrieval(
             ? `经过 ${line.stationNames.length} 站：${stationNames.join(' → ')}${
                 line.stationNames.length > stationNames.length ? ' …' : ''
               }`
-            : line.operator,
+            : (line.operator ?? '站序未登记（以线路详情页为准）'),
           line.fare,
         ]
           .filter(Boolean)
@@ -1504,7 +1528,7 @@ export async function buildAssistantRetrieval(
         color: marker.accentColor,
         cardColor: resolveCategoryColor(marker.categoryId),
         tone: 'place',
-        snippet: buildMarkerSnippet(marker, categoryNames, locale),
+        snippet: buildConsistentMarkerSnippet(marker),
       });
     }
   }
@@ -1558,6 +1582,12 @@ export async function buildAssistantRetrieval(
       entityRecallNotes.length > 0 ? `实体召回说明：${entityRecallNotes.join(' ')}` : '',
       capabilityNotes.length > 0 ? `组合查询能力说明：${capabilityNotes.join(' ')}` : '',
       stationAttributeNotes.length > 0 ? `站点属性说明：${stationAttributeNotes.join(' ')}` : '',
+      stationConsistencyNotes.length > 0
+        ? `数据口径说明：${[...new Set(stationConsistencyNotes)].join(' ')}`
+        : '',
+      spatialApplied
+        ? '周边/沿线距离统一按地图坐标的直线距离（地图格）计算；与其他资料中的路径距离不是同一基准，回答时不要混用。'
+        : '',
       sourceTimeoutNames.length > 0
         ? `以下数据源检索超过 ${retrievalBudgetMs / 1000} 秒并已跳过：${sourceTimeoutNames.join('、')}。超时不等于没有数据。`
         : '',
