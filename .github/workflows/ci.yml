@@ -19,6 +19,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # changelog:check 需要完整合并历史；默认 fetch-depth: 1 会让它恒通过（永远看不到已合并 PR）。
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
