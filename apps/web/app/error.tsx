@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { SecondaryShell } from '../components/app-shell';
 import { Button, ButtonLink } from '../components/ui/button';
 import { EmptyState } from '../components/ui/status';
+import { appPath } from '../lib/app-paths';
 import { useI18n } from '../lib/client-i18n';
 
 /**
@@ -14,13 +15,14 @@ export default function AppError({
   reset,
 }: Readonly<{ error: Error & { digest?: string }; reset: () => void }>) {
   const { t } = useI18n();
+  const homeHref = appPath('/');
 
   useEffect(() => {
     console.error('[app-error]', error);
   }, [error]);
 
   return (
-    <SecondaryShell title={t('appError.title')} backHref="/">
+    <SecondaryShell title={t('appError.title')} backHref={homeHref}>
       <section className="module-panel app-error-panel" role="alert" aria-live="assertive">
         <EmptyState icon="error">
           <h1>{t('appError.title')}</h1>
@@ -29,7 +31,7 @@ export default function AppError({
             <Button type="button" onClick={() => reset()}>
               {t('appError.retry')}
             </Button>
-            <ButtonLink href="/" variant="secondary">
+            <ButtonLink href={homeHref} variant="secondary">
               {t('appError.home')}
             </ButtonLink>
           </div>

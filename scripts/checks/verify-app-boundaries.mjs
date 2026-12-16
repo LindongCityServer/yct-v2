@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
+const execFileAsync = promisify(execFile);
 const webRoot = join(import.meta.dirname, '..', '..', 'apps', 'web');
 
 async function read(relativePath) {
@@ -43,6 +46,31 @@ test('error.tsx 提供重试入口，global-error 自带 html/body', async () =>
   assert.match(globalError, /^'use client';/);
   assert.match(globalError, /<html[\s>]/);
   assert.match(globalError, /<body[\s>]/);
+});
+
+test('错误页返回首页按 basePath 生成，不写死根路径', async () => {
+  for (const file of ['app/not-found.tsx', 'app/error.tsx', 'app/global-error.tsx']) {
+    const source = await read(file);
+    assert.match(source, /appPath\('\/'\)/, `${file} 的首页链接应使用 appPath('/')`);
+    assert.doesNotMatch(source, /(?:href|backHref)="\/"/, `${file} 仍写死根路径 /`);
+  }
+
+  // 真正跑一次 appPath：确认 basePath 构建下首页链接落到 /yct/，而不是写死的 /。
+  const repoRoot = join(webRoot, '..', '..');
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    [
+      '--experimental-strip-types',
+      '-e',
+      [
+        "import('./apps/web/lib/app-paths.ts').then((module) => {",
+        "  process.stdout.write(JSON.stringify([module.appPath('/'), module.appPath('/map')]));",
+        '});',
+      ].join('\n'),
+    ],
+    { cwd: repoRoot, env: { ...process.env, NEXT_PUBLIC_YCT_BASE_PATH: '/yct' } },
+  );
+  assert.deepEqual(JSON.parse(stdout), ['/yct/', '/yct/map']);
 });
 
 test('公开只读接口从代理层 no-store 中豁免并自行声明缓存', async () => {

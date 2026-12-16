@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { appPath } from '../lib/app-paths';
 import { useI18n } from '../lib/client-i18n';
 
 /**
@@ -49,7 +50,7 @@ export default function GlobalError({
               {t('appError.retry')}
             </button>
             <a
-              href="/"
+              href={appPath('/')}
               style={{
                 border: '1px solid #c3cdcb',
                 borderRadius: '999px',
