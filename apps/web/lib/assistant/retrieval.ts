@@ -1,4 +1,5 @@
 import type { DataSourceStatus, LocaleCode, TransitStationDetailSnapshot } from '@yct/contracts';
+import { createApiMeta } from '../api-meta';
 import { buildPageGuide } from './page-guide';
 import { faqAnswerText } from '../faq-content';
 import { getLocalizedFaqContent } from '../faq-translations';
@@ -96,6 +97,8 @@ import {
   type AssistantRetrievalOutcome,
   type ClarificationState,
 } from './retrieval-outcome';
+
+import { planRetrievalSources } from './retrieval-plan';
 
 export interface AssistantReference {
   id: number;
@@ -451,6 +454,12 @@ export async function buildAssistantRetrieval(
     remainingBudget(),
   );
   const healthOutcomePromise = withDeadline(buildNetworkHealthReference(query), remainingBudget());
+  // 按意图裁剪来源：班次/时刻问题不再等待 Wiki、社交和地图 POI。
+  const sourcePlan = planRetrievalSources({
+    query,
+    nearbyIntent: options.nearbyIntent,
+    scheduleDomain: actionableScheduleIntent?.domain,
+  });
 
   const [
     operationsResult,
@@ -465,18 +474,36 @@ export async function buildAssistantRetrieval(
     administrativeAreasResult,
   ] = await Promise.all([
     withDeadline(readOperationsFeed(), remainingBudget()),
-    withDeadline(readServiceEntryGroups(), remainingBudget()),
+    sourcePlan.services
+      ? withDeadline(readServiceEntryGroups(), remainingBudget())
+      : Promise.resolve({
+          status: 'fulfilled' as const,
+          value: { meta: createApiMeta('ready'), items: [] },
+        }),
     withDeadline(readAssistantTransitOverview(), remainingBudget()),
     withDeadline(readTransitStationDetails(), remainingBudget()),
-    withDeadline(readPublicMapMarkerSnapshot(), remainingBudget()),
+    sourcePlan.markers
+      ? withDeadline(readPublicMapMarkerSnapshot(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: undefined }),
     wantsSchedule
       ? withDeadline(schedulePromise, remainingBudget())
       : Promise.resolve({ status: 'fulfilled' as const, value: null }),
-    withDeadline(readPoiCategories(), remainingBudget()),
-    withDeadline(searchWikiWithStatus(wikiQuery, 3), remainingBudget()),
-    withDeadline(readSocialPosts(), remainingBudget()),
+    sourcePlan.categories
+      ? withDeadline(readPoiCategories(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
+    sourcePlan.wiki
+      ? withDeadline(searchWikiWithStatus(wikiQuery, 3), remainingBudget())
+      : Promise.resolve({
+          status: 'fulfilled' as const,
+          value: { results: [], status: 'empty' as const },
+        }),
+    sourcePlan.social
+      ? withDeadline(readSocialPosts(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
     // 行政区名以后台已挂的数据为准，内置列表只兜底旧名。
-    withDeadline(listAdministrativeAreas(), remainingBudget()),
+    sourcePlan.administrativeAreas
+      ? withDeadline(listAdministrativeAreas(), remainingBudget())
+      : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
   ]);
   const retrievalResults = {
     运营内容: operationsResult,

@@ -58,6 +58,7 @@ import {
   decideAnswerRecovery,
 } from '../../apps/web/lib/assistant/answer-fallback';
 import { sanitizeAssistantOutput } from '../../apps/web/lib/assistant/output-guard';
+import { planRetrievalSources } from '../../apps/web/lib/assistant/retrieval-plan';
 import {
   buildAssistantContextBlock,
   normalizeAssistantPageContext,
@@ -1414,6 +1415,36 @@ await test('路由级回答恢复：正常 [n]/表格不降级，空与真截断
   assert.doesNotMatch(qqFallback, /\[1\]|\/map|打开|页面|入口|按钮/);
   assert.deepEqual(buildFallbackFollowUps('zh-CN', 'qq-group'), []);
   assert.match(buildFallbackAnswer({ references: [], locale: 'zh-CN' }), /没有检索到/);
+});
+
+await test('预检索按意图裁剪来源', () => {
+  const timetable = planRetrievalSources({ query: '3路末班几点' });
+  assert.equal(timetable.wiki, false);
+  assert.equal(timetable.social, false);
+  assert.equal(timetable.markers, false);
+  assert.equal(timetable.services, false);
+  assert.equal(timetable.categories, false);
+  assert.equal(timetable.administrativeAreas, false);
+
+  const nearby = planRetrievalSources({ query: '临东站附近有什么', nearbyIntent: true });
+  assert.equal(nearby.wiki, false);
+  assert.equal(nearby.social, false);
+  assert.equal(nearby.markers, true);
+
+  const announcement = planRetrievalSources({ query: '明天有停运公告吗' });
+  assert.equal(announcement.wiki, false);
+  assert.equal(announcement.social, false);
+  assert.equal(announcement.categories, false);
+
+  const wiki = planRetrievalSources({ query: '临东站的历史 Wiki' });
+  assert.equal(wiki.wiki, true);
+  assert.equal(wiki.social, false);
+  assert.equal(wiki.markers, false);
+
+  const general = planRetrievalSources({ query: '临东有哪些值得去的地方' });
+  assert.equal(general.wiki, true);
+  assert.equal(general.social, true);
+  assert.equal(general.markers, true);
 });
 
 await test('编号线路工具匹配带完整边界（881 不命中 K881，70 不命中 170）', () => {

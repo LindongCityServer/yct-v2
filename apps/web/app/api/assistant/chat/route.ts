@@ -439,6 +439,7 @@ export async function POST(request: NextRequest) {
       let toolsEnabled = shouldEnableTools(intent);
       let round = 0;
       let toolRounds = 0;
+      let firstTokenMs: number | undefined;
       let finalFollowUps: string[] = [];
       // 强制班次查询只在槽位确定且意图确实是班次类问题时启用；
       // 周边/路线/站内帮助/反馈类问法即使夹带“机场/船票”也交给模型正常调用工具。
@@ -451,7 +452,6 @@ export async function POST(request: NextRequest) {
       // 空/截断输出只原样重试一次；仍失败才走渠道感知的兜底，不改提示与工具。
       let degradedAttempt = false;
       let usedDeterministicFallback = false;
-      let firstTokenMs: number | undefined;
 
       try {
         while (true) {
@@ -675,9 +675,9 @@ export async function POST(request: NextRequest) {
         if (finalFollowUps.length > 0) {
           send('followups', { items: finalFollowUps });
         }
-        // 分段耗时与降级标记只写结构化日志，不包含用户问题或模型正文。
+        // 分段耗时埋点：只记录数值，不包含用户问题或模型正文。
         console.info(
-          '[assistant-chat]',
+          '[assistant-latency]',
           JSON.stringify({
             provider: provider.id,
             model,
@@ -685,7 +685,8 @@ export async function POST(request: NextRequest) {
             contextLength: contextBlock.length,
             retrievalMs,
             firstTokenMs,
-            durationMs: Date.now() - retrievalStartedAt,
+            totalMs: Date.now() - retrievalStartedAt,
+            toolRounds,
             degraded: degradedAttempt,
             deterministicFallback: usedDeterministicFallback,
           }),
