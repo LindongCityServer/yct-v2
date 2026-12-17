@@ -1,0 +1,25 @@
+﻿page,page_label,route,viewport,cache,ttfb_ms,fcp_ms,lcp_ms,cls,tbt_ms,dcl_ms,load_ms,requests,transfer_kb,js_kb,css_kb,font_kb,img_kb,lcp_element,note
+home,首页,/,390,cold,1385,2132,24444,0.0085,0,2117,0,63,46038,398,120,16710,28779,"IMG.yct-progressive-image.is-loaded.hero-feature-image",
+home,首页,/,390,warm,652,780,21296,0,0,703,74245,94,27259,4,0,0,27243,"IMG.yct-progressive-image.is-loaded.hero-feature-image",
+map,地图/探索,/map,390,cold,462,1376,17048,0.1272,25112,1334,88533,262,19861,561,120,16710,1546,"SPAN.material-symbols-outlined",
+map,地图/探索,/map,390,warm,1168,1256,1336,0.0068,2353,1210,1242,252,46,10,0,0,27,"SPAN.topbar-page-title",
+travel,出行,/travel,390,cold,5067,5200,5200,0.0213,0,5270,64144,53,17310,394,120,16710,0,"DIV",
+travel,出行,/travel,390,warm,3306,3348,3348,0,0,3374,3374,58,92,7,0,0,2,"DIV",
+search,搜索,/search,390,cold,642,2788,2788,0.0026,0,2771,40704,39,12347,399,120,11230,0,"P",
+search,搜索,/search,390,warm,5090,5124,5124,0,0,5115,5116,42,602,1,0,0,2,"P",
+materials,物料页,/services/transit-materials,390,cold,9023,9148,9148,0.0131,6,9132,28266,52,13121,747,120,11230,2,"H1.secondary-title",
+materials,物料页,/services/transit-materials,390,warm,250,312,1460,0.0044,0,298,298,52,812,803,0,0,2,"P.poi-visual-panel-empty",
+home,首页,/,1440,cold,683,1868,6200,0.0196,0,1852,97062,81,35364,400,120,16710,18087,"IMG.yct-progressive-image.is-loaded.hero-feature-image",
+home,首页,/,1440,warm,4691,4756,4756,0.0006,0,4762,4762,59,4,0,0,0,0,"IMG.yct-progressive-image.hero-feature-image",
+map,地图/探索,/map,1440,cold,2245,4500,30332,0.0033,12848,4455,55259,307,20136,1593,120,16710,1503,"P",
+map,地图/探索,/map,1440,warm,6326,6524,6616,0.0004,5087,6493,6496,98,1056,1041,0,0,2,"P",
+travel,出行,/travel,1440,cold,132,856,856,0.0106,0,859,45354,44,17298,394,120,16710,0,"SPAN",
+travel,出行,/travel,1440,warm,10575,10636,10636,0.0003,0,10635,10635,56,89,0,0,0,2,"SPAN",
+search,搜索,/search,1440,cold,681,2828,2828,0.0006,0,2804,49663,39,12338,399,120,11230,0,"P",
+search,搜索,/search,1440,warm,66019,66048,66048,0,0,66029,66029,3,1,0,0,0,0,"H1",504 gateway timeout
+materials,物料页,/services/transit-materials,1440,cold,7856,8024,9712,0.0201,19,8033,44462,52,19854,3015,120,16710,2,"P.poi-visual-panel-empty",
+materials,物料页,/services/transit-materials,1440,warm,179,232,348,0.0048,0,194,269,52,730,730,0,0,0,"P.poi-visual-panel-empty",
+search,搜索,/search,1440,cold,116,224,224,0.0006,0,250,18374,39,11768,399,120,11230,0,"P",retest
+search,搜索,/search,1440,warm,546,584,584,0,0,572,572,40,600,581,0,0,1,"P",retest
+map,地图/探索,/map,390,cold,10944,11064,34472,0.1191,199,11049,51875,79,18035,1185,120,16710,10,"DIV.map-loading-panel",retest
+map,地图/探索,/map,390,warm,7065,7100,7324,0.0068,849,7108,7267,249,1823,1039,0,0,770,"DIV.map-loading-panel",retest

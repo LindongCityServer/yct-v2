@@ -1,0 +1,403 @@
+=== SUMMARY (bytes = first-screen transfer KB) ===
+{"page":"home","vp":"390","mode":"cold","fcp":2132,"lcp":24444,"cls":0.0085,"tbt":0,"ttfb":1385,"dcl":2117,"load":0,"reqs":63,"kbTotal":46038.4,"jsKb":398.2,"jsDecKb":1302.2,"cssKb":119.7,"cssDecKb":806.1,"fontKb":16710.3,"fontDecKb":24374.8,"imgKb":28778.8,"errCount":2,"lcpEl":"IMG.yct-progressive-image.is-loaded.hero-feature-image","lcpUrl":"https://yct.shangxiaoguan.top/data/content_banner/yct-v2.jpg"}
+{"page":"home","vp":"390","mode":"warm","fcp":780,"lcp":21296,"cls":0,"tbt":0,"ttfb":652,"dcl":703,"load":74245,"reqs":94,"kbTotal":27258.7,"jsKb":4.3,"jsDecKb":1303.5,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":24374.8,"imgKb":27242.9,"errCount":1,"lcpEl":"IMG.yct-progressive-image.is-loaded.hero-feature-image","lcpUrl":"https://yct.shangxiaoguan.top/data/content_banner/yct-v2.jpg"}
+{"page":"map","vp":"390","mode":"cold","fcp":1376,"lcp":17048,"cls":0.1272,"tbt":25112,"ttfb":462,"dcl":1334,"load":88533,"reqs":262,"kbTotal":19861.2,"jsKb":561.1,"jsDecKb":1829.1,"cssKb":119.7,"cssDecKb":806.1,"fontKb":16710.3,"fontDecKb":8272.8,"imgKb":1546.1,"errCount":8,"lcpEl":"SPAN.material-symbols-outlined","lcpUrl":""}
+{"page":"map","vp":"390","mode":"warm","fcp":1256,"lcp":1336,"cls":0.0068,"tbt":2353,"ttfb":1168,"dcl":1210,"load":1242,"reqs":252,"kbTotal":46.4,"jsKb":10.4,"jsDecKb":3499.1,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":24374.8,"imgKb":27,"errCount":4,"lcpEl":"SPAN.topbar-page-title","lcpUrl":""}
+{"page":"travel","vp":"390","mode":"cold","fcp":5200,"lcp":5200,"cls":0.0213,"tbt":0,"ttfb":5067,"dcl":5270,"load":64144,"reqs":53,"kbTotal":17309.5,"jsKb":394.3,"jsDecKb":1296.7,"cssKb":119.7,"cssDecKb":806.1,"fontKb":16709.9,"fontDecKb":24374.8,"imgKb":0,"errCount":1,"lcpEl":"DIV","lcpUrl":""}
+{"page":"travel","vp":"390","mode":"warm","fcp":3348,"lcp":3348,"cls":0,"tbt":0,"ttfb":3306,"dcl":3374,"load":3374,"reqs":58,"kbTotal":92.4,"jsKb":6.5,"jsDecKb":1307.6,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":24374.8,"imgKb":2.4,"errCount":1,"lcpEl":"DIV","lcpUrl":""}
+{"page":"search","vp":"390","mode":"cold","fcp":2788,"lcp":2788,"cls":0.0026,"tbt":0,"ttfb":642,"dcl":2771,"load":40704,"reqs":39,"kbTotal":12346.9,"jsKb":398.8,"jsDecKb":1309.9,"cssKb":119.7,"cssDecKb":806.1,"fontKb":11229.6,"fontDecKb":16340.3,"imgKb":0,"errCount":1,"lcpEl":"P","lcpUrl":""}
+{"page":"search","vp":"390","mode":"warm","fcp":5124,"lcp":5124,"cls":0,"tbt":0,"ttfb":5090,"dcl":5115,"load":5116,"reqs":42,"kbTotal":601.9,"jsKb":1.3,"jsDecKb":1312.1,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":16340.3,"imgKb":1.6,"errCount":1,"lcpEl":"P","lcpUrl":""}
+{"page":"materials","vp":"390","mode":"cold","fcp":9148,"lcp":9148,"cls":0.0131,"tbt":6,"ttfb":9023,"dcl":9132,"load":28266,"reqs":52,"kbTotal":13121.2,"jsKb":747.3,"jsDecKb":2417,"cssKb":119.7,"cssDecKb":806.1,"fontKb":11229.6,"fontDecKb":16340.3,"imgKb":1.6,"errCount":3,"lcpEl":"H1.secondary-title","lcpUrl":""}
+{"page":"materials","vp":"390","mode":"warm","fcp":312,"lcp":1460,"cls":0.0044,"tbt":0,"ttfb":250,"dcl":298,"load":298,"reqs":52,"kbTotal":812.4,"jsKb":803.2,"jsDecKb":3217.5,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":16340.3,"imgKb":1.6,"errCount":3,"lcpEl":"P.poi-visual-panel-empty","lcpUrl":""}
+{"page":"home","vp":"1440","mode":"cold","fcp":1868,"lcp":6200,"cls":0.0196,"tbt":0,"ttfb":683,"dcl":1852,"load":97062,"reqs":81,"kbTotal":35363.8,"jsKb":399.8,"jsDecKb":1303,"cssKb":119.7,"cssDecKb":806.1,"fontKb":16710.3,"fontDecKb":24374.8,"imgKb":18087,"errCount":1,"lcpEl":"IMG.yct-progressive-image.is-loaded.hero-feature-image","lcpUrl":"https://wiki.shangxiaoguan.top/images/thumb/7/7d/%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png/800px-%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png"}
+{"page":"home","vp":"1440","mode":"warm","fcp":4756,"lcp":4756,"cls":0.0006,"tbt":0,"ttfb":4691,"dcl":4762,"load":4762,"reqs":59,"kbTotal":3.6,"jsKb":0,"jsDecKb":1301.4,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":24374.8,"imgKb":0,"errCount":1,"lcpEl":"IMG.yct-progressive-image.hero-feature-image","lcpUrl":"https://wiki.shangxiaoguan.top/images/thumb/7/7d/%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png/800px-%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png"}
+{"page":"map","vp":"1440","mode":"cold","fcp":4500,"lcp":30332,"cls":0.0033,"tbt":12848,"ttfb":2245,"dcl":4455,"load":55259,"reqs":307,"kbTotal":20136.2,"jsKb":1592.6,"jsDecKb":2858.5,"cssKb":119.7,"cssDecKb":806.1,"fontKb":16710.3,"fontDecKb":24374.8,"imgKb":1503.4,"errCount":5,"lcpEl":"P","lcpUrl":""}
+{"page":"map","vp":"1440","mode":"warm","fcp":6524,"lcp":6616,"cls":0.0004,"tbt":5087,"ttfb":6326,"dcl":6493,"load":6496,"reqs":98,"kbTotal":1056.4,"jsKb":1040.7,"jsDecKb":3510.2,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":24374.8,"imgKb":1.6,"errCount":2,"lcpEl":"P","lcpUrl":""}
+{"page":"travel","vp":"1440","mode":"cold","fcp":856,"lcp":856,"cls":0.0106,"tbt":0,"ttfb":132,"dcl":859,"load":45354,"reqs":44,"kbTotal":17297.5,"jsKb":394.3,"jsDecKb":1296.7,"cssKb":119.7,"cssDecKb":806.1,"fontKb":16710.2,"fontDecKb":24374.8,"imgKb":0,"errCount":1,"lcpEl":"SPAN","lcpUrl":""}
+{"page":"travel","vp":"1440","mode":"warm","fcp":10636,"lcp":10636,"cls":0.0003,"tbt":0,"ttfb":10575,"dcl":10635,"load":10635,"reqs":56,"kbTotal":88.9,"jsKb":0,"jsDecKb":1296.7,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":24374.8,"imgKb":1.6,"errCount":1,"lcpEl":"SPAN","lcpUrl":""}
+{"page":"search","vp":"1440","mode":"cold","fcp":2828,"lcp":2828,"cls":0.0006,"tbt":0,"ttfb":681,"dcl":2804,"load":49663,"reqs":39,"kbTotal":12337.6,"jsKb":398.8,"jsDecKb":1309.9,"cssKb":119.7,"cssDecKb":806.1,"fontKb":11229.5,"fontDecKb":16340.3,"imgKb":0,"errCount":2,"lcpEl":"P","lcpUrl":""}
+{"page":"search","vp":"1440","mode":"warm","fcp":66048,"lcp":66048,"cls":0,"tbt":0,"ttfb":66019,"dcl":66029,"load":66029,"reqs":3,"kbTotal":0.7,"jsKb":0,"jsDecKb":0,"cssKb":0,"cssDecKb":0,"fontKb":0,"fontDecKb":0,"imgKb":0,"errCount":1,"lcpEl":"H1","lcpUrl":""}
+{"page":"materials","vp":"1440","mode":"cold","fcp":8024,"lcp":9712,"cls":0.0201,"tbt":19,"ttfb":7856,"dcl":8033,"load":44462,"reqs":52,"kbTotal":19853.9,"jsKb":3014.6,"jsDecKb":4680.1,"cssKb":119.7,"cssDecKb":806.1,"fontKb":16710.3,"fontDecKb":24374.8,"imgKb":1.6,"errCount":3,"lcpEl":"P.poi-visual-panel-empty","lcpUrl":""}
+{"page":"materials","vp":"1440","mode":"warm","fcp":232,"lcp":348,"cls":0.0048,"tbt":0,"ttfb":179,"dcl":194,"load":269,"reqs":52,"kbTotal":729.7,"jsKb":729.7,"jsDecKb":4680.1,"cssKb":0,"cssDecKb":806.1,"fontKb":0,"fontDecKb":24374.8,"imgKb":0,"errCount":3,"lcpEl":"P.poi-visual-panel-empty","lcpUrl":""}
+
+=== DETAIL ===
+
+## 390 home cold  LCP=24444 (IMG.yct-progressive-image.is-loaded.hero-feature-image) URL=https://yct.shangxiaoguan.top/data/content_banner/yct-v2.jpg
+  TTFB=1385 DCL=2117 LOAD=0 FCP=2132 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0085 shifts=5
+  reqs=63 totalKB=46038.4 origins=yct.shangxiaoguan.top,wiki.shangxiaoguan.top
+  slowest:
+    94552ms 10170.3KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/25%E6%8A%A5%E5%91%8A%E5%A4%B4%E5%9B%BE.png
+    92746ms 2869.3KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/%E5%85%AC%E4%BA%A4%E6%B0%B4%E9%95%9C%E6%9C%AA%E6%9D%A5%E
+    92518ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/travel?_rsc=5CB68i4pnAekjehf
+    92473ms 0.5KB Image 200 https://yct.shangxiaoguan.top/api/image-placeholder?url=%2Flegacy-assets%2Fdata%2Fcontent_banner%2F%25E4%25B8%25B4%25E4%
+    92472ms 0.6KB Image 200 https://yct.shangxiaoguan.top/api/image-placeholder?url=%2Flegacy-assets%2Fdata%2Fcontent_banner%2F25%25E6%258A%25A5%25E
+    92472ms 0.5KB Image 200 https://yct.shangxiaoguan.top/api/image-placeholder?url=%2Flegacy-assets%2Fdata%2Fcontent_banner%2F%25E4%25B8%25B4%25E4%
+  render-blocking(flag)=10
+  failed:
+    502 Fetch https://yct.shangxiaoguan.top/api/theme/ldpass
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    error:Failed to load resource: the server responded with a status of 502 (Bad Gateway)
+
+## 390 home warm  LCP=21296 (IMG.yct-progressive-image.is-loaded.hero-feature-image) URL=https://yct.shangxiaoguan.top/data/content_banner/yct-v2.jpg
+  TTFB=652 DCL=703 LOAD=74245 FCP=780 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0000 shifts=0
+  reqs=94 totalKB=27258.7 origins=yct.shangxiaoguan.top,wiki.shangxiaoguan.top
+  slowest:
+    73517ms 10170.3KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/25%E6%8A%A5%E5%91%8A%E5%A4%B4%E5%9B%BE.png
+    66024ms 2869.3KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/%E5%85%AC%E4%BA%A4%E6%B0%B4%E9%95%9C%E6%9C%AA%E6%9D%A5%E
+    49946ms 2736.2KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/%E7%BB%BC%E5%90%88%E4%BF%9D%E7%A8%8E%E5%8C%BA%E9%83%A8%E
+    47224ms 1116.7KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/25%E8%B4%BA%E8%AF%8D%E5%A4%B4%E5%9B%BE.png
+    46294ms 2595.4KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/%E5%8C%97%E8%81%94%E8%BD%A8%E4%BA%A4%E5%B1%95%E5%B1%95%E
+    39026ms 2777KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/%E6%9C%8D%E7%AE%A1%E4%BC%9A%E5%91%BC%E5%90%81%E5%85%B1%E
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 390 map cold  LCP=17048 (SPAN.material-symbols-outlined) URL=
+  TTFB=462 DCL=1334 LOAD=88533 FCP=1376 TBT=25112 maxTask=350 longTasks=521
+  CLS=0.1272 shifts=9
+  reqs=262 totalKB=19861.2 origins=yct.shangxiaoguan.top,minotar.net,map.shangxiaoguan.top
+  slowest:
+    87133ms 5446KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    84488ms 5480.7KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Medium.3faf19cd.ttf
+    47002ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    33181ms 1.3KB Fetch 200 https://yct.shangxiaoguan.top/travel?_rsc=d4Wif2ZBQ3Psxrbk
+    32815ms 1.3KB Fetch 200 https://yct.shangxiaoguan.top/map?_rsc=d4Wif2ZBQ3Psxrbk
+    26578ms 1KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/1870.09be149230d70f4c.js
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    404 Image https://yct.shangxiaoguan.top/api/material-symbols/person_pin_circle
+    404 Image https://yct.shangxiaoguan.top/api/material-symbols/subway
+    404 Image https://yct.shangxiaoguan.top/api/material-symbols/location_on
+    404 Image https://yct.shangxiaoguan.top/api/material-symbols/directions_bus
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    warning:[]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.
+    error:Failed to load resource: the server responded with a status of 404 (Not Found)
+    warning:[.WebGL-0x2464001d2000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+    warning:[.WebGL-0x2464001d2000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)
+  console errors:
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+
+## 390 map warm  LCP=1336 (SPAN.topbar-page-title) URL=
+  TTFB=1168 DCL=1210 LOAD=1242 FCP=1256 TBT=2353 maxTask=172 longTasks=46
+  CLS=0.0068 shifts=3
+  reqs=252 totalKB=46.4 origins=yct.shangxiaoguan.top,minotar.net,map.shangxiaoguan.top
+  slowest:
+    2951ms 0KB Fetch 200 https://yct.shangxiaoguan.top/api/map/markers
+    2636ms 0KB Fetch 200 https://yct.shangxiaoguan.top/api/transit/overview?includePlanned=1
+    1341ms 1.3KB Fetch 200 https://yct.shangxiaoguan.top/map?_rsc=d4Wif2ZBQ3Psxrbk
+    1329ms 1.3KB Fetch 200 https://yct.shangxiaoguan.top/travel?_rsc=d4Wif2ZBQ3Psxrbk
+    1307ms 1.3KB Fetch 200 https://yct.shangxiaoguan.top/services?_rsc=d4Wif2ZBQ3Psxrbk
+    1254ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/map?category=player&_rsc=GwwRtTerPLiEJR6D
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    404 Image https://yct.shangxiaoguan.top/api/material-symbols/person_pin_circle
+    404 Image https://yct.shangxiaoguan.top/api/material-symbols/location_on
+  console/log:
+    error:Failed to load resource: the server responded with a status of 404 (Not Found)
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    warning:[]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.
+  console errors:
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+
+## 390 travel cold  LCP=5200 (DIV) URL=
+  TTFB=5067 DCL=5270 LOAD=64144 FCP=5200 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0213 shifts=3
+  reqs=53 totalKB=17309.5 origins=yct.shangxiaoguan.top
+  slowest:
+    58959ms 5445.9KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    51598ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/travel/schedules?_rsc=Nge6yfJnAxHZwHMq
+    51527ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/map?category=player&_rsc=Nge6yfJnAxHZwHMq
+    49641ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/travel/screen?_rsc=Nge6yfJnAxHZwHMq
+    49640ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/?_rsc=Nge6yfJnAxHZwHMq
+    48969ms 5478.2KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 390 travel warm  LCP=3348 (DIV) URL=
+  TTFB=3306 DCL=3374 LOAD=3374 FCP=3348 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0000 shifts=0
+  reqs=58 totalKB=92.4 origins=yct.shangxiaoguan.top
+  slowest:
+    3352ms 69.1KB Document 200 https://yct.shangxiaoguan.top/travel
+    280ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/travel/screen?_rsc=Nge6yfJnAxHZwHMq
+    258ms 1.3KB Fetch 200 https://yct.shangxiaoguan.top/services?_rsc=XtROkn5uUAeilxmh
+    230ms 0.8KB Other 200 https://yct.shangxiaoguan.top/icons/yct-icon.svg?v=2026-08-19-01
+    220ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/account?_rsc=Nge6yfJnAxHZwHMq
+    212ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/travel/schedules?_rsc=Nge6yfJnAxHZwHMq
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 390 search cold  LCP=2788 (P) URL=
+  TTFB=642 DCL=2771 LOAD=40704 FCP=2788 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0026 shifts=3
+  reqs=39 totalKB=12346.9 origins=yct.shangxiaoguan.top
+  slowest:
+    37899ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    20807ms 5446KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    13631ms 568.9KB Fetch 200 https://yct.shangxiaoguan.top/api/map/markers
+    10754ms 125.4KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/8558-3c34ff81cbcb81f4.js
+    5883ms 305.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/MaterialSymbolsOutlined.c0d7aa4a.woff2
+    3934ms 57.8KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/1687-d410769c6a3939da.js
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 390 search warm  LCP=5124 (P) URL=
+  TTFB=5090 DCL=5115 LOAD=5116 FCP=5124 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0000 shifts=0
+  reqs=42 totalKB=601.9 origins=yct.shangxiaoguan.top
+  slowest:
+    7426ms 568.9KB Fetch 200 https://yct.shangxiaoguan.top/api/map/markers
+    5090ms 16.6KB Document 200 https://yct.shangxiaoguan.top/search
+    4985ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/?_rsc=6grVij_EUBxTWnLP
+    4941ms 6.3KB Fetch 200 https://yct.shangxiaoguan.top/api/map/poi-categories
+    4938ms 4.3KB Fetch 200 https://yct.shangxiaoguan.top/api/map/player-locations
+    4908ms 0.8KB Other 200 https://yct.shangxiaoguan.top/icons/yct-icon.svg?v=2026-08-19-01
+  render-blocking(flag)=0
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 390 materials cold  LCP=9148 (H1.secondary-title) URL=
+  TTFB=9023 DCL=9132 LOAD=28266 FCP=9148 TBT=6 maxTask=56 longTasks=1
+  CLS=0.0131 shifts=6
+  reqs=52 totalKB=13121.2 origins=yct.shangxiaoguan.top
+  slowest:
+    22714ms 727KB Fetch 200 https://yct.shangxiaoguan.top/api/materials/template-sources
+    20721ms 33.3KB Fetch 200 https://yct.shangxiaoguan.top/api/transit/station-details
+    20281ms 40.6KB Fetch 200 https://yct.shangxiaoguan.top/api/materials/templates
+    19126ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    16328ms 5446KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    11985ms 0.4KB Fetch 200 https://yct.shangxiaoguan.top/api/account/status
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/transit-network-projects
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/drafts
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    error:Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808
+
+## 390 materials warm  LCP=1460 (P.poi-visual-panel-empty) URL=
+  TTFB=250 DCL=298 LOAD=298 FCP=312 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0044 shifts=2
+  reqs=52 totalKB=812.4 origins=yct.shangxiaoguan.top
+  slowest:
+    6260ms 727KB Fetch 200 https://yct.shangxiaoguan.top/api/materials/template-sources
+    5524ms 0.4KB Fetch 401 https://yct.shangxiaoguan.top/api/materials/drafts
+    1110ms 40.6KB Fetch 200 https://yct.shangxiaoguan.top/api/materials/templates
+    1007ms 0.4KB Fetch 200 https://yct.shangxiaoguan.top/api/account/status
+    966ms 0.8KB Other 200 https://yct.shangxiaoguan.top/icons/yct-icon.svg?v=2026-08-19-01
+    934ms 33.3KB Fetch 200 https://yct.shangxiaoguan.top/api/transit/station-details
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/transit-network-projects
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/drafts
+  console/log:
+    error:Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 1440 home cold  LCP=6200 (IMG.yct-progressive-image.is-loaded.hero-feature-image) URL=https://wiki.shangxiaoguan.top/images/thumb/7/7d/%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png/800px-%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png
+  TTFB=683 DCL=1852 LOAD=97062 FCP=1868 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0196 shifts=3
+  reqs=81 totalKB=35363.8 origins=yct.shangxiaoguan.top,wiki.shangxiaoguan.top
+  slowest:
+    95210ms 10170.3KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/25%E6%8A%A5%E5%91%8A%E5%A4%B4%E5%9B%BE.png
+    81403ms 5480.7KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Medium.3faf19cd.ttf
+    78804ms 5446KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    78333ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    76458ms 970.1KB Image 200 https://yct.shangxiaoguan.top/legacy-assets/data/content_banner/%E4%B8%B4%E4%B8%9C3%E5%8F%B7%E7%BA%BF%E5%BB%B6%E9%95%BF%
+    73216ms 1.4KB Image 200 https://yct.shangxiaoguan.top/_next/image?url=https%3A%2F%2Fwiki.shangxiaoguan.top%2Fimages%2Fthumb%2F7%2F7d%2F%25E5%258
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 1440 home warm  LCP=4756 (IMG.yct-progressive-image.hero-feature-image) URL=https://wiki.shangxiaoguan.top/images/thumb/7/7d/%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png/800px-%E5%8D%81%E5%91%A8%E5%B9%B4%E6%98%8E%E4%BF%A1%E7%89%87-%E5%B0%81%E9%9D%A2%404x.png
+  TTFB=4691 DCL=4762 LOAD=4762 FCP=4756 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0006 shifts=1
+  reqs=59 totalKB=3.6 origins=yct.shangxiaoguan.top,wiki.shangxiaoguan.top
+  slowest:
+    7064ms 0KB Fetch 200 https://yct.shangxiaoguan.top/operations/local_content_abf0d405-b2f9-4f3f-83ae-5e6b00c6ef09?_rsc=5CB68i4pnAekjehf
+    7052ms 0KB Fetch 200 https://yct.shangxiaoguan.top/operations/local_content_3a4c69bd-56cb-43a1-8b5b-3c56f8ad04f6?_rsc=5CB68i4pnAekjehf
+    7040ms 0KB Fetch 200 https://yct.shangxiaoguan.top/operations/local_content_ca4d4608-f835-4134-9800-6ea6fe1ed7fc?_rsc=5CB68i4pnAekjehf
+    7032ms 0KB Fetch 200 https://yct.shangxiaoguan.top/operations/content%3A1%3A%E4%BD%93%E9%AA%8C-%E6%96%B0%E7%89%88-%E9%9B%A8%E5%9F%8E%E9%80%9A
+    7015ms 0.4KB Fetch 200 https://yct.shangxiaoguan.top/api/account/status
+    6861ms 0.7KB Fetch 200 https://yct.shangxiaoguan.top/api/theme/ldpass
+  render-blocking(flag)=0
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 1440 map cold  LCP=30332 (P) URL=
+  TTFB=2245 DCL=4455 LOAD=55259 FCP=4500 TBT=12848 maxTask=664 longTasks=40
+  CLS=0.0033 shifts=5
+  reqs=307 totalKB=20136.2 origins=yct.shangxiaoguan.top,minotar.net,map.shangxiaoguan.top
+  slowest:
+    44039ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    35408ms 5446KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    25832ms 1.3KB Fetch 200 https://yct.shangxiaoguan.top/map?_rsc=d4Wif2ZBQ3Psxrbk
+    25320ms 95.1KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/2821.822cb666ce1fcab0.js
+    23023ms 3.1KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/4149-80dcf570332eb849.js
+    22973ms 6.4KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/1080.477b5e3ffdda4d7f.js
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    404 Image https://yct.shangxiaoguan.top/api/material-symbols/location_on
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    warning:[]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.
+    error:Failed to load resource: the server responded with a status of 404 (Not Found)
+  console errors:
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+
+## 1440 map warm  LCP=6616 (P) URL=
+  TTFB=6326 DCL=6493 LOAD=6496 FCP=6524 TBT=5087 maxTask=396 longTasks=54
+  CLS=0.0004 shifts=1
+  reqs=98 totalKB=1056.4 origins=yct.shangxiaoguan.top,minotar.net
+  slowest:
+    7405ms 568.9KB Fetch 200 https://yct.shangxiaoguan.top/api/map/markers
+    6325ms 10.8KB Document 200 https://yct.shangxiaoguan.top/map
+    5629ms 413.8KB Fetch 200 https://yct.shangxiaoguan.top/api/transit/overview?includePlanned=1
+    4697ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/map?category=player&_rsc=GwwRtTerPLiEJR6D
+    1676ms 33.3KB Fetch 200 https://yct.shangxiaoguan.top/api/transit/station-details
+    731ms 0.8KB Other 200 https://yct.shangxiaoguan.top/icons/yct-icon.svg?v=2026-08-19-01
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    warning:[]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.
+  console errors:
+    THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+
+## 1440 travel cold  LCP=856 (SPAN) URL=
+  TTFB=132 DCL=859 LOAD=45354 FCP=856 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0106 shifts=4
+  reqs=44 totalKB=17297.5 origins=yct.shangxiaoguan.top
+  slowest:
+    44517ms 5445.9KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    41086ms 5480.7KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Medium.3faf19cd.ttf
+    26477ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    2705ms 305.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/MaterialSymbolsOutlined.c0d7aa4a.woff2
+    1648ms 125.4KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/8558-3c34ff81cbcb81f4.js
+    1278ms 57.8KB Script 200 https://yct.shangxiaoguan.top/_next/static/chunks/1687-d410769c6a3939da.js
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 1440 travel warm  LCP=10636 (SPAN) URL=
+  TTFB=10575 DCL=10635 LOAD=10635 FCP=10636 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0003 shifts=1
+  reqs=56 totalKB=88.9 origins=yct.shangxiaoguan.top
+  slowest:
+    10578ms 69KB Document 200 https://yct.shangxiaoguan.top/travel
+    2872ms 0.8KB Fetch 200 https://yct.shangxiaoguan.top/api/operations/server-status
+    314ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/services/changelog?_rsc=Nge6yfJnAxHZwHMq
+    313ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/travel/schedules?_rsc=Nge6yfJnAxHZwHMq
+    300ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/map?_rsc=Nge6yfJnAxHZwHMq
+    299ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/travel/screen?_rsc=Nge6yfJnAxHZwHMq
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+## 1440 search cold  LCP=2828 (P) URL=
+  TTFB=681 DCL=2804 LOAD=49663 FCP=2828 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0006 shifts=1
+  reqs=39 totalKB=12337.6 origins=yct.shangxiaoguan.top
+  slowest:
+    46832ms 5445.9KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    44615ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    17957ms 565.7KB Fetch 200 https://yct.shangxiaoguan.top/api/map/markers
+    16811ms 305.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/MaterialSymbolsOutlined.c0d7aa4a.woff2
+    8325ms 0.5KB Fetch 200 https://yct.shangxiaoguan.top/?_rsc=6grVij_EUBxTWnLP
+    8318ms 4.3KB Fetch 200 https://yct.shangxiaoguan.top/api/map/player-locations
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    502 Fetch https://yct.shangxiaoguan.top/api/map/poi-categories
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    error:Failed to load resource: the server responded with a status of 502 (Bad Gateway)
+    error:Failed to load resource: the server responded with a status of 504 (Gateway Time-out)
+
+## 1440 search warm  LCP=66048 (H1) URL=
+  TTFB=66019 DCL=66029 LOAD=66029 FCP=66048 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0000 shifts=0
+  reqs=3 totalKB=0.7 origins=yct.shangxiaoguan.top
+  slowest:
+    66019ms 0.7KB Document 504 https://yct.shangxiaoguan.top/search
+  render-blocking(flag)=0
+  failed:
+    504 Document https://yct.shangxiaoguan.top/search
+  console/log:
+    error:Failed to load resource: the server responded with a status of 504 (Gateway Time-out)
+
+## 1440 materials cold  LCP=9712 (P.poi-visual-panel-empty) URL=
+  TTFB=7856 DCL=8033 LOAD=44462 FCP=8024 TBT=19 maxTask=69 longTasks=1
+  CLS=0.0201 shifts=7
+  reqs=52 totalKB=19853.9 origins=yct.shangxiaoguan.top
+  slowest:
+    36467ms 5478.3KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Bold.71ef4527.ttf
+    31356ms 5446KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Regular.3f89b476.ttf
+    31265ms 5480.7KB Font 200 https://yct.shangxiaoguan.top/_next/static/media/HarmonyOS_Sans_SC_Medium.3faf19cd.ttf
+    24449ms 1251.9KB Fetch 200 https://yct.shangxiaoguan.top/api/materials/transit-stations
+    9584ms 727KB Fetch 200 https://yct.shangxiaoguan.top/api/materials/template-sources
+    7856ms 7.6KB Document 200 https://yct.shangxiaoguan.top/services/transit-materials
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/transit-network-projects
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/drafts
+  console/log:
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
+    error:Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808
+
+## 1440 materials warm  LCP=348 (P.poi-visual-panel-empty) URL=
+  TTFB=179 DCL=194 LOAD=269 FCP=232 TBT=0 maxTask=0 longTasks=0
+  CLS=0.0048 shifts=3
+  reqs=52 totalKB=729.7 origins=yct.shangxiaoguan.top
+  slowest:
+    2652ms 726.9KB Fetch 200 https://yct.shangxiaoguan.top/api/materials/template-sources
+    499ms 0.4KB Fetch 200 https://yct.shangxiaoguan.top/api/account/status
+    180ms 0KB Document 200 https://yct.shangxiaoguan.top/services/transit-materials
+    35ms 0.4KB Fetch 200 https://yct.shangxiaoguan.top/api/account/status
+    27ms 0.4KB Fetch 200 https://yct.shangxiaoguan.top/api/account/status
+    21ms 0.7KB Fetch 200 https://yct.shangxiaoguan.top/api/theme/ldpass
+  render-blocking(flag)=10
+  failed:
+    401 Fetch https://yct.shangxiaoguan.top/api/account/locale-preference
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/transit-network-projects
+    401 Fetch https://yct.shangxiaoguan.top/api/materials/drafts
+  console/log:
+    error:Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808
+    error:Failed to load resource: the server responded with a status of 401 (Unauthorized)
