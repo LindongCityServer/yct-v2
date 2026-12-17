@@ -6,15 +6,18 @@
 ## Unreleased
 
 <!-- changelog:unreleased:start -->
-区间：2026-12-16T14:18:51.473Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-17T00:29:15.357Z → 当前时间；已合并 PR 0 个。
 
 本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
 <!-- changelog:unreleased:end -->
 
-## 2.34.1 — 2026-12-16
+## 2.34.1 — 2026-12-17
 
 <!-- changelog:release:2.34.1:start -->
-区间：2.34.0（2026-12-15T09:26:49.545Z） → 2.34.1（2026-12-16T14:18:51.473Z）；已合并 PR 7 个。
+区间：2.34.0（2026-12-15T09:26:49.545Z） → 2.34.1（2026-12-17T00:29:15.357Z）；已合并 PR 8 个。
+
+### 新功能
+- 匿名 BYOK、多服务商语音与导航大模型播报（[#144](https://github.com/LindongCityServer/yct-v2/pull/144)，@beepingflijo）
 
 ### 修复
 - 首页首屏减负，空强提醒不渲染并下沉社交入口（[#88](https://github.com/LindongCityServer/yct-v2/pull/88)，@WangKai-878787，关闭 [#82](https://github.com/LindongCityServer/yct-v2/issues/82)）

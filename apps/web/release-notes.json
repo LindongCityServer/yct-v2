@@ -4,8 +4,8 @@
   "releases": [
     {
       "version": "2.34.1",
-      "releasedAt": "2026-12-16T14:18:51.473Z",
-      "sourceFingerprint": "b7c0af54936eac8f0da82b2607f955178aca79586ed170b465ed6b7e29241736",
+      "releasedAt": "2026-12-17T00:29:15.357Z",
+      "sourceFingerprint": "ec874f50a5bce59cc3ea940f2770a53dd047c685c70d20ff22bae2e07c8a0ed8",
       "themes": ["map", "assistant", "admin", "web"],
       "changes": [
         {
@@ -58,7 +58,31 @@
           "breaking": false,
           "summary": "修正地图 HUD 触屏提示、首页首屏与自带 Key 隐私说明"
         },
-        { "category": "perf", "breaking": false, "summary": "问一问预检索按意图裁剪并记录分段耗时" }
+        {
+          "category": "perf",
+          "breaking": false,
+          "summary": "问一问预检索按意图裁剪并记录分段耗时"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "问一问支持匿名使用自己的模型 Key，并新增 DeepSeek、GLM、MiMo 多服务商语音识别与大模型语音合成"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "导航『更多』新增可选的大模型语音播报，按句预取播放并支持数字口语化与语言切换；失败自动回退系统语音"
+        },
+        {
+          "category": "perf",
+          "breaking": false,
+          "summary": "导航页问一问改为快答：服务商支持时关闭思考，第一句完整即播报，减少语音等待"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "账号页『管理员 Token 登录』改为弹窗，登录后直接按已登录用户使用（本地开发）"
+        }
       ],
       "bump": "patch"
     },
