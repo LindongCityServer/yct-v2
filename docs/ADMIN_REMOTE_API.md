@@ -38,7 +38,7 @@
 - 有效期可选 7 / 30 / 90 / 365 天或永不过期；
 - 撤销立即生效；Owner 被停用或删除后，个人 Token 不再通过鉴权。
 
-> 本地开发还可在 `/account` 使用“管理员 Token 登录”，用个人 Token 换取 Token 创建者账号的本地浏览器会话（仅 `development` + 本地管理员开关；全局 Token 不接受）。本地仓储查不到时，开发服务器会只读调用生产 `GET /api/admin/api-tokens` 校验生产个人 Token；`viewer` 现在会附带 Token Owner 自己的 `serverAccountName` / `serverAccountVerified`（来自生产 `YctUserLink`，只返回给本人），用于把 LDpass 账号对应到真实游戏账号。该字段尚未部署到旧生产时：super_admin 仍会读 `GET /api/admin/memberships` 的完整绑定快照，普通 admin 暂时回退 Token 所有者用户名。Token 本身不写入本地仓储；该能力不改变远程接口鉴权。详见 [ADMIN_TESTING.md](./ADMIN_TESTING.md) §1.1。
+> 本地开发还可在 `/account` 通过“管理员 Token 登录”弹窗，用个人 Token 换取 Token 创建者账号的本地浏览器会话（仅 `development` + 本地管理员开关；全局 Token 不接受；登录后按正常已登录用户处理，用于绕过本机无法完成临东通回调的限制）。本地仓储查不到时，开发服务器会只读调用生产 `GET /api/admin/api-tokens` 校验生产个人 Token；`viewer` 现在会附带 Token Owner 自己的 `serverAccountName` / `serverAccountVerified`（来自生产 `YctUserLink`，只返回给本人），用于把 LDpass 账号对应到真实游戏账号。该字段尚未部署到旧生产时：super_admin 仍会读 `GET /api/admin/memberships` 的完整绑定快照，普通 admin 暂时回退 Token 所有者用户名。Token 本身不写入本地仓储；该能力不改变远程接口鉴权。详见 [ADMIN_TESTING.md](./ADMIN_TESTING.md) §1.1。
 
 个人 Token 格式为 `yct_admin_<随机串>`，同样通过以下任一请求头传递：
 

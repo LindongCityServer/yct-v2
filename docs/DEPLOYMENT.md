@@ -141,7 +141,7 @@ C:\wwwroot\yct-v2\
 YCT_LOCAL_ADMIN_AUTH_ENABLED=0
 ```
 
-该开关同时控制“本地管理员登录”和“管理员 Token 登录”两个本地开发入口，且只有在 `NODE_ENV=development` 时才会由应用代码启用；生产启动脚本会强制设置 `NODE_ENV=production`，即使环境变量误配置为 `1` 也不会接受这两个入口。部署验收时不要把 `/account` 页面里的“本地管理员登录 / 管理员 Token 登录”当作生产登录方式，生产后台必须使用真实 `ldpass` 会话。
+该开关控制仅限本地开发的“管理员 Token 登录”弹窗（以及保留的 `/api/auth/local-admin` 兜底接口），且只有在 `NODE_ENV=development` 时才会由应用代码启用；生产启动脚本会强制设置 `NODE_ENV=production`，即使环境变量误配置为 `1` 也不会接受这些入口。部署验收时不要把 `/account` 页面里的“管理员 Token 登录”当作生产登录方式，生产后台必须使用真实 `ldpass` 会话。
 
 如果后续改用 PM2、Windows 服务或宝塔守护进程，除了保留这些文件在部署根目录，还要确保“工作目录”就是部署根目录，或者把同样的环境变量显式写进进程管理器配置；不要假设进程管理器一定会自动读取某个 `.env` 文件。
 

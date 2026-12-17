@@ -90,6 +90,12 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.localAdminTokenHint':
       '仅本机开发：粘贴个人管理员 Token（本地或生产端）。生产 Token 会转发到生产接口校验并读取创建者身份；Token 不保存到浏览器。缺少本地绑定快照时，以 Token 所有者用户名作为服务器账号（仅联调）。',
     'account.auth.localAdminTokenLogin': '管理员 Token 登录',
+    'account.auth.localAdminTokenModalDescription':
+      '仅本机开发：输入个人管理员 Token 后会以该 Token 创建者身份自动登录，无需再走临东通登录。',
+    'account.auth.localAdminTokenSubmit': '登录',
+    'account.auth.localAdminTokenSubmitting': '正在登录…',
+    'account.auth.localAdminTokenCancel': '取消',
+    'account.auth.localAdminTokenNetworkError': '无法连接登录服务，请检查网络后重试。',
     'account.auth.localAdminTokenPlaceholder': '粘贴个人管理员 Token（yct_admin_…）',
     'account.auth.login': '使用临东通登录',
     'account.auth.logout': '退出雨城通',
@@ -866,7 +872,14 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.more': '更多',
     'map.navigation.more.askReminder': '问一问手势提醒',
     'map.navigation.more.askReminderHint':
-      '导航时偶尔提示并语音提醒可长按屏幕问一问；每次导航用过一次后停止。',
+      '导航运行/暂停时提醒一次可长按屏幕问一问；每次导航只提醒一次，用过问一问后停止。',
+    'map.navigation.more.llmTts': '大模型语音播报（实验）',
+    'map.navigation.more.llmTtsHint':
+      '使用当前模型服务商的大模型语音合成；匿名用户需先配置自己的模型 Key；失败时自动回退系统语音。',
+    'map.navigation.more.llmTtsUnavailable':
+      '使用大模型语音播报需要先配置自己的模型 Key，或登录后使用站点默认模型。',
+    'map.navigation.more.voiceLanguageLocked':
+      '当前大模型音色不支持切换语言，已保持默认并锁定语音语言。',
     'map.navigation.more.backToPlan': '返回路线规划',
     'map.navigation.more.changelog': '版本更新',
     'map.navigation.more.title': '更多',
@@ -895,6 +908,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.sound.off': '关',
     'map.navigation.sound.standard': '标准',
     'map.navigation.sound.unsupported': '当前浏览器不支持语音播报。',
+    'map.navigation.sound.llmTtsFallback': '大模型语音合成暂不可用，已回退系统语音。',
+    'map.navigation.sound.llmTtsNeedsKey':
+      '大模型语音播报需要先配置自己的模型 Key，或登录后使用站点默认模型。',
     'map.navigation.speed': '速度',
     'map.navigation.start': '开始导航',
     'map.navigation.startLive': '实时导航',
@@ -1296,11 +1312,13 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'navigationAsk.error.insecure': '语音输入需要 HTTPS 或 localhost 环境。',
     'navigationAsk.error.invalidKey': '模型或语音 Key 无效或没有权限，请到设置里检查。',
     'navigationAsk.error.keyMissing':
-      '语音识别还没有可用的 DeepSeek Key，请到设置里配置，或打开完整问一问。',
-    'navigationAsk.error.loginRequired': '语音问一问需要先用临东通登录。',
+      '语音识别需要配置自己的模型 Key（DeepSeek / GLM / MiMo），或登录后使用站点默认语音 Key。',
+    'navigationAsk.error.loginRequired':
+      '使用站点默认语音需要先用临东通登录；也可以在问一问里配置自己的模型 Key。',
     'navigationAsk.error.micFailed': '麦克风启动失败，请检查设备后重试。',
     'navigationAsk.error.network': '网络连接失败，请检查网络后再试。',
-    'navigationAsk.error.noModelKey': '还没有可用的模型 Key，请到设置里配置，或打开完整问一问。',
+    'navigationAsk.error.noModelKey':
+      '还没有可用的模型 Key：可以在问一问里配置自己的 Key，或登录后使用站点默认模型。',
     'navigationAsk.error.timeout': '问一问响应超时，请稍后再试。',
     'navigationAsk.error.tooLong': '录音过长，请控制在 2 分钟以内。',
     'navigationAsk.error.tooShort': '说话时间太短，请长按说完再松开。',
@@ -1557,19 +1575,22 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.assistant.followUpsUnavailable': 'AI 追问建议暂时不可用。',
     'globalSearch.assistant.key': 'API Key',
     'globalSearch.assistant.keyPlaceholder': '粘贴你的 API Key',
-    'globalSearch.assistant.loginRequired': '问一问的大模型回答需要先用临东通登录。',
+    'globalSearch.assistant.loginRequired':
+      '使用站点默认模型需要先用临东通登录；也可以配置自己的模型 Key。',
     'globalSearch.assistant.model': '模型',
-    'globalSearch.assistant.needsKey': '配置模型 Key 后可使用问一问',
+    'globalSearch.assistant.needsKey': '配置模型 Key 后可使用问一问（未登录也可用）',
     'globalSearch.assistant.networkError': '网络连接失败，请检查网络后重试。',
     'globalSearch.assistant.provider': '模型提供商',
     'globalSearch.assistant.references': '引用与入口',
     'globalSearch.assistant.retry': '重新回答',
     'globalSearch.assistant.save': '保存并提问',
     'globalSearch.assistant.setupDescription':
-      'Key 会加密保存在本机，本站不记录；站点提供默认模型时也可以不填。',
+      'Key 会加密保存在本机，本站不记录；配置自己的 Key 后，未登录也可以使用模型回答。',
     'globalSearch.assistant.setupTitle': '配置问一问',
     'globalSearch.assistant.siteDefaultNote':
       '站点已提供默认模型，登录临东通后可直接提问；配置自己的 Key 后会优先使用你自己的。',
+    'globalSearch.assistant.byokAnonymousNote':
+      '未登录时填写自己的模型 Key 也可以使用模型回答；站点默认模型仅对登录用户开放。',
     'globalSearch.assistant.stop': '停止回答',
     'globalSearch.assistant.streaming': '正在回答…',
     'globalSearch.capability.account': '打开账号设置',
@@ -1629,11 +1650,12 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.voice.hint':
       '按住 Shift 1 秒说话，或长按顶栏问一问图标；任意页面双击 Shift 并按住也能语音输入。',
     'globalSearch.voice.insecure': '语音输入需要 HTTPS 或 localhost 环境。',
-    'globalSearch.voice.invalidKey': '语音识别使用的 DeepSeek Key 无效或没有权限。',
+    'globalSearch.voice.invalidKey': '语音识别使用的模型 Key 无效或没有权限。',
     'globalSearch.voice.keyMissing':
-      '语音识别需要 DeepSeek Key：可在账号设置填写，或让站点配置默认语音 Key。',
+      '语音识别需要配置自己的模型 Key（DeepSeek / GLM / MiMo），或登录后使用站点默认语音 Key。',
     'globalSearch.voice.listening': '正在听，松开结束',
-    'globalSearch.voice.loginRequired': '语音输入需要先用临东通登录。',
+    'globalSearch.voice.loginRequired':
+      '使用站点默认语音需要先用临东通登录；也可以配置自己的模型 Key。',
     'globalSearch.voice.permissionHint':
       '已松开。首次使用请允许麦克风权限，再按住 Shift 或长按问一问图标说话。',
     'globalSearch.voice.requesting': '正在请求麦克风权限…',
@@ -2796,6 +2818,12 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.localAdminTokenHint':
       '僅本機開發：貼上個人管理員 Token（本機或生產端）。生產 Token 會轉送到生產介面驗證並讀取建立者身分；Token 不儲存到瀏覽器。缺少本機綁定快照時，以 Token 所有者使用者名稱作為伺服器帳號（僅聯調）。',
     'account.auth.localAdminTokenLogin': '管理員 Token 登入',
+    'account.auth.localAdminTokenModalDescription':
+      '僅本機開發：輸入個人管理員 Token 後會以該 Token 建立者身分自動登入，無需再走臨東通登入。',
+    'account.auth.localAdminTokenSubmit': '登入',
+    'account.auth.localAdminTokenSubmitting': '正在登入…',
+    'account.auth.localAdminTokenCancel': '取消',
+    'account.auth.localAdminTokenNetworkError': '無法連線登入服務，請檢查網路後重試。',
     'account.auth.localAdminTokenPlaceholder': '貼上個人管理員 Token（yct_admin_…）',
     'account.auth.login': '使用臨東通登入',
     'account.auth.logout': '登出雨城通',
@@ -3572,7 +3600,14 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.more': '更多',
     'map.navigation.more.askReminder': '問一問手勢提醒',
     'map.navigation.more.askReminderHint':
-      '導航時偶爾提示並語音提醒可長按螢幕問一問；每次導航用過一次後停止。',
+      '導航運行/暫停時提醒一次可長按螢幕問一問；每次導航只提醒一次，用過問一問後停止。',
+    'map.navigation.more.llmTts': '大模型語音播報（實驗）',
+    'map.navigation.more.llmTtsHint':
+      '使用目前模型服務商的大模型語音合成；匿名使用者需先設定自己的模型 Key；失敗時自動回退系統語音。',
+    'map.navigation.more.llmTtsUnavailable':
+      '使用大模型語音播報需要先設定自己的模型 Key，或登入後使用站點預設模型。',
+    'map.navigation.more.voiceLanguageLocked':
+      '目前大模型音色不支援切換語言，已保持預設並鎖定語音語言。',
     'map.navigation.more.backToPlan': '返回路線規劃',
     'map.navigation.more.changelog': '版本更新',
     'map.navigation.more.title': '更多',
@@ -3601,6 +3636,9 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.sound.off': '關',
     'map.navigation.sound.standard': '標準',
     'map.navigation.sound.unsupported': '目前瀏覽器不支援語音播報。',
+    'map.navigation.sound.llmTtsFallback': '大模型語音合成暫時不可用，已回退系統語音。',
+    'map.navigation.sound.llmTtsNeedsKey':
+      '大模型語音播報需要先設定自己的模型 Key，或登入後使用站點預設模型。',
     'map.navigation.speed': '速度',
     'map.navigation.start': '開始導航',
     'map.navigation.startLive': '即時導航',
@@ -4002,11 +4040,13 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'navigationAsk.error.insecure': '語音輸入需要 HTTPS 或 localhost 環境。',
     'navigationAsk.error.invalidKey': '模型或語音 Key 無效或沒有權限，請到設定裡檢查。',
     'navigationAsk.error.keyMissing':
-      '語音辨識還沒有可用的 DeepSeek Key，請到設定裡填寫，或開啟完整問一問。',
-    'navigationAsk.error.loginRequired': '語音問一問需要先用臨東通登入。',
+      '語音辨識需要設定自己的模型 Key（DeepSeek / GLM / MiMo），或登入後使用站點預設語音 Key。',
+    'navigationAsk.error.loginRequired':
+      '使用站點預設語音需要先用臨東通登入；也可以在問一問裡設定自己的模型 Key。',
     'navigationAsk.error.micFailed': '麥克風啟動失敗，請檢查裝置後重試。',
     'navigationAsk.error.network': '網路連線失敗，請檢查網路後再試。',
-    'navigationAsk.error.noModelKey': '還沒有可用的模型 Key，請到設定裡填寫，或開啟完整問一問。',
+    'navigationAsk.error.noModelKey':
+      '還沒有可用的模型 Key：可以在問一問裡設定自己的 Key，或登入後使用站點預設模型。',
     'navigationAsk.error.timeout': '問一問回應逾時，請稍後再試。',
     'navigationAsk.error.tooLong': '錄音過長，請控制在 2 分鐘以內。',
     'navigationAsk.error.tooShort': '說話時間太短，請長按說完再放開。',
@@ -4263,19 +4303,22 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.assistant.followUpsUnavailable': 'AI 追問建議暫時不可用。',
     'globalSearch.assistant.key': 'API Key',
     'globalSearch.assistant.keyPlaceholder': '貼上你的 API Key',
-    'globalSearch.assistant.loginRequired': '問一問的大模型回答需要先用臨東通登入。',
+    'globalSearch.assistant.loginRequired':
+      '使用站點預設模型需要先用臨東通登入；也可以設定自己的模型 Key。',
     'globalSearch.assistant.model': '模型',
-    'globalSearch.assistant.needsKey': '設定模型 Key 後可使用問一問',
+    'globalSearch.assistant.needsKey': '設定模型 Key 後可使用問一問（未登入也可用）',
     'globalSearch.assistant.networkError': '網路連線失敗，請檢查網路後重試。',
     'globalSearch.assistant.provider': '模型提供商',
     'globalSearch.assistant.references': '引用與入口',
     'globalSearch.assistant.retry': '重新回答',
     'globalSearch.assistant.save': '儲存並提問',
     'globalSearch.assistant.setupDescription':
-      'Key 會加密儲存在本機，本站不記錄；站點提供預設模型時也可以不填。',
+      'Key 會加密儲存在本機，本站不記錄；設定自己的 Key 後，未登入也可以使用模型回答。',
     'globalSearch.assistant.setupTitle': '設定問一問',
     'globalSearch.assistant.siteDefaultNote':
       '站點已提供預設模型，登入臨東通後可直接提問；設定自己的 Key 後會優先使用你自己的。',
+    'globalSearch.assistant.byokAnonymousNote':
+      '未登入時填寫自己的模型 Key 也可以使用模型回答；站點預設模型僅對登入使用者開放。',
     'globalSearch.assistant.stop': '停止回答',
     'globalSearch.assistant.streaming': '正在回答…',
     'globalSearch.capability.account': '開啟帳號設定',
@@ -4335,11 +4378,12 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.voice.hint':
       '按住 Shift 1 秒說話，或長按頂欄問一問圖示；任意頁面連按兩下 Shift 並按住也能語音輸入。',
     'globalSearch.voice.insecure': '語音輸入需要 HTTPS 或 localhost 環境。',
-    'globalSearch.voice.invalidKey': '語音辨識使用的 DeepSeek Key 無效或沒有權限。',
+    'globalSearch.voice.invalidKey': '語音辨識使用的模型 Key 無效或沒有權限。',
     'globalSearch.voice.keyMissing':
-      '語音辨識需要 DeepSeek Key：可在帳號設定填寫，或讓站點設定預設語音 Key。',
+      '語音辨識需要設定自己的模型 Key（DeepSeek / GLM / MiMo），或登入後使用站點預設語音 Key。',
     'globalSearch.voice.listening': '正在聽，放開結束',
-    'globalSearch.voice.loginRequired': '語音輸入需要先用臨東通登入。',
+    'globalSearch.voice.loginRequired':
+      '使用站點預設語音需要先用臨東通登入；也可以設定自己的模型 Key。',
     'globalSearch.voice.permissionHint':
       '已放開。首次使用請允許麥克風權限，再按住 Shift 或長按問一問圖示說話。',
     'globalSearch.voice.requesting': '正在請求麥克風權限…',
@@ -5511,6 +5555,13 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'account.auth.localAdminTokenHint':
       'Local development only: paste a personal admin token (local or production). Production tokens are verified by calling the production API and signing in as the token owner; the token is not saved in the browser. Without a verified binding snapshot, the token owner username is used as the server account for local testing.',
     'account.auth.localAdminTokenLogin': 'Admin token sign-in',
+    'account.auth.localAdminTokenModalDescription':
+      'Local development only: a personal admin token signs you in automatically as its owner, without LDPASS sign-in.',
+    'account.auth.localAdminTokenSubmit': 'Sign in',
+    'account.auth.localAdminTokenSubmitting': 'Signing in…',
+    'account.auth.localAdminTokenCancel': 'Cancel',
+    'account.auth.localAdminTokenNetworkError':
+      'Could not reach the sign-in service. Check your connection and try again.',
     'account.auth.localAdminTokenPlaceholder': 'Paste a personal admin token (yct_admin_…)',
     'account.auth.login': 'Sign in with LDPASS',
     'account.auth.logout': 'Sign out of Yuchengtong',
@@ -6322,7 +6373,14 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.more': 'More',
     'map.navigation.more.askReminder': 'Ask gesture reminder',
     'map.navigation.more.askReminderHint':
-      'Occasionally shows and speaks a hint to press and hold the screen to ask. Stops for this navigation once you try it.',
+      'Shows and speaks a hint once while navigation is running or paused; only one reminder per navigation, and none after you try Ask.',
+    'map.navigation.more.llmTts': 'LLM voice (experimental)',
+    'map.navigation.more.llmTtsHint':
+      "Uses the configured provider's LLM speech synthesis. Anonymous users need their own model key; falls back to system speech on failure.",
+    'map.navigation.more.llmTtsUnavailable':
+      "LLM voice requires your own model key, or sign in to use the site's default model.",
+    'map.navigation.more.voiceLanguageLocked':
+      'The current LLM voice cannot switch languages; the default is kept and the voice language control is locked.',
     'map.navigation.more.backToPlan': 'Back to route planning',
     'map.navigation.more.changelog': 'Release notes',
     'map.navigation.more.title': 'More',
@@ -6354,6 +6412,10 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.navigation.sound.off': 'Off',
     'map.navigation.sound.standard': 'Standard',
     'map.navigation.sound.unsupported': 'Speech guidance is not supported in this browser.',
+    'map.navigation.sound.llmTtsFallback':
+      'LLM speech is unavailable; falling back to system speech.',
+    'map.navigation.sound.llmTtsNeedsKey':
+      "LLM voice requires your own model key, or sign in to use the site's default model.",
     'map.navigation.speed': 'Speed',
     'map.navigation.start': 'Start navigation',
     'map.navigation.startLive': 'Live navigation',
@@ -6780,13 +6842,14 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'navigationAsk.error.invalidKey':
       'The model or voice key is invalid or lacks permission. Check it in settings.',
     'navigationAsk.error.keyMissing':
-      'Voice recognition has no DeepSeek key yet. Configure one in settings or open full Ask.',
-    'navigationAsk.error.loginRequired': 'Voice ask requires signing in with LDPASS first.',
+      'Voice recognition needs your own model key (DeepSeek / GLM / MiMo), or sign in to use the site default voice key.',
+    'navigationAsk.error.loginRequired':
+      "Using the site's default voice requires signing in with LDPASS; you can also configure your own model key in Ask.",
     'navigationAsk.error.micFailed':
       'The microphone failed to start. Check your device and try again.',
     'navigationAsk.error.network': 'Network request failed. Check your connection and try again.',
     'navigationAsk.error.noModelKey':
-      'No model key is available yet. Configure one in settings or open full Ask.',
+      "No model key is available yet. Configure your own key in Ask, or sign in to use the site's default model.",
     'navigationAsk.error.timeout': 'Ask timed out. Please try again later.',
     'navigationAsk.error.tooLong': 'Recording is too long. Keep it under 2 minutes.',
     'navigationAsk.error.tooShort': 'That was too short. Hold, speak, then release.',
@@ -7064,9 +7127,10 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.assistant.followUpsUnavailable': 'AI follow-up suggestions are unavailable.',
     'globalSearch.assistant.key': 'API key',
     'globalSearch.assistant.keyPlaceholder': 'Paste your API key',
-    'globalSearch.assistant.loginRequired': 'Ask model answers require signing in with LDPASS.',
+    'globalSearch.assistant.loginRequired':
+      "Using the site's default model requires signing in with LDPASS; you can also configure your own model key.",
     'globalSearch.assistant.model': 'Model',
-    'globalSearch.assistant.needsKey': 'Configure a model key to use Ask',
+    'globalSearch.assistant.needsKey': 'Configure a model key to use Ask (no sign-in required)',
     'globalSearch.assistant.networkError':
       'Network request failed. Check your connection and retry.',
     'globalSearch.assistant.provider': 'Provider',
@@ -7074,10 +7138,12 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'globalSearch.assistant.retry': 'Regenerate answer',
     'globalSearch.assistant.save': 'Save and ask',
     'globalSearch.assistant.setupDescription':
-      'The key is encrypted and stored on this device; this site does not record it. You can leave it empty when the site provides a default model.',
+      'The key is encrypted and stored on this device; this site does not record it. With your own key, you can use model answers without signing in.',
     'globalSearch.assistant.setupTitle': 'Configure Ask',
     'globalSearch.assistant.siteDefaultNote':
       'This site provides a default model. Sign in with LDPASS to ask directly; if you configure your own key, it takes priority.',
+    'globalSearch.assistant.byokAnonymousNote':
+      'You can use model answers without signing in by configuring your own model key; the site default model is only available when signed in.',
     'globalSearch.assistant.stop': 'Stop answering',
     'globalSearch.assistant.streaming': 'Answering…',
     'globalSearch.capability.account': 'Open account settings',
@@ -7144,11 +7210,12 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
       'Hold Shift for 1 second to speak, or long-press the Ask icon in the header; on any page, double-press Shift and hold.',
     'globalSearch.voice.insecure': 'Voice input requires HTTPS or localhost.',
     'globalSearch.voice.invalidKey':
-      'The DeepSeek key used for voice recognition is invalid or has no permission.',
+      'The model key used for voice recognition is invalid or has no permission.',
     'globalSearch.voice.keyMissing':
-      'Voice recognition needs a DeepSeek key. Add one in account settings, or configure a default voice key for the site.',
+      "Voice recognition needs your own model key (DeepSeek / GLM / MiMo), or sign in to use the site's default voice key.",
     'globalSearch.voice.listening': 'Listening — release to stop',
-    'globalSearch.voice.loginRequired': 'Voice input requires signing in with LDPASS.',
+    'globalSearch.voice.loginRequired':
+      "Using the site's default voice requires signing in with LDPASS; you can also configure your own model key.",
     'globalSearch.voice.permissionHint':
       'Released. Allow microphone access on first use, then hold Shift or long-press the Ask icon again.',
     'globalSearch.voice.requesting': 'Requesting microphone permission…',

@@ -7,7 +7,8 @@ import {
 /**
  * 网页版问一问的站点级默认模型。
  *
- * 配置 `YCT_WEB_ASSISTANT_KEY` 后，没有自带 Key 的访客会使用站点默认 Key；
+ * 配置 `YCT_WEB_ASSISTANT_KEY` 后，已登录且没有自带 Key 的用户会使用站点默认 Key；
+ * 匿名用户不会回退站点默认 Key（只能使用自己的模型 Key）；
  * 访客自己配置了 Key 时仍然优先使用访客自己的，方便区分额度与费用。
  * 默认模型可以通过 `YCT_WEB_ASSISTANT_PROVIDER` / `YCT_WEB_ASSISTANT_MODEL` 指定。
  */

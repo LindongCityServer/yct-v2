@@ -13,7 +13,7 @@
 1. **实时性**：先实测 BDSLM 再定；实现把客户端轮询、服务端缓存、陈旧阈值做成可配置，实测后回填默认值与 SLA。
 2. **实时范围**：**步行 + 打车**都做实时（当前 `/map/navigate` 本身只支持这两种可导航方案；公交/地铁/轮渡逐向导航不在本轮）。
 3. **偏航**：**自动重新规划**（默认开启，可在「更多」关闭；手动「重新规划」始终保留）。
-4. **问答范围**：只读 + 语音输入（第一轮选项 B）；不做动作控制、不做回答朗读。
+4. **问答范围**：只读 + 语音输入（第一轮选项 B）；不做动作控制、不做回答朗读。（范围后按 §9/§10 扩展为回答 TTS + 可选大模型 TTS。）
 5. **问答形态**：不做抽屉，做**全宽顶部沉浸式单句浮层**；受 `enabled && allPages` 门控；导航页**长按屏幕任意位置**或**双击并按住 Shift** 触发语音输入（无入口胶囊，§9 改版）。
 6. **准备页入口**：把「开始导航」按钮**一分为二**为「模拟导航 / 实时导航」两个按钮（不是「先选模式再点开始」的单按钮）。
 7. **打车/载具**：玩家可能被载具带走；**不判断玩家是否在车上**，只按位置投影驱动进度。
@@ -82,12 +82,12 @@
 ### 1.3 问一问现状与导航页的空缺
 
 - 前端只有一个单体 `GlobalSearchPanel`（3.7k 行，`overlay|page`）；`/ask` 是它的 `page` 形态。**没有可单独复用的对话区组件**；本轮导航浮层只需复用 `AssistantVoiceRecorder`/`transcribeAssistantVoice`、`client-assistant-{config,page-context,voice}` 与 SSE 解析；`MarkdownBlocks`/`AssistantUiBlocks`/`AssistantToolCards`/`AssistantReferenceItem` 只在以后做完整回答时再考虑抽出。
-- 服务端 `POST /api/assistant/chat`（网页必须登录；访客 Key 优先、站点默认 Key 兜底；按 IP 限流；SSE 事件 `meta/references/cards/reset/delta/followups/error/done`）已支持 `page: {pathname,title,search,highlights}`；`normalizePageContext` 会丢弃未知字段；`buildAssistantContextBlock` 把页面块拼进最后一条用户消息。
+- 服务端 `POST /api/assistant/chat`（站点默认 Key 与需要登录的工具/数据仅登录可用；匿名自带 Key（BYOK）也可问答，见 §10；访客 Key 优先、站点默认 Key 仅登录兜底；按 IP 限流；SSE 事件 `meta/references/cards/reset/delta/followups/error/done`）已支持 `page: {pathname,title,search,highlights}`；`normalizePageContext` 会丢弃未知字段；`buildAssistantContextBlock` 把页面块拼进最后一条用户消息。
 - **导航页没有可见入口**（不用 AppShell），但 `GlobalSearchHost` 挂在根布局、除 `/ask` 外都会挂载：双击 Shift 仍会打开全局面板（全屏/居中模态，会挡住地图与指令）。导航页**不发布页面上下文**；其路径会被当作 `/map` 回退到地图指南；`isMap = pathname.startsWith('/map')` 也会让推荐项按地图页生成。
 - **导航中问题目前基本答不了**：实测「我走到哪了」「我是不是走反了」「还剩多远」「我走错路了吗」→ `unknown`；「下个路口怎么走」→ `route.general` 但 `needsLocation=false`，`plan_navigation` 因拿不到当前位置而失败；「把目的地改成临东站」「现在播报关了吗」→ `unknown`。原因是导航进度/步骤/剩余/播报状态只在客户端，没有页面上下文、工具或动作协议。
 - 结构化卡片（`ui` 指令与工具卡）都是**只读展示**，没有按钮/动作；现有 `meta.action` 仅 QQ 使用。本轮不做动作，因此无需扩展动作协议。
 - 现有 `plan_route`/`plan_navigation`/`nearby_places` 等工具只覆盖「出发前规划」；`nearby_places` 需要地名或地点 ID，不支持以当前位置/终点坐标为锚点（导航问答的「附近/终点附近」需要补）。
-- 现有问一问**没有回答 TTS**，只有语音输入；导航播报用 `window.speechSynthesis`，录音用 Web Audio 采麦，两者同时进行会把播报录进问题。
+- 现有问一问**没有回答 TTS**，只有语音输入；导航播报用 `window.speechSynthesis`，录音用 Web Audio 采麦，两者同时进行会把播报录进问题。（§9 起回答由 stage 统一 TTS 朗读；§10 起可选大模型 TTS，默认仍为系统语音。）
 
 ### 1.4 现有问一问入口相关设置
 
@@ -97,7 +97,7 @@
 | `allPages`「在所有页面显示搜索与问一问入口」 | 默认 `false`；打开后**二级页面顶栏**显示入口；一级页面（AppShell 顶栏）始终保留入口；管理后台二级页面除外 | `client-assistant-entry-preference.ts:7-14`；`components/app-shell.tsx:684-686`；`lib/i18n-catalog.ts:1546-1548` |
 | 二级页面入口行为                             | 短按打开全局面板；长按约 600ms 开始语音，松开结束转写                                                     | `components/assistant-entry-button.tsx:8-35`；`lib/client-assistant-entry-voice.ts:7-8,50-83`                    |
 | `aiSuggestions`                              | 默认 `false`；导航页不需要 AI 推荐                                                                        | `client-assistant-entry-preference.ts:15`                                                                        |
-| 模型 Key                                     | 访客 Key 优先，站点默认 Key 兜底；网页模型/语音/推荐均需登录                                              | `api/assistant/chat/route.ts:128-182`；`lib/assistant/asr.ts`；`docs/ASK_COVERAGE_GAPS.md`                       |
+| 模型 Key                                     | 访客 Key 优先（匿名 BYOK 可用）；站点默认 Key 仅登录用户可用；推荐项仍仅登录                              | `api/assistant/chat/route.ts`；`lib/assistant/{asr,tts,media-auth}.ts`；`docs/AI_ACCESS.md`；§10                 |
 
 ---
 
@@ -354,7 +354,7 @@
 - 来源：本地状态回答用轻量标记（如「当前导航状态」的小图标/aria-label）；模型回答不显示引用/卡片；不复用 Markdown/卡片渲染。
 - 与步骤/更多弹层：互不遮挡；ESC 优先关闭浮层/取消录音，再关闭步骤/更多。
 - 会话：**单轮**——每次长按独立提问，不保留可见历史，也不写本地会话存储；避免旧进度误导；后续如确有需要再评估追问（不在本轮）。
-- 登录/模型：语音转写 + 模型回答沿用登录门禁、访客 Key/站点默认 Key、IP 限流；未登录/无可用 Key 时浮层显示一行原因 +「去登录/配置」或「打开完整问一问」；导航播报不受影响。live 模式本身要求登录，所以 live 下天然已登录；模拟模式下未登录时语音会提示登录。
+- 登录/模型：站点默认 Key 仍要求登录；访客自带 Key（BYOK）时匿名也可用语音转写 + 模型回答 + 大模型 TTS（§10），但拿不到账号位置/资料、不能调用登录工具；live 模式本身要求登录，所以 live 下天然已登录。未登录/无可用 Key 时浮层显示一行原因 +「去登录/配置」或「打开完整问一问」；导航播报不受影响。
 - 全局问一问与快捷键：
   - `GlobalSearchHost` 在 `/map/navigate` 不挂载，避免全屏模态遮挡、双实例/双会话、Shift 冲突。
   - 导航页双击 Shift：**禁用**（避免导航中误触发）；其他页面保持原行为。
@@ -438,11 +438,11 @@ page: {
 
 > **已按 §9 更新**：回答始终由 stage 统一 TTS 朗读；录音期间仍取消/抑制导航播报；回答期间普通导航播报延后并在回答结束后按最新导航状态补播一次；近提醒打断回答、播完从被打断那句开头续播。下述“不做回答 TTS”为初版约定，已废止。
 
-- 长按 → `AssistantVoiceRecorder` 采集（16kHz 单声道 WAV）；松开 → `transcribeAssistantVoice`（访客 Key 或站点默认 Key）→ 文本；文本先过本地状态问答，再走 `/api/assistant/chat`。
+- 长按 → `AssistantVoiceRecorder` 采集（16kHz 单声道 WAV）；松开 → `transcribeAssistantVoice`（访客 Key + 服务商，或登录后的站点默认 Key；支持 DeepSeek/GLM/MiMo ASR，§10）→ 文本；文本先过本地状态问答，再走 `/api/assistant/chat`（导航页走快答预算，§10）。
 - **录音与导航播报互斥**：开始录音时取消当前导航 TTS 并**抑制新的导航播报**（不是只 cancel 当前一句）；浮层显示「正在听…」；录音结束/失败/取消后按当前进度重建语音基线再恢复（沿用 `visibilitychange` 的 800ms 静默逻辑）。`voiceMode='off'` 时无需暂停。
 - 录音上限/下限沿用现有：最长 110s、最短 300ms；过短提示「说话时间太短，长按再说一次」；松手即停止。
 - 错误：麦克风权限拒绝、非安全上下文、不支持、未登录、未配置 Key、限流、超时、空转写、网络错误 → 浮层单行提示（复用现有错误文案/错误码）；不操作导航。
-- **不做回答 TTS**：导航播报保持唯一语音输出；避免两处 `speechSynthesis` 抢队列。未来如做，需由导航 stage 统一所有 TTS。
+- ~~**不做回答 TTS**~~（初版约定，§9 已废止）：回答始终由 stage 统一 TTS 朗读；§10 起可在「更多」开启大模型 TTS，失败回退系统语音。
 - 导航提示音/音频检查保持；录音期间暂停提示音；结束后恢复。
 - 不使用全局 Shift 语音手势；只通过入口长按（避免与全局面板/双击 Shift 冲突）。
 
@@ -475,7 +475,7 @@ page: {
 8. **全局隔离**：停挂全局面板会改变双击 Shift 行为；需在快捷键提示/文档同步；二级页面行为不变。
 9. **布局**：顶部浮层与指令卡/进度条/安全区在移动端可能拥挤；出现时下移；实机验证。
 10. **隐私**：语音与模型上下文包含本人坐标/进度（已确认可送入模型）；不写 URL/日志；不落本地会话；群聊不接入。
-11. **依赖**：语音依赖登录 + 模型 Key/ASR 可用；未登录/无 Key 时功能不可用，需清晰提示。
+11. **依赖**：站点默认语音/模型依赖登录；匿名 BYOK 可用但需自己配置 Key/ASR；无可用 Key 时功能不可用，需清晰提示（§10）。
 
 ### 4.8 界面示意
 
@@ -532,7 +532,7 @@ page: {
 2. **实时语义与范围**：实时 = 位置驱动的 seek，复用同一套播放头/UI/语音/相机；步行 + 打车都做实时；玩家可能被载具带走，**不判断是否在车上**；位置大跳若投影在路线走廊内直接 seek，偏航才重算；到达按目的地围栏，不判断是否下车。
 3. **自动重新规划**：默认开启、可在「更多」关闭；手动「重新规划」保留；初值：步行 ~16 格 / 打车 ~30 格、连续 2 次或约 8s、冷却 20–30s、5 分钟最多 3 次、到达优先、失败保留原路线并提示；重算 mode 按剩余 leg 是否含 taxi；开始实时时按需重算；阈值与冷却由实测和实机调优。
 4. **问答入口**：复用 `allPages`（默认关）+ `enabled` 总开关，更新设置说明；导航页只接受长按语音（短按显示示例提示，无文字输入）；导航页停挂全局面板、禁用双击 Shift；二级页面现有入口行为保持不变；嵌入场景沿用现有 embedded 策略。
-5. **单句浮层**：顶部单句、约 60–80 字；**不提供展开/引用/卡片/可见历史**；单轮；状态类问题本地即时回答，其余带导航上下文请求模型；错误/未登录/无 Key 时一行提示 +「打开完整问一问/去设置」兜底；录音期间暂停并抑制导航播报；不做回答 TTS。
+5. **单句浮层**：顶部单句、约 60–80 字；**不提供展开/引用/卡片/可见历史**；单轮；状态类问题本地即时回答，其余带导航上下文请求模型；错误/未登录/无 Key 时一行提示 +「打开完整问一问/去设置」兜底；录音期间暂停并抑制导航播报；回答 TTS（§9）；可选大模型 TTS（§10）。
 6. **隐私**：当前位置/进度可送入模型/ASR；不写 URL/日志/本地会话；退出导航按原路线意图返回；公开全量玩家坐标/分享链接起点是否收口另议，不在本轮顺手改。
 
 ### 6.2 仍需你/运维提供（2026-12-16 更新：BDSLM 单人实测已完成）
@@ -594,7 +594,7 @@ _本文为第三轮讨论稿 / 设计定稿；P1/P2 已按此实现，BDSLM 单�
 - **实时 UI**：概览行实时 chip（正常/延迟/危险）、偏离横幅（自动重算/重算中/失败 + 手动按钮）、暂停横幅（登录/绑定/离线/过期/不可用）；实时隐藏速度表与倍速、进度条 `is-readonly` 不可拖动；更多里隐藏倍速、增加自动重规划开关；偏航时相机跟随真实位置。
 - **问一问入口（§9 改版）**：受 `enabled && allPages`（默认关）与非嵌入控制；**无入口胶囊**；长按屏幕任意位置约 600ms 或双击并按住 Shift 触发；拖动/滑动（>12px）、短按/点击、按钮/输入/进度条/弹层等交互区域不触发；短按不弹提示、保持地图点击原行为。长按候选时地图跳过触屏 500ms POI 长按；真正开始录音时地图立刻结束拖拽并释放指针捕获（避免松手后“虚空拖动”）；录音期间相机跟随冻结；点击单句界面外会吞掉本次 pointerdown 再关闭。
 - **单句浮层（§9 改版）**：顶部短条（桌面约 55–62px、移动约 79px），全宽贴顶；无图标、无标题眉、无材质背景、无任何按钮/链接/关闭按钮；白色常规字重（500）水平/垂直居中；顶端 4px 流动色带 + 向下**均匀**线性淡化；只显示第一句（约 60–80 字），无展开/引用/卡片/历史；本地状态问答不请求模型；模型请求只带当前问题 + `page.navigation` + 路线 highlight，不带旧对话；错误只显示一句原因（不渲染兜底链接）；点击界面外或 Esc 关闭；显示时指令卡下移到界面高度 + 8px。
-- **录音与 TTS（§9 改版）**：录音开始立即取消当前导航播报并抑制新播报；录音结束按当前进度重建语音基线（800ms 静默）后恢复；**回答始终由 TTS 朗读**（即使导航播报关闭）；回答期间普通导航播报不抢话、回答结束按最新位置立即补播一次；近提醒打断回答、播完从被打断那句开头续播；浮层关闭/自动消失时停止回答播报并处理补播。
+- **录音与 TTS（§9 改版）**：录音开始立即取消当前导航播报并抑制新播报；录音结束按当前进度重建语音基线（800ms 静默）后恢复；**回答始终由 TTS 朗读**（即使导航播报关闭）；回答期间普通导航播报不抢话、回答结束按最新位置立即补播一次；近提醒打断回答、播完从被打断那句开头续播；浮层关闭/自动消失时停止回答播报并处理补播。§10 起回答/导航语音可选大模型 TTS（默认关）；近提醒打断/续播与只补播剩余片段见 §10。
 - **手势提醒（§9 改版）**：仅在运行/暂停态触发，准备页/到达页不提示；开始导航约 20s 后**每次导航只提醒一次**（9s 自动消失）；提示条 + 语音同时呈现，由「更多 → 问一问手势提醒」**一个开关**控制；本会话首次开始录音或关闭开关/`allPages` 后不再提醒；下次导航重新计时。
 - **状态提示音（§9 改版）**：Web Audio 短音，独立于导航语音播报；进入聆听（开始录音）、进入转写（松手/自动结束）、回答就绪、错误、手势提醒分别播放 start/stop/answer/error/reminder 音型；请求麦克风阶段不响；长按/Shift 手势在 pointerdown 时预热音频；提示音短（≤0.3s）且低峰值，避免压住回答/提醒语音。
 - **上下文**：`page.navigation` 字段与设计 §4.2 一致，0 基 `legIndex`/`stepIndex`；`position` 仅 live 新鲜/带位置时提供；重算成功后 12s 内带 `routeEvent:'replanned'`；`currentRoadLabel` 为当前道路；`roadLabels` 最多 6 条。`page.search` 只含 `tm/op/live`，不含坐标；不写 sessionStorage/localStorage。
@@ -647,11 +647,11 @@ _本文为第三轮讨论稿 / 设计定稿；P1/P2 已按此实现，BDSLM 单�
 ### 8.6 仍待完成 / 验收建议
 
 1. **真人完整实时导航行程**：BDSLM 单人在线走位采样已完成并回填（§8.5）；下一步用真实登录账号在 `/map/navigate` 跑完整路线：直行、偏航 2 次确认、自动重算、打车上下车、载具大跳、终点 10 格内停靠到达、断网/过期/登录过期恢复；并另约时段补测多人/部分名单与离线转换。
-2. 实机验证语音长按（真实麦克风/ASR）与模型短答质量；确认录音期间无导航播报、结束后恢复；确认无 Key/未登录兜底；真机确认回答 TTS 与真实导航播报的打断/续播听感（本次用 headless + 可控 TTS stub 验证状态机）。
+2. 实机验证语音长按（真实麦克风/ASR）与模型短答质量；确认录音期间无导航播报、结束后恢复；确认无 Key/未登录兜底；真机确认回答 TTS 与真实导航播报的打断/续播听感（本次用 headless + 可控 TTS stub 验证状态机；§10 的大模型 TTS 与快答预算同样以 mock 验证，仍需真实服务商/真机听感验收）。
 3. 观察 390px 宽度下概览行/横幅/准备按钮的占位（入口胶囊已移除，§9）；如过挤可把实时 chip 收进概览行第二行或缩减状态文案（当前已可换行）。
 4. 收尾检查（已完成）：prettier、typecheck、`navigation:check`、`assistant:check`、`server:status:check`、production build、控件清单/图标/断点检查；提交前再检查 `git diff` 无意外改动。
 5. 生产构建与部署配置（`YCT_NAV_LIVE_*`、BDSLM 可达性、外部离线确认窗行为）需在部署环境再确认一次；本次实测基于本机到 BDSLM 的网络。
-6. 本地联调实时导航：如本机没有真实 LDpass 会话，可在 `/account` 用「管理员 Token 登录」。支持**生产端个人管理员 Token**：本地仓储未命中时，开发服务器只读调用生产 `GET /api/admin/api-tokens` 校验 Token 并读取创建者；服务器账号绑定优先级：生产 `viewer.serverAccountName/serverAccountVerified`（本仓库新增，需部署生产）→ super_admin 读生产 `GET /api/admin/memberships` 完整绑定快照 → 本地已验证 `YctUserLink` → Token Owner 用户名。校验基地址由 `YCT_LOCAL_ADMIN_TOKEN_VERIFY_BASE_URL` 配置（默认 `https://yct.shangxiaoguan.top`）。详见 [ADMIN_TESTING.md](./ADMIN_TESTING.md) §1.1。普通 admin Token 在旧生产上无法读取真实绑定，需部署 viewer 字段后才能自动对应游戏账号。
+6. 本地联调实时导航：如本机没有真实 LDpass 会话，可在 `/account` 点「管理员 Token 登录」弹窗登录（原「本地管理员登录」按钮已移除；登录后按正常已登录用户处理，账号状态 active、`signedIn=true`）。支持**生产端个人管理员 Token**：本地仓储未命中时，开发服务器只读调用生产 `GET /api/admin/api-tokens` 校验 Token 并读取创建者；服务器账号绑定优先级：生产 `viewer.serverAccountName/serverAccountVerified`（本仓库新增，需部署生产）→ super_admin 读生产 `GET /api/admin/memberships` 完整绑定快照 → 本地已验证 `YctUserLink` → Token Owner 用户名。校验基地址由 `YCT_LOCAL_ADMIN_TOKEN_VERIFY_BASE_URL` 配置（默认 `https://yct.shangxiaoguan.top`）。详见 [ADMIN_TESTING.md](./ADMIN_TESTING.md) §1.1。普通 admin Token 在旧生产上无法读取真实绑定，需部署 viewer 字段后才能自动对应游戏账号。
 
 ## 9. 2026-12-16 问一问手势与顶部单句界面改版（已实现）
 
@@ -707,7 +707,7 @@ _本文为第三轮讨论稿 / 设计定稿；P1/P2 已按此实现，BDSLM 单�
 
 ### 9.6 验证与边界
 
-- 纯逻辑：`pnpm navigation:ask:check` **29/29** 通过（移动阈值、提醒常量、状态提示音映射与音型、长按/地图 pending 标记、回答分句、打断策略等）。
+- 纯逻辑：`pnpm navigation:ask:check` **29/29** 通过（移动阈值、提醒常量、状态提示音映射与音型、长按/地图 pending 标记、回答分句、打断策略等；§10 追加 5 项后为 **34/34**）。
 - 浏览器（Edge headless + Playwright，临时脚本 `.tmp/design-nav/`，不入库）：
   - 手势：鼠标/触屏长按、短按、拖动、滑动、按钮/进度条排除、双击按住 Shift；点界面内不关闭、点外关闭、Esc；界面文字长按替换；错误态无按钮。
   - 样式：桌面 55–62px / 移动 79px、无图标/标题眉/背景/按钮/关闭；白字 500 居中；顶边色带 + 均匀淡化；运行态指令卡下移 70px。
@@ -717,3 +717,43 @@ _本文为第三轮讨论稿 / 设计定稿；P1/P2 已按此实现，BDSLM 单�
   - 既有 TTS：回答始终朗读（导航播报关闭也读）、近提醒打断/句首续播、普通播报按最新状态补播（上一轮验证，TTS 协调代码未变）。
 - 仍需真机验收：真实麦克风/ASR、真实系统 TTS 音色下的提示音/回答/近提醒听感，iOS Safari 触屏长按/音频解锁，长回答超过 12s 的停留时间，长时间导航下提醒只出现一次的体感。
 - 主要文件：`components/navigation-ask-overlay.tsx`、`components/map-navigation-stage.tsx`、`components/map-navigation-parts.tsx`、`components/map-3d-scene.tsx`（问一问拖拽取消）、`lib/navigation-ask/{use-navigation-ask,press,gesture,speech,cues}.ts`、`lib/map-navigation/{preferences,voice}.ts`、`app/styles/{65-map-navigation,66-map-navigation-ask}.css`、三语 `i18n-catalog.ts` / `client-i18n.ts`、`lib/assistant/ui-guide.ts`、`scripts/checks/verify-navigation-ask.ts`。
+
+## 10. 2026-12-17 匿名 BYOK、大模型语音播报与问答低延迟优化（已实现）
+
+本轮按用户测试反馈补齐：匿名自带 Key 可用模型回答/ASR/TTS、DeepSeek/GLM/MiMo 多服务商语音、导航页大模型 TTS（默认关）、导航问答快答，以及 TTS 数字/语言/分句处理；同时把账号页“本地管理员登录”按钮替换为“管理员 Token 登录”弹窗，登录后按正常已登录用户处理。
+
+### 10.1 匿名 BYOK 与媒体门禁
+
+- `/api/assistant/chat`：站点默认 Key 仅登录可用；匿名自带 `x-yct-provider-key` 时允许问答，但跳过账号位置/资料/登录工具，不能回退站点默认 Key；无 Key 返回 401 `login_required`（文案提示登录或配置自己的 Key）。`/api/assistant/suggestions` 仍只允许登录。
+- `/api/assistant/transcribe` 与新增 `/api/assistant/tts` 共用 `lib/assistant/media-auth.ts`：访客 Key 优先（匿名允许、不限流、不校验 Origin、不读取账号数据）；无访客 Key 时必须登录 + 站点默认服务商/Key + 同源校验 + 按 IP 限流（ASR 10/min、TTS 30/min，独立计数桶）；站点默认模式忽略请求里的 providerId。匿名无 Key 返回 401 `voice_key_missing`；跨站站点默认请求 403 `forbidden_origin`。
+- ASR 多服务商：DeepSeek（WAV/Ogg，≤120s/8MiB）、GLM（WAV/MP3，>30s 的 PCM16 WAV 按 ≤29s 分段）、MiMo（WAV/MP3，base64 ≤10MB）；路由统一 8 MiB 上传上限，错误码映射到客户端既有归一化集合。TTS 多服务商与音色映射见 [AI_ACCESS.md](./AI_ACCESS.md)。
+- 客户端 `transcribeAssistantVoice` 携带 `x-yct-provider-key` + `x-yct-provider-id`；`GET /api/assistant/config` 返回 `signedIn`，前端只在登录时使用站点默认模型/语音；匿名或未配置站点默认时引导配置自己的 Key。
+
+### 10.2 导航页大模型 TTS（默认关）
+
+- 「更多」新增「大模型语音播报（实验）」开关（`llmTtsEnabled`，默认 false）；没有可用访客 Key/站点默认时禁用并提示。开启后跟随问一问当前模型服务商，导航起播句、动作提醒、近提醒、回答、手势提醒统一走 `/api/assistant/tts`。
+- 音频用 Web Audio 解码/播放；失败时回退浏览器系统语音，并**只补播尚未播放的剩余片段**（首段失败播整段，中途失败不重播已播部分），提示一次已回退。打断/近提醒会中止当前请求与音频源；回答续播仍从被打断的句子开头开始。
+- **分句合成与预取**：`lib/navigation-ask/speech-text.ts` 的 `splitNavigationSpeechChunks` 按句/分句切段（中文默认 ≤24 字、英文 ≤64 字符），首段先请求先播，播放时预取下一段；起播句不再等整段长文本合成完。实测起播句拆成 3 段（「开始导航。」等），首段先播。
+- **数字口语化**：交给 TTS 前把阿拉伯数字改写成对应语言读法（中文/粤语汉字数字，英文数词；支持时间、百分比、小数、前导零、字母+编号；量词前的 2 读“两”）；浏览器 TTS 与大模型 TTS 共用。例：`约 4100 格，约 8 分钟` → `约四千一百格，约八分钟`。
+- **语言切换与锁定**：`AssistantProvider.ttsLanguageSwitch` 标记能力。DeepSeek 自动识别语种；MiMo 用中英文音色，并在 `language: 'yue'` 时对文本加 `(粤语)` 风格标签；GLM 无语言参数、只有中文音色，切换时保持默认（auto）并**禁用语音语言控件**、显示锁定提示。支持切换时按所选语言做粤语/英文口语化并传入 `language`。
+- 相关：`lib/navigation-ask/speech-text.ts`、`components/map-navigation-stage.tsx`、`components/map-navigation-parts.tsx`、`lib/map-navigation/preferences.ts`、`lib/assistant/{providers,tts}.ts`、`app/api/assistant/tts/route.ts`、三语文案。
+
+### 10.3 导航问一问快答（不死等思考、首句即播）
+
+- 服务端新增 `lib/assistant/fast-answer.ts`：导航页请求走快答预算——DeepSeek/MiMo/可关闭思考的 GLM 传 `thinking: {type:'disabled'}`；GLM-5.3/5.4 强制思考模型无法关闭，导航快答改用同系列可关闭思考的 `glm-4-flash`（普通页面仍保留用户所选模型）；`max_tokens` 600、单轮超时 12s，系统提示明确要求一句短答、不展示思考过程。普通页面预算不变（1400 tokens / 60s / 不强制关思考）。
+- 客户端流式回答：`extractNavigationAskCompletedSentence` 在第一句出现句末标点后立即返回；服务端 `meta.earlyAnswer=true`（导航页且本轮不启用工具）时，`use-navigation-ask` 第一时间 `showAnswer` 并中止后续流（只取第一句，不等待整段/第二句）。实测 mock 流首句到达后约 3ms 发起 TTS 请求、约 17ms 开始播放，并在第二句（5s 后）到达前主动中止流；回答仍是完整第一句，回答 TTS 数字已口语化。对照：`earlyAnswer=false` 时浮层保持思考中、不中止流，直到第二句/流结束后才发起 TTS（约 1.5s）；需要工具调用（可能 `reset` 或替换首句）的请求不会提前播报。无工具短答以第一句为准，第一句完整后后续即使原本会触发校验/重试也按首句结束。
+- 导航页问一问失败/超时仍走原有错误兜底与一行原因；不改变本地状态问答优先策略。
+
+### 10.4 管理员 Token 登录弹窗
+
+- 账号页移除“本地管理员登录”表单与常驻 Token 输入框；未登录且本地管理员入口启用时显示「管理员 Token 登录」按钮，点击打开弹窗（输入框、取消、Esc/点遮罩关闭、提交中禁用、错误内联显示）。
+- `/api/auth/local-admin-token` 增加 JSON 登录响应：`{ok:true, authStatus:'login_success', user:{...}}` 并写入会话 Cookie；前端成功后回到 `/account?auth=login_success`，服务端按已登录用户渲染（账号状态 active、`signedIn=true`、退出入口显示），不再显示登录/Token 按钮。表单 POST 的 303 跳转保持兼容；`/api/auth/local-admin` 仅保留为接口兜底。详见 [ADMIN_TESTING.md](./ADMIN_TESTING.md) §1.1。
+
+### 10.5 验证
+
+- `pnpm assistant:voice:check` 256/256、`pnpm assistant:default-key:check` 40/40、`pnpm assistant:byok:check`（新增；匿名 BYOK 门禁/访客 Key 优先/三服务商快答预算/GLM 强制思考回退/`earlyAnswer` 门控/语言能力）、`pnpm navigation:ask:check` 34/34、`pnpm admin:local-token:check` 15/15、`pnpm --filter @yct/web typecheck` 通过。
+- Edge headless + Playwright（临时脚本 `.tmp/design-nav/`，不入库）：
+  - 管理员 Token 弹窗：本地管理员登录按钮 0 个、Token 弹窗可开/可 Esc 关闭；用生产个人 Token 登录成功 → `/account?auth=login_success`，账号状态 active、`config.signedIn=true`、显示用户名与退出入口。
+  - LLM TTS：起播句拆 3 段、数字转汉字、Web Audio 播放 3 段且 `speechSynthesis` 不调用；DeepSeek/MiMo 选粤语时 `language=yue` + 粤语文本；GLM 语言控件禁用、保持默认 auto、`language=zh`、普通话文本。首段失败回退系统语音整段；第二段失败只补播剩余两段（首段不重播）。回答被近提醒打断 → 近提醒分两段播完 → 回答从句首重新请求并继续；无页面错误。
+  - 快答/首句即播：`meta.earlyAnswer=true` 的 mock 流第一句立即到达，回答浮层/语音立即开始，后续句未发出即中止；`earlyAnswer=false` 时等待完整流、不中止、不提前播报（工具路径）；TTS 文本数字口语化。
+- 仍需真实服务商/真机验收：真实麦克风与三服务商 ASR、真实 DeepSeek/GLM/MiMo TTS 音色与粤语/英文听感（尤其 MiMo `(粤语)` 标签与 GLM 默认音色）、真实思考耗时、移动端音频解锁与弱网预取表现。

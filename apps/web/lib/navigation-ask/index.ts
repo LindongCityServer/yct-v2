@@ -58,7 +58,7 @@ export {
   readNavigationAskSiteDefault,
   resolveNavigationAskAnswerMaxChars,
   resolveNavigationAskRuntime,
-  resolveNavigationAskVoiceApiKey,
+  resolveNavigationAskVoiceConfig,
   selectNavigationAskRuntime,
   type NavigationAskChatBody,
   type NavigationAskChatRequest,
@@ -81,6 +81,12 @@ export {
   navigationAskReminderFirstDelayMs,
   type NavigationAskReleaseOutcome,
 } from './press';
+export {
+  splitNavigationSpeechChunks,
+  verbalizeNavigationSpeechNumbers,
+  type NavigationSpeechChunkOptions,
+  type NavigationSpeechNumberLanguage,
+} from './speech-text';
 export {
   navigationAskCues,
   resolveNavigationAskCueKind,

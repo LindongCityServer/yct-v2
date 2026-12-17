@@ -255,8 +255,12 @@ export interface NavigationMoreModalProps {
   askReminderEnabled?: boolean;
   autoReplan?: boolean;
   liveMode?: boolean;
+  /** 大模型语音播报（实验性，默认关）：访客自带 Key 或已登录站点默认模型可用。 */
+  llmTtsAvailable?: boolean;
+  llmTtsEnabled?: boolean;
   onAskReminderChange?: (enabled: boolean) => void;
   onAutoReplanChange?: (enabled: boolean) => void;
+  onLlmTtsChange?: (enabled: boolean) => void;
   onBackToPlan: () => void;
   onClose: () => void;
   onSatelliteChange: (enabled: boolean) => void;
@@ -273,6 +277,8 @@ export interface NavigationMoreModalProps {
   viewMode: NavigationViewMode;
   voiceGender: NavigationVoiceGender;
   voiceLanguage: NavigationVoiceLanguage;
+  /** 大模型 TTS 服务商不支持切换语言时锁定语言控件，并保持默认（auto）。 */
+  voiceLanguageLocked?: boolean;
   voiceMode: NavigationVoiceMode;
 }
 
@@ -292,8 +298,11 @@ export function NavigationMoreModal({
   askReminderEnabled = true,
   autoReplan = true,
   liveMode = false,
+  llmTtsAvailable = false,
+  llmTtsEnabled = false,
   onAskReminderChange,
   onAutoReplanChange,
+  onLlmTtsChange,
   onBackToPlan,
   onClose,
   onSatelliteChange,
@@ -309,6 +318,7 @@ export function NavigationMoreModal({
   viewMode,
   voiceGender,
   voiceLanguage,
+  voiceLanguageLocked = false,
   voiceMode,
 }: NavigationMoreModalProps) {
   const { locale, t } = useI18n();
@@ -341,9 +351,11 @@ export function NavigationMoreModal({
             { label: t('map.navigation.voiceLanguage.yueHK'), value: 'yue-HK' as const },
           ]),
   ];
-  const activeVoiceLanguage = voiceLanguageOptions.some((option) => option.value === voiceLanguage)
-    ? voiceLanguage
-    : 'auto';
+  const activeVoiceLanguage = voiceLanguageLocked
+    ? 'auto'
+    : voiceLanguageOptions.some((option) => option.value === voiceLanguage)
+      ? voiceLanguage
+      : 'auto';
 
   return (
     <Modal
@@ -464,6 +476,7 @@ export function NavigationMoreModal({
           wrapperClassName="map-navigation-voice-language-control"
           ariaLabel={t('map.navigation.voiceLanguage')}
           value={activeVoiceLanguage}
+          disabled={voiceLanguageLocked}
           onChange={onVoiceLanguageChange}
           options={voiceLanguageOptions.map((option) => ({
             value: option.value,
@@ -471,6 +484,30 @@ export function NavigationMoreModal({
             ariaLabel: option.label,
           }))}
         />
+        {voiceLanguageLocked ? (
+          <p className="map-navigation-more-hint">{t('map.navigation.more.voiceLanguageLocked')}</p>
+        ) : null}
+      </div>
+      <div className="map-navigation-more-section map-navigation-ask-reminder-switches">
+        <div className="map-navigation-more-switch-row">
+          <div>
+            <span className="map-navigation-more-section-label">
+              {t('map.navigation.more.llmTts')}
+            </span>
+            <p className="map-navigation-more-hint">
+              {llmTtsAvailable
+                ? t('map.navigation.more.llmTtsHint')
+                : t('map.navigation.more.llmTtsUnavailable')}
+            </p>
+          </div>
+          <SwitchControl
+            label={t('map.navigation.more.llmTts')}
+            labelTitle={t('map.navigation.more.llmTts')}
+            checked={llmTtsEnabled && llmTtsAvailable}
+            disabled={!llmTtsAvailable}
+            onChange={(event) => onLlmTtsChange?.(event.currentTarget.checked)}
+          />
+        </div>
       </div>
       <div className="map-navigation-more-section">
         <span className="map-navigation-more-section-label">{t('map.navigation.view')}</span>

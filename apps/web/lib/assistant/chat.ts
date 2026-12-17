@@ -2,6 +2,7 @@ import type { LocaleCode } from '@yct/contracts';
 import { formatReferenceDate, type AssistantRetrieval } from './retrieval';
 import { resolveMaterialWorkspace } from './material-workspaces';
 import type { AssistantProvider } from './providers';
+import { resolveAssistantAnswerBudget } from './fast-answer';
 import type { AssistantPreviousReference } from './conversation';
 import { isAssistantNavigationPagePath } from './intent';
 import type { ScheduleIntent } from './schedule-intent';
@@ -821,9 +822,16 @@ export async function* streamAssistantReply(input: {
   systemPrompt: string;
   tools?: AssistantToolDefinition[];
   signal?: AbortSignal;
+  /** 导航页即时短答：关闭思考（服务商允许时）并收紧输出/超时预算。 */
+  fastNavigation?: boolean;
 }): AsyncGenerator<AssistantStreamEvent> {
+  const budget = resolveAssistantAnswerBudget({
+    providerId: input.provider.id,
+    model: input.model,
+    fastNavigation: input.fastNavigation === true,
+  });
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60_000);
+  const timeout = setTimeout(() => controller.abort(), budget.timeoutMs);
   const handleAbort = () => controller.abort();
   input.signal?.addEventListener('abort', handleAbort, { once: true });
 
@@ -847,7 +855,8 @@ export async function* streamAssistantReply(input: {
       stream: true,
       // 问一问以事实检索为主，降低随机性，减少同一问题在“有资料/没资料”之间漂移。
       temperature: 0.25,
-      [input.provider.maxTokensField]: 1400,
+      [input.provider.maxTokensField]: budget.maxTokens,
+      ...(budget.thinking ? { thinking: budget.thinking } : {}),
       ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: 'auto' } : {}),
     });
 
