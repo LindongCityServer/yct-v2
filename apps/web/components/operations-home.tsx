@@ -301,6 +301,30 @@ export function OperationsHome({
       <section className="feed-panel" aria-label={t('operations.feedAria')}>
         <div className="operations-feed-toolbar">
           <h2>{t('operations.latestTitle')}</h2>
+          {/* 社交入口是运营消息的补充，必须留在资讯工具栏首屏可见，不要下沉到页脚。 */}
+          <nav className="operations-social-links" aria-label={t('operations.socialAria')}>
+            {operationsSocialLinks.map((link) => (
+              <a
+                className="operations-social-link"
+                href={link.href}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t(link.labelKey)}
+                title={t(link.labelKey)}
+                key={link.href}
+              >
+                <img
+                  src={appPath(`/icons/social/${link.iconFile}`)}
+                  alt=""
+                  aria-hidden="true"
+                  loading="lazy"
+                  decoding="async"
+                  fetchPriority="low"
+                />
+                <span>{t(link.labelKey)}</span>
+              </a>
+            ))}
+          </nav>
         </div>
         <div
           className="category-strip operations-category-strip"
@@ -342,32 +366,6 @@ export function OperationsHome({
           </EmptyState>
         )}
       </section>
-
-      <footer className="operations-social-footer">
-        <nav className="operations-social-links" aria-label={t('operations.socialAria')}>
-          {operationsSocialLinks.map((link) => (
-            <a
-              className="operations-social-link"
-              href={link.href}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={t(link.labelKey)}
-              title={t(link.labelKey)}
-              key={link.href}
-            >
-              <img
-                src={appPath(`/icons/social/${link.iconFile}`)}
-                alt=""
-                aria-hidden="true"
-                loading="lazy"
-                decoding="async"
-                fetchPriority="low"
-              />
-              <span>{t(link.labelKey)}</span>
-            </a>
-          ))}
-        </nav>
-      </footer>
     </div>
   );
 }

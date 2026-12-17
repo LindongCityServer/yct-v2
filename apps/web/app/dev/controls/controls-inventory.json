@@ -50415,112 +50415,6 @@
         },
         {
           "owner": "OperationsHome",
-          "element": "div",
-          "kind": "surface",
-          "classes": [
-            "category-strip",
-            "operations-category-strip"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            305
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "Chip",
-          "kind": "component",
-          "classes": [],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            312
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "FeedList",
-          "kind": "component",
-          "classes": [],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            326,
-            335
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "details",
-          "kind": "control",
-          "classes": [
-            "expired-feed-group"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            328
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "summary",
-          "kind": "control",
-          "classes": [],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            329
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "span",
-          "kind": "surface",
-          "classes": [
-            "muted"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            331
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "EmptyState",
-          "kind": "component",
-          "classes": [],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            340
-          ]
-        },
-        {
-          "owner": "OperationsHome",
-          "element": "footer",
-          "kind": "surface",
-          "classes": [
-            "operations-social-footer"
-          ],
-          "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            346
-          ]
-        },
-        {
-          "owner": "OperationsHome",
           "element": "nav",
           "kind": "surface",
           "classes": [
@@ -50530,7 +50424,7 @@
           "types": [],
           "states": [],
           "lines": [
-            347
+            305
           ]
         },
         {
@@ -50544,7 +50438,99 @@
           "types": [],
           "states": [],
           "lines": [
-            349
+            307
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "category-strip",
+            "operations-category-strip"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            329
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "Chip",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            336
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "FeedList",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            350,
+            359
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "details",
+          "kind": "control",
+          "classes": [
+            "expired-feed-group"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            352
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "summary",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            353
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "span",
+          "kind": "surface",
+          "classes": [
+            "muted"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            355
+          ]
+        },
+        {
+          "owner": "OperationsHome",
+          "element": "EmptyState",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            364
           ]
         },
         {
@@ -50558,7 +50544,7 @@
           "types": [],
           "states": [],
           "lines": [
-            389
+            387
           ]
         },
         {
@@ -50574,8 +50560,8 @@
           ],
           "states": [],
           "lines": [
-            390,
-            413
+            388,
+            411
           ]
         },
         {
@@ -50589,8 +50575,8 @@
           "types": [],
           "states": [],
           "lines": [
-            397,
-            420
+            395,
+            418
           ]
         },
         {
@@ -50604,7 +50590,7 @@
           "types": [],
           "states": [],
           "lines": [
-            401
+            399
           ]
         },
         {
@@ -50620,7 +50606,7 @@
           ],
           "states": [],
           "lines": [
-            403
+            401
           ]
         },
         {
@@ -50634,7 +50620,7 @@
           "types": [],
           "states": [],
           "lines": [
-            437
+            435
           ]
         },
         {
@@ -50648,7 +50634,7 @@
           "types": [],
           "states": [],
           "lines": [
-            438
+            436
           ]
         },
         {
@@ -50662,7 +50648,7 @@
           "types": [],
           "states": [],
           "lines": [
-            439
+            437
           ]
         },
         {
@@ -50674,8 +50660,8 @@
           "types": [],
           "states": [],
           "lines": [
-            441,
-            446
+            439,
+            444
           ]
         },
         {
@@ -50690,7 +50676,7 @@
           "types": [],
           "states": [],
           "lines": [
-            444
+            442
           ]
         },
         {
@@ -50704,7 +50690,7 @@
           "types": [],
           "states": [],
           "lines": [
-            470
+            468
           ]
         },
         {
@@ -50718,7 +50704,7 @@
           "types": [],
           "states": [],
           "lines": [
-            471
+            469
           ]
         },
         {
@@ -50732,7 +50718,7 @@
           "types": [],
           "states": [],
           "lines": [
-            472
+            470
           ]
         },
         {
@@ -50744,7 +50730,7 @@
           "types": [],
           "states": [],
           "lines": [
-            488
+            486
           ]
         },
         {
@@ -50756,7 +50742,7 @@
           "types": [],
           "states": [],
           "lines": [
-            495
+            493
           ]
         },
         {
@@ -50771,7 +50757,7 @@
           "types": [],
           "states": [],
           "lines": [
-            527
+            525
           ]
         },
         {
@@ -50785,7 +50771,7 @@
           "types": [],
           "states": [],
           "lines": [
-            538
+            536
           ]
         },
         {
@@ -50799,7 +50785,7 @@
           "types": [],
           "states": [],
           "lines": [
-            539
+            537
           ]
         },
         {
@@ -50813,7 +50799,7 @@
           "types": [],
           "states": [],
           "lines": [
-            540
+            538
           ]
         },
         {
@@ -50827,7 +50813,7 @@
           "types": [],
           "states": [],
           "lines": [
-            541
+            539
           ]
         },
         {
@@ -50841,7 +50827,7 @@
           "types": [],
           "states": [],
           "lines": [
-            543
+            541
           ]
         },
         {
@@ -50855,7 +50841,7 @@
           "types": [],
           "states": [],
           "lines": [
-            544
+            542
           ]
         },
         {
@@ -50869,7 +50855,7 @@
           "types": [],
           "states": [],
           "lines": [
-            583
+            581
           ]
         },
         {
@@ -50883,7 +50869,7 @@
           "types": [],
           "states": [],
           "lines": [
-            585
+            583
           ]
         },
         {
@@ -50898,7 +50884,7 @@
           "types": [],
           "states": [],
           "lines": [
-            590
+            588
           ]
         },
         {
@@ -50910,7 +50896,7 @@
           "types": [],
           "states": [],
           "lines": [
-            596
+            594
           ]
         },
         {
@@ -50924,7 +50910,7 @@
           "types": [],
           "states": [],
           "lines": [
-            604
+            602
           ]
         },
         {
@@ -50938,7 +50924,7 @@
           "types": [],
           "states": [],
           "lines": [
-            609
+            607
           ]
         },
         {
@@ -50952,7 +50938,7 @@
           "types": [],
           "states": [],
           "lines": [
-            610
+            608
           ]
         },
         {
@@ -50964,7 +50950,7 @@
           "types": [],
           "states": [],
           "lines": [
-            618
+            616
           ]
         }
       ]

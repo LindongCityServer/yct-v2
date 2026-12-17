@@ -1750,12 +1750,6 @@
   object-fit: contain;
 }
 
-.operations-social-footer {
-  display: flex;
-  padding-top: var(--yct-space-4);
-  border-top: 1px solid var(--yct-color-border);
-}
-
 @media (max-width: 760px) {
   /* 首页首屏减负：分类筛选收成单行横向滚动，不再换成三行挤压资讯列表。 */
   .operations-category-strip {
