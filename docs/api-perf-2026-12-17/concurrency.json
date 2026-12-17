@@ -1,0 +1,50 @@
+{
+  "note": "5 并发一轮轻负载，curl 各自独立连接（含 ~110ms TLS/代理握手），TTFB 为 time_starttransfer。网络经沙箱出口代理 127.0.0.1:18080，吞吐受限，绝对值仅供参考。",
+  "rounds": [
+    {
+      "name": "混合 5 并发（代表一次地图页并发加载）",
+      "requests": [
+        { "name": "health", "code": 200, "ttfb_ms": 144.8, "total_ms": 145.3, "bytes": 188 },
+        { "name": "map/markers", "code": 200, "ttfb_ms": 20664.9, "total_ms": 24380.7, "bytes": 582185 },
+        { "name": "transit/overview", "code": 200, "ttfb_ms": 20644.2, "total_ms": 21976.2, "bytes": 423307 },
+        { "name": "search/wiki?q=雨城", "code": 200, "ttfb_ms": 11871.1, "total_ms": 11871.6, "bytes": 14 },
+        { "name": "operations/feed", "code": 200, "ttfb_ms": 5944.0, "total_ms": 5944.4, "bytes": 6281 }
+      ]
+    },
+    {
+      "name": "对照：5 并发 health（均为极小响应）",
+      "requests": [
+        { "name": "health#1", "code": 200, "ttfb_ms": 124.9, "total_ms": 125.0, "bytes": 188 },
+        { "name": "health#2", "code": 200, "ttfb_ms": 127.3, "total_ms": 127.3, "bytes": 188 },
+        { "name": "health#3", "code": 200, "ttfb_ms": 126.2, "total_ms": 126.3, "bytes": 188 },
+        { "name": "health#4", "code": 200, "ttfb_ms": 123.9, "total_ms": 124.0, "bytes": 188 },
+        { "name": "health#5", "code": 200, "ttfb_ms": 146.6, "total_ms": 146.6, "bytes": 188 }
+      ]
+    },
+    {
+      "name": "5 并发 map/poi-categories（冷却后，顺序基线 12–240ms）",
+      "requests": [
+        { "name": "poi#1", "code": 200, "ttfb_ms": 432.1, "total_ms": 432.2, "bytes": 6081 },
+        { "name": "poi#2", "code": 200, "ttfb_ms": 397.9, "total_ms": 397.9, "bytes": 6081 },
+        { "name": "poi#3", "code": 200, "ttfb_ms": 1431.4, "total_ms": 1431.5, "bytes": 6081 },
+        { "name": "poi#4", "code": 200, "ttfb_ms": 1193.9, "total_ms": 1194.1, "bytes": 6081 },
+        { "name": "poi#5", "code": 200, "ttfb_ms": 392.0, "total_ms": 392.1, "bytes": 6081 }
+      ]
+    },
+    {
+      "name": "5 并发 transit/overview（每份 423KB 未压缩）",
+      "requests": [
+        { "name": "t1", "code": 200, "ttfb_ms": 1022.4, "total_ms": 19391.5, "bytes": 423307 },
+        { "name": "t2", "code": 200, "ttfb_ms": 1172.6, "total_ms": 9176.4, "bytes": 423307 },
+        { "name": "t3", "code": 200, "ttfb_ms": 1092.0, "total_ms": 9559.5, "bytes": 423307 },
+        { "name": "t4", "code": 200, "ttfb_ms": 671.9, "total_ms": 8736.4, "bytes": 423307 },
+        { "name": "t5", "code": 200, "ttfb_ms": 743.0, "total_ms": 24393.0, "bytes": 114359, "note": "响应被截断，客户端 SSL unexpected eof" }
+      ]
+    }
+  ],
+  "compression": [
+    { "name": "map/markers", "raw": 582185, "gzip": 107020, "brotli": 85386 },
+    { "name": "transit/overview", "raw": 423307, "gzip": 45078, "brotli": 33132 },
+    { "name": "travel/schedules", "raw": 470764, "gzip": 20567, "brotli": 12999 }
+  ]
+}
