@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { createStaleWhileRevalidateCache } from '../../apps/web/lib/server-cache';
+import {
+  buildTransitNetworkHealthReport,
+  buildTransitNetworkHealthReportAsync,
+  clearTransitNetworkHealthReportCache,
+  readTransitNetworkHealthReport,
+} from '../../apps/web/lib/transit-network-health';
 import {
   collectNearbyCoordinateIndices,
   createSpatialCoordinateGrid,
@@ -193,5 +200,121 @@ test('planning source failure is negatively cached and cleared explicitly', asyn
   assert.ok(
     thirdDuration >= secondDuration,
     `cleared failure cache should hit the source again, second=${secondDuration}ms third=${thirdDuration}ms`,
+  );
+});
+
+function healthFixture() {
+  const points = [
+    { id: 'bus-a', label: '公交甲', categoryId: 'bus-stop', coordinates: [0, 0] },
+    { id: 'bus-b', label: '公交乙', categoryId: 'bus-stop', coordinates: [1000, 0] },
+    { id: 'bus-c', label: '公交丙', categoryId: 'bus-stop', coordinates: [2000, 0] },
+    { id: 'metro-a', label: '地铁甲', categoryId: 'metro-station', coordinates: [0, 1000] },
+    { id: 'metro-b', label: '地铁乙', categoryId: 'metro-station', coordinates: [1000, 1000] },
+    { id: 'metro-c', label: '地铁丙', categoryId: 'metro-station', coordinates: [2000, 1000] },
+    { id: 'place-home', label: '居住区', categoryId: 'residence', coordinates: [100, 100] },
+    { id: 'place-shop', label: '商场', categoryId: 'commerce', coordinates: [-200, 150] },
+    { id: 'place-school', label: '学校', categoryId: 'education', coordinates: [4000, 4000] },
+    { id: 'road-near', label: '测试路', categoryId: 'road', coordinates: [150, 150] },
+    { id: 'road-far', label: '远端路', categoryId: 'road', coordinates: [9000, 9000] },
+    { id: 'unknown', label: '未知分类', categoryId: 'unknown', coordinates: [0, 0] },
+  ];
+  const makeLine = (id: string, mode: string, operator: string, names: string[]) => ({
+    id,
+    mode,
+    name: id,
+    operationStatus: 'operating',
+    operator,
+    stationCount: names.length,
+    stopMetadataCount: names.length,
+    stationNames: names,
+    stationStops: names.map((stationName, sequence) => ({
+      stationSourceId: `${mode}-${stationName}`,
+      stationName,
+      sequence,
+      operationStatus: 'operating',
+    })),
+    firstLastBus: { first: '06:00', last: '22:30' },
+    firstStationName: names[0],
+    lastStationName: names.at(-1),
+  });
+  return {
+    overview: {
+      meta: { status: 'ready', message: 'fixture' },
+      summary: [
+        { mode: 'bus', label: '公交', lineCount: 1, stationCount: 3 },
+        { mode: 'metro', label: '地铁', lineCount: 1, stationCount: 3 },
+      ],
+      lines: [
+        makeLine('bus-1', 'bus', '公交公司', ['公交甲', '公交乙', '公交丙']),
+        makeLine('metro-1', 'metro', '地铁公司', ['地铁甲', '地铁乙', '地铁丙']),
+      ],
+      modeProfiles: [
+        { mode: 'bus', label: '公交', color: '#1', icon: 'bus', sortOrder: 1 },
+        { mode: 'metro', label: '地铁', color: '#2', icon: 'subway', sortOrder: 0 },
+      ],
+    },
+    planning: { points, sourceMessage: 'fixture', staticSourceAvailable: true },
+  };
+}
+
+function stripAnalyzedAt(report: unknown): unknown {
+  const copy = JSON.parse(JSON.stringify(report)) as Record<string, unknown>;
+  delete copy.analyzedAt;
+  return copy;
+}
+
+test('async report build yields between scopes and matches sync output', async () => {
+  const fixture = healthFixture();
+  const syncReport = buildTransitNetworkHealthReport(
+    fixture.overview as never,
+    fixture.planning as never,
+  );
+
+  let yielded = false;
+  const sentinel = setImmediate(() => {
+    yielded = true;
+  });
+  const asyncReport = await buildTransitNetworkHealthReportAsync(
+    fixture.overview as never,
+    fixture.planning as never,
+  );
+  clearImmediate(sentinel);
+
+  assert.equal(yielded, true, 'async build should yield to the event loop');
+  assert.deepEqual(stripAnalyzedAt(asyncReport), stripAnalyzedAt(syncReport));
+});
+
+test('POI workflow registers report cache invalidation', async () => {
+  mkdirSync('/tmp/yct-network-health-test-legacy', { recursive: true });
+  process.env.YCT_LEGACY_DATA_SOURCE = 'local';
+  process.env.YCT_LEGACY_DATA_DIR = '/tmp/yct-network-health-test-legacy';
+  process.env.YCT_UNMINED_MAP_BASE_URL = 'http://127.0.0.1:1/';
+  process.env.YCT_MARKER_BDSLM_TIMEOUT_MS = '200';
+  process.env.YCT_POI_SUBMISSION_STORE_PATH = '/tmp/yct-network-health-test-poi-store.json';
+  process.env.YCT_EVENT_OUTBOX_STORE_PATH = '/tmp/yct-network-health-test-event-outbox.json';
+
+  await import('../../apps/web/lib/poi-submission-workflow');
+  const { getAppEventBus } = await import('../../apps/web/lib/app-event-bus');
+
+  clearTransitNetworkHealthReportCache();
+  const first = await readTransitNetworkHealthReport();
+  const second = await readTransitNetworkHealthReport();
+  assert.equal(second.analyzedAt, first.analyzedAt);
+
+  await delay(5);
+  await getAppEventBus().emit({
+    eventId: 'test-poi-published',
+    type: 'PoiPublished',
+    occurredAt: new Date().toISOString(),
+    profileId: 'default',
+    actor: { type: 'admin', id: 'test' },
+    payload: { poiId: 'poi-test' },
+  } as never);
+
+  const third = await readTransitNetworkHealthReport();
+  assert.notEqual(
+    third.analyzedAt,
+    first.analyzedAt,
+    'PoiPublished should clear the report cache before TTL expiry',
   );
 });

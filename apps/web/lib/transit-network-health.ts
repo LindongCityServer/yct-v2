@@ -204,7 +204,7 @@ export async function readTransitNetworkHealthReport(): Promise<TransitNetworkHe
       readTransitOverview(),
       readTransitNetworkPlanningData(),
     ]);
-    return buildTransitNetworkHealthReport(overview, planningData);
+    return buildTransitNetworkHealthReportAsync(overview, planningData);
   });
 }
 
@@ -219,6 +219,48 @@ export function buildTransitNetworkHealthReport(
   const planningIndex = createPlanningAnalysisIndex(planningData.points);
   const allStats = buildScopeStats({ lines: overview.lines, planningData, planningIndex });
   const modes = buildModeStats(overview, planningData, planningIndex);
+  return assembleReport(overview, planningData, allStats, modes);
+}
+
+/**
+ * 报告缓存刷新专用：按 scope 分批计算，并在批次之间让出事件循环。
+ * 计算结果与同步版本逐字段一致，但单个 scope 的长计算不会连续占满事件循环，
+ * 让 stale 窗口内的请求仍能及时拿到旧报告。
+ */
+export async function buildTransitNetworkHealthReportAsync(
+  overview: TransitOverview,
+  planningData: TransitNetworkPlanningData = emptyPlanningData,
+): Promise<TransitNetworkHealthReport> {
+  const planningIndex = createPlanningAnalysisIndex(planningData.points);
+  await yieldToEventLoop();
+  const allStats = buildScopeStats({ lines: overview.lines, planningData, planningIndex });
+
+  const profileByMode = new Map(overview.modeProfiles?.map((profile) => [profile.mode, profile]));
+  const summaryByMode = new Map(overview.summary.map((summary) => [summary.mode, summary]));
+  const modes: TransitNetworkHealthModeStats[] = [];
+  for (const mode of resolveModeOrder(overview, profileByMode)) {
+    await yieldToEventLoop();
+    modes.push(
+      buildModeStatsEntry({
+        overview,
+        planningData,
+        planningIndex,
+        mode,
+        profileByMode,
+        summaryByMode,
+      }),
+    );
+  }
+  await yieldToEventLoop();
+  return assembleReport(overview, planningData, allStats, modes);
+}
+
+function assembleReport(
+  overview: TransitOverview,
+  planningData: TransitNetworkPlanningData,
+  allStats: TransitNetworkHealthScopeStats,
+  modes: TransitNetworkHealthModeStats[],
+): TransitNetworkHealthReport {
   return {
     ...allStats,
     analyzedAt: new Date().toISOString(),
@@ -227,6 +269,12 @@ export function buildTransitNetworkHealthReport(
     analysisSources: buildAnalysisSources(allStats, planningData),
     modes,
   };
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 }
 
 function createPlanningAnalysisIndex(points: TransitNetworkPlanningPoint[]): PlanningAnalysisIndex {
@@ -253,28 +301,52 @@ function buildModeStats(
 ): TransitNetworkHealthModeStats[] {
   const profileByMode = new Map(overview.modeProfiles?.map((profile) => [profile.mode, profile]));
   const summaryByMode = new Map(overview.summary.map((summary) => [summary.mode, summary]));
-  const modes = Array.from(new Set(overview.lines.map((line) => line.mode))).sort((left, right) => {
+
+  return resolveModeOrder(overview, profileByMode).map((mode) =>
+    buildModeStatsEntry({
+      overview,
+      planningData,
+      planningIndex,
+      mode,
+      profileByMode,
+      summaryByMode,
+    }),
+  );
+}
+
+function resolveModeOrder(
+  overview: TransitOverview,
+  profileByMode: Map<string, NonNullable<TransitOverview['modeProfiles']>[number]>,
+): TransitMode[] {
+  return Array.from(new Set(overview.lines.map((line) => line.mode))).sort((left, right) => {
     const leftOrder = profileByMode.get(left)?.sortOrder ?? Number.MAX_SAFE_INTEGER;
     const rightOrder = profileByMode.get(right)?.sortOrder ?? Number.MAX_SAFE_INTEGER;
     return leftOrder - rightOrder || left.localeCompare(right);
   });
+}
 
-  return modes.map((mode) => {
-    const profile = profileByMode.get(mode);
-    const defaults = defaultModePresentation(mode);
-    return {
-      ...buildScopeStats({
-        mode,
-        lines: overview.lines.filter((line) => line.mode === mode),
-        planningData,
-        planningIndex,
-      }),
-      mode,
-      label: profile?.label ?? summaryByMode.get(mode)?.label ?? defaults.label,
-      color: profile?.color ?? defaults.color,
-      icon: profile?.icon ?? defaults.icon,
-    };
-  });
+function buildModeStatsEntry(input: {
+  overview: TransitOverview;
+  planningData: TransitNetworkPlanningData;
+  planningIndex: PlanningAnalysisIndex;
+  mode: TransitMode;
+  profileByMode: Map<string, NonNullable<TransitOverview['modeProfiles']>[number]>;
+  summaryByMode: Map<string, TransitOverview['summary'][number]>;
+}): TransitNetworkHealthModeStats {
+  const profile = input.profileByMode.get(input.mode);
+  const defaults = defaultModePresentation(input.mode);
+  return {
+    ...buildScopeStats({
+      mode: input.mode,
+      lines: input.overview.lines.filter((line) => line.mode === input.mode),
+      planningData: input.planningData,
+      planningIndex: input.planningIndex,
+    }),
+    mode: input.mode,
+    label: profile?.label ?? input.summaryByMode.get(input.mode)?.label ?? defaults.label,
+    color: profile?.color ?? defaults.color,
+    icon: profile?.icon ?? defaults.icon,
+  };
 }
 
 function buildScopeStats(input: ScopeBuildContext): TransitNetworkHealthScopeStats {
