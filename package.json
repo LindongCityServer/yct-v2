@@ -34,6 +34,7 @@
     "map:measure:check": "tsx --test scripts/checks/verify-map-measure.mjs",
     "map:route-plan:check": "tsx --test scripts/checks/verify-map-route-plan-scoring.ts",
     "map:history:check": "tsx --test scripts/checks/verify-map-history.ts",
+    "public:origin:check": "tsx --test scripts/checks/verify-public-site-origin.test.ts",
     "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",

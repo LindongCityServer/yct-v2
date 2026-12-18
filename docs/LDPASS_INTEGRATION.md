@@ -85,9 +85,9 @@ YCT_PUBLIC_SITE_URL
 - `LDPASS_BASE_URL` 应为 `ldpass` 站点根地址，例如 `https://ldpass.example.com`，而不是带 `/login?...` 的完整登录链接。
 - `LDPASS_CLIENT_ID` 应与 `ldpass` 后台登记值一致；当前测试态为 `yuchengtong`。
 - `YCT_PUBLIC_SITE_URL` 应指向 YCT 对外访问的站点根，例如当前测试态应为 `https://yct.shangxiaoguan.top`。YCT 的实际回调路径会再由当前 BasePath 组合出 `/auth/ldpass/callback`。
-- 反向代理如果会把外网 `https://yct.../v2/...` 转发到内网 `http://127.0.0.1:3300/...`，应尽量保留 `Host`、`X-Forwarded-Host` 和 `X-Forwarded-Proto`。当前 YCT 会优先用这些头判断对外站点，再回退到 `YCT_PUBLIC_SITE_URL`；如果这些头都缺失，回跳地址可能退回内网主机名或本地地址。
-- 当前代码即使在反代只保留了 `Host`、没有传入 `X-Forwarded-*` 时，也会优先按外层 `Host` 推导 `redirect_uri`；但如果反代把 `Host` 一并改写成 `127.0.0.1:3300` 或 `localhost:3300`，登录地址仍然会退回本地地址，因此宝塔/Nginx/反代层最好仍显式透传公网 Host。
-- 如果反代额外传入 `X-Forwarded-Port: 3300`，公网 `redirect_uri` 可能会被错误拼成 `https://yct.shangxiaoguan.top:3300/...`。新版 YCT 会在 `X-Forwarded-Host` 已是公网域名时忽略这种内部端口；如果确实需要公网非默认端口，请直接把端口写进 `X-Forwarded-Host`。
+- 反向代理如果会把外网 `https://yct.../v2/...` 转发到内网 `http://127.0.0.1:3300/...`，应尽量保留 `Host`、`X-Forwarded-Host` 和 `X-Forwarded-Proto`。YCT 现在以 `YCT_PUBLIC_SITE_URL` 为唯一可信的公开站点来源：配置了公网地址后，转发头不再参与 `redirect_uri`、回调 302 与分享链接的取值；只有在未配置公网地址（本地开发或内网预览）时才会用这些头推导。
+- 因为公网 origin 只认 `YCT_PUBLIC_SITE_URL`，即使反代把 `Host` 改写成 `127.0.0.1:3300` 或 `localhost:3300`，登录回跳也不会再落回内网地址；反之如果配置本身仍是 localhost，才会按 `Host`/`X-Forwarded-Host` 推导。
+- 如果反代额外传入 `X-Forwarded-Port: 3300`，在未配置公网地址的推导场景下仍可能把 `redirect_uri` 拼成 `https://yct.shangxiaoguan.top:3300/...`。新版 YCT 会在 `X-Forwarded-Host` 已是公网域名时忽略这种内部端口；如果确实需要公网非默认端口，请直接把端口写进 `X-Forwarded-Host`。
 - 部署包里的 `start-yct-web.ps1` 现在会按 `.env` -> `.env.production` -> `.env.local` -> `.env.production.local` 的顺序导入环境变量，后面的文件会覆盖前面的值，也会覆盖当前 shell 或 PM2 里残留的同名 `YCT_*` / `LDPASS_*` 变量；如果服务器曾经跑过本地地址版本，这一点尤其重要。
 
 排障时要特别注意：

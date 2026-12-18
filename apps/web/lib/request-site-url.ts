@@ -3,6 +3,13 @@ import { appBasePath } from './app-paths';
 
 export function resolvePublicSiteOrigin(request: NextRequest, configuredSiteUrl?: string): string {
   const configuredUrl = tryParseUrl(configuredSiteUrl);
+  // 显式配置的公网 origin 是唯一可信来源。X-Forwarded-Host / Host 可被任何客户端伪造，
+  // 一旦参与取值就能污染登录回跳、回调 302 与分享链接（issue #84）。
+  if (configuredUrl && !isInternalHostname(configuredUrl.hostname)) {
+    return configuredUrl.origin;
+  }
+
+  // 未配置公网地址（本地开发或内网预览）时才允许从请求推导。
   const forwardedUrl = resolveForwardedUrl(request);
   const sameSiteNavigationUrl = resolveSameSiteNavigationUrl(request);
   const hostHeaderUrl = resolveHostHeaderUrl(request, configuredUrl, sameSiteNavigationUrl);
@@ -72,16 +79,18 @@ export function isSameOriginDocumentRequest(
 
   const allowedOrigins = new Set<string>([request.nextUrl.origin]);
   const configuredUrl = tryParseUrl(configuredSiteUrl);
-  if (configuredUrl) {
+  if (configuredUrl && !isInternalHostname(configuredUrl.hostname)) {
+    // 配置了公网 origin 后不再采信转发头：它们只用于反代排障，不能扩大同源白名单。
     allowedOrigins.add(configuredUrl.origin);
-  }
-  const forwardedUrl = resolveForwardedUrl(request);
-  if (forwardedUrl) {
-    allowedOrigins.add(forwardedUrl.origin);
-  }
-  const hostHeaderUrl = resolveHostHeaderUrl(request, configuredUrl);
-  if (hostHeaderUrl) {
-    allowedOrigins.add(hostHeaderUrl.origin);
+  } else {
+    const forwardedUrl = resolveForwardedUrl(request);
+    if (forwardedUrl) {
+      allowedOrigins.add(forwardedUrl.origin);
+    }
+    const hostHeaderUrl = resolveHostHeaderUrl(request, configuredUrl);
+    if (hostHeaderUrl) {
+      allowedOrigins.add(hostHeaderUrl.origin);
+    }
   }
 
   return allowedOrigins.has(candidateUrl.origin);
