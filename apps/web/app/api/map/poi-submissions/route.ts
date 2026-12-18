@@ -1,18 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { poiSubmissionSchema } from '@yct/schemas';
+import { readApiJsonBody, withApiHandler } from '../../../../lib/api-response';
 import { readPoiCategories, findPoiCategory } from '../../../../lib/poi-categories';
 import { submitPublicPoi } from '../../../../lib/poi-submission-workflow';
 import { requireVerifiedLdpassUser } from '../../../../lib/user-auth';
 import { formatValidationErrorMessage } from '../../../../lib/validation-error-message';
 
-export async function POST(request: NextRequest) {
+export const POST = withApiHandler(async (request: NextRequest) => {
   const user = await requireVerifiedLdpassUser(request);
   if (!user.ok) {
     return user.response;
   }
 
-  const body = await request.json();
-  const parsed = poiSubmissionSchema.safeParse(body);
+  const body = await readApiJsonBody(request);
+  if (!body.ok) {
+    return body.response;
+  }
+
+  const parsed = poiSubmissionSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       {
@@ -70,4 +75,4 @@ export async function POST(request: NextRequest) {
   }
 
   return NextResponse.json(result.submission, { status: 201 });
-}
+});

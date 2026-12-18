@@ -1,5 +1,6 @@
 import type { TicketableServiceKind, TravelScheduleTimeScope } from '@yct/contracts';
 import { NextResponse } from 'next/server';
+import { withApiHandler } from '../../../../lib/api-response';
 import { readTravelScheduleQuery } from '../../../../lib/travel-schedules';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +14,7 @@ const serviceKinds = new Set<TicketableServiceKind>([
 ]);
 const timeScopes = new Set<TravelScheduleTimeScope>(['all', 'upcoming', 'past']);
 
-export async function GET(request: Request) {
+export const GET = withApiHandler(async (request: Request) => {
   const url = new URL(request.url);
   const result = await readTravelScheduleQuery({
     serviceKind: normalizeServiceKind(url.searchParams.get('serviceKind')),
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
   });
 
   return NextResponse.json(result);
-}
+});
 
 function normalizeServiceKind(value: string | null): TicketableServiceKind | 'all' | undefined {
   if (!value || value === 'all') {
