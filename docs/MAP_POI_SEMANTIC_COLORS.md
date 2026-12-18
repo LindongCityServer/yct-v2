@@ -3,6 +3,12 @@
 > 本文档是地图渲染色板与 POI 文本标签的色值口径。生产端分类数据由
 > `pnpm map:poi-categories:sync` 拉取，最近一次拉取时间见
 > `artifacts/production-poi-categories-20261209/manifest.json`。
+>
+> **待实现变更（2026-12-18）**：POI 语义色的粒度计划从分类下放到单个图标，
+> 下文“标签色 = 分类语义色”的口径届时会改为按 marker 实际图标取色，并覆盖标签、
+> 区域和 2.5D / 3D 体块；编号徽标保留自身颜色不被覆盖；道路线若指定 `accentColor`
+> 则优先使用。当前实现仍按分类色。方案见
+> [MAP_POI_SUBSHAPE_GEOMETRY_PLAN.md](MAP_POI_SUBSHAPE_GEOMETRY_PLAN.md) §3.7。
 
 ## 1. 必须遵守的标签规则
 
@@ -17,11 +23,11 @@
 
 落地位置（三个标签入口都注入同一对变量，不再读 accent / 填充色）：
 
-| 位置 | 取值 |
-| --- | --- |
-| `map-stage.tsx` · `map-shape-poi-center` | `resolvePoiSemanticColor(source.categoryId, areaColorByCategory)` |
+| 位置                                      | 取值                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------ |
+| `map-stage.tsx` · `map-shape-poi-center`  | `resolvePoiSemanticColor(source.categoryId, areaColorByCategory)`        |
 | `map-stage.tsx` · `map-linear-poi-center` | `resolvePoiSemanticColor(sourceMarker?.categoryId, areaColorByCategory)` |
-| `map-stage.tsx` · `map-marker-dot` | `resolvePoiSemanticColor(marker.categoryId, areaColorByCategory)` |
+| `map-stage.tsx` · `map-marker-dot`        | `resolvePoiSemanticColor(marker.categoryId, areaColorByCategory)`        |
 
 三处同时设置
 `--map-poi-label-stroke-color: var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))`，
@@ -40,13 +46,13 @@
 
 产物：
 
-| 路径 | 内容 |
-| --- | --- |
-| `.yct-data/production-poi-categories.json` | 生产端原始响应（本机运行时快照，与 `production-map-poi-snapshot.json` 同一惯例） |
-| `artifacts/production-poi-categories-20261209/poi-categories.json` | 同上，随产物归档 |
-| `artifacts/production-poi-categories-20261209/semantic-colors.json` | 归一化后的 24 条分类：名称、生效语义色、色值来源、图标清单 |
-| `artifacts/production-poi-categories-20261209/manifest.json` | 拉取元信息、图标下载结果、缺失语义色统计 |
-| `artifacts/production-poi-categories-20261209/icons/` | 全部分类图标（58 个文件，保留原文件名） |
+| 路径                                                                | 内容                                                                             |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `.yct-data/production-poi-categories.json`                          | 生产端原始响应（本机运行时快照，与 `production-map-poi-snapshot.json` 同一惯例） |
+| `artifacts/production-poi-categories-20261209/poi-categories.json`  | 同上，随产物归档                                                                 |
+| `artifacts/production-poi-categories-20261209/semantic-colors.json` | 归一化后的 24 条分类：名称、生效语义色、色值来源、图标清单                       |
+| `artifacts/production-poi-categories-20261209/manifest.json`        | 拉取元信息、图标下载结果、缺失语义色统计                                         |
+| `artifacts/production-poi-categories-20261209/icons/`               | 全部分类图标（58 个文件，保留原文件名）                                          |
 
 重新拉取：
 
@@ -68,32 +74,32 @@ pnpm map:poi-categories:sync
 `来源` 列：`production` = 生产端后台已配置；`token` = 项目语义 token 兜底；
 `builtin` = 地图内置分类色；`derived` = 由同义分类推导。
 
-| 分类 id | 名称 | 语义色 | 来源 | 默认图标 |
-| --- | --- | --- | --- | --- |
-| road | 道路 | `#7A8684` | token (text-muted) | road.png |
-| metro-station | 地铁站 | `#078DED` | production | lindong-metro.png |
-| metro-entrance | 出入口 | `#078DED` | derived (metro-station) | way-in.png |
-| bus-stop | 公交站 | `#2584E8` | token (secondary) | bus-stop.png |
-| ordinary-entrance | 普通出入口 | `#168F78` | token (primary) | way-in.png |
-| tram-station | 有轨电车站 | `#C64255` | token (tram) | songshanhu-tram.png |
-| railway-station | 铁路车站 | `#DB1C1C` | production | railway-station.png |
-| coach-station | 客运站 | `#DB1C1C` | production | coach-station.png |
-| ferry-port | 轮渡码头 | `#525288` | production | ferry-port.png |
-| airport | 机场 | `#8957A1` | production | airport.png |
-| parking | 停车 | `#2077D4` | production | parking.png |
-| park | 公园绿地 | `#169544` | production | park.png |
-| scenery | 景点 | `#832B13` | production | scenery.png |
-| museum | 展馆 | `#832B13` | production | museum.png |
-| education | 教育 | `#2077D4` | production | school.png |
-| medical | 医疗 | `#DB1C1C` | production | hospital.png |
-| dining | 餐饮 | `#E8580A` | production | cafe.png |
-| pedestrian-path | 通道 / 步行路 | `#7A8684` | token (text-muted) | way-in.png |
-| commerce | 商业 | `#713CAD` | production | shop.png |
-| public-service | 公共服务 | `#DB1C1C` | production | gov1.png |
-| residence | 居住区 | `#7C8CA6` | builtin | residence.png |
-| industry | 产业设施 | `#8B7863` | builtin | factory.png |
-| sports | 体育 | `#169544` | production | stadium.png |
-| facility | 设施 | `#0ABDD9` | production | facility / building.png |
+| 分类 id           | 名称          | 语义色    | 来源                    | 默认图标                |
+| ----------------- | ------------- | --------- | ----------------------- | ----------------------- |
+| road              | 道路          | `#7A8684` | token (text-muted)      | road.png                |
+| metro-station     | 地铁站        | `#078DED` | production              | lindong-metro.png       |
+| metro-entrance    | 出入口        | `#078DED` | derived (metro-station) | way-in.png              |
+| bus-stop          | 公交站        | `#2584E8` | token (secondary)       | bus-stop.png            |
+| ordinary-entrance | 普通出入口    | `#168F78` | token (primary)         | way-in.png              |
+| tram-station      | 有轨电车站    | `#C64255` | token (tram)            | songshanhu-tram.png     |
+| railway-station   | 铁路车站      | `#DB1C1C` | production              | railway-station.png     |
+| coach-station     | 客运站        | `#DB1C1C` | production              | coach-station.png       |
+| ferry-port        | 轮渡码头      | `#525288` | production              | ferry-port.png          |
+| airport           | 机场          | `#8957A1` | production              | airport.png             |
+| parking           | 停车          | `#2077D4` | production              | parking.png             |
+| park              | 公园绿地      | `#169544` | production              | park.png                |
+| scenery           | 景点          | `#832B13` | production              | scenery.png             |
+| museum            | 展馆          | `#832B13` | production              | museum.png              |
+| education         | 教育          | `#2077D4` | production              | school.png              |
+| medical           | 医疗          | `#DB1C1C` | production              | hospital.png            |
+| dining            | 餐饮          | `#E8580A` | production              | cafe.png                |
+| pedestrian-path   | 通道 / 步行路 | `#7A8684` | token (text-muted)      | way-in.png              |
+| commerce          | 商业          | `#713CAD` | production              | shop.png                |
+| public-service    | 公共服务      | `#DB1C1C` | production              | gov1.png                |
+| residence         | 居住区        | `#7C8CA6` | builtin                 | residence.png           |
+| industry          | 产业设施      | `#8B7863` | builtin                 | factory.png             |
+| sports            | 体育          | `#169544` | production              | stadium.png             |
+| facility          | 设施          | `#0ABDD9` | production              | facility / building.png |
 
 ## 4. 生产端未配置语义色的 8 个分类
 
