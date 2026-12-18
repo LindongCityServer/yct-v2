@@ -232,8 +232,8 @@ export const apiCachePolicies: readonly ApiCachePolicyEntry[] = [
     cacheControl: 'public, max-age=86400, immutable',
   },
 
-  // 公共 API 由 proxy.ts 现有豁免逻辑放行，缓存策略在 lib/public-api.ts；
-  // 此处仅登记 nginx gzip 前缀。
+  // 公共 API 由 proxy.ts 现有豁免逻辑放行；缓存由 lib/public-api.ts 自写
+  //（默认 30s，按路由 15/30/60/300/3600）。此处仅登记 nginx gzip 前缀。
   {
     path: '/api/v1/public',
     policy: 'pass-through',

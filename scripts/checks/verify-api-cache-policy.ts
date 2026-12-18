@@ -107,7 +107,7 @@ test('投稿图片的 .png/.jpg 等扩展名不会绕过私有前缀', () => {
   }
 });
 
-test('/api/v1/public 维持现有豁免，不在本表写缓存头', () => {
+test('/api/v1/public 维持现有豁免，proxy 不写头（路由自写 30s）', () => {
   assert.equal(resolveApiCachePolicy('/api/v1/public', 'GET'), 'pass-through');
   assert.equal(resolveApiCachePolicy('/api/v1/public/map/markers', 'GET'), 'pass-through');
   assert.equal(resolveApiCacheControl('/api/v1/public/map/markers'), undefined);
