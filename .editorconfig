@@ -10,4 +10,5 @@ trim_trailing_whitespace = true
 
 [*.md]
 trim_trailing_whitespace = false
+# 仓库现有 Markdown 均为 LF；此覆盖避免全局 crlf 让 Prettier 重写或报错。
 end_of_line = lf

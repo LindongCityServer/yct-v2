@@ -21,6 +21,9 @@
 5. **SSE 必须同时验收 h2 和 h1**。实验室实测（Nginx 1.26.3）：`proxy_buffering on` + `proxy_ignore_headers X-Accel-Buffering` 时，h1 客户端被整段缓冲（`ttfb ≈ total`、`growth_events=1`），h2 客户端仍按块到达。只测 h2 会漏掉 h1 回退路径的缓冲故障。
 6. 证书续期是本次最高风险的「静默回退」：宝塔按模板重写 vhost 时，手写的 `http2` 指令可能被清除，站点仍返回 200，只是退回 HTTP/1.1。优先用宝塔面板的 HTTP/2 开关；nginx ≥ 1.25.1 可把 `http2 on;` 放进不被续期模板重写的 server 级 include；无论哪种，续期后 24 小时内必须复跑第 7 节验收。
 7. Windows 版 nginx 是单 worker/select 模型：h2 减少连接与握手，但不提升单 worker 吞吐；验收只看协议、h1 回退与 SSE 保真，不承诺并发容量（见 3.6）。
+8. 80→443 与 HSTS 是硬前提（#140）：`curl -I http://yct.shangxiaoguan.top/` 必须 301/308 到 https，HTTPS 响应必须有 HSTS；否则 HTTP 入口会让 OAuth 回跳退成 `http://`、state Cookie 丢 `Secure`，不得开 h2（见 2.6）。
+
+> **PowerShell 块说明**：本文 PowerShell 代码块未在 PowerShell 实跑（沙箱无 `pwsh`）；已做括号配对与变量引用静态检查。首次执行前请在目标机用 `pwsh -NoProfile -Command` 或 ISE 做语法检查。
 
 ## 1. 变更边界与文件所有权
 
@@ -68,6 +71,7 @@ $nginx = 'C:\BtSoft\nginx\nginx.exe'
 ### 2.2 生效配置快照
 
 ```powershell
+$nginx = 'C:\BtSoft\nginx\nginx.exe'
 $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
 $snapshot = "C:\wwwroot\_yct-nginx-backups\effective-$ts.conf"
 New-Item -ItemType Directory -Force (Split-Path $snapshot) | Out-Null
@@ -109,11 +113,13 @@ Get-Item 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' | Select-Object
 | ----------------------------- | ------------------- | ------------------ | ------------------ | ---------------------- | ------- |
 | `/api/map/markers`            | 582,185 B           | 582,185 B          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
 | `/api/transit/overview`       | 约 423 KB           | 约 423 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
-| `/api/transit/network-health` | 约 270 KB           | 约 270 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
+| `/api/transit/network-health` | 187,036 B           | 187,036 B          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
 | `/api/travel/schedules`       | 约 471 KB           | 约 471 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
 | `/`（首页 HTML）              | 126,186 B           | 29,467 B           | `gzip`             | 未记录                 | 有 gzip |
 
 结论：首页 HTML 有 gzip，说明压缩链路本身可用；缺的是 API 的 gzip 类型/规则（#150a）。`/api/map/markers` 带 AE 仍为 582,185 B，说明不是 Next 压缩，也不是客户端解压问题。
+
+`network-health` 的 187,036 B 为 **2026-12-18** 取样；接口版本为无 `/v1` 前缀的站内 API `GET /api/transit/network-health`，取样构建为 yct-v2 **2.34.2 批次**；`/api/v1/public/transit/network-health` 别名未取样。表中其他路径同为当日取样。
 
 只有在 #150a 合入后，下面的检查才应 PASS；未合入时 FAIL 是预期结果，不要据此认为命令写错。**必须显式发送 `Accept-Encoding: gzip`**，否则 #150a 的 gzip 不会触发，会拿到未压缩长度，导致假失败：
 
@@ -165,16 +171,43 @@ curl -sS -o /dev/null -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' "$OR
 
 ```powershell
 $root = 'C:\wwwroot\yct-v2'
+$script = Join-Path $root 'scripts\check-runtime-config.ps1'
+if (-not (Test-Path -LiteralPath $script)) {
+  Write-Error "FAIL: $script not found; use the .env fallback below"
+  exit 1
+}
 Push-Location $root
 try {
-  $cfg = & '.\scripts\check-runtime-config.ps1' -Json | ConvertFrom-Json
+  try {
+    $cfg = & $script -Json | ConvertFrom-Json
+  } catch {
+    Write-Error "FAIL: check-runtime-config.ps1 failed: $_"
+    exit 1
+  }
 } finally {
   Pop-Location
 }
+if (-not $cfg -or -not $cfg.resolvedKeys) {
+  Write-Error "FAIL: check-runtime-config.ps1 returned no resolvedKeys"
+  exit 1
+}
 $cfg.resolvedKeys.YCT_PUBLIC_SITE_URL | Select-Object value, source
+
+$site = $cfg.resolvedKeys.YCT_PUBLIC_SITE_URL
+if (-not $site.present) {
+  Write-Host "PASS: YCT_PUBLIC_SITE_URL=unset (request headers must derive public origin)"
+} elseif ([string]::IsNullOrWhiteSpace($site.value)) {
+  Write-Error "FAIL: YCT_PUBLIC_SITE_URL is present but empty"
+  exit 1
+} elseif ($site.value -notmatch '^https://' -or $site.value -match 'localhost|127\.0\.0\.1|0\.0\.0\.0|:3300') {
+  Write-Error "FAIL: YCT_PUBLIC_SITE_URL is not a public HTTPS origin: $($site.value)"
+  exit 1
+} else {
+  Write-Host "PASS: YCT_PUBLIC_SITE_URL=$($site.value) source=$($site.source)"
+}
 ```
 
-`source` 会指出实际生效的文件；`value` 是去掉引号后的值。若部署目录没有这个脚本，再退回读四个 `.env*`：正则用 `^\s*YCT_PUBLIC_SITE_URL\s*=`，匹配后去掉键名、首尾引号和 BOM，再判断是否为空。
+`source` 会指出实际生效的文件；`value` 是去掉引号后的值。若部署目录没有这个脚本，上面的块会直接 FAIL；此时按 fallback 手工读四个 `.env*`：正则用 `^\s*YCT_PUBLIC_SITE_URL\s*=`，匹配后去掉键名、首尾引号和 BOM，再判断是否为空。
 
 2. **PM2**：读进程自己的 `pm2_env.env`，不要读 shell：
 
@@ -188,9 +221,11 @@ pm2 jlist | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{for
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Select-Object ProcessId,ParentProcessId,CommandLine
-sc.exe qc <service-name>
-nssm get <service-name> AppEnvironmentExtra
+sc.exe qc "REPLACE_SERVICE_NAME"
+nssm get "REPLACE_SERVICE_NAME" AppEnvironmentExtra
 ```
+
+把 `REPLACE_SERVICE_NAME` 换成实际服务名后再执行。
 
 宝塔进程守护则看面板里的启动命令与环境变量配置。以启动器/服务配置里的值为准；不要看跳板机 shell。
 
@@ -204,6 +239,31 @@ docker exec <container> printenv YCT_PUBLIC_SITE_URL
 另一种只读证据：部署脚本 [web-deploy-artifact.ps1 第 449–453 行](../scripts/web-deploy-artifact.ps1#L449-L453) 的 `Post-deploy runtime summary` 会打印 `Site URL`（含 `source`）与 `Callback URL`；[check-runtime-config.ps1 第 407 行](../scripts/check-runtime-config.ps1#L407) 的 `- Site URL used for derivation` 也会打印推导值与来源。[DEPLOYMENT.md 第 552 行](./DEPLOYMENT.md#L552) 说的也是部署脚本，不是 `start-yct-web.ps1`；后者本身不打印这两行。
 
 如果该变量已设置，第 7.5 节的 `redirect_uri` 检查不能单独证明 `X-Forwarded-*` 还在；必须同时通过 `Set-Cookie` 的 `Secure` 检查。
+
+### 2.6 80→443 与 HSTS 前置（依赖 #140）
+
+生产 80 端口当前未跳 HTTPS，也没有 HSTS。HTTP 入口下 OAuth `redirect_uri` 会退成 `http://`，state Cookie 会丢 `Secure`，7.5 必然失败。因此 **#140 的 80→443 与 HSTS 是本窗口的硬依赖**；未完成不得开 h2。
+
+```bash
+echo '--- quick check ---'
+curl -sSI http://yct.shangxiaoguan.top/ | head -n 5 || true
+
+HTTP_HEADERS=$(curl -sS -o /dev/null -D - http://yct.shangxiaoguan.top/ || true)
+printf '%s\n' "$HTTP_HEADERS" | head -n 8
+printf '%s' "$HTTP_HEADERS" | grep -Eq '^HTTP/1\.[01] (301|308)' \
+  || { echo "FAIL: http does not redirect with 301/308"; exit 1; }
+printf '%s' "$HTTP_HEADERS" | grep -Eiq '^location: https://yct\.shangxiaoguan\.top/?([[:space:]]|$)' \
+  || { echo "FAIL: http redirect is not https://yct.shangxiaoguan.top/"; exit 1; }
+
+HTTPS_HEADERS=$(curl -sS -o /dev/null -D - https://yct.shangxiaoguan.top/ || true)
+printf '%s' "$HTTPS_HEADERS" | grep -Eiq '^strict-transport-security:' \
+  || { echo "FAIL: HSTS header missing; complete #140 first"; exit 1; }
+echo "PASS: 80→443 and HSTS"
+```
+
+- 只接受 301/308；302/307 不作为生产入口跳转。
+- HSTS 只在 HTTPS 响应上检查；HTTP 响应上不应期待该头。
+- 这里失败就停止 #150a/#155 窗口，先完成 #140；不要把 80 端口、HSTS 与 h2 混在同一个窗口。
 
 ## 3. Stage 1：vhost 开 HTTP/2
 
@@ -580,8 +640,12 @@ BODY_SHORT="{\"providerId\":\"$PROVIDER_ID\",\"model\":\"$MODEL\",\"locale\":\"z
 ### 7.1 ALPN 协商
 
 ```bash
-openssl s_client -alpn h2 -connect "$HOST:443" -servername "$HOST" </dev/null 2>/dev/null \
-  | grep -E 'ALPN protocol|No ALPN'
+ALPN_OUT=$(openssl s_client -alpn h2 -connect "$HOST:443" -servername "$HOST" </dev/null 2>/dev/null || true)
+printf '%s\n' "$ALPN_OUT" | grep -E 'ALPN protocol|No ALPN' || true
+case "$ALPN_OUT" in
+  *"ALPN protocol: h2"*) echo "PASS: ALPN h2" ;;
+  *) echo "FAIL: ALPN is not h2"; exit 1 ;;
+esac
 ```
 
 通过条件：输出 `ALPN protocol: h2`。
@@ -591,7 +655,8 @@ openssl s_client -alpn h2 -connect "$HOST:443" -servername "$HOST" </dev/null 2>
 Node 22 替代（Windows 无 openssl 时）：
 
 ```bash
-node -e "const tls=require('node:tls');const h=process.argv[1];const s=tls.connect({host:h,port:443,servername:h,ALPNProtocols:['h2','http/1.1']},()=>{console.log('alpn='+(s.alpnProtocol||'none'));s.end();process.exit(s.alpnProtocol==='h2'?0:1)})" "$HOST"
+node -e "const tls=require('node:tls');const h=process.argv[1];const s=tls.connect({host:h,port:443,servername:h,ALPNProtocols:['h2','http/1.1']},()=>{console.log('alpn='+(s.alpnProtocol||'none'));s.end();process.exit(s.alpnProtocol==='h2'?0:1)})" "$HOST" \
+  || { echo "FAIL: ALPN is not h2 (Node)"; exit 1; }
 ```
 
 通过条件：`alpn=h2`，退出码 0。
@@ -599,8 +664,20 @@ node -e "const tls=require('node:tls');const h=process.argv[1];const s=tls.conne
 ### 7.2 协议版本号
 
 ```bash
-curl -sS -o /dev/null -w 'http_version=%{http_version}\n' "$ORIGIN/"
-curl -sSI --http2 "$ORIGIN/" | head -1
+VERSION=$(curl -sS -o /dev/null -w '%{http_version}' "$ORIGIN/" || true)
+echo "http_version=$VERSION"
+case "$VERSION" in
+  2) ;;
+  *) echo "FAIL: expected http_version=2, got '$VERSION'"; exit 1 ;;
+esac
+
+FIRST_LINE=$(curl -sSI --http2 "$ORIGIN/" | head -1 | tr -d '\r' || true)
+echo "first_line=$FIRST_LINE"
+case "$FIRST_LINE" in
+  "HTTP/2 200"*) ;;
+  *) echo "FAIL: expected HTTP/2 200, got '$FIRST_LINE'"; exit 1 ;;
+esac
+echo "PASS: HTTP/2 200"
 ```
 
 通过条件：`http_version=2`，首行 `HTTP/2 200`。
@@ -620,17 +697,43 @@ curl -sS -o /dev/null -w 'http_version=%{http_version}\n' --http1.1 "$ORIGIN/"
 
 ```bash
 # 在服务器上执行；若 nginx 不在 PATH，用 C:\BtSoft\nginx\nginx.exe -T
-nginx -T > /tmp/yct-nginx-effective.conf
+nginx -T > /tmp/yct-nginx-effective.conf || { echo "FAIL: nginx -T failed"; exit 1; }
 
-grep -nE 'listen\s+.*443|http2' /tmp/yct-nginx-effective.conf
-grep -n -i 'proxy_ignore_headers' /tmp/yct-nginx-effective.conf
-grep -nE 'proxy_set_header\s+(Host|X-Forwarded-Host|X-Forwarded-Proto|X-Forwarded-Port)' /tmp/yct-nginx-effective.conf
-grep -n 'gzip_types' /tmp/yct-nginx-effective.conf
+echo '--- listen/http2 ---'
+grep -nE 'listen\s+.*443|http2' /tmp/yct-nginx-effective.conf || true
+echo '--- proxy_ignore_headers ---'
+grep -n -i 'proxy_ignore_headers' /tmp/yct-nginx-effective.conf || true
+echo '--- forwarded headers ---'
+grep -nE 'proxy_set_header\s+(Host|X-Forwarded-Host|X-Forwarded-Proto|X-Forwarded-Port)' /tmp/yct-nginx-effective.conf || true
+echo '--- gzip_types ---'
+grep -n 'gzip_types' /tmp/yct-nginx-effective.conf || true
 
-if grep -q 'gzip_types.*text/event-stream' /tmp/yct-nginx-effective.conf; then
+if grep -qE '^[^#]*(http2 on;|listen[^;]*443[^;]*http2)' /tmp/yct-nginx-effective.conf; then
+  echo "PASS: http2 directive found"
+else
+  echo "FAIL: no http2 directive for 443"
+  exit 1
+fi
+
+if grep -qE '^[^#]*proxy_ignore_headers.*X-Accel-Buffering' /tmp/yct-nginx-effective.conf; then
+  echo "FAIL: proxy_ignore_headers X-Accel-Buffering is configured"
+  exit 1
+fi
+
+for h in Host X-Forwarded-Host X-Forwarded-Proto X-Forwarded-Port; do
+  count=$(grep -cE "proxy_set_header[[:space:]]+$h" /tmp/yct-nginx-effective.conf || true)
+  echo "$h count=$count"
+  if [ "${count:-0}" -lt 3 ]; then
+    echo "FAIL: $h appears fewer than 3 times"
+    exit 1
+  fi
+done
+
+if grep -qE '^[^#]*gzip_types.*text/event-stream' /tmp/yct-nginx-effective.conf; then
   echo "FAIL: gzip_types contains text/event-stream"
   exit 1
 fi
+echo "PASS: nginx effective config checks"
 ```
 
 通过条件：
@@ -647,12 +750,10 @@ fi
 不登录也能验证：`/api/auth/ldpass/start` 会 307 到 ldpass 登录页（`NextResponse.redirect` 默认 307），`redirect_uri` 参数就是 YCT 的回调地址。解析它，并同时检查安全 Cookie。
 
 ```bash
-LOCATION=$(curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
-  | awk '/^[Ll]ocation:/{sub(/^[^:]+:[[:space:]]*/,""); sub(/\r$/,""); print; exit}')
+command -v node >/dev/null 2>&1 || { echo "FAIL: node not found"; exit 1; }
 
-echo "location=$LOCATION"
-
-EXPECTED_ORIGIN="$ORIGIN" node -e '
+check_yct_redirect() {
+  EXPECTED_ORIGIN="$ORIGIN" node -e '
 const location = process.argv[1];
 const expected = process.env.EXPECTED_ORIGIN;
 if (!location) { console.error("FAIL: no Location header"); process.exit(1); }
@@ -662,10 +763,10 @@ console.log("login_host=" + login.host);
 console.log("redirect_uri=" + redirectUri);
 if (!redirectUri) { console.error("FAIL: missing redirect_uri"); process.exit(1); }
 const callback = new URL(redirectUri);
-const expectedUrl = new URL(expected);
 if (callback.protocol !== "https:") {
   console.error("FAIL: redirect_uri is not https"); process.exit(1);
 }
+const expectedUrl = new URL(expected);
 if (callback.origin !== expectedUrl.origin || callback.pathname !== "/auth/ldpass/callback") {
   console.error("FAIL: redirect_uri is not the public callback"); process.exit(1);
 }
@@ -673,7 +774,29 @@ if (/:3300|127\.0\.0\.1|localhost/i.test(redirectUri)) {
   console.error("FAIL: redirect_uri contains an internal host/port"); process.exit(1);
 }
 console.log("PASS: redirect_uri=" + callback.origin + callback.pathname);
-' "$LOCATION"
+' "$1"
+}
+
+# 负例自检：http:// 必须非零退出；若这里返回 0，说明校验器坏了。
+BAD_LOCATION='https://ldpass.example/login?redirect_uri=http%3A%2F%2Fyct.shangxiaoguan.top%2Fauth%2Fldpass%2Fcallback'
+echo "[selftest] expect a FAIL line below:"
+if SELFTEST_OUT=$(check_yct_redirect "$BAD_LOCATION" 2>&1); then
+  echo "SELFTEST FAIL: http:// redirect_uri was accepted"
+  exit 1
+fi
+printf '%s\n' "$SELFTEST_OUT"
+printf '%s' "$SELFTEST_OUT" | grep -q 'redirect_uri is not https' \
+  || { echo "SELFTEST FAIL: did not reach https rejection"; exit 1; }
+echo "SELFTEST PASS: http:// redirect_uri rejected (non-zero)"
+
+LOCATION=$(curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
+  | awk '/^[Ll]ocation:/{sub(/^[^:]+:[[:space:]]*/,""); sub(/\r$/,""); print; exit}')
+echo "location=$LOCATION"
+
+if ! check_yct_redirect "$LOCATION"; then
+  echo "FAIL: redirect_uri validation failed"
+  exit 1
+fi
 
 # Secure 是 X-Forwarded-Proto 生效的直接证据；YCT_PUBLIC_SITE_URL 已设置时尤其重要。
 COOKIE_LINE=$(curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
@@ -687,6 +810,7 @@ if ! printf '%s' "$COOKIE_LINE" | grep -qi 'HttpOnly'; then
   echo "FAIL: yct.ldpass_state missing HttpOnly"
   exit 1
 fi
+echo "PASS: OAuth redirect_uri and Set-Cookie checks"
 ```
 
 通过条件：
@@ -694,6 +818,7 @@ fi
 - `PASS: redirect_uri=https://yct.shangxiaoguan.top/auth/ldpass/callback`。
 - `redirect_uri` 协议必须是 `https://`；`http://` 一律失败。
 - `Set-Cookie: yct.ldpass_state=...` 同时包含 `Secure` 和 `HttpOnly`。
+- 负例自检必须打印 `SELFTEST PASS`；如果 `http://` 被接受，脚本自身退出 1。每个 FAIL 分支都已显式 `exit 1`，不依赖 `bash -e`。
 
 若 `redirect_uri` 通过但 `Secure` 缺失，说明 `X-Forwarded-Proto` 已丢；优先检查 `Host` / `X-Forwarded-*` 是否被改写（[request-site-url.ts 第 32–41 行](../apps/web/lib/request-site-url.ts#L32-L41) 与 [start/route.ts 第 42–49 行](../apps/web/app/api/auth/ldpass/start/route.ts#L42-L49)）。
 
@@ -931,13 +1056,14 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 
 ## 8. 与 #150a / 2.34.2 的窗口编排
 
-| 时间               | 动作                                                                      | 责任人      | 验收                                                                                | 回滚点           |
-| ------------------ | ------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------- | ---------------- |
-| T-1                | #150a 新增独立 gzip/API 缓存 include；自己 `nginx -t && -s reload` 并留档 | #150a owner | 带 `Accept-Encoding: gzip` 时大 JSON 出现 `Content-Encoding: gzip` 且字节降幅 ≥ 10% | #150a 自己的备份 |
-| T0                 | 本手册 Stage 1 开 h2                                                      | 本任务      | 7.1–7.5                                                                             | `http2-<ts>`     |
-| T0+30m             | SSE h2 + h1                                                               | 本任务      | 7.6                                                                                 | 同上             |
-| T+24h              | h2 占比、LCP/Load、h1 回退抽检                                            | 质量与发布  | 7.7 记录                                                                            | 同上             |
-| 每次证书续期后 24h | 续期巡检                                                                  | 运维        | 7.1/7.2/7.3/7.5/7.6                                                                 | 续期前快照       |
+| 时间               | 动作                                                                           | 责任人      | 验收                                                                                | 回滚点           |
+| ------------------ | ------------------------------------------------------------------------------ | ----------- | ----------------------------------------------------------------------------------- | ---------------- |
+| T-2                | #140 完成 80→443 与 HSTS；`curl -I http://yct.shangxiaoguan.top/` 必须 301/308 | #140 owner  | 2.6 全部 PASS                                                                       | #140 自己的回滚  |
+| T-1                | #150a 新增独立 gzip/API 缓存 include；自己 `nginx -t && -s reload` 并留档      | #150a owner | 带 `Accept-Encoding: gzip` 时大 JSON 出现 `Content-Encoding: gzip` 且字节降幅 ≥ 10% | #150a 自己的备份 |
+| T0                 | 本手册 Stage 1 开 h2                                                           | 本任务      | 7.1–7.5                                                                             | `http2-<ts>`     |
+| T0+30m             | SSE h2 + h1                                                                    | 本任务      | 7.6                                                                                 | 同上             |
+| T+24h              | h2 占比、LCP/Load、h1 回退抽检                                                 | 质量与发布  | 7.7 记录                                                                            | 同上             |
+| 每次证书续期后 24h | 续期巡检                                                                       | 运维        | 7.1/7.2/7.3/7.5/7.6                                                                 | 续期前快照       |
 
 文件所有权再确认：
 
@@ -977,12 +1103,14 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 - 第 7.1–7.5 的命令可直接执行，前提是生产机有 Git Bash/WSL（或按 7.1 的 Node 替代）以及支持 HTTP/2 的 curl。
 - 第 2.4 节的 gzip 检查显式带 `Accept-Encoding: gzip`，并用 `identity` 对照实际字节数；第 7.6 节的 BYOK 请求体已带 `providerId`。
 - 2.4 的 API/首页字节数是复核方 **2026-12-18 生产实测**，不是实验室数据；实验室只验证了 gzip 判定命令的 PASS/FAIL 行为。
+- PowerShell 块未在 PowerShell 实跑（沙箱无 `pwsh`）；已对 11 个块做括号配对与变量引用静态检查，无未闭合括号、无未定义变量。
 - 第 7.6 的命令可直接执行，但必须满足：真实登录 Cookie 或 BYOK Key、能产生至少 3 个 SSE `data:` 事件的长回答、以及在 curl 运行期间并发采样。
 - 原 issue 的两条验收口径不可执行，已分别改为「源站头 + 配置审计 + 时序/增长」和「并发采样」。
 - 无法在仓库内验证、必须现场确认的项：宝塔续期模板是否重写 vhost、生产 nginx 的实际版本/路径、同机其他站点、真实模型延迟与 Cookie 有效性。
 
 ## 10. 交接清单（质量与发布工程师）
 
+- [ ] 确认 #140 已完成：`curl -I http://yct.shangxiaoguan.top/` 返回 301/308 到 https，HTTPS 响应含 HSTS；否则不进入本窗口。
 - [ ] 确认 PR 只新增本文档与一行索引，未改 `deploy/nginx/yct-root-locations.conf`、未改应用代码。
 - [ ] 确认分支名为可读英文短语（`docs/nginx-http2-alpn-runbook`），未自动 merge。
 - [ ] 确认 #150a 只新增独立 gzip/API 缓存 include，已自跑 `nginx -t && -s reload` 并留档；本任务未重复 reload。
