@@ -9,6 +9,7 @@ import {
   resolveApiCacheControl,
   resolveApiCachePolicy,
 } from '../../apps/web/lib/api-cache-policy';
+import { readProxyCacheControl } from '../../apps/web/lib/api-cache-policy-proxy-probe';
 
 const publicEntries = apiCachePolicies.filter((entry) => entry.policy === 'public-cacheable');
 const requireProxyIntegration = process.env.YCT_REQUIRE_PROXY_CACHE_POLICY === '1';
@@ -57,6 +58,25 @@ test('私有前缀保持 private-no-store，且不写公开缓存头', () => {
     assert.equal(resolveApiCachePolicy(prefix, 'GET'), 'private-no-store', prefix);
     assert.equal(resolveApiCachePolicy(`${prefix}/example`, 'GET'), 'private-no-store', prefix);
     assert.equal(resolveApiCacheControl(prefix), undefined, prefix);
+  }
+});
+
+test('投稿图片的 .png/.jpg 等扩展名不会绕过私有前缀', () => {
+  // proxy.ts 的 staticAssetPattern 会匹配 png/jpg/webp 等扩展名；
+  // API 路径必须先按策略表判定，不能落入静态资源例外。
+  for (const fileName of [
+    'abc.png',
+    'abc.jpg',
+    'abc.jpeg',
+    'abc.gif',
+    'abc.webp',
+    'abc.avif',
+    'abc.svg',
+    'abc.json',
+  ]) {
+    const pathname = `/api/map/poi-submission-images/${fileName}`;
+    assert.equal(resolveApiCachePolicy(pathname, 'GET'), 'private-no-store', pathname);
+    assert.equal(resolveApiCacheControl(pathname), undefined, pathname);
   }
 });
 
@@ -121,14 +141,57 @@ test('nginx gzip 白名单只包含公开 JSON 前缀', () => {
 });
 
 test(
-  'proxy.ts 已接入策略表（解除占用后设置 YCT_REQUIRE_PROXY_CACHE_POLICY=1）',
+  'proxy.ts 实际行为与策略表一致（解除占用后设置 YCT_REQUIRE_PROXY_CACHE_POLICY=1）',
+  {
+    skip: !requireProxyIntegration,
+  },
+  () => {
+    assert.match(
+      readProxyCacheControl('GET', '/api/map/poi-submission-images/abc.png') ?? '',
+      /no-store/u,
+      '.png 投稿图片仍绕过 no-store',
+    );
+    assert.match(
+      readProxyCacheControl('GET', '/api/admin/overview') ?? '',
+      /no-store/u,
+      '私有 GET 没有 no-store',
+    );
+    assert.match(
+      readProxyCacheControl('POST', '/api/map/markers') ?? '',
+      /no-store/u,
+      '公开路径的 POST 没有 no-store',
+    );
+    assert.ok(
+      !readProxyCacheControl('GET', '/api/map/markers')?.includes('no-store'),
+      '公开 GET 仍被 proxy.ts 写成 no-store',
+    );
+    assert.ok(
+      !readProxyCacheControl('HEAD', '/api/map/markers')?.includes('no-store'),
+      '公开 HEAD 仍被 proxy.ts 写成 no-store',
+    );
+    assert.ok(
+      !readProxyCacheControl('GET', '/api/v1/public/map/markers')?.includes('no-store'),
+      '/api/v1/public 被错误写成 no-store',
+    );
+  },
+);
+
+test(
+  'proxy.ts 不保留第二份公开路径列表（解除占用后设置 YCT_REQUIRE_PROXY_CACHE_POLICY=1）',
   {
     skip: !requireProxyIntegration,
   },
   () => {
     const source = readFileSync(new URL('../../apps/web/proxy.ts', import.meta.url), 'utf8');
-    assert.match(source, /from '\.\/lib\/api-cache-policy'/u);
     assert.match(source, /resolveApiCachePolicy\(/u);
+    assert.ok(
+      !/publiclyCacheableApiPaths/u.test(source),
+      'proxy.ts 仍有 #131 的硬编码公开路径集合',
+    );
+    assert.ok(
+      !/['"]\/api\/(?:map\/markers|map\/poi-categories|travel\/schedules)['"]/u.test(source),
+      'proxy.ts 仍有硬编码公开路径',
+    );
   },
 );
 
