@@ -36,6 +36,8 @@ const baseCssPath = join(workspaceRoot, 'apps', 'web', 'app', 'styles', '10-base
 const layoutPath = join(workspaceRoot, 'apps', 'web', 'app', 'layout.tsx');
 
 const MAX_CHUNK_BYTES = 120 * 1024;
+/** 生成脚本的内控上限：对外口径 120KB，内控 110KB，留出安全余量。 */
+const INTERNAL_MAX_CHUNK_BYTES = 110 * 1024;
 const MAX_TOTAL_RATIO = 0.6;
 const ALLOWED_FAMILIES = new Set([
   'HarmonyOS Sans SC',
@@ -264,6 +266,11 @@ function main() {
       manifest.families.every((family) => ALLOWED_FAMILIES.has(family.family)),
     '家族数量或名称不符',
   );
+  check(
+    'manifest.maxChunkBytes 与内控上限一致（110KB）',
+    manifest.maxChunkBytes === INTERNAL_MAX_CHUNK_BYTES,
+    `清单 ${manifest.maxChunkBytes}，内控 ${INTERNAL_MAX_CHUNK_BYTES}`,
+  );
 
   const forbiddenFiles = listFiles(generatedDir, '.woff2').filter((file) =>
     file.toLowerCase().includes(FORBIDDEN_MARKER),
@@ -337,6 +344,14 @@ function main() {
         }
         if (stats.size > MAX_CHUNK_BYTES) {
           check(`分片 ≤120KB：${chunk.file}`, false, `${stats.size} 字节`);
+          weightOk = false;
+        }
+        if (stats.size > (manifest.maxChunkBytes ?? INTERNAL_MAX_CHUNK_BYTES)) {
+          check(
+            `分片 ≤内控上限（110KB）：${chunk.file}`,
+            false,
+            `${stats.size} 字节，超过 ${manifest.maxChunkBytes ?? INTERNAL_MAX_CHUNK_BYTES}`,
+          );
           weightOk = false;
         }
         if (!chunk.sha256 || sha256(readFileSync(chunkPath)) !== chunk.sha256) {
@@ -422,8 +437,27 @@ function main() {
   const layoutSource = readFileSync(layoutPath, 'utf8');
   const baseCss = readFileSync(baseCssPath, 'utf8');
   const wired = /styles\/05-fonts\.generated\.css/.test(layoutSource);
-  const baseDeclaresHarmony = /HarmonyOS_Sans_SC_(Regular|Medium|Bold)\.ttf/.test(baseCss);
-  const baseDeclaresTelegraph = /telegraph-(handwriting\.ttf|dot-matrix\.otf)/.test(baseCss);
+  // 10-base.css 里的整文件字体声明：.ttf/.otf/.woff2 都算整文件——
+  // #127 会引入整文件 woff2 兜底，只禁 ttf/otf 会让十几 MB 的整文件继续被下载。
+  const wholeFileFaces = [];
+  const facePattern = /@font-face\s*\{([^}]*)\}/g;
+  let faceMatch;
+  while ((faceMatch = facePattern.exec(baseCss)) !== null) {
+    const body = faceMatch[1];
+    const family =
+      /font-family:\s*'([^']+)'/.exec(body)?.[1] ??
+      /font-family:\s*([^;]+);/.exec(body)?.[1]?.trim();
+    const src = /url\(['"]?([^'")]+)['"]?\)/.exec(body)?.[1] ?? '';
+    if (!family || !ALLOWED_FAMILIES.has(family) || src.includes('/fonts/generated/')) {
+      continue;
+    }
+    if (!/\.(ttf|otf|woff2)(\?|$)/i.test(src)) {
+      continue;
+    }
+    wholeFileFaces.push({ family, src });
+  }
+  const baseDeclaresHarmony = wholeFileFaces.some((face) => face.family === 'HarmonyOS Sans SC');
+  const baseDeclaresTelegraph = wholeFileFaces.some((face) => face.family.startsWith('Telegraph'));
 
   if (wired) {
     const importIndex = layoutSource.indexOf('styles/05-fonts.generated.css');
@@ -436,12 +470,12 @@ function main() {
     check(
       '已接线时 10-base.css 不再声明 HarmonyOS 整文件',
       !baseDeclaresHarmony,
-      '10-base.css 仍声明 HarmonyOS TTF，浏览器会继续整文件下载',
+      '10-base.css 仍声明 HarmonyOS 整文件（ttf/otf/woff2），浏览器会继续整文件下载',
     );
     check(
       '已接线时 10-base.css 不再声明 Telegraph 整文件',
       !baseDeclaresTelegraph,
-      '10-base.css 仍声明 Telegraph TTF/OTF',
+      '10-base.css 仍声明 Telegraph 整文件（ttf/otf/woff2）',
     );
   } else {
     check(
@@ -456,7 +490,8 @@ function main() {
 
   console.log(
     `\n共校验 ${passed + failures.length} 项：通过 ${passed} 项，失败 ${failures.length} 项；` +
-      `分片 ${manifestChunks.length} 个，总体积 ${(generatedBytes / 1024 / 1024).toFixed(2)}MB。`,
+      `生成分片 ${manifestChunks.length} 个、总体积 ${(generatedBytes / 1024 / 1024).toFixed(2)}MB` +
+      '（不含 Material Symbols 312,308B 与 Chill 原 OTF，两者不计入本指标）。',
   );
   if (failures.length > 0) {
     process.exit(1);

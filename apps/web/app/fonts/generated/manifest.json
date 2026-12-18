@@ -5,8 +5,8 @@
   "bucketSize": 300,
   "maxChunkBytes": 112640,
   "corpus": {
-    "files": 987,
-    "characters": 826734,
+    "files": 986,
+    "characters": 826697,
     "uniqueCjk": 7485
   },
   "families": [
