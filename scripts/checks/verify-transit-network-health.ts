@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { createStaleWhileRevalidateCache } from '../../apps/web/lib/server-cache';
 import {
   buildTransitNetworkHealthReport,
   buildTransitNetworkHealthReportAsync,
   clearTransitNetworkHealthReportCache,
   readTransitNetworkHealthReport,
+  TransitNetworkHealthPlanningUnavailableError,
 } from '../../apps/web/lib/transit-network-health';
+import { clearTransitNetworkPlanningDataCache } from '../../apps/web/lib/transit-network-planning-data';
 import {
   collectNearbyCoordinateIndices,
   createSpatialCoordinateGrid,
@@ -263,6 +265,26 @@ function stripAnalyzedAt(report: unknown): unknown {
   return copy;
 }
 
+function writePublishedPoiStore(storePath: string): void {
+  writeFileSync(
+    storePath,
+    JSON.stringify({
+      version: 1,
+      submissions: [
+        {
+          id: 'poi-test-1',
+          profileId: 'default',
+          title: '测试地点',
+          categoryId: 'residence',
+          geometry: { type: 'Point', coordinates: [0, 0] },
+          visibility: 'public',
+          status: 'published',
+        },
+      ],
+    }),
+  );
+}
+
 test('async report build yields between scopes and matches sync output', async () => {
   const fixture = healthFixture();
   const syncReport = buildTransitNetworkHealthReport(
@@ -286,17 +308,20 @@ test('async report build yields between scopes and matches sync output', async (
 
 test('POI workflow registers report cache invalidation', async () => {
   mkdirSync('/tmp/yct-network-health-test-legacy', { recursive: true });
+  const poiStore = '/tmp/yct-network-health-test-success-poi.json';
+  writePublishedPoiStore(poiStore);
   process.env.YCT_LEGACY_DATA_SOURCE = 'local';
   process.env.YCT_LEGACY_DATA_DIR = '/tmp/yct-network-health-test-legacy';
   process.env.YCT_UNMINED_MAP_BASE_URL = 'http://127.0.0.1:1/';
   process.env.YCT_MARKER_BDSLM_TIMEOUT_MS = '200';
-  process.env.YCT_POI_SUBMISSION_STORE_PATH = '/tmp/yct-network-health-test-poi-store.json';
+  process.env.YCT_POI_SUBMISSION_STORE_PATH = poiStore;
   process.env.YCT_EVENT_OUTBOX_STORE_PATH = '/tmp/yct-network-health-test-event-outbox.json';
 
   await import('../../apps/web/lib/poi-submission-workflow');
   const { getAppEventBus } = await import('../../apps/web/lib/app-event-bus');
 
   clearTransitNetworkHealthReportCache();
+  clearTransitNetworkPlanningDataCache();
   const first = await readTransitNetworkHealthReport();
   const second = await readTransitNetworkHealthReport();
   assert.equal(second.analyzedAt, first.analyzedAt);
@@ -317,4 +342,81 @@ test('POI workflow registers report cache invalidation', async () => {
     first.analyzedAt,
     'PoiPublished should clear the report cache before TTL expiry',
   );
+});
+
+function configureFailingPlanningSource(storePath: string): void {
+  mkdirSync('/tmp/yct-network-health-test-legacy', { recursive: true });
+  process.env.YCT_LEGACY_DATA_SOURCE = 'local';
+  process.env.YCT_LEGACY_DATA_DIR = '/tmp/yct-network-health-test-legacy';
+  process.env.YCT_UNMINED_MAP_BASE_URL = 'http://127.0.0.1:1/';
+  process.env.YCT_MARKER_BDSLM_TIMEOUT_MS = '200';
+  process.env.YCT_POI_SUBMISSION_STORE_PATH = storePath;
+}
+
+test('planning failure without stale report returns retryable error instead of empty cache', async () => {
+  configureFailingPlanningSource('/tmp/yct-network-health-test-missing-poi.json');
+  clearTransitNetworkHealthReportCache();
+  clearTransitNetworkPlanningDataCache();
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await assert.rejects(readTransitNetworkHealthReport(), (error: unknown) => {
+      assert.ok(error instanceof TransitNetworkHealthPlanningUnavailableError);
+      assert.equal(error.code, 'transit_network_health_planning_unavailable');
+      assert.equal(error.retryable, true);
+      return true;
+    });
+  }
+});
+
+test('planning failure with stale report keeps serving the old report', async () => {
+  const poiStore = '/tmp/yct-network-health-test-stale-poi.json';
+  writePublishedPoiStore(poiStore);
+  configureFailingPlanningSource(poiStore);
+  clearTransitNetworkHealthReportCache();
+  clearTransitNetworkPlanningDataCache();
+
+  const first = await readTransitNetworkHealthReport();
+  assert.equal(first.analyzedAt.length > 0, true);
+
+  configureFailingPlanningSource('/tmp/yct-network-health-test-missing-poi.json');
+  clearTransitNetworkPlanningDataCache();
+
+  const realNow = Date.now();
+  mock.timers.enable({ apis: ['Date'], now: realNow });
+  mock.timers.setTime(realNow + 6 * 60 * 1000);
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const stale = await readTransitNetworkHealthReport();
+    assert.equal(stale.analyzedAt, first.analyzedAt);
+
+    await delay(200);
+    const stillStale = await readTransitNetworkHealthReport();
+    assert.equal(
+      stillStale.analyzedAt,
+      first.analyzedAt,
+      'failed refresh must keep serving the old report inside the stale window',
+    );
+    await delay(100);
+  } finally {
+    console.warn = originalWarn;
+    mock.timers.reset();
+  }
+});
+
+test('network-health route returns retryable 503 when planning source is unavailable', async () => {
+  configureFailingPlanningSource('/tmp/yct-network-health-test-missing-poi.json');
+  clearTransitNetworkHealthReportCache();
+  clearTransitNetworkPlanningDataCache();
+
+  const { GET } = await import('../../apps/web/app/api/transit/network-health/route');
+  const response = await GET();
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('retry-after'), '60');
+  assert.deepEqual(await response.json(), {
+    error: 'transit_network_health_planning_unavailable',
+    message: '规划地点源暂不可用：外部静态地图不可用，本地已发布地点 0 个',
+    retryable: true,
+  });
 });

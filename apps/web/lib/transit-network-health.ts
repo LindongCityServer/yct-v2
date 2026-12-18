@@ -192,6 +192,23 @@ const emptyPlanningData: TransitNetworkPlanningData = {
   staticSourceAvailable: false,
 };
 
+/** 规划地点源不可用且没有可降级的旧报告时抛出；接口层据此返回可重试的 5xx。 */
+export class TransitNetworkHealthPlanningUnavailableError extends Error {
+  readonly code = 'transit_network_health_planning_unavailable';
+  readonly retryable = true;
+
+  constructor(detail?: string) {
+    super(
+      detail
+        ? detail.startsWith('规划地点源暂不可用')
+          ? detail
+          : `规划地点源暂不可用：${detail}`
+        : '规划地点源暂不可用，请稍后重试。',
+    );
+    this.name = 'TransitNetworkHealthPlanningUnavailableError';
+  }
+}
+
 /** 报告级 SWR：5 分钟新鲜，之后 30 分钟仍可先返回旧值并后台刷新。 */
 const reportCache = createStaleWhileRevalidateCache<TransitNetworkHealthReport>(
   5 * 60 * 1000,
@@ -204,6 +221,11 @@ export async function readTransitNetworkHealthReport(): Promise<TransitNetworkHe
       readTransitOverview(),
       readTransitNetworkPlanningData(),
     ]);
+    if (!planningData.staticSourceAvailable && planningData.points.length === 0) {
+      // 规划源失败且没有任何本地地点时，空报告没有分析价值；
+      // 不写入报告缓存，让没有旧值的调用方拿到可重试错误，有旧值的 SWR 继续返回旧值。
+      throw new TransitNetworkHealthPlanningUnavailableError(planningData.sourceMessage);
+    }
     return buildTransitNetworkHealthReportAsync(overview, planningData);
   });
 }
