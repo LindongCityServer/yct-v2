@@ -38,6 +38,8 @@
 | 公开路径集合                     | `apiCachePolicies`                                 | #131 `publiclyCacheableApiPaths` 三个硬编码路径                                                                             | 后续接入 PR（待开）删除                                           | 第二份公开路径列表                                |
 | 运行时缓存行为                   | 本表                                               | `proxy.ts` 仍是全局 `no-store`                                                                                              | 后续接入 PR（待开）                                               | 本 PR 零运行时影响                                |
 
+> 投稿图片过渡：#163 合入后按 `route-controlled` 切换——已发布公开引用才 immutable，其余 `404 + no-store`；#163 未合并前本 PR 不改变运行时。
+
 ## 当前占用与冲突边界
 
 | 文件                                                                              | 占用 PR                | 处理                                           |
@@ -151,6 +153,7 @@ export function applyApiCachePolicy<T extends Response>(response: T, pathname: s
 - 当前路由无条件返回 `public, max-age=31536000, immutable`，但只按文件名读取，不校验投稿是否已发布、公开、驳回或归档。
 - 本 PR 的策略表把它放在 `alwaysNoStoreApiPrefixes`，`proxy.ts` 继续写 `Cache-Control: no-store`（策略名 `private-no-store`）。
 - 后续单独实现 `route-controlled`：仅 `status === 'published' && visibility === 'public'` 的引用可升级为缓存；待审/驳回/私有/归档/查询失败一律 `404 + no-store`（fail closed）。
+- #163 合入后按 `route-controlled` 切换：已发布公开引用才 immutable，其余 `404 + no-store`；#163 未合并前本 PR 不改变运行时。
 - 该事项不阻塞本 PR；在状态门禁落地前不得把该前缀改成公开缓存。
 
 #### 4.1 `.png` 扩展名绕过 no-store 的根因
