@@ -19,14 +19,20 @@ export function ensureOperationsReminderRefreshListenersRegistered(): void {
     await refreshOperationsRemindersForContentEvent(event);
   });
   eventBus.subscribe('ContentDraftUpdated', async (event) => {
-    if (event.payload.previousStatus !== 'published') {
+    if (
+      event.payload.previousStatus !== 'published' &&
+      event.payload.previousStatus !== 'scheduled'
+    ) {
       return;
     }
 
     await refreshOperationsRemindersForContentEvent(event);
   });
   eventBus.subscribe('ContentArchived', async (event) => {
-    if (event.payload.previousStatus !== 'published') {
+    if (
+      event.payload.previousStatus !== 'published' &&
+      event.payload.previousStatus !== 'scheduled'
+    ) {
       return;
     }
 

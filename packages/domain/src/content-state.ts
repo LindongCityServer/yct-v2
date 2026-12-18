@@ -14,7 +14,9 @@ export interface StateTransitionResult<TStatus extends string> {
 const contentRevisionTransitions: Record<ContentRevisionStatus, ContentRevisionStatus[]> = {
   draft: ['pending_review', 'archived'],
   pending_review: ['approved', 'rejected', 'archived'],
-  approved: ['published', 'archived'],
+  approved: ['scheduled', 'published', 'archived'],
+  // 定时内容到期由 content-store 的公开列表按时间判定，不做 scheduled → published 状态迁移。
+  scheduled: ['draft', 'archived'],
   rejected: ['draft', 'archived'],
   published: ['archived'],
   archived: ['draft'],
@@ -97,13 +99,25 @@ export function canPublishContentRevision(input: {
     };
   }
 
-  if (input.publishMode === 'scheduled' && !input.scheduledAt) {
+  if (input.publishMode === 'scheduled') {
+    if (!input.scheduledAt) {
+      return {
+        ok: false,
+        status: input.revisionStatus,
+        reason: '定时发布必须提供 scheduledAt',
+      };
+    }
+
     return {
-      ok: false,
-      status: input.revisionStatus,
-      reason: '定时发布必须提供 scheduledAt',
+      ok: true,
+      status: isFutureDateTime(input.scheduledAt) ? 'scheduled' : 'published',
     };
   }
 
   return { ok: true, status: 'published' };
+}
+
+function isFutureDateTime(value: ISODateTimeString): boolean {
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) && timestamp > Date.now();
 }

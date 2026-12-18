@@ -1,5 +1,22 @@
 import { z } from 'zod';
-import { idSchema, isoDateTimeSchema, nonEmptyTextSchema } from './common';
+import type {
+  TicketInventoryHoldStatus,
+  TicketInventoryPoolStatus,
+  TicketOrderCancellationReason,
+  TicketOrderStatus,
+  TicketRefundStatus,
+  TicketStatus,
+  TicketableServiceKind,
+  TravelFareCurrency,
+  TravelFareProductStatus,
+  TravelTicketingAvailabilityStatus,
+} from '@yct/contracts';
+import {
+  type AssertExactSchemaType,
+  idSchema,
+  isoDateTimeSchema,
+  nonEmptyTextSchema,
+} from './common';
 
 export const ticketableServiceKindSchema = z.enum([
   'coach',
@@ -67,6 +84,48 @@ export const travelTicketingAvailabilityStatusSchema = z.enum([
   'trip_not_found',
   'ticketing_unavailable',
 ]);
+
+// schema 与 @yct/contracts 的取值必须保持一一对应，漂移时编译失败。
+const _ticketableServiceKindParity: AssertExactSchemaType<
+  z.infer<typeof ticketableServiceKindSchema>,
+  TicketableServiceKind
+> = true;
+const _travelFareCurrencyParity: AssertExactSchemaType<
+  z.infer<typeof travelFareCurrencySchema>,
+  TravelFareCurrency
+> = true;
+const _travelFareProductStatusParity: AssertExactSchemaType<
+  z.infer<typeof travelFareProductStatusSchema>,
+  TravelFareProductStatus
+> = true;
+const _ticketInventoryPoolStatusParity: AssertExactSchemaType<
+  z.infer<typeof ticketInventoryPoolStatusSchema>,
+  TicketInventoryPoolStatus
+> = true;
+const _ticketInventoryHoldStatusParity: AssertExactSchemaType<
+  z.infer<typeof ticketInventoryHoldStatusSchema>,
+  TicketInventoryHoldStatus
+> = true;
+const _ticketOrderStatusParity: AssertExactSchemaType<
+  z.infer<typeof ticketOrderStatusSchema>,
+  TicketOrderStatus
+> = true;
+const _ticketStatusParity: AssertExactSchemaType<
+  z.infer<typeof ticketStatusSchema>,
+  TicketStatus
+> = true;
+const _ticketRefundStatusParity: AssertExactSchemaType<
+  z.infer<typeof ticketRefundStatusSchema>,
+  TicketRefundStatus
+> = true;
+const _ticketOrderCancellationReasonParity: AssertExactSchemaType<
+  z.infer<typeof ticketOrderCancellationReasonSchema>,
+  TicketOrderCancellationReason
+> = true;
+const _travelTicketingAvailabilityStatusParity: AssertExactSchemaType<
+  z.infer<typeof travelTicketingAvailabilityStatusSchema>,
+  TravelTicketingAvailabilityStatus
+> = true;
 
 export const travelFareProductSchema = z.object({
   fareProductId: idSchema,

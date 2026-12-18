@@ -11,6 +11,7 @@
     "dev": "pnpm --filter @yct/web dev",
     "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm changelog:check",
     "typecheck": "pnpm -r typecheck",
+    "contract:consistency:check": "tsx scripts/checks/verify-contract-domain-consistency.ts",
     "transit:check": "tsx --test scripts/checks/verify-transit-departure-editor.mjs",
     "transit-network:check": "tsx scripts/checks/verify-transit-network-profiles.ts",
     "openmap:check": "tsx scripts/checks/verify-openmap-transit-network.ts",
