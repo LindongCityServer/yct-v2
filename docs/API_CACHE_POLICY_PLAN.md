@@ -1,0 +1,171 @@
+# API 缓存策略收窄改动清单（#150b）
+
+本文件是 #150b 的执行清单。当前 `apps/web/proxy.ts` 被 #119/#128/#130/#131 占用，本 PR **只提交策略表与验证脚本，不修改 `proxy.ts`**；等占用 PR 清理后再按本清单落地。
+
+## 目标
+
+- `proxy.ts` 只对 `private-no-store` 路径写 `no-store`；公开只读路径不再被全局策略覆盖。
+- `apps/web/lib/api-cache-policy.ts` 的 `apiCachePolicies` 是唯一事实源：proxy、Route Handler、测试、nginx 生成脚本都从它读取。
+- 公开接口按接口分档缓存，任何 `max-age` / `s-maxage` / `stale-while-revalidate` 都不超过 1 天（`86400s`）。
+- 私有、写操作、实时、随机、用户态接口继续 `no-store`。
+
+## 当前占用与冲突边界
+
+| 文件                                                                              | 占用 PR                | 处理                                           |
+| --------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------- |
+| `apps/web/proxy.ts`                                                               | #119、#128、#130、#131 | 等清理后再改                                   |
+| `apps/web/lib/http-cache.ts`                                                      | #131                   | 等清理后再加 helper                            |
+| `apps/web/app/api/map/markers/route.ts`                                           | #128、#130、#131       | 等清理后再改                                   |
+| `apps/web/app/api/map/poi-categories/route.ts`                                    | #130、#131             | 等清理后再改                                   |
+| `apps/web/app/api/travel/schedules/route.ts`                                      | #131                   | 等清理后再改                                   |
+| `apps/web/app/api/map/administrative-areas/route.ts`                              | #128                   | 等清理后再改                                   |
+| `apps/web/app/api/map/tile-proxy/route.ts`                                        | #119、#128             | 等清理后再改                                   |
+| `apps/web/app/api/settings/bootstrap/route.ts`                                    | #119                   | 等清理后再改                                   |
+| `package.json`、`.github/workflows/ci.yml`                                        | #128、#130、#131、#140 | 等清理后再加脚本与 CI 门禁                     |
+| `docs/DEPLOYMENT.md`                                                              | #128                   | 等清理后再补文档                               |
+| `deploy/nginx/*`、`docs/ROOT_PATH_MIGRATION.md`、`scripts/web-build-artifact.ps1` | #140                   | 由 #150a 的新增 include 文件隔离，不改现有文件 |
+
+## 计划改动
+
+### 1. `apps/web/proxy.ts`
+
+当前 `:16-26` 对所有非静态、非 AI 公开面、非 version 瓦片请求写：
+
+```ts
+response.headers.set('Cache-Control', 'no-store, max-age=0, must-revalidate');
+response.headers.set('Pragma', 'no-cache');
+```
+
+改为：
+
+```ts
+const appRelativePathname = resolveRewrittenPathname(pathname) ?? pathname;
+const cachePolicy = resolveApiCachePolicy(appRelativePathname, request.method);
+const isApiPath = appRelativePathname.startsWith('/api/');
+
+if (
+  !isAiPublicSurface(pathname) &&
+  !isMapTileProxySurface(request) &&
+  (isApiPath
+    ? cachePolicy === 'private-no-store'
+    : isServiceWorker ||
+      (!pathname.includes('/_next/static/') &&
+        !pathname.includes('/_next/image') &&
+        !staticAssetPattern.test(pathname)))
+) {
+  response.headers.set('Cache-Control', 'no-store, max-age=0, must-revalidate');
+  response.headers.set('Pragma', 'no-cache');
+}
+```
+
+要点：
+
+- `/api/*` 只在 `private-no-store` 时写头；`public-cacheable` 与 `route-controlled` 不写 `Cache-Control`、`Pragma`、`Expires`。
+- 非 `/api/*` 的 HTML、RSC、`sw.js` 维持现有 `no-store`。
+- 保留 `/api/v1/public/*` 与带 `version` 的 `tile-proxy` 现有豁免。
+- 策略函数接收应用内路径（去掉 `NEXT_PUBLIC_YCT_BASE_PATH`），不要直接拿带 basePath 的 pathname 匹配。
+
+### 2. `apps/web/lib/http-cache.ts`
+
+新增统一 helper，Route Handler 不再手写缓存字符串：
+
+```ts
+export function applyApiCachePolicy<T extends Response>(response: T, pathname: string): T {
+  const cacheControl = resolveApiCacheControl(pathname);
+  if (cacheControl && response.ok) {
+    response.headers.set('Cache-Control', cacheControl);
+    return response;
+  }
+  return markResponseNoStore(response);
+}
+```
+
+同时把 `markResponseNoStore` 的泛型约束从 `NextResponse` 放宽到 `Response`，以便 `Response.json()` 与 `NextResponse` 共用。
+
+### 3. 公开 Route Handler 清单
+
+所有成功（2xx）分支都调用 `applyApiCachePolicy(response, '<path>')`；4xx/5xx 分支保持 `no-store`。
+
+| 文件                                                       | 策略路径                        | 备注                                                                              |
+| ---------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------- |
+| `apps/web/app/api/map/markers/route.ts`                    | `/api/map/markers`              | try 与两个降级成功分支都要加；502 分支 no-store                                   |
+| `apps/web/app/api/map/administrative-areas/route.ts`       | `/api/map/administrative-areas` | #128 占用                                                                         |
+| `apps/web/app/api/map/poi-categories/route.ts`             | `/api/map/poi-categories`       | 502 分支 no-store                                                                 |
+| `apps/web/app/api/map/tile-providers/route.ts`             | `/api/map/tile-providers`       | 配置型数据                                                                        |
+| `apps/web/app/api/map/spatial-profile/route.ts`            | `/api/map/spatial-profile`      | 发布型数据                                                                        |
+| `apps/web/app/api/map/unmined-regions/route.ts`            | `/api/map/unmined-regions`      | 502 分支 no-store                                                                 |
+| `apps/web/app/api/transit/overview/route.ts`               | `/api/transit/overview`         | 30/60/120                                                                         |
+| `apps/web/app/api/transit/legacy-overview/route.ts`        | `/api/transit/legacy-overview`  | 60/300/600                                                                        |
+| `apps/web/app/api/transit/network-health/route.ts`         | `/api/transit/network-health`   | 300/900/3600                                                                      |
+| `apps/web/app/api/transit/station-details/route.ts`        | `/api/transit/station-details`  | 300/900/3600                                                                      |
+| `apps/web/app/api/transit/service-notices/route.ts`        | `/api/transit/service-notices`  | 60/300/600                                                                        |
+| `apps/web/app/api/transit/mode-profiles/route.ts`          | `/api/transit/mode-profiles`    | 300/900/3600                                                                      |
+| `apps/web/app/api/transit/screen/route.ts`                 | `/api/transit/screen`           | 30/60/120                                                                         |
+| `apps/web/app/api/travel/schedules/route.ts`               | `/api/travel/schedules`         | #131 占用                                                                         |
+| `apps/web/app/api/travel/journeys/route.ts`                | `/api/travel/journeys`          | 400/503 分支 no-store                                                             |
+| `apps/web/app/api/travel/holiday-calendars/route.ts`       | `/api/travel/holiday-calendars` | 3600/86400/86400，已到 1 天上限                                                   |
+| `apps/web/app/api/services/entries/route.ts`               | `/api/services/entries`         | 300/900/3600                                                                      |
+| `apps/web/app/api/operations/feed/route.ts`                | `/api/operations/feed`          | 60/300/600                                                                        |
+| `apps/web/app/api/operations/legacy-assets/route.ts`       | `/api/operations/legacy-assets` | 300/900/3600                                                                      |
+| `apps/web/app/api/settings/bootstrap/route.ts`             | `/api/settings/bootstrap`       | #119 占用                                                                         |
+| `apps/web/app/api/search/wiki/route.ts`                    | `/api/search/wiki`              | 空查询分支也统一走 helper，补 `stale-while-revalidate=600`                        |
+| `apps/web/app/api/image-placeholder/route.ts`              | `/api/image-placeholder`        | 404 no-store                                                                      |
+| `apps/web/app/api/material-symbols/[iconName]/route.ts`    | `/api/material-symbols`         | 保留 ETag；404 no-store                                                           |
+| `apps/web/app/api/map/poi-icons/[iconId]/route.ts`         | `/api/map/poi-icons`            | 由 1 年 immutable 降为 `max-age=86400, immutable`                                 |
+| `apps/web/app/api/map/marker-icons/[...iconPath]/route.ts` | `/api/map/marker-icons`         | 由 1 年 immutable 降为 `max-age=86400, immutable`；所有错误分支 no-store          |
+| `apps/web/app/api/map/tile-proxy/route.ts`                 | `/api/map/tile-proxy`           | 非 version 分支用表值；version 分支继续由 `map-history.ts` 管理；400/404 no-store |
+
+### 4. 投稿图片继续保持 `no-store`
+
+`/api/map/poi-submission-images` 在状态门禁实现前不放开：
+
+- 当前路由无条件返回 `public, max-age=31536000, immutable`，但只按文件名读取，不校验投稿是否已发布、公开、驳回或归档。
+- 本 PR 的策略表把它放在 `alwaysNoStoreApiPrefixes`，proxy 继续写 `no-store`。
+- 后续单独实现 `route-controlled`：仅 `status === 'published' && visibility === 'public'` 的引用可升级为缓存；待审/驳回/私有/归档/查询失败一律 `404 + no-store`（fail closed）。
+- 该事项不阻塞本 PR；在状态门禁落地前不得把该前缀改成公开缓存。
+
+### 5. 历史瓦片 1 年 immutable 的遗留
+
+`apps/web/lib/map-history.ts:323` 的 version 历史瓦片仍为 `public, max-age=31536000, immutable`，超过本次 1 天新鲜度上限。该路径已由 `proxy.ts:47-50` 单独豁免，且 #119 正在改 tile proxy；等 #119 合并后二选一：
+
+- 改为 `max-age=86400, immutable`，与本表一致；
+- 或在产品验收中明确记录“历史版本瓦片按版本不可变，允许超过 1 天”的例外。
+
+## 验证
+
+```bash
+pnpm exec tsx --test scripts/checks/verify-api-cache-policy.ts
+pnpm --filter @yct/web typecheck
+pnpm build
+```
+
+proxy 接入后追加：
+
+```bash
+YCT_REQUIRE_PROXY_CACHE_POLICY=1 pnpm exec tsx --test scripts/checks/verify-api-cache-policy.ts
+```
+
+线上抽样：
+
+```bash
+BASE=https://yct.shangxiaoguan.top
+for p in /api/admin/overview /api/map/markers /api/search/wiki?q=test /api/travel/schedules; do
+  echo "== $p"
+  curl -sS -o /dev/null -D - "$BASE$p" \
+    | grep -iE '^(HTTP/|cache-control|vary|age|x-cache)'
+done
+```
+
+验收口径：
+
+- 私有接口仍为 `no-store`，且响应不含 `public`。
+- 公开接口返回表内目标值；`search/wiki` 的 `s-maxage=300` 不再被覆盖。
+- 两个不同登录态请求同一公开接口，响应体与缓存头一致；私有接口不产生共享缓存命中。
+- 未知 `/api/*` 默认 `no-store`。
+- 仓库中不存在第二份公开路径列表；nginx 生成物与策略表一致。
+
+## 回滚
+
+1. `proxy.ts` 恢复 `:16-26` 的一刀切 `no-store`。
+2. Route Handler 的缓存头可保留（会被 proxy 覆盖），也可按提交回滚。
+3. 无数据迁移、无 schema 变更。
