@@ -173,6 +173,70 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 
 如果公网反代仍挂载在 `/v2`，所有路径都必须带 `/v2`，并使用 `-BasePath 'v2'`。如果公共 API 目录返回的 canonical URL 指向 localhost、内部端口、错误域名或错误 BasePath，先修正 `YCT_PUBLIC_SITE_URL` 与反代头，不要恢复后台定时任务。
 
+### 5.2 公开 JSON 接口 gzip include
+
+公开只读 JSON 的 gzip 由独立 nginx include 提供，详细判定与对照验证见 [`docs/API_JSON_GZIP_NGINX.md`](API_JSON_GZIP_NGINX.md)，生成物是 `deploy/nginx/yct-api-cache-locations.conf`。
+
+安装步骤：
+
+0. 在目标机执行 `nginx -T | grep -nE 'location ~ .*v2|proxy_pass'`，确认公网实际路径。如果请求是 `/v2/api/...`，必须用 `NEXT_PUBLIC_YCT_BASE_PATH=/v2` 重新生成并提交；保持根路径生成物时，本 include 只支持根路径部署。生产探测显示 `/v2/api/map/markers` 与 `/v2/api/account/status` 都带 `max-age=43200` 且无 gzip；老 `/v2` 反代/缓存层是独立跟进项，`/api/account/` 的跨用户缓存修复命令见 `API_JSON_GZIP_NGINX.md` 的「可直接执行的服务器侧修复」，不能把本 include 当作修复。
+
+1. 用与部署相同的 basePath 生成并校验：
+
+```powershell
+$env:NEXT_PUBLIC_YCT_BASE_PATH = ''  # /v2 部署改为 '/v2'
+pnpm exec tsx scripts/generate-nginx-cache-policy.mjs
+node scripts/generate-nginx-cache-policy.mjs --check
+```
+
+`--check` 依赖 `NEXT_PUBLIC_YCT_BASE_PATH`；CI 或本地环境与生成物不一致会误报，必须显式钉死。当前 `ci.yml`/`package.json` 被占用，`--check` **未接入 CI**，发布前手工执行；如果 Node 不支持脚本内的 `.ts` import，改用 `pnpm exec tsx scripts/generate-nginx-cache-policy.mjs --check`。不要声称 CI 已接入。
+
+2. 先备份，再在 `server { }` 中显式 include，并放在 `location ~ ^/v2...` 之前：
+
+```powershell
+nginx -T > C:\nginx-backup-$(Get-Date -Format yyyyMMdd-HHmmss).conf
+```
+
+```nginx
+server {
+    # 必须放在 /v2 307 location 之前
+    include C:/BtSoft/nginx/conf/vhost/extension/<站点>/yct-api-cache-locations.conf;
+
+    location ~ ^/v2(?<yct_root_path>/.*)$ {
+        return 307 $yct_root_path$is_args$args;
+    }
+}
+```
+
+不要依赖目录 glob 的字典序；文件名没有顺序含义。如果目录 include 的加载位置不能确认在 307 location 之前，就改用显式 include。include 只能加载一次：
+
+```powershell
+nginx -T | Select-String 'yct-api-cache-locations.conf' | Measure-Object | Select-Object -ExpandProperty Count
+# 必须为 1；目录 include 与显式 include 同时存在会 duplicate location
+```
+
+3. 校验并重载：
+
+```powershell
+nginx -t
+nginx -s reload
+```
+
+4. 验收：
+
+```powershell
+curl.exe -sI -H 'Accept-Encoding: gzip' https://yct.shangxiaoguan.top/api/map/markers
+curl.exe -sI -H 'Accept-Encoding: gzip' https://yct.shangxiaoguan.top/api/account/push-preferences
+```
+
+公开 JSON 应出现 `Content-Encoding: gzip` 且 `Vary` 含 `Accept-Encoding`，并以字节降幅判断收益（生产 `markers` 约 582 KB → 106 KB）。私有 JSON 应对未登录请求返回 401 JSON 且没有 `Content-Encoding`；不要用 404 HTML 页做对照。`gzip_min_length` 对 chunked 响应不生效，不要把它作为验收门槛。若上游将来开始压缩，按 `API_JSON_GZIP_NGINX.md` 的「上游压缩与 Vary」检查 `Vary`，否则 CDN 可能缓存错版本。
+
+5. 出包前按协调顺序执行：先合 #160（策略表与清单），再合 #157（nginx include），然后运行 `pnpm changelog:gen` 刷新自动区，再运行 `pnpm release:prepare --amend`（否则指纹校验失败），最后安装本 include。
+
+在 `scripts/web-build-artifact.ps1` 补入该文件之前，部署包不会自动携带 `yct-api-cache-locations.conf`，需要手工从仓库复制；补打包脚本时不要与 #140 的 nginx 改动抢同一处。
+
+回滚：从 `server { }` 移除 include（或把 `gzip on` 改为 `gzip off`），`nginx -t && nginx -s reload`。应用侧无数据迁移、无 schema 变更。
+
 ## 6. 回滚
 
 公网验收失败且尚未恢复写任务时：停止新 Web，使用部署脚本输出的时间戳备份目录恢复上一版。该备份现在保留完整程序、`.env*`、`.yct-data` 和部署目录内的运行时素材。
