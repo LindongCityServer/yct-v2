@@ -28,6 +28,33 @@ test('策略表路径不重复，公开项不会被私有前缀遮蔽', () => {
   }
 });
 
+test('策略名只用四种，非 public-cacheable 不写缓存头', () => {
+  const allowed = new Set([
+    'private-no-store',
+    'public-cacheable',
+    'route-controlled',
+    'pass-through',
+  ]);
+
+  for (const entry of apiCachePolicies) {
+    assert.ok(allowed.has(entry.policy), `${entry.path} 的策略名 ${entry.policy} 不在四种之内`);
+    if (entry.policy === 'public-cacheable') {
+      assert.ok(entry.cacheControl, `${entry.path} 缺少 cacheControl`);
+    } else {
+      assert.equal(
+        entry.cacheControl,
+        undefined,
+        `${entry.path} 非 public-cacheable 不应写 cacheControl`,
+      );
+    }
+  }
+
+  for (const prefix of alwaysNoStoreApiPrefixes) {
+    assert.equal(resolveApiCachePolicy(prefix, 'GET'), 'private-no-store', prefix);
+    assert.equal(resolveApiCacheControl(prefix), undefined, prefix);
+  }
+});
+
 test('公开 GET/HEAD 命中 public-cacheable 且带目标 Cache-Control', () => {
   for (const entry of publicEntries) {
     assert.equal(resolveApiCachePolicy(entry.path, 'GET'), 'public-cacheable', entry.path);

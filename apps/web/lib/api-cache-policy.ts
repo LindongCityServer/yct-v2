@@ -14,6 +14,13 @@
 
 export const MAX_API_CACHE_SECONDS = 86_400;
 
+/**
+ * 策略语义（与 docs/API_CACHE_POLICY_PLAN.md 的「策略语义」一致）：
+ * - `private-no-store`：私有、写操作、实时、随机、用户态；proxy 写 no-store。
+ * - `public-cacheable`：公开只读；Route Handler 按表写 Cache-Control。
+ * - `route-controlled`：公开但按资源状态决定；proxy 不写，Route Handler 自写。
+ * - `pass-through`：不接管，不写缓存头。
+ */
 export type ApiCachePolicy =
   'private-no-store' | 'public-cacheable' | 'route-controlled' | 'pass-through';
 

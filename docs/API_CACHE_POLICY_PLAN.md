@@ -9,7 +9,20 @@
 - `proxy.ts` 只对 `private-no-store` 路径写 `no-store`；公开只读路径不再被全局策略覆盖。
 - `apps/web/lib/api-cache-policy.ts` 的 `apiCachePolicies` 是**目标**唯一事实源：接入后 proxy、Route Handler、测试、nginx 生成脚本都从它读取。
 - 公开接口按接口分档缓存，任何 `max-age` / `s-maxage` / `stale-while-revalidate` 都不超过 1 天（`86400s`）。
-- 私有、写操作、实时、随机、用户态接口继续 `no-store`。
+- 私有、写操作、实时、随机、用户态接口继续 `private-no-store`。
+
+## 策略语义（唯一命名）
+
+表、文档、验证脚本统一使用下面四个策略名，不用 `no-store`、`条件缓存` 等其他名字指代策略：
+
+| 策略名             | 语义                                                     | 谁写 `Cache-Control`                        | 当前使用                                           |
+| ------------------ | -------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
+| `private-no-store` | 私有、写操作、实时、随机、用户态；未列出的 `/api/*` 兜底 | `proxy.ts` 写 `no-store`                    | `alwaysNoStoreApiPrefixes` 与所有未列出的 `/api/*` |
+| `public-cacheable` | 公开只读，按接口分档                                     | Route Handler 按表写                        | 公开 JSON 与公开图标                               |
+| `route-controlled` | 公开但需按资源状态决定是否可缓存                         | Route Handler 自行判断后写；`proxy.ts` 不写 | 当前无启用项；投稿图片状态门禁落地后才使用         |
+| `pass-through`     | 不接管，不写缓存头                                       | 不写                                        | `/api/v1/public/*`                                 |
+
+`resolveApiCacheControl` 只为 `public-cacheable` 返回字符串；`private-no-store`、`route-controlled`、`pass-through` 都返回 `undefined`。验证脚本会断言这一点。
 
 ## 当前已知漂移（本表是目标值，不是已生效事实源）
 
@@ -131,12 +144,12 @@ export function applyApiCachePolicy<T extends Response>(response: T, pathname: s
 | `apps/web/app/api/map/marker-icons/[...iconPath]/route.ts` | `/api/map/marker-icons`         | 由 1 年 immutable 降为 `max-age=86400, immutable`；所有错误分支 no-store          |
 | `apps/web/app/api/map/tile-proxy/route.ts`                 | `/api/map/tile-proxy`           | 非 version 分支用表值；version 分支继续由 `map-history.ts` 管理；400/404 no-store |
 
-### 4. 投稿图片继续保持 `no-store`
+### 4. 投稿图片继续保持 `private-no-store`
 
 `/api/map/poi-submission-images` 在状态门禁实现前不放开：
 
 - 当前路由无条件返回 `public, max-age=31536000, immutable`，但只按文件名读取，不校验投稿是否已发布、公开、驳回或归档。
-- 本 PR 的策略表把它放在 `alwaysNoStoreApiPrefixes`，proxy 继续写 `no-store`。
+- 本 PR 的策略表把它放在 `alwaysNoStoreApiPrefixes`，`proxy.ts` 继续写 `Cache-Control: no-store`（策略名 `private-no-store`）。
 - 后续单独实现 `route-controlled`：仅 `status === 'published' && visibility === 'public'` 的引用可升级为缓存；待审/驳回/私有/归档/查询失败一律 `404 + no-store`（fail closed）。
 - 该事项不阻塞本 PR；在状态门禁落地前不得把该前缀改成公开缓存。
 
