@@ -20,6 +20,7 @@
    - 原第 3 步在 curl 已经结束后再采样文件大小，文件不再增长，必然得到 `growth_events=0`。采样必须与 curl **并发**执行。
 5. **SSE 必须同时验收 h2 和 h1**。实验室实测（Nginx 1.26.3）：`proxy_buffering on` + `proxy_ignore_headers X-Accel-Buffering` 时，h1 客户端被整段缓冲（`ttfb ≈ total`、`growth_events=1`），h2 客户端仍按块到达。只测 h2 会漏掉 h1 回退路径的缓冲故障。
 6. 证书续期是本次最高风险的「静默回退」：宝塔按模板重写 vhost 时，手写的 `http2` 指令可能被清除，站点仍返回 200，只是退回 HTTP/1.1。优先用宝塔面板的 HTTP/2 开关；nginx ≥ 1.25.1 可把 `http2 on;` 放进不被续期模板重写的 server 级 include；无论哪种，续期后 24 小时内必须复跑第 7 节验收。
+7. Windows 版 nginx 是单 worker/select 模型：h2 减少连接与握手，但不提升单 worker 吞吐；验收只看协议、h1 回退与 SSE 保真，不承诺并发容量（见 3.6）。
 
 ## 1. 变更边界与文件所有权
 
@@ -102,7 +103,19 @@ Get-Item 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' | Select-Object
 
 ### 2.4 #150a 前置
 
-在 #150a 合入并验收后确认。**必须显式发送 `Accept-Encoding: gzip`**，否则拿到的可能是未压缩长度，导致假失败或假通过：
+**2026-12-18 生产实测（复核方提供）**：YCT 的 Next 运行时没有压缩下列 API——带不带 `Accept-Encoding` 字节数完全相同，`Content-Encoding` 为空，`Vary` 不含 `Accept-Encoding`。因此不能用「Next 已压缩」跳过 #150a。
+
+| 路径                          | 不带 AE（identity） | 带 AE（请求 gzip） | `Content-Encoding` | `Vary`                 | 判定    |
+| ----------------------------- | ------------------- | ------------------ | ------------------ | ---------------------- | ------- |
+| `/api/map/markers`            | 582,185 B           | 582,185 B          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
+| `/api/transit/overview`       | 约 423 KB           | 约 423 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
+| `/api/transit/network-health` | 约 270 KB           | 约 270 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
+| `/api/travel/schedules`       | 约 471 KB           | 约 471 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
+| `/`（首页 HTML）              | 126,186 B           | 29,467 B           | `gzip`             | 未记录                 | 有 gzip |
+
+结论：首页 HTML 有 gzip，说明压缩链路本身可用；缺的是 API 的 gzip 类型/规则（#150a）。`/api/map/markers` 带 AE 仍为 582,185 B，说明不是 Next 压缩，也不是客户端解压问题。
+
+只有在 #150a 合入后，下面的检查才应 PASS；未合入时 FAIL 是预期结果，不要据此认为命令写错。**必须显式发送 `Accept-Encoding: gzip`**，否则 #150a 的 gzip 不会触发，会拿到未压缩长度，导致假失败：
 
 ```bash
 GZ=/tmp/yct-gzip.body
@@ -146,13 +159,44 @@ curl -sS -o /dev/null -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' "$OR
 
 同时记录第 7.6 节的 SSE h1 基线（当前只有 h1）。如果 h1 基线本身就被缓冲，先修 SSE，再开 h2。
 
-还要只读记录 `YCT_PUBLIC_SITE_URL` 是否设置（不打印其它环境变量）：
+还要只读记录 **应用进程实际生效的** `YCT_PUBLIC_SITE_URL` 是否设置。不要用跳板机 shell 的 `$env:...` 或 `[Environment]::GetEnvironmentVariable(...,'Process')`，那只是当前 shell 的值，不是 Node 进程的值。按实际启动方式取：
+
+1. **`start-yct-web.ps1` 启动（部署包默认）**：脚本按 `.env` → `.env.production` → `.env.local` → `.env.production.local` 顺序导入，后者覆盖前者；这些值还会覆盖继承的 shell/PM2 同名变量。读部署根目录下这四个文件，取最后一个出现的值；若该值为空，按未设置处理；四个文件都没有时，才回退到 PM2/服务环境：
 
 ```powershell
-$envFiles = Get-ChildItem 'C:\wwwroot\yct-v2' -Filter '.env*' -Force
-$envFiles | Select-String -Pattern '^YCT_PUBLIC_SITE_URL=' | Select-Object Path, LineNumber
-[Environment]::GetEnvironmentVariable('YCT_PUBLIC_SITE_URL', 'Process') -ne $null
+$root = 'C:\wwwroot\yct-v2'
+'env','env.production','env.local','env.production.local' | ForEach-Object {
+  $p = Join-Path $root ".$_"
+  if (Test-Path -LiteralPath $p) { Select-String -Path $p -Pattern '^YCT_PUBLIC_SITE_URL=' }
+}
 ```
+
+2. **PM2**：读进程自己的 `pm2_env.env`，不要读 shell：
+
+```powershell
+pm2 jlist | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{for(const a of JSON.parse(s)) if((a.name||'').includes('yct')) console.log(a.name, (a.pm2_env&&a.pm2_env.env||{}).YCT_PUBLIC_SITE_URL||'unset')})"
+```
+
+若 `pm2 jlist` 混入非 JSON 日志，改用 `pm2 describe <app>` 查看 `env` 段。
+
+3. **Windows 服务 / NSSM / 宝塔进程守护**：先找到实际 `server.js` 进程与启动器，再读服务配置：
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Select-Object ProcessId,ParentProcessId,CommandLine
+sc.exe qc <service-name>
+nssm get <service-name> AppEnvironmentExtra
+```
+
+宝塔进程守护则看面板里的启动命令与环境变量配置。以启动器/服务配置里的值为准；不要看跳板机 shell。
+
+4. **容器**：直接读容器进程环境：
+
+```bash
+docker inspect <container> --format '{{json .Config.Env}}'
+docker exec <container> printenv YCT_PUBLIC_SITE_URL
+```
+
+另一种只读证据：`start-yct-web.ps1` 启动日志会打印 `Site URL` / `Callback URL` 摘要；该摘要来自应用实际环境，可直接对照。
 
 如果该变量已设置，第 7.5 节的 `redirect_uri` 检查不能单独证明 `X-Forwarded-*` 还在；必须同时通过 `Set-Cookie` 的 `Secure` 检查。
 
@@ -259,8 +303,20 @@ $nginx = 'C:\BtSoft\nginx\nginx.exe'
 2. `%{http_version}` 必须是 `2`。
 3. `--http1.1` 仍返回 `HTTP/1.1 200`。
 4. `/api/auth/ldpass/start` 的 `redirect_uri` 必须是公网 `https://yct.shangxiaoguan.top/auth/ldpass/callback`，且不含 `:3300`、`127.0.0.1`、`localhost`。
+5. `Set-Cookie: yct.ldpass_state=...` 必须同时含 `Secure` 与 `HttpOnly`；缺任一，按 7.5 判定失败并回滚。
 
-这四项任一失败，说明协议或转发头已经影响业务，直接回滚，不要继续 SSE 验收。
+这五项任一失败，说明协议或转发头已经影响业务，直接回滚，不要继续 SSE 验收。
+
+### 3.6 Windows 单 worker 对 HTTP/2 并发的影响
+
+Nginx 官方 Windows 版是 beta：连接处理只支持 `select()` 与 `poll()`，官方明确「high performance and scalability should not be expected」（[nginx for Windows](https://nginx.org/en/docs/windows.html)）。Windows 构建通常只有一个 worker 真正处理连接，`worker_processes auto` 不会带来 Linux 那种多核线性扩展；`worker_connections` 还受 select 的 fd 上限约束，不要按 Linux 经验直接放大。
+
+对 HTTP/2 的具体影响：
+
+- h2 的多路复用主要减少 TCP/TLS 握手与连接数，把多个请求放到少数连接上；这些流仍由同一个 worker 处理，不会自动分摊到多核。
+- SSE 的每个 `text/event-stream` 都是长期占用的流；h2 只把它们复用到少数连接，**不会降低**每流在 worker 内的处理/转发成本。长连接多时，单 worker 更容易出现 ttfb 抖动、其他请求排队，而不是 h2 协议报错。
+- 因此本窗口的验收目标是 ALPN/协议版本、h1 回退、SSE 不被整段缓冲，不承诺并发吞吐提升；不要用「开了 h2 就能扛更多并发」作为验收口径。
+- 监控看 nginx worker CPU、活动连接数、`worker_connections` 使用率；如果并发是瓶颈，应评估 Linux nginx 或前置 CDN/LB，不在本窗口改。
 
 ## 4. 证书续期重写风险与处置
 
@@ -469,23 +525,34 @@ ORIGIN=https://yct.shangxiaoguan.top
 HOST=yct.shangxiaoguan.top
 NODE_ORIGIN=http://127.0.0.1:3300   # 源站直连检查用；以实际 Node 监听端口为准
 
+# 凭据不要写进命令行，也不要用 export COOKIE=...：
+# curl 用 --config 读文件，ps/任务管理器只能看到文件名，shell 历史只留“创建文件”的命令。
 # 问一问登录门禁用 yct.account_snapshot（apps/web/lib/yct-session.ts 第 8 行），
 # 不是 ldpass_session，也不是 issue 原文里的 yct_session。
-# 两条路径二选一：
-#   1) Cookie 路径：COOKIE 非空、PROVIDER_KEY 留空；服务端必须配置 YCT_WEB_ASSISTANT_KEY。
-#   2) BYOK 路径：COOKIE 留空、PROVIDER_KEY 非空；PROVIDER_ID 必须是 deepseek / glm / mimo。
-# 两条都填时访客 Key 优先；都留空会返回 401。
-COOKIE=''          # 例：yct.account_snapshot=<从已登录浏览器复制>
-PROVIDER_KEY=''    # BYOK 时填写；填写后可不带 COOKIE
+AUTH_FILE="$HOME/.yct/sse-auth.curl"
+
+# 首次准备（二选一，只执行其中一组；read -s 不回显，输入不会进 shell 历史）：
+#   umask 077; mkdir -p "$HOME/.yct"; chmod 700 "$HOME/.yct"
+#   read -r -s -p "Cookie: " v; echo
+#   printf 'header = "Cookie: %s"\n' "$v" > "$AUTH_FILE"; chmod 600 "$AUTH_FILE"
+#   unset v
+# 或：
+#   read -r -s -p "BYOK key: " v; echo
+#   printf 'header = "x-yct-provider-key: %s"\n' "$v" > "$AUTH_FILE"; chmod 600 "$AUTH_FILE"
+#   unset v
+#
+# Windows Git Bash 的 chmod 不等于 NTFS ACL；用 PowerShell 收紧：
+#   icacls "$env:USERPROFILE\.yct\sse-auth.curl" /inheritance:r /grant:r "$env:USERNAME:F"
+#
+# 文件里放 header 行；验收只放 Cookie 或 key 其中一条；值不要包含双引号或换行。
 PROVIDER_ID='deepseek'        # BYOK 必填；可选 deepseek / glm / mimo
 MODEL=''                     # 留空用该 provider 默认模型；切换 provider 时不要保留上一家的模型名
 
 AUTH_ARGS=()
-if [ -n "$COOKIE" ]; then
-  AUTH_ARGS+=(-H "Cookie: $COOKIE")
-fi
-if [ -n "$PROVIDER_KEY" ]; then
-  AUTH_ARGS+=(-H "x-yct-provider-key: $PROVIDER_KEY")
+if [ -r "$AUTH_FILE" ]; then
+  AUTH_ARGS+=(--config "$AUTH_FILE")
+else
+  echo "WARN: $AUTH_FILE 不存在；7.1–7.5 不需要凭据，7.6 会直接 FAIL。"
 fi
 
 BODY="{\"providerId\":\"$PROVIDER_ID\",\"model\":\"$MODEL\",\"locale\":\"zh-CN\",\"messages\":[{\"role\":\"user\",\"content\":\"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。\"}]}"
@@ -495,11 +562,15 @@ BODY_SHORT="{\"providerId\":\"$PROVIDER_ID\",\"model\":\"$MODEL\",\"locale\":\"z
 说明：
 
 - `/api/assistant/chat` 的登录门禁见 [route.ts 第 125、169–177 行](../apps/web/app/api/assistant/chat/route.ts#L125)：匿名且无 Key 返回 401，测不到流式行为。
+- **Cookie 路径**：`AUTH_FILE` 写 `header = "Cookie: yct.account_snapshot=..."`，服务端必须配置 `YCT_WEB_ASSISTANT_KEY`。
+- **BYOK 路径**：`AUTH_FILE` 写 `header = "x-yct-provider-key: ..."`，body 必须带 `providerId`；两条路径不要同时写。
 - **BYOK 必须带 `providerId`**：`resolveAssistantRequestAuth` 只从 JSON body 读取 `providerId`（[default-key.ts 第 76–87 行](../apps/web/lib/assistant/default-key.ts#L76-L87)）。缺省或非法会返回 400 `invalid_provider`，不是 401。支持的 ID 与默认模型：`deepseek` → `deepseek-v4-flash`、`glm` → `glm-4-flash`、`mimo` → `mimo-v2.6-pro`；`model` 可省略，省略时用 provider 默认值。
 - **Cookie 路径不需要 `providerId`**：没有 `x-yct-provider-key` 时，body 里的 `providerId` 会被忽略，服务端回退到 `YCT_WEB_ASSISTANT_KEY` 的站点默认模型。若该变量未配置，会返回 401 `missing_key`；这不是 SSE 缓冲问题，不要改 Nginx。
-- **两条都填时 BYOK 优先**：只要 `x-yct-provider-key` 非空，就按访客 Key + `providerId` 走，不再使用站点默认 Key。
+- **同一文件同时有 Cookie 与 key 时 BYOK 优先**：只要 `x-yct-provider-key` 非空，就按访客 Key + `providerId` 走；仍建议只放一条 header。
 - 如果使用嵌入模式 Cookie（`yct.account_snapshot_embed`），还需要带本站 `Origin`，否则会返回 403 `cross_site_embed`；验收建议用普通登录 Cookie 或 BYOK。
-- 不要把占位文本留在 `COOKIE` 里直接运行；非 ASCII 的占位值可能让 curl 拒绝构造请求头。
+- **禁止**用 `curl -H "Cookie: ..."`、`curl -H "x-yct-provider-key: ..."` 或 `export COOKIE=...`：shell 展开后的 argv 会出现在 `ps`/任务管理器，赋值会进 shell 历史。若已这样做，清理历史并在 ldpass/服务商侧轮换凭据。
+- `AUTH_FILE` 只放 header 行；文件权限 600（Windows 用 `icacls`），不要放在仓库、webroot 或 Nginx include 目录。
+- 验收结束删除 `AUTH_FILE`（`rm -f "$AUTH_FILE"`）；它仍是明文文件，权限 600 只降低泄露面，不要长期保留。
 
 ### 7.1 ALPN 协商
 
@@ -566,13 +637,7 @@ fi
 
 ### 7.5 OAuth 回跳与转发头
 
-**前置：确认 `YCT_PUBLIC_SITE_URL` 是否设置。** 如果已设置，即使 `X-Forwarded-*` 全丢，`redirect_uri` 也可能仍是公网地址；此时必须同时通过下面的 `Secure` Cookie 检查，不能只看 `redirect_uri`。
-
-```powershell
-$envFiles = Get-ChildItem 'C:\wwwroot\yct-v2' -Filter '.env*' -Force
-$envFiles | Select-String -Pattern '^YCT_PUBLIC_SITE_URL=' | Select-Object Path, LineNumber
-[Environment]::GetEnvironmentVariable('YCT_PUBLIC_SITE_URL', 'Process') -ne $null
-```
+**前置：确认 `YCT_PUBLIC_SITE_URL` 是否设置。** 按第 2.5 节从**应用进程自己的环境**（启动脚本加载的 `.env*`、PM2 `pm2_env.env`、服务/容器配置）读取，不要读跳板机 shell 的 `$env:...`。如果已设置，即使 `X-Forwarded-*` 全丢，`redirect_uri` 也可能仍是公网地址；此时必须同时通过下面的 `Secure` Cookie 检查，不能只看 `redirect_uri`。
 
 不登录也能验证：`/api/auth/ldpass/start` 会 307 到 ldpass 登录页（`NextResponse.redirect` 默认 307），`redirect_uri` 参数就是 YCT 的回调地址。解析它，并同时检查安全 Cookie。
 
@@ -632,6 +697,10 @@ fi
 #### 7.6.1 源站响应头（在服务器上执行，直连 Node，绕过 Nginx）
 
 ```bash
+AUTH_FILE="${AUTH_FILE:-$HOME/.yct/sse-auth.curl}"
+[ -r "$AUTH_FILE" ] || { echo "FAIL: missing $AUTH_FILE (see 7.0)"; exit 1; }
+AUTH_ARGS=(--config "$AUTH_FILE")
+
 curl -sS -N --max-time 300 -D /tmp/yct-sse-origin.headers -o /dev/null \
   -H 'Content-Type: application/json' \
   -H 'Accept-Encoding: gzip' \
@@ -841,7 +910,8 @@ vhost：C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf
 备份：C:\wwwroot\_yct-nginx-backups\http2-<ts>
 改动：<面板开关 | http2 on | listen ... http2>
 #150a gzip：<Content-Encoding: gzip | 失败>  gzip_bytes=<>  plain_bytes=<>  降幅=<>
-YCT_PUBLIC_SITE_URL：<set | unset>
+YCT_PUBLIC_SITE_URL：<set | unset>（来源：<.env* | PM2 | 服务 | 容器>）
+凭据：<--config 文件，权限 600 | 失败>
 ALPN：<h2 | http/1.1 | none>
 http_version：<2 | 1.1>
 h1 回退：<HTTP/1.1 200 | 失败>
@@ -901,6 +971,7 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 
 - 第 7.1–7.5 的命令可直接执行，前提是生产机有 Git Bash/WSL（或按 7.1 的 Node 替代）以及支持 HTTP/2 的 curl。
 - 第 2.4 节的 gzip 检查显式带 `Accept-Encoding: gzip`，并用 `identity` 对照实际字节数；第 7.6 节的 BYOK 请求体已带 `providerId`。
+- 2.4 的 API/首页字节数是复核方 **2026-12-18 生产实测**，不是实验室数据；实验室只验证了 gzip 判定命令的 PASS/FAIL 行为。
 - 第 7.6 的命令可直接执行，但必须满足：真实登录 Cookie 或 BYOK Key、能产生至少 3 个 SSE `data:` 事件的长回答、以及在 curl 运行期间并发采样。
 - 原 issue 的两条验收口径不可执行，已分别改为「源站头 + 配置审计 + 时序/增长」和「并发采样」。
 - 无法在仓库内验证、必须现场确认的项：宝塔续期模板是否重写 vhost、生产 nginx 的实际版本/路径、同机其他站点、真实模型延迟与 Cookie 有效性。
@@ -927,3 +998,5 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 - [apps/web/app/api/assistant/chat/route.ts](../apps/web/app/api/assistant/chat/route.ts)：SSE 响应头与登录门禁。
 - [scripts/prepare-yct-root-migration.ps1](../scripts/prepare-yct-root-migration.ps1)：既有的 Nginx 备份目录结构。
 - [scripts/check-web-deployment-smoke.ps1](../scripts/check-web-deployment-smoke.ps1)：现有部署烟雾检查；当前未断言协议版本，本文第 7.2 节先以独立命令补齐。
+- [docs/DEPLOYMENT.md](./DEPLOYMENT.md)：standalone 启动、`.env` 加载顺序与进程管理器注意事项。
+- [nginx for Windows](https://nginx.org/en/docs/windows.html)：Windows 版只支持 `select()`/`poll()`、不预期高并发的官方依据。
