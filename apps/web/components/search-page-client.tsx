@@ -11,7 +11,7 @@ import type {
   TravelTripInstance,
 } from '@yct/contracts';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import { MaterialSymbol } from './material-symbol';
 import {
@@ -36,6 +36,9 @@ import { SearchField } from './ui/field';
 
 type SearchCategory = 'all' | 'operations' | 'poi' | 'schedules' | 'services' | 'wiki';
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'unavailable';
+
+/** 结果列表每批渲染的地点条数：首批 + 哨兵增量，控制首屏 DOM 规模。 */
+const poiRenderBatch = 40;
 
 interface MapMarkerResponse {
   snapshot?: MapMarkerSnapshot;
@@ -66,6 +69,13 @@ export function SearchPageClient({
     () => readAssistantEntryPreference().enabled,
   );
   const trimmedQuery = query.trim();
+  // 站内结果要对全量地点做模糊匹配并重排大列表：用 deferred 值计算，保证输入框始终跟手。
+  const deferredQuery = useDeferredValue(trimmedQuery);
+  const resultQuery = deferredQuery.trim();
+  const resultQueryPending = resultQuery !== trimmedQuery;
+  // 结果先渲染首屏一批，滚动到底部哨兵再增量追加，避免一次挂载上千个结果行阻塞主线程。
+  const [visiblePoiCount, setVisiblePoiCount] = useState(poiRenderBatch);
+  const poiSentinelRef = useRef<HTMLDivElement>(null);
   const wikiSearch = useWikiSearch(trimmedQuery);
   const socialResults = useMemo(() => matchSiteSocialLinks(trimmedQuery), [trimmedQuery]);
 
@@ -171,10 +181,10 @@ export function SearchPageClient({
   }, [trimmedQuery]);
 
   const poiResults = useMemo(
-    () => (trimmedQuery ? filterMapMarkers([...markers, ...playerMarkers], trimmedQuery) : []),
-    [markers, playerMarkers, trimmedQuery],
+    () => (resultQuery ? filterMapMarkers([...markers, ...playerMarkers], resultQuery) : []),
+    [markers, playerMarkers, resultQuery],
   );
-  const normalizedQuery = normalizeTitleForSearch(trimmedQuery);
+  const normalizedQuery = normalizeTitleForSearch(resultQuery);
   const operationResults = useMemo(() => {
     if (!normalizedQuery) {
       return [];
@@ -251,7 +261,10 @@ export function SearchPageClient({
     wiki: wikiResults.length,
   };
   const isLoading =
-    markerStatus === 'loading' || scheduleStatus === 'loading' || wikiSearch.status === 'loading';
+    resultQueryPending ||
+    markerStatus === 'loading' ||
+    scheduleStatus === 'loading' ||
+    wikiSearch.status === 'loading';
   const hasQuery = trimmedQuery.length > 0;
   const shouldShowPoi = activeCategory === 'all' || activeCategory === 'poi';
   const shouldShowSchedules = activeCategory === 'all' || activeCategory === 'schedules';
@@ -259,6 +272,38 @@ export function SearchPageClient({
   const shouldShowServices = activeCategory === 'all' || activeCategory === 'services';
   const shouldShowWiki = activeCategory === 'all' || activeCategory === 'wiki';
   const shouldShowSocial = activeCategory === 'all' || activeCategory === 'services';
+
+  useEffect(() => {
+    setVisiblePoiCount(poiRenderBatch);
+  }, [resultQuery, activeCategory]);
+
+  useEffect(() => {
+    if (visiblePoiCount >= poiResults.length) {
+      return undefined;
+    }
+
+    const sentinel = poiSentinelRef.current;
+    if (!sentinel) {
+      return undefined;
+    }
+
+    // 不支持 IntersectionObserver 的环境直接一次性渲染，保证结果都能访问到。
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisiblePoiCount(poiResults.length);
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisiblePoiCount((current) => current + poiRenderBatch);
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [poiResults.length, visiblePoiCount]);
 
   useEffect(() => {
     if (activeCategory !== 'all' && resultCounts[activeCategory] === 0) {
@@ -302,7 +347,11 @@ export function SearchPageClient({
         </div>
       ) : null}
 
-      <section className="module-panel search-results-panel" aria-labelledby="search-title">
+      <section
+        className="module-panel search-results-panel"
+        aria-labelledby="search-title"
+        aria-busy={isLoading}
+      >
         <div className="section-heading">
           <h1 id="search-title">{t('search.results')}</h1>
           {hasQuery ? (
@@ -387,7 +436,7 @@ export function SearchPageClient({
                 >
                   <h2 id="search-poi-title">{t('search.resultGroup.poi')}</h2>
                   <div className="search-result-list">
-                    {poiResults.map((marker) => {
+                    {poiResults.slice(0, visiblePoiCount).map((marker) => {
                       const thumbnail = marker.imageUrls?.[0] ?? marker.imageUrl;
                       const isPlayer = marker.categoryId === 'player';
                       const iconUrl = isPlayer
@@ -441,6 +490,13 @@ export function SearchPageClient({
                         </Link>
                       );
                     })}
+                    {visiblePoiCount < poiResults.length ? (
+                      <div
+                        className="search-result-sentinel"
+                        ref={poiSentinelRef}
+                        aria-hidden="true"
+                      />
+                    ) : null}
                   </div>
                 </section>
               ) : null}
