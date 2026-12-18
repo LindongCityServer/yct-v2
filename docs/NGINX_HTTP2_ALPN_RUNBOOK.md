@@ -1,0 +1,743 @@
+# Nginx HTTP/2（客户端 ALPN）启用与验收运行手册
+
+- 关联 issue：`yct-v2` #155「[perf] 在生产 Nginx 启用 HTTP/2（客户端侧 ALPN），HTTP/1.1 保留回退」
+- 所属批次：2.34.2 性能治理
+- 变更层：生产宝塔 Nginx vhost（`C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf`）
+- 仓库改动：新增本文档，并在 [SERVER_PRODUCTION_CONFIG_RUNBOOK.md](./SERVER_PRODUCTION_CONFIG_RUNBOOK.md) 增加索引；不改应用代码、不改 `deploy/nginx/yct-root-locations.conf`
+- 窗口关系：与 #150a（Nginx gzip + API 缓存策略）同窗口，**先 gzip、后 h2**，两次独立 reload、两份独立验收记录
+- 最后核对：2026-12-18
+
+## 0. 先看结论
+
+1. 线上仍是 HTTP/1.1 的直接原因是 vhost 的 `listen 443 ssl` 没有携带 HTTP/2：
+   - 仓库里的 [deploy/nginx/yct-root-locations.conf](../deploy/nginx/yct-root-locations.conf) 只是被 include 的 location 片段，第 1 行已注明 `This file is included inside the existing server block`，本身没有 `server` / `listen` / `ssl_certificate`。
+   - 三处反代到 Node 的 `proxy_http_version 1.1;`（[第 5、25、56 行](../deploy/nginx/yct-root-locations.conf#L5)）只决定 **Nginx → Node** 的协议，与浏览器协商 h2 无关，本次不改。
+2. 本次只改 vhost 的监听协议，不改证书、DNS、Node 进程、`.yct-data`、应用代码；唯一可回滚变更，符合 [SERVER_PRODUCTION_CONFIG_RUNBOOK.md 第 22–23 行](./SERVER_PRODUCTION_CONFIG_RUNBOOK.md#L22-L23) 的「一次只做一个可回滚变更」。
+3. 必须保留 `Host`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`X-Forwarded-Port`。YCT 的登录回跳地址由 [request-site-url.ts 第 4–30、90–107、133–160 行](../apps/web/lib/request-site-url.ts#L4-L30) 优先按这些转发头推导；丢失后 `redirect_uri` 会退回 `127.0.0.1:3300`，ldpass OAuth 回跳直接断。
+4. **原 issue 的 SSE 验收有两处不可执行，本文已修正**：
+   - `X-Accel-Buffering` 会被 Nginx 作为内部指令消费，**不会转发给客户端**。在客户端 `grep x-accel-buffering` 必然失败，不能作为「代理没有忽略该头」的证据。
+   - 原第 3 步在 curl 已经结束后再采样文件大小，文件不再增长，必然得到 `growth_events=0`。采样必须与 curl **并发**执行。
+5. **SSE 必须同时验收 h2 和 h1**。实验室实测（Nginx 1.26.3）：`proxy_buffering on` + `proxy_ignore_headers X-Accel-Buffering` 时，h1 客户端被整段缓冲（`ttfb ≈ total`、`growth_events=1`），h2 客户端仍按块到达。只测 h2 会漏掉 h1 回退路径的缓冲故障。
+6. 证书续期是本次最高风险的「静默回退」：宝塔按模板重写 vhost 时，手写的 `http2` 指令可能被清除，站点仍返回 200，只是退回 HTTP/1.1。优先用宝塔面板的 HTTP/2 开关；nginx ≥ 1.25.1 可把 `http2 on;` 放进不被续期模板重写的 server 级 include；无论哪种，续期后 24 小时内必须复跑第 7 节验收。
+
+## 1. 变更边界与文件所有权
+
+| 项目                         | 归属           | 文件/位置                                                                     | 本次是否改动                   |
+| ---------------------------- | -------------- | ----------------------------------------------------------------------------- | ------------------------------ |
+| h2 监听                      | 本任务         | `C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf`                       | 是（仅 `listen` / `http2` 行） |
+| 续期安全的 server 级 include | 本任务         | `C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top\http2.conf`（可选）         | 视现场 include 结构            |
+| SSE 兜底 location            | 本任务         | 同上 proxy 目录的独立 include（仅在验收失败时）                               | 条件性                         |
+| gzip / API 缓存 location     | #150a          | `deploy/nginx/yct-root-locations.conf`、生成的 `yct-api-cache-locations.conf` | **否，禁止改**                 |
+| `proxy_http_version 1.1`     | 仓库既有       | `deploy/nginx/yct-root-locations.conf` 第 5、25、56 行                        | **否**                         |
+| 应用代码 / Node 进程 / 数据  | 其他任务       | `apps/web`、`.yct-data`                                                       | **否**                         |
+| upstream keepalive           | 后续独立 issue | 需改三处 `proxy_pass` 目标，必然触碰 #150a 的文件                             | **否，本次不做**               |
+
+窗口顺序：
+
+1. #150a 先落 gzip 与缓存策略，按它的验收确认大 JSON 出现 `Content-Encoding: gzip`，记录基线。
+2. 本任务再开 h2，只 reload 一次，立即跑第 7.1–7.5 节。
+3. 同一天内跑第 7.6 节 SSE（h2 + h1）。
+4. 24 小时后统计 h2 占比与首屏指标；需要 `$server_protocol` 日志字段时单独再开一个变更窗口，不与本次 reload 合并。
+
+不要在同一个 `nginx -t` / reload 里同时改 gzip、h2、日志格式或 upstream keepalive：任何一项失败都会让回滚点失去意义。
+
+本次明确不改：三处 `proxy_http_version 1.1`（也不改成 1.0）、`output: 'standalone'`、证书与 DNS、Node 进程、`.yct-data`、静态资源直出策略。
+
+## 2. 前置只读核对
+
+以下命令均在服务器上执行，不打印证书私钥或环境变量。
+
+### 2.1 Nginx 版本与 h2 模块
+
+```powershell
+# 以现场实际路径为准，宝塔通常是 C:\BtSoft\nginx\nginx.exe
+$nginx = 'C:\BtSoft\nginx\nginx.exe'
+& $nginx -v
+& $nginx -V 2>&1 | Select-String -Pattern 'nginx version|http_v2_module|http_ssl_module|prefix'
+```
+
+通过条件：
+
+- `-V` 输出包含 `--with-http_v2_module`（宝塔默认包含）。
+- 记录版本号，决定写法：
+  - **≥ 1.25.1**：用 `http2 on;`；`listen ... http2` 已废弃，会出现 warning。
+  - **< 1.25.1**：只能用 `listen 443 ssl http2;`，没有 `http2` 独立指令。
+
+### 2.2 生效配置快照
+
+```powershell
+$ts = Get-Date -Format 'yyyyMMdd-HHmmss'
+$snapshot = "C:\wwwroot\_yct-nginx-backups\effective-$ts.conf"
+New-Item -ItemType Directory -Force (Split-Path $snapshot) | Out-Null
+& $nginx -T 2>&1 | Set-Content -Encoding utf8 $snapshot
+Select-String -Path $snapshot -Pattern 'listen\s+.*443|http2|ssl_certificate|proxy_ignore_headers|proxy_set_header\s+(Host|X-Forwarded)'
+```
+
+确认：
+
+- `listen 443 ssl`（或 `listen 443 ssl http2`）只出现一次；不要出现两条同地址同端口的 `listen`。
+- vhost 中 `Host` / `X-Forwarded-*` 六行仍在，三处 location 都要有（[片段第 6–11、26–31、57–62 行](../deploy/nginx/yct-root-locations.conf#L6-L11)）。
+- 记录 vhost 是否包含 server 级 `include`，例如：
+  `include C:/BtSoft/nginx/conf/proxy/yct.shangxiaoguan.top/*.conf;`
+  这决定第 4.2 节能否使用续期安全的 include。
+- 记录 `proxy_ignore_headers` 是否出现、在哪个层级；第 5 节要用。
+
+### 2.3 证书续期方式
+
+在宝塔「网站 → 设置 → SSL」确认：
+
+- 证书是 Let's Encrypt 自动续期、手动上传，还是 DNS 验证。
+- 上次续期时间、下次续期时间。
+- 面板是否有「HTTP/2」开关（宝塔不同版本位置不同，通常在 SSL 页）。
+- 记录 vhost 文件哈希与修改时间：
+
+```powershell
+Get-FileHash 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' | Format-List
+Get-Item 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' | Select-Object LastWriteTime, Length
+```
+
+> 宝塔续期是否重写 vhost 取决于面板版本与证书申请方式，**必须现场确认**，不能凭印象。确认方法：续期前后比较上面的哈希；若变化，立刻 diff 并检查 `http2` 是否还在。
+
+### 2.4 #150a 前置
+
+在 #150a 合入并验收后确认：
+
+```bash
+# 任选一个公开只读大 JSON 接口，确认已经压缩
+curl -sS -D - -o /dev/null 'https://yct.shangxiaoguan.top/api/map/markers' \
+  | grep -i -E '^HTTP/|content-encoding|cache-control|vary'
+```
+
+通过条件：出现 `content-encoding: gzip`（或 br），且缓存头符合 #150a 的策略。**未通过就不要进入 h2 窗口**，否则协议与压缩两个变量混在一起，无法判断收益与回滚责任。
+
+### 2.5 基线记录
+
+开 h2 前记录一次 h1 基线，便于 24 小时后对比：
+
+```bash
+ORIGIN=https://yct.shangxiaoguan.top
+curl -sS -o /dev/null -w 'http_version=%{http_version}\n' "$ORIGIN/"
+curl -sS -o /dev/null -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' "$ORIGIN/"
+```
+
+同时记录第 7.6 节的 SSE h1 基线（当前只有 h1）。如果 h1 基线本身就被缓冲，先修 SSE，再开 h2。
+
+## 3. Stage 1：vhost 开 HTTP/2
+
+### 3.1 备份
+
+备份放在**部署根目录之外、Nginx include 树之外**，避免发版清目录或被 Nginx 误加载：
+
+```powershell
+$ts = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backup = "C:\wwwroot\_yct-nginx-backups\http2-$ts"
+New-Item -ItemType Directory -Force $backup | Out-Null
+Copy-Item 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' $backup -Force
+Copy-Item 'C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top' $backup -Recurse -Force
+Get-ChildItem $backup -Recurse | Select-Object FullName, Length
+```
+
+备份结构沿用 [prepare-yct-root-migration.ps1 第 243–251 行](../scripts/prepare-yct-root-migration.ps1#L243-L251)：vhost 单文件 + proxy 目录递归。确认备份可读后再改。
+
+### 3.2 首选：宝塔面板开关
+
+优先级最高，因为续期模板会保留面板自己写入的指令：
+
+1. 宝塔 → 网站 → `yct.shangxiaoguan.top` → 设置 → SSL。
+2. 打开「HTTP/2」开关，保存。
+3. 面板通常会自动 `nginx -t` 并 reload；确认没有报错。如果面板只写了配置没有 reload，手动执行第 3.4 节。
+4. 跳到第 3.4 节做校验。
+
+如果面板没有该开关，或保存后配置没有变化，走下节手工改法。
+
+### 3.3 手工改法（按版本二选一）
+
+只改 `listen` 附近，不重写 server 块，不删除 `server_name`、`ssl_certificate`、`ssl_certificate_key`、`include`、日志行。
+
+**nginx ≥ 1.25.1（推荐写法）**
+
+```diff
+ server {
+     listen 443 ssl;
++    http2 on;
+     server_name yct.shangxiaoguan.top;
+```
+
+- `http2 on;` 放在 `server` 上下文，作用域只影响本站。
+- 不要同时写 `listen 443 ssl http2;`，避免重复启用和废弃警告。
+- 如果还有 `listen [::]:443 ssl;`，`http2 on;` 一次即可覆盖 IPv4/IPv6。
+
+**nginx < 1.25.1**
+
+```diff
+-    listen 443 ssl;
++    listen 443 ssl http2;
+```
+
+- 同地址同端口只能有一条 `listen`；不要在下面再补一条 `listen 443 ssl http2;`。
+- 如果存在 IPv6 `listen [::]:443 ssl;`，两条都要加 `http2`。
+- 该版本没有 `http2 on;`，写了会 `unknown directive`。
+
+### 3.4 校验与 reload
+
+```powershell
+$nginx = 'C:\BtSoft\nginx\nginx.exe'
+& $nginx -t
+# 只有 -t 成功才继续
+& $nginx -s reload
+```
+
+要求：
+
+- 先 `-t`，失败就恢复备份，不要 reload。
+- 只 `reload`，不 `restart`；同机可能有其他站点，restart 会中断全部连接。
+- reload 后 10 秒内完成第 3.5 节；任一失败立即执行第 6 节回滚。
+
+### 3.5 立即验收
+
+按顺序执行第 7.1、7.2、7.3、7.5 节：
+
+1. ALPN 必须是 `h2`。
+2. `%{http_version}` 必须是 `2`。
+3. `--http1.1` 仍返回 `HTTP/1.1 200`。
+4. `/api/auth/ldpass/start` 的 `redirect_uri` 必须是公网 `https://yct.shangxiaoguan.top/auth/ldpass/callback`，且不含 `:3300`、`127.0.0.1`、`localhost`。
+
+这四项任一失败，说明协议或转发头已经影响业务，直接回滚，不要继续 SSE 验收。
+
+## 4. 证书续期重写风险与处置
+
+### 4.1 风险机制
+
+- 宝塔的 Let's Encrypt 续期会按自己的模板重写 `vhost/*.conf`。手工插在 `listen` 行上的 `http2` 标记，或独立的 `http2 on;` 行，都可能被覆盖。
+- 失败是**静默的**：站点照常 200，证书正常，只是浏览器退回 HTTP/1.1；Nginx error log 通常没有报错。
+- 唯一可靠的发现方式是主动验收：ALPN 与 `%{http_version}`。
+
+### 4.2 三种处置（按优先级）
+
+**方案 A：宝塔面板 HTTP/2 开关（首选）**
+
+面板模板自己输出 `http2`，续期时一般会保留。适用所有 nginx 版本，缺点是依赖面板版本；需要现场确认开关存在且保存后 `nginx -T` 能看到。
+
+**方案 B：nginx ≥ 1.25.1，把 `http2 on;` 放进 server 级 include（推荐的手工替代）**
+
+前提：`nginx -T` 显示 vhost 的 `include` 位于 `server { }` 内，且 include 的目录不被续期模板重写。
+
+```nginx
+# C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top\http2.conf
+http2 on;
+```
+
+vhost 只保留原有的 `include`，不再手写 `http2 on;`。这样续期重写 vhost 时，include 文件仍在。
+
+注意：
+
+- 如果 include 位于 `http { }` 层而不是 `server { }` 层，`http2 on;` 会作用于该 Nginx 上所有 SSL server。除非确认全部站点都要开 h2，否则不要这样做。
+- 确认现有 include 是通配符（`*.conf`）还是具体文件名。若是具体文件名，`http2.conf` 不会被自动加载：要么写入那个已被 include 的文件，要么在 vhost 增加一行 include（这一行仍可能被续期重写）。
+- `http2 on;` 在 `http` 和 `server` 上下文都合法，但不要写在 `location` 里。
+- 不要与面板开关或 `listen ... http2` 同时启用；先用 `nginx -T` 确认当前是否已有 h2 指令，二选一。
+
+**方案 C：nginx < 1.25.1（只能改 listen 行）**
+
+- 该版本没有独立 `http2` 指令，`listen 443 ssl http2;` 必须写在 vhost 的 `listen` 行上；无法用独立 include 规避重写。
+- 处置：优先用面板开关；没有开关时，接受「续期后重新应用」的运维动作，并把它写进证书续期 SOP。
+- 不要为了规避重写去写第二条 `listen`，Nginx 会报 `duplicate listen options` 或行为不确定。
+
+### 4.3 续期后 24 小时巡检
+
+每次证书续期后 24 小时内执行：
+
+```powershell
+$vhost = 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf'
+Get-FileHash $vhost | Format-List
+& 'C:\BtSoft\nginx\nginx.exe' -T 2>&1 | Select-String -Pattern 'listen\s+.*443|http2'
+$version = & curl.exe -s -o NUL -w '%{http_version}' https://yct.shangxiaoguan.top/
+if ($version -ne '2') { throw "HTTP/2 lost after certificate renewal: $version" }
+```
+
+然后再跑第 7.1、7.2、7.3、7.5、7.6 节。建议把上面的 `%{http_version}` 检查接入现有运维巡检（与 [check-web-deployment-smoke.ps1](../scripts/check-web-deployment-smoke.ps1) 同源），阈值 `2`，失败告警。
+
+### 4.4 风险清单
+
+| 风险                                           | 级别 | 触发信号                                            | 处置                                                                        |
+| ---------------------------------------------- | ---- | --------------------------------------------------- | --------------------------------------------------------------------------- |
+| vhost 语法/证书错误导致全站 502 或不可达       | 阻断 | `nginx -t` 失败，或 reload 后全站 5xx               | 改前备份、先 `-t`、只 reload；恢复备份                                      |
+| 证书续期重写 vhost，`http2` 被静默清除         | 高   | 续期后 ALPN/`%{http_version}` 退回 1.1，站点仍 200  | 面板开关或 server 级 include；续期后 24h 巡检                               |
+| 宝塔面板保存覆盖手写 `http2` 行                | 高   | 面板保存后 `nginx -T` 看不到 h2                     | 用面板开关；记录哈希；保存后复跑验收                                        |
+| SSE 被整段缓冲                                 | 高   | h1 或 h2 `ttfb ≈ total`、`growth_events < 2`        | 移除 `proxy_ignore_headers X-Accel-Buffering`；必要时 `proxy_buffering off` |
+| 丢失 Host/`X-Forwarded-*`，ldpass OAuth 回跳断 | 高   | `redirect_uri` 出现 `:3300`/`127.0.0.1`/`localhost` | 只改 listen/http2 行；立即恢复备份                                          |
+| h2 打开后上游连接耗尽（未配 keepalive）        | 中   | Node `EMFILE`/`EADDRNOTAVAIL`，大量 `TIME_WAIT`     | 记录并另开 upstream keepalive issue；必要时先关 h2                          |
+| 静态资源仍经 Node，h2 收益被上游吞吐限制       | 中   | h2 生效但 LCP 无改善                                | 与 `/_next/static` 直出解耦，另开 issue                                     |
+| 旧客户端/中间设备不支持 h2                     | 低   | 少量握手失败                                        | h1 并存，ALPN 自动降级，无需回滚                                            |
+| gzip 误伤 SSE                                  | 低   | SSE 出现 `Content-Encoding`                         | 确认 `gzip_types` 不含 `text/event-stream`，或 chat location `gzip off`     |
+
+## 5. Stage 2：SSE 保真
+
+### 5.1 默认行为与判定
+
+应用已经在 [chat/route.ts 第 98–103 行](../apps/web/app/api/assistant/chat/route.ts#L98-L103) 固定下发：
+
+```text
+Content-Type: text/event-stream; charset=utf-8
+Cache-Control: no-store, no-transform
+X-Accel-Buffering: no
+```
+
+Nginx 默认会识别 `X-Accel-Buffering: no` 并关闭该响应的缓冲，**但前提是当前 location/server 没有配置 `proxy_ignore_headers X-Accel-Buffering`**。
+
+判定顺序：
+
+1. 源站直连 `http://127.0.0.1:3300/api/assistant/chat`，确认响应头有 `X-Accel-Buffering: no`（第 7.6.1 节）。
+2. `nginx -T` 确认 chat 路径没有 `proxy_ignore_headers X-Accel-Buffering`（第 7.4 节）。
+3. 通过 Nginx 分别用 h2 和 h1 测时序与文件增长（第 7.6.3–7.6.5 节）。
+4. 客户端**不要**断言 `x-accel-buffering`：Nginx 会消费该头，不会转发。实验室已复现：源站有、经 Nginx 后消失。
+
+### 5.2 只在验收失败时加 location
+
+如果 h1 或 h2 的 `ttfb` / 增长判定失败，并且确认不是模型一次吐完，再加兜底。放在本任务拥有的 server 级 include（不要改 `deploy/nginx/yct-root-locations.conf`，那是 #150a 的文件）：
+
+```nginx
+location = /api/assistant/chat {
+    proxy_pass http://127.0.0.1:3300;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Port $server_port;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_buffering off;
+    proxy_read_timeout 300s;
+    gzip off;
+}
+```
+
+要点：
+
+- **不要**写 `proxy_ignore_headers X-Accel-Buffering`；它会让应用下发的 `no` 失效。
+- 必须把六行转发头一并写上。location 不会继承另一个 location 的 `proxy_set_header`，漏掉会让该路径的站点来源与客户端 IP 推导退化。
+- `proxy_read_timeout 300s` 只在模型长回答会超过默认 60 秒时添加；它不是 h2 的必要条件。
+- `gzip off;` 防止 #150a 的 gzip 规则误伤 SSE；如果 #150a 的 `gzip_types` 明确不含 `text/event-stream`，这一行可以省略。
+- `location =` 是精确匹配，不会与 #150a 的公开 API 前缀 location 冲突；`/api/assistant/chat` 属于私有接口，本来就不在公开 gzip 白名单。
+
+### 5.3 与 gzip 的交互
+
+- SSE 响应不应出现 `Content-Encoding`。压缩会引入缓冲，破坏逐块到达。
+- 检查 `nginx -T` 中的 `gzip_types` 不包含 `text/event-stream`，也不要使用 `gzip_types *`。
+- 如果 #150a 使用 `gzip on` 在 server/http 层，本节的 `gzip off;` 只影响 chat 路径，不影响其他 API。
+
+## 6. 回滚
+
+### 6.1 触发条件
+
+出现任一情况立即回滚：
+
+- `nginx -t` 失败，或 reload 后全站 5xx / 502。
+- ALPN 不是 `h2`，或 `%{http_version}` 不是 `2`，且确认不是证书/客户端问题（说明改动未生效，先回滚再排查）。
+- `/api/auth/ldpass/start` 的 `redirect_uri` 出现 `:3300`、`127.0.0.1`、`localhost`，或不是公网回调（OAuth 会断）。
+- `Set-Cookie: yct.ldpass_state=...` 丢失 `Secure` / `HttpOnly`（说明 `X-Forwarded-Proto` 可能丢失）。
+- SSE 在 h1 或 h2 下 `ttfb ≈ total` 且 `growth_events < 2`，按第 5.2 节加 location 后仍失败。
+- 证书续期后 h2 静默消失，且面板/巡检无法在当日恢复。
+
+### 6.2 快速回滚（只改了一行）
+
+```powershell
+# 删除 http2 on; 或把 listen 443 ssl http2; 改回 listen 443 ssl;
+& 'C:\BtSoft\nginx\nginx.exe' -t
+& 'C:\BtSoft\nginx\nginx.exe' -s reload
+```
+
+面板开关：关闭 HTTP/2，保存，确认面板自动 reload。
+
+### 6.3 完整回滚（恢复备份）
+
+```powershell
+$backup = 'C:\wwwroot\_yct-nginx-backups\http2-<ts>'
+$proxyLive = 'C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top'
+$proxyBackup = Join-Path $backup 'yct.shangxiaoguan.top'
+
+Copy-Item (Join-Path $backup 'yct.shangxiaoguan.top.conf') 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' -Force
+
+if (Test-Path $proxyBackup) {
+  # 先删掉本次可能新增的两个 include，再把备份内容覆盖回 live 目录。
+  # 不要直接 Copy-Item 整个目录到已存在的 live 目录，否则会嵌套成 yct...\yct...。
+  Remove-Item (Join-Path $proxyLive 'http2.conf'), (Join-Path $proxyLive 'sse.conf') -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $proxyBackup '*') $proxyLive -Recurse -Force
+}
+
+& 'C:\BtSoft\nginx\nginx.exe' -t
+& 'C:\BtSoft\nginx\nginx.exe' -s reload
+```
+
+如果本次没有新增 include 文件，只恢复了 vhost 的 `listen` / `http2` 行，用第 6.2 节的快速回滚即可，不需要动 proxy 目录。
+
+### 6.4 回滚后验收
+
+1. `curl -sSI --http1.1 https://yct.shangxiaoguan.top/ | head -1` 返回 `HTTP/1.1 200`。
+2. `/api/auth/ldpass/start` 的 `redirect_uri` 回到公网回调。
+3. h1 SSE 的 `ttfb < total * 0.8` 且 `growth_events >= 2`（回到开 h2 前基线）。
+4. 不需要重启 Node、不需要恢复 `.yct-data`；本次变更没有数据面。
+
+## 7. 验收命令
+
+以下 bash 命令在 Git Bash、WSL 或 Linux 跳板机执行。生产机若不安装 bash，可用 PowerShell 执行 7.1–7.5，Node 22 已随应用部署，可替代 `openssl`。
+
+### 7.0 变量
+
+```bash
+ORIGIN=https://yct.shangxiaoguan.top
+HOST=yct.shangxiaoguan.top
+
+# 问一问登录门禁用 yct.account_snapshot（apps/web/lib/yct-session.ts 第 8 行），
+# 不是 ldpass_session，也不是 issue 原文里的 yct_session。
+# 二选一：登录 Cookie，或 BYOK Key；两个都留空会返回 401。
+COOKIE=''          # 例：yct.account_snapshot=<从已登录浏览器复制>
+PROVIDER_KEY=''    # BYOK 时填写；填写后可不带 COOKIE
+
+AUTH_ARGS=()
+if [ -n "$COOKIE" ]; then
+  AUTH_ARGS+=(-H "Cookie: $COOKIE")
+fi
+if [ -n "$PROVIDER_KEY" ]; then
+  AUTH_ARGS+=(-H "x-yct-provider-key: $PROVIDER_KEY")
+fi
+```
+
+说明：
+
+- `/api/assistant/chat` 的登录门禁见 [route.ts 第 125、169–177 行](../apps/web/app/api/assistant/chat/route.ts#L125)：匿名且无 Key 返回 401，测不到流式行为。
+- 如果使用嵌入模式 Cookie（`yct.account_snapshot_embed`），还需要带本站 `Origin`，否则会返回 403 `cross_site_embed`；验收建议用普通登录 Cookie 或 BYOK。
+- 不要把占位文本留在 `COOKIE` 里直接运行；非 ASCII 的占位值可能让 curl 拒绝构造请求头。
+
+### 7.1 ALPN 协商
+
+```bash
+openssl s_client -alpn h2 -connect "$HOST:443" -servername "$HOST" </dev/null 2>/dev/null \
+  | grep -E 'ALPN protocol|No ALPN'
+```
+
+通过条件：输出 `ALPN protocol: h2`。
+
+失败形态：`No ALPN negotiated` 或 `ALPN protocol: http/1.1`。
+
+Node 22 替代（Windows 无 openssl 时）：
+
+```bash
+node -e "const tls=require('node:tls');const h=process.argv[1];const s=tls.connect({host:h,port:443,servername:h,ALPNProtocols:['h2','http/1.1']},()=>{console.log('alpn='+(s.alpnProtocol||'none'));s.end();process.exit(s.alpnProtocol==='h2'?0:1)})" "$HOST"
+```
+
+通过条件：`alpn=h2`，退出码 0。
+
+### 7.2 协议版本号
+
+```bash
+curl -sS -o /dev/null -w 'http_version=%{http_version}\n' "$ORIGIN/"
+curl -sSI --http2 "$ORIGIN/" | head -1
+```
+
+通过条件：`http_version=2`，首行 `HTTP/2 200`。
+
+注意：`curl --http2` 在服务端不支持 h2 时会**静默回退**到 1.1，命令本身不报错。必须同时看 `%{http_version}` 或首行，不能只看 curl 是否成功。
+
+### 7.3 HTTP/1.1 回退
+
+```bash
+curl -sSI --http1.1 "$ORIGIN/" | head -1
+curl -sS -o /dev/null -w 'http_version=%{http_version}\n' --http1.1 "$ORIGIN/"
+```
+
+通过条件：`HTTP/1.1 200` 且 `http_version=1.1`。这证明没有误关 h1，旧客户端仍可用。
+
+### 7.4 生效配置审计
+
+```bash
+# 在服务器上执行；若 nginx 不在 PATH，用 C:\BtSoft\nginx\nginx.exe -T
+nginx -T > /tmp/yct-nginx-effective.conf
+
+grep -nE 'listen\s+.*443|http2' /tmp/yct-nginx-effective.conf
+grep -n -i 'proxy_ignore_headers' /tmp/yct-nginx-effective.conf
+grep -nE 'proxy_set_header\s+(Host|X-Forwarded-Host|X-Forwarded-Proto|X-Forwarded-Port)' /tmp/yct-nginx-effective.conf
+grep -n 'gzip_types' /tmp/yct-nginx-effective.conf
+```
+
+通过条件：
+
+- 443 的每条 `listen` 只出现一次；IPv4 + IPv6 各一条属正常，不能出现同地址同端口的重复 `listen`。h2 已在新语法 server 级 `http2 on;` 或旧语法 `listen ... http2` 中启用。
+- chat 路径没有 `proxy_ignore_headers X-Accel-Buffering`。
+- 三处反代都有 `Host`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`X-Forwarded-Port`。
+- `gzip_types` 不含 `text/event-stream`。
+
+### 7.5 OAuth 回跳与转发头
+
+不登录也能验证：`/api/auth/ldpass/start` 会 302 到 ldpass 登录页，`redirect_uri` 参数就是 YCT 的回调地址。解析它即可判断 Host/Forwarded 头是否完整。
+
+```bash
+LOCATION=$(curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
+  | awk 'BEGIN{IGNORECASE=1} /^location:/{sub(/^[^:]+:[[:space:]]*/,""); sub(/\r$/,""); print; exit}')
+
+echo "location=$LOCATION"
+
+EXPECTED_ORIGIN="$ORIGIN" node -e '
+const location = process.argv[1];
+const expected = process.env.EXPECTED_ORIGIN;
+if (!location) { console.error("FAIL: no Location header"); process.exit(1); }
+const login = new URL(location);
+const redirectUri = login.searchParams.get("redirect_uri");
+console.log("login_host=" + login.host);
+console.log("redirect_uri=" + redirectUri);
+if (!redirectUri) { console.error("FAIL: missing redirect_uri"); process.exit(1); }
+const callback = new URL(redirectUri);
+const expectedUrl = new URL(expected);
+if (callback.origin !== expectedUrl.origin || callback.pathname !== "/auth/ldpass/callback") {
+  console.error("FAIL: redirect_uri is not the public callback"); process.exit(1);
+}
+if (/:3300|127\.0\.0\.1|localhost/i.test(redirectUri)) {
+  console.error("FAIL: redirect_uri contains an internal host/port"); process.exit(1);
+}
+console.log("PASS: redirect_uri=" + callback.origin + callback.pathname);
+' "$LOCATION"
+```
+
+通过条件：`PASS: redirect_uri=https://yct.shangxiaoguan.top/auth/ldpass/callback`。
+
+补充检查安全 Cookie：
+
+```bash
+curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
+  | grep -i '^set-cookie: yct\.ldpass_state='
+```
+
+通过条件：包含 `Secure` 和 `HttpOnly`。若丢失 `Secure`，优先检查 `X-Forwarded-Proto` 是否还在（[request-site-url.ts 第 32–41 行](../apps/web/lib/request-site-url.ts#L32-L41) 与 [start/route.ts 第 42–49 行](../apps/web/app/api/auth/ldpass/start/route.ts#L42-L49)）。
+
+### 7.6 SSE 未被整段缓冲
+
+#### 7.6.1 源站响应头（在服务器上执行，直连 Node，绕过 Nginx）
+
+```bash
+curl -sS -N --max-time 300 -D - -o /dev/null \
+  -H 'Content-Type: application/json' \
+  "${AUTH_ARGS[@]}" \
+  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
+  http://127.0.0.1:3300/api/assistant/chat \
+  | grep -i -E '^HTTP/|content-type|x-accel-buffering|cache-control'
+```
+
+通过条件：
+
+- `HTTP/1.1 200`（这是直连 Node，不是公网协议）。
+- `content-type: text/event-stream; charset=utf-8`。
+- `x-accel-buffering: no`。
+- `cache-control: no-store, no-transform`。
+
+若这里没有 `x-accel-buffering: no`，问题在应用或构建版本，不在 Nginx；不要继续改代理。
+
+#### 7.6.2 经 Nginx 的客户端可见头
+
+```bash
+curl -sS -N --http2 --max-time 300 -D /tmp/yct-sse.headers -o /dev/null \
+  -H 'Content-Type: application/json' \
+  "${AUTH_ARGS[@]}" \
+  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
+  "$ORIGIN/api/assistant/chat"
+
+grep -i -E '^HTTP/|content-type|cache-control|content-encoding|x-accel-buffering' /tmp/yct-sse.headers
+```
+
+通过条件：
+
+- `HTTP/2 200`。
+- `content-type: text/event-stream; charset=utf-8`。
+- **没有** `content-encoding`。
+- **不要**要求出现 `x-accel-buffering`：Nginx 已消费该头，客户端看不到是正常的。它的生效证据是下面 7.6.3–7.6.5 的时序与增长。
+
+#### 7.6.3 h2 时序判定
+
+```bash
+STATS=$(curl -sS -N --http2 --max-time 300 -o /tmp/yct-sse-h2.body \
+  -H 'Content-Type: application/json' \
+  "${AUTH_ARGS[@]}" \
+  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
+  -w '%{http_version} %{time_starttransfer} %{time_total}' \
+  "$ORIGIN/api/assistant/chat")
+
+echo "$STATS"
+echo "$STATS" | awk '{printf "http_version=%s ttfb=%.3f total=%.3f\n",$1,$2,$3; exit !($1==2 && $2 < $3*0.8)}'
+grep -c '^data:' /tmp/yct-sse-h2.body
+```
+
+通过条件：
+
+- `http_version=2`。
+- `ttfb < total * 0.8`（例如 `ttfb=0.8`、`total=3.0`）。
+- `grep -c '^data:'` ≥ 3。
+
+如果 `ttfb ≈ total`，先确认不是「意图预检直出」或模型一次吐完：换一个明确要求长回答的问题；仍失败才按第 5.2 节加 `proxy_buffering off`。
+
+#### 7.6.4 h1 时序判定（必需）
+
+```bash
+STATS=$(curl -sS -N --http1.1 --max-time 300 -o /tmp/yct-sse-h1.body \
+  -H 'Content-Type: application/json' \
+  "${AUTH_ARGS[@]}" \
+  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
+  -w '%{http_version} %{time_starttransfer} %{time_total}' \
+  "$ORIGIN/api/assistant/chat")
+
+echo "$STATS"
+echo "$STATS" | awk '{printf "http_version=%s ttfb=%.3f total=%.3f\n",$1,$2,$3; exit !($1=="1.1" && $2 < $3*0.8)}'
+grep -c '^data:' /tmp/yct-sse-h1.body
+```
+
+通过条件：`http_version=1.1`、`ttfb < total * 0.8`、`data:` ≥ 3。
+
+这一步不能省：实验室证实 h1 才会暴露 `proxy_buffering on + proxy_ignore_headers` 的整段缓冲，h2 可能看起来正常。
+
+#### 7.6.5 文件增长采样（与 curl 并发）
+
+下面的循环在 curl 运行期间每 0.2 秒记录一次文件大小；curl 结束后再补一条。**不要**在 curl 结束后才启动采样，那样文件不再增长，必然误判。
+
+```bash
+BODY='{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}'
+OUT=/tmp/yct-sse-growth.body
+SIZE=/tmp/yct-sse-growth.size
+: > "$OUT"
+: > "$SIZE"
+
+curl -sS -N --http2 --max-time 300 \
+  -H 'Content-Type: application/json' \
+  "${AUTH_ARGS[@]}" \
+  -d "$BODY" \
+  -o "$OUT" \
+  -w 'http_version=%{http_version} ttfb=%{time_starttransfer} total=%{time_total}\n' \
+  "$ORIGIN/api/assistant/chat" &
+cpid=$!
+
+while kill -0 "$cpid" 2>/dev/null; do
+  size=$(stat -c %s "$OUT" 2>/dev/null || echo 0)
+  printf '%s %s\n' "$(date +%s.%N)" "$size" >> "$SIZE"
+  sleep 0.2
+done
+wait "$cpid"
+curl_rc=$?
+size=$(stat -c %s "$OUT" 2>/dev/null || echo 0)
+printf '%s %s\n' "$(date +%s.%N)" "$size" >> "$SIZE"
+
+awk 'NR>1 && $2>prev {grow++} {prev=$2} END {print "growth_events=" grow+0}' "$SIZE"
+grep -c '^data:' "$OUT"
+echo "curl_exit=$curl_rc"
+```
+
+通过条件：
+
+- `growth_events >= 2`（响应体在请求期间至少增长两次）。
+- `data:` ≥ 3。
+- `curl_exit=0`。
+
+对 h1 再跑一遍，把 `--http2` 换成 `--http1.1`，输出文件换名。两次都必须通过。
+
+#### 7.6.6 h2 与 h1 对照（可选）
+
+同一网络、同一问题、各跑 3 次取中位数：
+
+```bash
+for proto in --http2 --http1.1; do
+  for i in 1 2 3; do
+    curl -sS -N "$proto" --max-time 300 -o /dev/null \
+      -H 'Content-Type: application/json' \
+      "${AUTH_ARGS[@]}" \
+      -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 3 段介绍雨城通。"}]}' \
+      -w "$proto run=$i ttfb=%{time_starttransfer} total=%{time_total}\n" \
+      "$ORIGIN/api/assistant/chat"
+  done
+done
+```
+
+判断：h2 的 `ttfb` 不应比 h1 差 50ms 以上；若 h2 明显更慢，先查上游吞吐和是否仍逐请求建连（upstream keepalive 是后续独立 issue）。
+
+### 7.7 一次性汇总（复制到运维台账）
+
+```text
+任务：Nginx HTTP/2（客户端 ALPN）
+窗口：<日期 时间>  执行人：<>
+Nginx 版本/模块：<version> / http_v2_module=<yes|no>
+vhost：C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf
+备份：C:\wwwroot\_yct-nginx-backups\http2-<ts>
+改动：<面板开关 | http2 on | listen ... http2>
+ALPN：<h2 | http/1.1 | none>
+http_version：<2 | 1.1>
+h1 回退：<HTTP/1.1 200 | 失败>
+redirect_uri：<https://.../auth/ldpass/callback | 失败>
+Set-Cookie Secure：<yes | no>
+SSE h2：ttfb=<>, total=<>, growth=<>, data=<>
+SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
+证书续期方式/下次续期：<>
+回滚点：<备份目录 | 不适用>
+未执行：<未 restart、未改 Node、未改数据、未改 location 片段>
+```
+
+## 8. 与 #150a / 2.34.2 的窗口编排
+
+| 时间               | 动作                           | 责任人      | 验收                                                 | 回滚点           |
+| ------------------ | ------------------------------ | ----------- | ---------------------------------------------------- | ---------------- |
+| T-1                | #150a 合入 gzip/缓存改动       | #150a owner | 大 JSON 出现 `Content-Encoding`，公开 API 缓存头正确 | #150a 自己的备份 |
+| T0                 | 本手册 Stage 1 开 h2           | 本任务      | 7.1–7.5                                              | `http2-<ts>`     |
+| T0+30m             | SSE h2 + h1                    | 本任务      | 7.6                                                  | 同上             |
+| T+24h              | h2 占比、LCP/Load、h1 回退抽检 | 质量与发布  | 7.7 记录                                             | 同上             |
+| 每次证书续期后 24h | 续期巡检                       | 运维        | 7.1/7.2/7.3/7.5/7.6                                  | 续期前快照       |
+
+文件所有权再确认：
+
+- #150a 改 `deploy/nginx/yct-root-locations.conf` 与生成的公开 API location；本任务**不碰**这些文件。
+- 本任务只改 vhost 与可选的 server 级 include；如果现场 vhost 没有 server 级 include，就只用面板开关，不为了放 `http2 on;` 去改 #150a 的片段。
+- upstream keepalive 需要改三处 `proxy_pass`，与 #150a 的文件重叠，**另开 issue/PR**，不并入本次。
+
+## 9. 实际可执行性判断（实验室证据）
+
+为确认命令不是纸面方案，本文档的命令在本地实验室按同等结构跑过：
+
+- Nginx 1.26.3（含 `--with-http_v2_module`），自签 TLS 证书。
+- Node 22 upstream，模拟 `/`、`/api/health`、`/api/auth/ldpass/start` 与 SSE `/api/assistant/chat`。
+- 对照组：`http2 on;` 与无 h2；`proxy_buffering on` + `proxy_ignore_headers X-Accel-Buffering` 与 `proxy_buffering off`；h2 与 h1 客户端。
+
+实测结果：
+
+| 场景                | 命令/配置                              | 结果                                                        |
+| ------------------- | -------------------------------------- | ----------------------------------------------------------- |
+| ALPN 正常           | `openssl s_client -alpn h2`            | `ALPN protocol: h2`                                         |
+| 未开 h2             | 同一命令                               | `No ALPN negotiated`；`%{http_version}` 为 `1.1`            |
+| `curl --http2` 回退 | 对未开 h2 的 server                    | 静默回退，首行 `HTTP/1.1 200`，必须看版本号                 |
+| h1 回退             | `curl --http1.1`                       | `HTTP/1.1 200`                                              |
+| OAuth 正常          | 完整转发头                             | `redirect_uri=https://localhost/auth/ldpass/callback`，PASS |
+| OAuth 断链          | Host 改写为 `127.0.0.1:13300` 且无 XFH | `redirect_uri=https://127.0.0.1:13300/...`，检查 FAIL       |
+| SSE h2 正常         | `X-Accel-Buffering: no`                | `ttfb=1.01`、`total=2.01`、`growth_events=2`                |
+| SSE h1 被缓冲       | `proxy_buffering on` + ignore 头       | `ttfb=2.01`、`total=2.01`、`growth_events=1`，检查 FAIL     |
+| SSE h1 正常         | `proxy_buffering off`                  | `ttfb=1.01`、`total=2.01`、`growth_events=2`                |
+| 源站头              | 直连 Node                              | `X-Accel-Buffering: no` 存在                                |
+| 经 Nginx 头         | 同一响应                               | `X-Accel-Buffering` 消失（Nginx 消费，不转发）              |
+
+结论：
+
+- 第 7.1–7.5 的命令可直接执行，前提是生产机有 Git Bash/WSL（或按 7.1 的 Node 替代）以及支持 HTTP/2 的 curl。
+- 第 7.6 的命令可直接执行，但必须满足：真实登录 Cookie 或 BYOK Key、能产生至少 3 个 SSE `data:` 事件的长回答、以及在 curl 运行期间并发采样。
+- 原 issue 的两条验收口径不可执行，已分别改为「源站头 + 配置审计 + 时序/增长」和「并发采样」。
+- 无法在仓库内验证、必须现场确认的项：宝塔续期模板是否重写 vhost、生产 nginx 的实际版本/路径、同机其他站点、真实模型延迟与 Cookie 有效性。
+
+## 10. 交接清单（质量与发布工程师）
+
+- [ ] 确认 PR 只新增本文档与一行索引，未改 `deploy/nginx/yct-root-locations.conf`、未改应用代码。
+- [ ] 确认分支名为可读英文短语（`docs/nginx-http2-alpn-runbook`），未自动 merge。
+- [ ] 确认 #150a 已先验收 gzip，再进入 h2 窗口。
+- [ ] 按第 2 节做只读核对，保存 `nginx -T` 快照与 vhost 哈希。
+- [ ] 按第 3 节执行，保存 `nginx -t` 输出与 reload 时间。
+- [ ] 按第 7.7 节填写台账，附 ALPN、`%{http_version}`、OAuth `redirect_uri`、SSE h2/h1 四项原始输出。
+- [ ] 确认回滚备份可读，回滚命令已由执行人复述。
+- [ ] 把「证书续期后 24h 巡检」加入运维日历/巡检任务。
+
+## 11. 参考
+
+- [deploy/nginx/yct-root-locations.conf](../deploy/nginx/yct-root-locations.conf)：location 片段，三处 `proxy_http_version 1.1` 与转发头。
+- [docs/SERVER_PRODUCTION_CONFIG_RUNBOOK.md](./SERVER_PRODUCTION_CONFIG_RUNBOOK.md)：服务器变更硬性规则、Host/Forwarded 头要求、回滚条件。
+- [apps/web/lib/request-site-url.ts](../apps/web/lib/request-site-url.ts)：公网 origin 推导与 `X-Forwarded-*` 优先级。
+- [apps/web/app/api/auth/ldpass/start/route.ts](../apps/web/app/api/auth/ldpass/start/route.ts)：登录跳转与 `redirect_uri` 生成。
+- [apps/web/app/api/assistant/chat/route.ts](../apps/web/app/api/assistant/chat/route.ts)：SSE 响应头与登录门禁。
+- [scripts/prepare-yct-root-migration.ps1](../scripts/prepare-yct-root-migration.ps1)：既有的 Nginx 备份目录结构。
+- [scripts/check-web-deployment-smoke.ps1](../scripts/check-web-deployment-smoke.ps1)：现有部署烟雾检查；当前未断言协议版本，本文第 7.2 节先以独立命令补齐。
