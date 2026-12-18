@@ -37,6 +37,7 @@
     "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
+    "security:headers:check": "tsx scripts/checks/verify-security-headers.ts",
     "release:freeze-history": "node scripts/freeze-release-history.mjs",
     "changelog:gen": "node scripts/changelog/generate.mjs",
     "changelog:check": "node scripts/changelog/check.mjs",

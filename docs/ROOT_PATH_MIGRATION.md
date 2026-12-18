@@ -226,10 +226,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass `
 2. 删除或停用旧的 `/v2/` 反代文件 `1782997343409.conf`，否则它的 `^~ /v2/` 会抢在迁移重定向之前命中。
 3. 保留 `/gtr/` 的 `1778155949160.conf` 和 `panel-ssl-proxy.conf`。
 4. 从主 `server {}` 中删除旧的 `/v2/content-assets/` 固定版本 `alias`。
-5. 把包内 `nginx\yct-root-locations.conf` 复制到 `C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top\root-migration.conf`。主配置已经 include 这个目录，不要再重复粘贴。
-6. 删除宝塔默认的 `error_page 404 /404.html;`，否则新应用未知路径的 404 可能被替换成旧站页面；旧静态站自身的 `404.html` 仍可直接访问。
-7. 当前主配置仍 include `rewrite\yct.shangxiaoguan.top\*.conf` 和 `redirect\yct.shangxiaoguan.top\*.conf`。若这些目录有文件，先检查是否定义了另一个 `location /`、`/v2` 或全站跳转；有冲突就先停用对应规则。
-8. 检查配置并重载：
+5. 把包内 `nginx\yct-root-locations.conf` 复制到 `C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top\root-migration.conf`。主配置已经 include 这个目录，不要再重复粘贴。该文件已在 server 级和各 `location` 内声明 HSTS、`X-Content-Type-Options`、`Referrer-Policy`；CSP（含跨站嵌入白名单）由 Next 注入，不要在 Nginx 重复设置。
+6. 确认 HTTPS 已可用后，再用包内 `nginx\yct-http-redirect.conf` 启用 80 → 443 跳转：把它放到站点配置目录，将 `server_name` 改成实际域名后重载。若同机还有其他站点共用 80 端口，先确认 `server_name` 不会抢占它们的请求。
+7. 删除宝塔默认的 `error_page 404 /404.html;`，否则新应用未知路径的 404 可能被替换成旧站页面；旧静态站自身的 `404.html` 仍可直接访问。
+8. 当前主配置仍 include `rewrite\yct.shangxiaoguan.top\*.conf` 和 `redirect\yct.shangxiaoguan.top\*.conf`。若这些目录有文件，先检查是否定义了另一个 `location /`、`/v2` 或全站跳转；有冲突就先停用对应规则。
+9. 检查配置并重载：
 
 ```powershell
 & 'C:\BtSoft\nginx\nginx.exe' -t
