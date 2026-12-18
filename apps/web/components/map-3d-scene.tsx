@@ -73,6 +73,8 @@ const LABEL_PADDING_X = 8;
 const LABEL_PADDING_Y = 10;
 const LABEL_HOVER_PADDING_X = 12;
 const LABEL_HOVER_PADDING_Y = 12;
+/** 页面列表悬停某个 POI 时，其它 POI 标签（图标 + 文字）淡到的透明度倍率。 */
+const OTHER_POI_HOVER_DIM_OPACITY = 0.3;
 
 const projectFontFamily = '"HarmonyOS Sans SC", "Microsoft YaHei", sans-serif';
 const symbolFontFamily = '"Material Symbols Outlined"';
@@ -1125,6 +1127,8 @@ interface Map3DLabelEntry {
 
   /** 淡化文字（路线规划时插空显示其它 POI 标签）。 */
   dimText?: boolean;
+  /** 是否为 POI 标签（点/区域），页面列表悬停某个 POI 时需要淡化其它 POI 标签。 */
+  poiLabel?: boolean;
 
   /**
    * 同名路名归属：同一路段拆出的多个锚点共用同一值。
@@ -1304,6 +1308,8 @@ interface LabelSpriteSet {
   textHovered: boolean;
   /** 淡入淡出透明度（0~1）：标签显隐与锚点/形态变化时做过渡。 */
   alpha: number;
+  /** 页面列表悬停其它 POI 时的淡化进度（0=正常，1=完全淡化），同样做平滑过渡。 */
+  hoverDim: number;
   targetVisible: boolean;
   iconVisible: boolean;
   textVisible: boolean;
@@ -3447,7 +3453,7 @@ export function Map3DView({
         entry.icon?.symbol?.ref ?? entry.icon?.name ?? entry.icon?.url ?? '',
       ].join('|');
 
-    /** 标签重算不再按时间限制：视角一变就允许在下一帧重算，视角静止时不重复重建。 */
+    /** 标签精灵与最新条目集合同步（不重建条目本身，由 refreshLabels 控制时机）。 */
 
     const syncLabelSprites = (entries: Map3DLabelEntry[]) => {
       if (labelTextureCacheInvalidatedFlag) {
@@ -3480,6 +3486,7 @@ export function Map3DView({
             textVersion: -1,
             textHovered: false,
             alpha: 0,
+            hoverDim: 0,
             targetVisible: true,
             iconVisible: false,
             textVisible: false,
@@ -3981,6 +3988,8 @@ export function Map3DView({
           dimText: planDimText,
           suppressText,
           forceText,
+          // 玩家标签不属于 POI，悬停搜索项时不做淡化。
+          poiLabel: !isPlayer,
         });
       }
       return entries;
@@ -4103,6 +4112,7 @@ export function Map3DView({
           suppressText,
           forceText: isForced,
           dimText: areaDimText,
+          poiLabel: true,
         });
       }
       return entries;
@@ -5030,8 +5040,8 @@ export function Map3DView({
     const CAMERA_RIGHT = new THREE.Vector3();
     let labelEntries: Map3DLabelEntry[] = [];
     /**
-     * 上一次重建标签时的相机状态。不做时间节流：视角一有可见变化就立刻重算，
-     * 只跳过亚像素级抖动，避免每一帧都为同一构图反复重建。
+     * 上一次重建标签时的相机状态。与时间底板配合：视角有可见变化且距上次重建
+     * 已超过最短间隔才重算，只跳过亚像素级抖动，避免拖动时每帧重建。
      */
     let lastLabelCameraState: {
       x: number;
@@ -5042,6 +5052,14 @@ export function Map3DView({
     } | null = null;
     let labelRefreshCount = 0;
     let lastLabelKey = '';
+    /**
+     * 标签条目重建的最小间隔（毫秒）。
+     * 每次重建都要扫描全部点/区域/道路/线路要素并排序，拖动视角时若逐帧触发，
+     * 会稳定吃满主线程（60fps 下每秒重建约 60 次）。用 320ms 时间底板限流，
+     * 同时仍保留相机位移阈值：视角不动或只抖动亚像素时一次都不重建。
+     */
+    const LABEL_REBUILD_MIN_INTERVAL = 320;
+    let lastLabelRebuildAt = 0;
 
     /** 按优先级裁剪每一类标签数量，避免远景一次性创建过多精灵。 */
     const takeTopEntries = (entries: Map3DLabelEntry[], limit: number) =>
@@ -5052,7 +5070,7 @@ export function Map3DView({
         })
         .slice(0, limit);
 
-    /** 视角变化是否足以需要重算标签锚点（不做时间限制）。 */
+    /** 视角变化是否足以需要重算标签锚点（仍需满足时间底板，见 refreshLabels）。 */
     const cameraMovedForLabelRebuild = (): boolean => {
       const previous = lastLabelCameraState;
       if (!previous) return true;
@@ -5069,8 +5087,15 @@ export function Map3DView({
     };
 
     const refreshLabels = (force = false) => {
-      // 视角一有可见变化就重算；静止/亚像素变化不重复重建，也不做时间节流。
-      if (!force && !cameraMovedForLabelRebuild()) return;
+      const now = performance.now();
+      // 数据/模式等强变化走 force 立即重建；相机驱动的重建同时受时间底板与
+      // 位移阈值约束：拖动时最多约每 320ms 重建一次，静止或亚像素抖动不重建。
+      // 停止移动后相机状态仍与上次重建不同，时间底板到期的那一帧会补一次重算。
+      if (!force) {
+        if (now - lastLabelRebuildAt < LABEL_REBUILD_MIN_INTERVAL) return;
+        if (!cameraMovedForLabelRebuild()) return;
+      }
+      lastLabelRebuildAt = now;
       lastLabelCameraState = {
         x: currentView.x,
         z: currentView.z,
@@ -5113,6 +5138,7 @@ export function Map3DView({
             world: [x, 12, z],
             priority: 1200,
             focused: true,
+            poiLabel: true,
           });
         }
       }
@@ -5158,7 +5184,12 @@ export function Map3DView({
       const groundLift = 3;
       // 页面侧（列表/搜索）悬停优先；没有页面悬停时使用画布内的悬停标记，
       // 这样鼠标/触屏悬停也能点亮图标框与文字底。
-      const hoveredId = hoveredMarkerIdRef.current ?? hoveredMarkerId;
+      const pageHoveredId = hoveredMarkerIdRef.current;
+      const hoveredId = pageHoveredId ?? hoveredMarkerId;
+      // 只有目标 POI 确实参与当前标签排版时才淡化其它 POI，避免悬停一个
+      // 不在视野内的列表项时画面只剩一片被淡化的标签。
+      const pageHoverTargetPresent =
+        pageHoveredId !== null && labelEntries.some((entry) => entry.markerId === pageHoveredId);
 
       const sorted = [...labelEntries].sort((left, right) => {
         // 页面侧（列表/搜索结果）悬停的条目优先排版：先占位，其它标签给它让位。
@@ -5551,6 +5582,15 @@ export function Map3DView({
       for (const [id, set] of labelSprites) {
         const target = set.retired ? 0 : set.targetVisible ? 1 : 0;
         set.alpha += (target - set.alpha) * alphaK;
+        // 页面列表悬停某个 POI 时，其它 POI 标签（图标+文字）平滑淡化，
+        // 目标 POI 保持正常亮度并由悬停态强调。
+        const hoverDimTarget =
+          pageHoverTargetPresent &&
+          Boolean(set.entry.poiLabel) &&
+          set.entry.markerId !== pageHoveredId
+            ? 1
+            : 0;
+        set.hoverDim += (hoverDimTarget - set.hoverDim) * alphaK;
         if (set.alpha < 0.02 && target === 0) {
           set.alpha = 0;
           if (set.retired) {
@@ -5567,6 +5607,7 @@ export function Map3DView({
         set.displayText.y += (set.desiredText[1] - set.displayText.y) * positionK;
         set.displayText.z += (set.desiredText[2] - set.displayText.z) * positionK;
         const dimmed = Boolean(set.entry.dimmed);
+        const hoverDimFactor = 1 - set.hoverDim * (1 - OTHER_POI_HOVER_DIM_OPACITY);
         const iconHasMap = Boolean(
           (set.iconMain?.material as THREE.SpriteMaterial | undefined)?.map,
         );
@@ -5578,7 +5619,8 @@ export function Map3DView({
           iconSprite.position.copy(set.displayIcon);
           const material = iconSprite.material as THREE.SpriteMaterial;
           const isGhost = iconSprite === set.iconGhost;
-          material.opacity = (isGhost ? (dimmed ? 0.14 : 0.32) : dimmed ? 0.4 : 1) * set.alpha;
+          material.opacity =
+            (isGhost ? (dimmed ? 0.14 : 0.32) : dimmed ? 0.4 : 1) * set.alpha * hoverDimFactor;
           iconSprite.visible = set.alpha > 0.015 && set.iconVisible && iconHasMap;
         }
         // 悬停框严格复用图标的同一世界锚点与缩放：POI 图标本身已中心对齐锚点，
@@ -5598,7 +5640,8 @@ export function Map3DView({
           textSprite.position.copy(set.displayText);
           const material = textSprite.material as THREE.SpriteMaterial;
           const dimTextFactor = set.entry.dimText ? 0.55 : 1;
-          material.opacity = (textSprite === set.textGhost ? 0.34 : 1) * set.alpha * dimTextFactor;
+          material.opacity =
+            (textSprite === set.textGhost ? 0.34 : 1) * set.alpha * dimTextFactor * hoverDimFactor;
           textSprite.visible = set.alpha > 0.015 && set.textVisible && textHasMap;
         }
       }
@@ -7060,9 +7103,8 @@ export function Map3DView({
     playerMarkers,
     showPlayers,
     focusedMarkerId,
-    // 注意：这里必须是变量引用，写成 (hoveredMarkerId = null) 会把组件内的
-    // hoveredMarkerId 重置为 null，并让下面的页面侧悬停 effect 永远拿到 null。
-    hoveredMarkerId,
+    // 悬停态由场景内每帧的 updateLabels 与 yct:map3d-hover 事件处理，
+    // 不参与标签条目重建：列表快速划过时不再触发整份标签重算。
     areaColorByCategory,
     courtyardAreaIds,
     routePlanLabelMode,
