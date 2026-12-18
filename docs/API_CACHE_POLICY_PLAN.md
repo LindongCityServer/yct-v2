@@ -15,15 +15,15 @@
 
 在后续接入 PR 完成前，不要引用本表作为「已生效」或「唯一事实源」；它只是目标值与验证基线。
 
-| 项                               | 策略表目标                                         | 现网 / 现状                                                                                                                 | 由谁收敛                                          | 说明                                                     |
-| -------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------- |
-| `/api/map/poi-icons`             | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                               | 合并本 PR 不会改变现网                                   |
-| `/api/map/marker-icons`          | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                               | 合并本 PR 不会改变现网                                   |
-| `/api/map/tile-proxy`            | `max-age=300, stale-while-revalidate=3600`（目标） | main 当前 `300/swr3600`；#119 合入后其 `tile-proxy-policy.ts` 为 `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 后续接入 PR（待开）import/委托；#119 仅引入该文件 | #119 合入后才形成第二份事实源，当前还不是                |
-| version 历史瓦片                 | 1 天上限                                           | `map-history.ts:323` 仍为 31536000 immutable                                                                                | 后续 PR 或产品例外                                | #119 只加 `X-Content-Type-Options`，未改 31536000        |
-| `/api/map/poi-submission-images` | `private-no-store`                                 | 路由 1 年 immutable，且 `.png` 可绕过 `no-store`                                                                            | 热修进行中，PR 待开                               | 本 PR 只保留防回归用例，不重复修；不把未存在分支当已承接 |
-| 公开路径集合                     | `apiCachePolicies`                                 | #131 `publiclyCacheableApiPaths` 三个硬编码路径                                                                             | 后续接入 PR（待开）删除                           | 第二份公开路径列表                                       |
-| 运行时缓存行为                   | 本表                                               | `proxy.ts` 仍是全局 `no-store`                                                                                              | 后续接入 PR（待开）                               | 本 PR 零运行时影响                                       |
+| 项                               | 策略表目标                                         | 现网 / 现状                                                                                                                 | 由谁收敛                                                          | 说明                                              |
+| -------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------- |
+| `/api/map/poi-icons`             | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                                               | 合并本 PR 不会改变现网                            |
+| `/api/map/marker-icons`          | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                                               | 合并本 PR 不会改变现网                            |
+| `/api/map/tile-proxy`            | `max-age=300, stale-while-revalidate=3600`（目标） | main 当前 `300/swr3600`；#119 合入后其 `tile-proxy-policy.ts` 为 `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 后续接入 PR（待开）import/委托；#119 仅引入该文件                 | #119 合入后才形成第二份事实源，当前还不是         |
+| version 历史瓦片                 | 1 天上限                                           | `map-history.ts:323` 仍为 31536000 immutable                                                                                | 后续 PR 或产品例外                                                | #119 只加 `X-Content-Type-Options`，未改 31536000 |
+| `/api/map/poi-submission-images` | `private-no-store`                                 | 路由 1 年 immutable，且 `.png` 可绕过 `no-store`                                                                            | 热修 [#163](https://github.com/LindongCityServer/yct-v2/pull/163) | 本 PR 只保留防回归用例；实际修复见 #163           |
+| 公开路径集合                     | `apiCachePolicies`                                 | #131 `publiclyCacheableApiPaths` 三个硬编码路径                                                                             | 后续接入 PR（待开）删除                                           | 第二份公开路径列表                                |
+| 运行时缓存行为                   | 本表                                               | `proxy.ts` 仍是全局 `no-store`                                                                                              | 后续接入 PR（待开）                                               | 本 PR 零运行时影响                                |
 
 ## 当前占用与冲突边界
 
@@ -153,7 +153,7 @@ GET /api/map/poi-submission-images/abc.png
 
 已确认 `apps/web/app/api/map/poi-submission-images/[imageId]/route.ts` **不按扩展名分支**：所有图片都走同一个 handler，按 `imageId` 读取文件。根因在代理层顺序，不在扩展名判断。
 
-该缺陷热修进行中，PR 待开；等真实 PR 出来再补链接，本 PR 不把未存在的分支当成已承接。本 PR 只保留策略表约束与验证用例，避免重复改路由或 proxy。后续接入时仍需保证：
+该缺陷已由热修 [#163](https://github.com/LindongCityServer/yct-v2/pull/163) 承接（分支 `fix/poi-submission-image-cache-privacy`，head `ae0a6a4`）；本 PR 只保留策略表约束与验证用例，避免重复改路由或 proxy。后续接入时仍需保证：
 
 - `/api/*` 必须先按 `resolveApiCachePolicy` 判定；静态资源例外只用于非 `/api/*` 路径。
 - `alwaysNoStoreApiPrefixes` 的 `/api/map/poi-submission-images` 已覆盖 `.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.avif`、`.svg`、`.json` 等所有子路径。
