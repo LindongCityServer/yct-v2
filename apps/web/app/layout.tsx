@@ -67,7 +67,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   // 让 iOS 16.7 的 env(safe-area-inset-*) 生效，顶栏/底栏才能避开刘海与 Home 指示条。
   viewportFit: 'cover',
-  themeColor: '#168F78',
+  themeColor: '#0F7A66',
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
