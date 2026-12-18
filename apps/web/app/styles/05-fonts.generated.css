@@ -1,6 +1,7 @@
 /* 由 scripts/fonts/generate-web-font-subsets.py 生成，请勿手改。 */
 /* HarmonyOS / Telegraph 全 cmap 分片：每条 @font-face 只声明一个 woff2 与一个 unicode-range。 */
 /* Chill 不进入本文件，继续由 10-base.css 加载原始 OTF（#127 的 woff2 已删除）。 */
+/* 预算口径：本文件只负责 HarmonyOS / Telegraph 生成分片；Material Symbols（312,308B）与 Chill 原 OTF 另计，不进 850KB 单项指标。 */
 
 @font-face {
   font-family: 'HarmonyOS Sans SC';

@@ -117,6 +117,14 @@ def in_ranges(code_point: int, ranges) -> bool:
     return any(start <= code_point <= end for start, end in ranges)
 
 
+def is_generated_output(path: Path) -> bool:
+    try:
+        relative = path.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return False
+    return relative == CSS_OUT_PATH.as_posix() or relative.startswith(f"{FONT_OUT_DIR.as_posix()}/")
+
+
 def is_cjk(code_point: int) -> bool:
     return in_ranges(code_point, CJK_RANGES)
 
@@ -159,6 +167,10 @@ def build_corpus_frequency() -> dict[int, int]:
                 if not path.is_file():
                     continue
                 if CORPUS_SKIP_DIRS & set(path.parts):
+                    continue
+                # 生成物自己不能进语料：否则每次重跑都会把上一版 CSS 注释/清单里的字算进来，
+                # 造成 --check 永远报漂移（生成物 → 语料 → 生成物的自引用）。
+                if is_generated_output(path):
                     continue
                 try:
                     text = path.read_text(encoding="utf-8")
@@ -260,6 +272,7 @@ def build_css(manifest: dict) -> str:
         "/* 由 scripts/fonts/generate-web-font-subsets.py 生成，请勿手改。 */",
         "/* HarmonyOS / Telegraph 全 cmap 分片：每条 @font-face 只声明一个 woff2 与一个 unicode-range。 */",
         "/* Chill 不进入本文件，继续由 10-base.css 加载原始 OTF（#127 的 woff2 已删除）。 */",
+        "/* 预算口径：本文件只负责 HarmonyOS / Telegraph 生成分片；Material Symbols（312,308B）与 Chill 原 OTF 另计，不进 850KB 单项指标。 */",
         "",
     ]
     for family in manifest["families"]:
