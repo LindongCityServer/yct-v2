@@ -22,8 +22,12 @@ import { GET as poiSubmissionImageRoute } from '../../apps/web/app/api/map/poi-s
 import {
   clearPublishedPublicPoiSubmissionImageCache,
   isPublishedPublicPoiSubmissionImage,
+  publishedPoiSubmissionImageCacheTtlMs,
 } from '../../apps/web/lib/poi-submission-image-access';
-import { listPublishedPublicPoiSubmissions } from '../../apps/web/lib/poi-submission-store';
+import {
+  listPublishedPublicPoiSubmissions,
+  updateLocalPoiSubmission,
+} from '../../apps/web/lib/poi-submission-store';
 
 const tempDir = await mkdtemp(path.join(os.tmpdir(), 'yct-poi-image-cache-'));
 const uploadDir = path.join(tempDir, 'images');
@@ -249,16 +253,35 @@ test('低清占位接口不绕过投稿图片发布态', async (t) => {
   });
 });
 
-test('发布态集合命中进程内缓存，主动失效后立即反映仓储变更', async () => {
-  await writeStore([buildSubmission('poi_published')]);
-  assert.equal((await requestImage()).status, 200);
+test('发布态缓存主动失效与 TTL 兜底', async (t) => {
+  await t.test('缓存为 published 后转 private → 主动失效立即 404', async () => {
+    await writeStore([buildSubmission('poi_becoming_private')]);
+    assert.equal((await requestImage()).status, 200);
 
-  // 绕过缓存失效写入 pending：缓存未过期时仍应命中旧集合（避免每请求全量解析）。
-  await writeStoreWithoutInvalidatingCache([
-    buildSubmission('poi_pending_review', { status: 'pending_review' }),
-  ]);
-  assert.equal((await requestImage()).status, 200);
+    // 走真实状态写入路径：writeSnapshot 递增 storeRevision，下一次读取立即重建。
+    await updateLocalPoiSubmission('poi_becoming_private', (current) => ({
+      ...current,
+      visibility: 'private',
+    }));
 
-  clearPublishedPublicPoiSubmissionImageCache();
-  await assertNotCachedNotFound(await requestImage(), 'after cache clear');
+    await assertNotCachedNotFound(await requestImage(), 'after visibility update');
+  });
+
+  await t.test(
+    `绕过仓储写入时旧判据最长存活 ${publishedPoiSubmissionImageCacheTtlMs}ms`,
+    async (t) => {
+      t.mock.timers.enable({ apis: ['Date'] });
+      await writeStore([buildSubmission('poi_published')]);
+      assert.equal((await requestImage()).status, 200);
+
+      // 直接改文件不会递增 storeRevision，只能依赖 TTL 兜底。
+      await writeStoreWithoutInvalidatingCache([
+        buildSubmission('poi_pending_review', { status: 'pending_review' }),
+      ]);
+      assert.equal((await requestImage()).status, 200, 'TTL 内仍命中旧判据');
+
+      t.mock.timers.tick(publishedPoiSubmissionImageCacheTtlMs + 1);
+      await assertNotCachedNotFound(await requestImage(), 'after ttl');
+    },
+  );
 });

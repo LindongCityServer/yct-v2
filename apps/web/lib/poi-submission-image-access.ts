@@ -1,6 +1,9 @@
 import type { NextRequest } from 'next/server';
 import { requireYctAdmin } from './admin-auth';
-import { listPublishedPublicPoiSubmissions } from './poi-submission-store';
+import {
+  getPoiSubmissionStoreRevision,
+  listPublishedPublicPoiSubmissions,
+} from './poi-submission-store';
 import { createTimedCache } from './server-cache';
 
 const imagePublicPathSegment = '/api/map/poi-submission-images/';
@@ -8,11 +11,13 @@ const storedImageFileNamePattern = /^[a-f0-9]{24}\.(?:png|jpg|gif|webp|avif)$/;
 const publishedImageFileNameCacheKey = 'published-public-poi-submission-image-file-names';
 
 /**
- * 发布态图片集合的进程内 TTL。
- * 失效方式：写入仓储后最迟 30 秒自动过期；同进程可调用
- * clearPublishedPublicPoiSubmissionImageCache() 立即失效。
+ * 发布态图片集合的进程内 TTL（兜底）。
+ * 失效方式：
+ * 1. 同进程经仓储写入（发布/驳回/转私有/归档等）会递增 storeRevision，下一次读取立即重建；
+ * 2. 跨进程写入或外部直接改文件时，最迟 5 秒自动过期；
+ * 3. 同进程也可调用 clearPublishedPublicPoiSubmissionImageCache() 立即失效。
  */
-export const publishedPoiSubmissionImageCacheTtlMs = 30_000;
+export const publishedPoiSubmissionImageCacheTtlMs = 5_000;
 
 const publishedImageFileNameCache = createTimedCache<ReadonlySet<string>>(
   publishedPoiSubmissionImageCacheTtlMs,
@@ -75,11 +80,12 @@ export async function isPublishedPublicPoiSubmissionImage(fileName: string): Pro
   }
 }
 
-/** 发布态图片文件名集合；命中 30 秒进程内缓存，避免每次请求全量解析仓储。 */
+/** 发布态图片文件名集合；命中 5 秒进程内缓存，避免每次请求全量解析仓储。 */
 export async function readPublishedPublicPoiSubmissionImageFileNames(): Promise<
   ReadonlySet<string>
 > {
-  return publishedImageFileNameCache.read(publishedImageFileNameCacheKey, async () => {
+  const cacheKey = `${publishedImageFileNameCacheKey}:${getPoiSubmissionStoreRevision()}`;
+  return publishedImageFileNameCache.read(cacheKey, async () => {
     const submissions = await listPublishedPublicPoiSubmissions();
     const fileNames = new Set<string>();
     for (const submission of submissions) {

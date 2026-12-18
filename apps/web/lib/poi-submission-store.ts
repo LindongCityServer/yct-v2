@@ -21,6 +21,13 @@ const emptySnapshot: PoiSubmissionStoreSnapshot = {
   submissions: [],
 };
 
+let storeRevision = 0;
+
+/** 进程内仓储写入版本号；发布态图片缓存用它做主动失效。 */
+export function getPoiSubmissionStoreRevision(): number {
+  return storeRevision;
+}
+
 export async function listPoiSubmissions(): Promise<PoiSubmission[]> {
   const snapshot = await readSnapshot();
   return [...snapshot.submissions].sort(comparePoiSubmissions);
@@ -182,6 +189,7 @@ async function writeSnapshot(snapshot: PoiSubmissionStoreSnapshot): Promise<void
   const storePath = resolveStorePath();
   await mkdir(path.dirname(storePath), { recursive: true });
   await writeFile(storePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+  storeRevision += 1;
 }
 
 function resolveStorePath(): string {
