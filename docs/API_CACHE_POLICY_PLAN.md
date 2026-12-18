@@ -15,28 +15,30 @@
 
 表、文档、验证脚本统一使用下面四个策略名，不用 `no-store`、`条件缓存` 等其他名字指代策略：
 
-| 策略名             | 语义                                                     | 谁写 `Cache-Control`                        | 当前使用                                           |
-| ------------------ | -------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
-| `private-no-store` | 私有、写操作、实时、随机、用户态；未列出的 `/api/*` 兜底 | `proxy.ts` 写 `no-store`                    | `alwaysNoStoreApiPrefixes` 与所有未列出的 `/api/*` |
-| `public-cacheable` | 公开只读，按接口分档                                     | Route Handler 按表写                        | 公开 JSON 与公开图标                               |
-| `route-controlled` | 公开但需按资源状态决定是否可缓存                         | Route Handler 自行判断后写；`proxy.ts` 不写 | 当前无启用项；投稿图片状态门禁落地后才使用         |
-| `pass-through`     | 不接管，不写缓存头                                       | 不写                                        | `/api/v1/public/*`                                 |
+| 策略名             | 语义                                                     | 谁写 `Cache-Control`                        | 当前使用                                                           |
+| ------------------ | -------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------ |
+| `private-no-store` | 私有、写操作、实时、随机、用户态；未列出的 `/api/*` 兜底 | `proxy.ts` 写 `no-store`                    | `alwaysNoStoreApiPrefixes` 与所有未列出的 `/api/*`                 |
+| `public-cacheable` | 公开只读，按接口分档                                     | Route Handler 按表写                        | 公开 JSON 与公开图标                                               |
+| `route-controlled` | 公开但需按资源状态决定是否可缓存                         | Route Handler 自行判断后写；`proxy.ts` 不写 | 当前无启用项；投稿图片状态门禁落地后才使用                         |
+| `pass-through`     | proxy 不接管、不写缓存头；由现有路由/上游自写            | 不写                                        | `/api/v1/public/*`（路由自写，默认 30s，按路由 15/30/60/300/3600） |
 
 `resolveApiCacheControl` 只为 `public-cacheable` 返回字符串；`private-no-store`、`route-controlled`、`pass-through` 都返回 `undefined`。验证脚本会断言这一点。
+
+`pass-through` 不等于无缓存：`/api/v1/public/*` 由 `apps/web/lib/public-api.ts` 的 `createPublicJsonResponse` 写 `public, max-age=<cacheSeconds>, stale-while-revalidate=120`（默认 30s，按路由分档）；`proxy.ts` 不覆盖。
 
 ## 当前已知漂移（本表是目标值，不是已生效事实源）
 
 在后续接入 PR 完成前，不要引用本表作为「已生效」或「唯一事实源」；它只是目标值与验证基线。
 
-| 项                               | 策略表目标                                         | 现网 / 现状                                                                                                                 | 由谁收敛                                                          | 说明                                              |
-| -------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------- |
-| `/api/map/poi-icons`             | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                                               | 合并本 PR 不会改变现网                            |
-| `/api/map/marker-icons`          | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                                               | 合并本 PR 不会改变现网                            |
-| `/api/map/tile-proxy`            | `max-age=300, stale-while-revalidate=3600`（目标） | main 当前 `300/swr3600`；#119 合入后其 `tile-proxy-policy.ts` 为 `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 后续接入 PR（待开）import/委托；#119 仅引入该文件                 | #119 合入后才形成第二份事实源，当前还不是         |
-| version 历史瓦片                 | 1 天上限                                           | `map-history.ts:323` 仍为 31536000 immutable                                                                                | 后续 PR 或产品例外                                                | #119 只加 `X-Content-Type-Options`，未改 31536000 |
-| `/api/map/poi-submission-images` | `private-no-store`                                 | 路由 1 年 immutable，且 `.png` 可绕过 `no-store`                                                                            | 热修 [#163](https://github.com/LindongCityServer/yct-v2/pull/163) | 本 PR 只保留防回归用例；实际修复见 #163           |
-| 公开路径集合                     | `apiCachePolicies`                                 | #131 `publiclyCacheableApiPaths` 三个硬编码路径                                                                             | 后续接入 PR（待开）删除                                           | 第二份公开路径列表                                |
-| 运行时缓存行为                   | 本表                                               | `proxy.ts` 仍是全局 `no-store`                                                                                              | 后续接入 PR（待开）                                               | 本 PR 零运行时影响                                |
+| 项                               | 策略表目标                                         | 现网 / 现状                                                                                                                                                                     | 由谁收敛                                                                       | 说明                                                                   |
+| -------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `/api/map/poi-icons`             | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                                                                          | 后续接入 PR（待开）                                                            | 合并本 PR 不会改变现网                                                 |
+| `/api/map/marker-icons`          | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                                                                          | 后续接入 PR（待开）                                                            | 合并本 PR 不会改变现网                                                 |
+| `/api/map/tile-proxy`            | `max-age=300, stale-while-revalidate=3600`（目标） | `proxy.ts` 当前覆盖为 `no-store`（现网生效值）；表值 `300/swr3600` 是目标值；#119 合入后其 `tile-proxy-policy.ts` 为 `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 后续接入 PR（待开）先解除 proxy 的 no-store，再 import/委托；#119 仅引入该文件 | `no-store` 是当前生效值；表值不是现网值；#119 合入后才形成第二份事实源 |
+| version 历史瓦片                 | 1 天上限                                           | `map-history.ts:323` 仍为 31536000 immutable                                                                                                                                    | 后续 PR 或产品例外                                                             | #119 只加 `X-Content-Type-Options`，未改 31536000                      |
+| `/api/map/poi-submission-images` | `private-no-store`                                 | 路由 1 年 immutable，且 `.png` 可绕过 `no-store`；404 当前无 `Cache-Control`                                                                                                    | 热修 [#163](https://github.com/LindongCityServer/yct-v2/pull/163)              | 本 PR 只保留防回归用例；实际修复见 #163                                |
+| 公开路径集合                     | `apiCachePolicies`                                 | #131 合入后才会出现 `publiclyCacheableApiPaths` 三个硬编码路径                                                                                                                  | 后续接入 PR（待开）删除                                                        | 第二份公开路径列表                                                     |
+| 运行时缓存行为                   | 本表                                               | `proxy.ts` 仍是全局 `no-store`                                                                                                                                                  | 后续接入 PR（待开）                                                            | 本 PR 零运行时影响                                                     |
 
 > 投稿图片过渡：#163 合入后按 `route-controlled` 切换——已发布公开引用才 immutable，其余 `404 + no-store`；#163 未合并前本 PR 不改变运行时。
 
@@ -169,28 +171,29 @@ GET /api/map/poi-submission-images/abc.png
 
 已确认 `apps/web/app/api/map/poi-submission-images/[imageId]/route.ts` **不按扩展名分支**：所有图片都走同一个 handler，按 `imageId` 读取文件。根因在代理层顺序，不在扩展名判断。
 
-该缺陷已由热修 [#163](https://github.com/LindongCityServer/yct-v2/pull/163) 承接（分支 `fix/poi-submission-image-cache-privacy`，head `ae0a6a4`）；本 PR 只保留策略表约束与验证用例，避免重复改路由或 proxy。后续接入时仍需保证：
+该缺陷已由热修 [#163](https://github.com/LindongCityServer/yct-v2/pull/163) 承接（分支 `fix/poi-submission-image-cache-privacy`）；本 PR 只保留策略表约束与验证用例，避免重复改路由或 proxy。后续接入时仍需保证：
 
 - `/api/*` 必须先按 `resolveApiCachePolicy` 判定；静态资源例外只用于非 `/api/*` 路径。
 - `alwaysNoStoreApiPrefixes` 的 `/api/map/poi-submission-images` 已覆盖 `.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.avif`、`.svg`、`.json` 等所有子路径。
 - 验证脚本新增扩展名用例，并在 proxy 行为门禁中断言 `.png` 返回 `no-store`（当前门禁会以「`.png 投稿图片仍绕过 no-store`」失败，证明缺口存在）。
+- 当前投稿图 404 响应没有 `Cache-Control`；#163 部署后才会写 `no-store`。
 - 状态门禁落地前，不允许把该前缀改成 `public-cacheable` 或 `route-controlled`。
 
 ### 5. 与 #119 `tile-proxy-policy.ts`、图标 31536000 的收敛顺序
 
 现状差异：
 
-| 项                      | 本策略表                                   | 现网 / #119 合入后                                                                                                   | 说明                                                                  |
-| ----------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `/api/map/tile-proxy`   | `max-age=300, stale-while-revalidate=3600` | main 当前 `300/swr3600`；#119 合入后 `tileCacheControl` = `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | #119 合入后才形成第二份事实源                                         |
-| `/api/map/poi-icons`    | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                                                               | 表是目标值，尚未生效                                                  |
-| `/api/map/marker-icons` | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                                                               | 同上                                                                  |
-| version 历史瓦片        | 1 天上限                                   | `map-history.ts:323` 仍为 31536000 immutable                                                                         | 后续 PR 或产品例外；#119 只加 `X-Content-Type-Options`，未改 31536000 |
+| 项                      | 本策略表                                   | 现网 / #119 合入后                                                                                                                                                     | 说明                                                                  |
+| ----------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `/api/map/tile-proxy`   | `max-age=300, stale-while-revalidate=3600` | `proxy.ts` 当前覆盖为 `no-store`（现网生效值）；表 `300/swr3600` 是目标值；#119 合入后 `tileCacheControl` = `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | #119 合入后才形成第二份事实源                                         |
+| `/api/map/poi-icons`    | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                                                                                                                 | 表是目标值，尚未生效                                                  |
+| `/api/map/marker-icons` | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                                                                                                                 | 同上                                                                  |
+| version 历史瓦片        | 1 天上限                                   | `map-history.ts:323` 仍为 31536000 immutable                                                                                                                           | 后续 PR 或产品例外；#119 只加 `X-Content-Type-Options`，未改 31536000 |
 
 收敛顺序（建议）：
 
 1. **#119 先合**。`apps/web/lib/tile-proxy-policy.ts` 的 `tileCacheControl` 成为瓦片代理的唯一值；后续接入 PR（待开）不在策略表里复制第二份瓦片常量，改为从该模块 import，或在 `resolveApiCacheControl('/api/map/tile-proxy')` 中委托给它。
-2. **#128/#130/#131 合入**。处理它们对 `proxy.ts`、公开 Route Handler、`http-cache.ts` 的改动，特别是 #131 的 `publiclyCacheableApiPaths` 与 `markResponsePubliclyCacheable`（见第 6 节）。
+2. **#128/#130/#131 合入**。处理它们对 `proxy.ts`、公开 Route Handler、`http-cache.ts` 的改动；如果 #131 合入，特别是 `publiclyCacheableApiPaths` 与 `markResponsePubliclyCacheable`（见第 6 节）。
 3. **后续接入 PR（待开）接入**。此时才：
    - 非 version 瓦片使用 #119 的 `tileCacheControl`；
    - poi-icons / marker-icons 从 31536000 降到 86400；
@@ -204,9 +207,9 @@ GET /api/map/poi-submission-images/abc.png
 - 改为 `max-age=86400, immutable`，与本表一致；
 - 或在产品验收中明确记录“历史版本瓦片按版本不可变，允许超过 1 天”的例外。
 
-### 6. 与 #131 `markResponsePubliclyCacheable` 的合并范式
+### 6. 与 #131 `markResponsePubliclyCacheable` 的合并范式（#131 合入后适用）
 
-#131 目前带来两份需要收口的实现：
+如果 #131 合入，会带来两份需要收口的实现（未合入前不存在）：
 
 - `apps/web/proxy.ts` 的 `publiclyCacheableApiPaths`：硬编码 markers / poi-categories / schedules 三个公开路径。
 - `apps/web/lib/http-cache.ts` 的 `markResponsePubliclyCacheable(response, maxAgeSeconds)`：按 `maxAge * 10` 生成 `stale-while-revalidate`。
@@ -215,17 +218,17 @@ GET /api/map/poi-submission-images/abc.png
 
 具体做法：
 
-1. 删除 `proxy.ts` 的 `publiclyCacheableApiPaths`，`proxy.ts` 只调用 `resolveApiCachePolicy(stripBasePath(pathname), request.method)`。`/api/*` 必须先于 `staticAssetPattern` 判定，修复 `.png` 绕过。
-2. 保留 `markResponsePubliclyCacheable` 作为底层写头函数，但把第二个参数改为完整 `Cache-Control` 字符串；不要再按 `maxAge * 10` 推导 `stale-while-revalidate`，否则 1 天上限会被放大到 10 天。
+1. 如果 #131 合入，删除 `proxy.ts` 的 `publiclyCacheableApiPaths`，`proxy.ts` 只调用 `resolveApiCachePolicy(stripBasePath(pathname), request.method)`。`/api/*` 必须先于 `staticAssetPattern` 判定，修复 `.png` 绕过。
+2. #131 合入后，保留 `markResponsePubliclyCacheable` 作为底层写头函数，但把第二个参数改为完整 `Cache-Control` 字符串；不要再按 `maxAge * 10` 推导 `stale-while-revalidate`，否则 1 天上限会被放大到 10 天。
 3. 新增 `applyApiCachePolicy(response, pathname)`：查 `resolveApiCacheControl(pathname)`，2xx 时调用 `markResponsePubliclyCacheable(response, cacheControl)`，非 2xx 时 `markResponseNoStore(response)`。
-4. 把 #131 的三个调用点（markers、poi-categories、schedules）改为 `applyApiCachePolicy`，后续新增公开接口也只改策略表。
+4. #131 合入后，把三个调用点（markers、poi-categories、schedules）改为 `applyApiCachePolicy`，后续新增公开接口也只改策略表。
 5. 在门禁里增加源码断言：`proxy.ts` 不得再出现 `publiclyCacheableApiPaths` 或硬编码的公开路径字面量。该断言是行为门禁的补充，不替代真实 `proxy` 调用。
 
 ### 7. `YCT_REQUIRE_PROXY_CACHE_POLICY` 清障后接入片段（不落盘）
 
 当前状态：`YCT_REQUIRE_PROXY_CACHE_POLICY` 未启用；默认 9 pass / 2 skip。**合并本 PR 不会自动拦截缓存漂移**，必须手动运行门禁，或在清障后接入 CI。
 
-前置条件：`proxy.ts` 已按本清单接入策略表，且 `publiclyCacheableApiPaths` 已删除。未满足前置条件时门禁按预期失败（当前首条为 `.png` 绕过）。
+前置条件：`proxy.ts` 已按本清单接入策略表；如果 #131 已合入，`publiclyCacheableApiPaths` 已删除。未满足前置条件时门禁按预期失败（当前首条为 `.png` 绕过）。
 
 `package.json` / `ci.yml` 当前被 #128/#130/#131/#140 占用，本 PR 不抢这两处；清障后建议补以下入口：
 
