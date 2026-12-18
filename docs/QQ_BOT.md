@@ -458,10 +458,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\install-qq-bot-task.ps1 -Uninsta
   回答只说“在某某附近”，不输出 X/Z 坐标或精确距离；“从我这去某地”由路线工具用坐标在服务端
   算好方案，再把结论发回群里。网页侧需要 `YCT_QQ_CONTEXT_SECRET`，机器人侧
   `QQ_BOT_CONTEXT_SECRET` 必须与它一致。
-- **问一问请求签名（2026-12-02 起）**：网页版问一问的大模型回答只允许登录用户，机器人没有浏览器
+- **问一问请求签名（2026-12-02 起，2026-12-16 加 nonce）**：网页版问一问的大模型回答只允许登录用户，机器人没有浏览器
   登录态，必须用 `QQ_BOT_MATERIAL_SECRET`（网页 `YCT_QQ_MATERIAL_SECRET`）对请求体签名，
-  请求头 `x-yct-bot-signature` 与物料接口同一套格式。**先升级机器人包，再部署网页包**：网页先上
-  而机器人未升级时，机器人问一问会收到 `bot_signature_required` 并提示升级；`QQ_BOT_MATERIAL_SECRET`
+  请求头 `x-yct-bot-signature: <unix秒>.<nonce>.<hex签名>`，与物料接口同一套格式。每次请求生成新的
+  nonce，网页端在 ±60 秒时间窗内对同一 `<时间戳>.<nonce>` 只接受一次，避免截获的请求被重放。
+  **先升级机器人包，再部署网页包**：网页先上而机器人未升级（仍是旧的 `<unix秒>.<hex>` 两段格式）时，
+  机器人问一问会收到 `bot_signature_required` 并提示升级；`QQ_BOT_MATERIAL_SECRET`
   未配置时同样会被拒绝。未登录网页访客只能使用站内搜索 / 地图 / 班次，不能用大模型回答。
 - **群聊绑定**：问一问判断需要本人账号时，机器人会按需发一条群专属绑定链接，不再要求先发
   `/绑定`。用户登录临东通网页后会看到 6 位确认码，回同一个群发送 `/确认 482913` 完成绑定；

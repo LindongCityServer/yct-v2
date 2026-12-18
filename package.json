@@ -76,6 +76,7 @@
     "qqbot:package": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-qq-bot.ps1",
     "qqbot:card:assets": "node scripts/sync-qq-bot-card-assets.mjs",
     "qqbot:check": "node integrations/qq-bot/src/index.mjs --check",
+    "qqbot:signature:check": "tsx --test scripts/checks/verify-qq-bot-signature.ts",
     "travel:calendar:check": "pnpm --filter @yct/web exec tsx ../../scripts/checks/verify-operating-calendar.ts",
     "mcp:check": "pnpm --filter @yct/web exec tsx ../../scripts/checks/verify-mcp-server.ts",
     "metro:assets:inspect": "node scripts/inspect-nal-assets.mjs",

@@ -158,12 +158,13 @@ function createFetch({
 }
 
 function verifyMaterialSignature(header, body) {
-  const [timestamp, signature] = String(header ?? '').split('.');
+  const [timestamp, nonce, signature] = String(header ?? '').split('.');
   assert.match(timestamp, /^\d{1,12}$/u);
+  assert.match(nonce, /^[0-9a-f]{16,64}$/u);
   assert.match(signature, /^[0-9a-f]{64}$/u);
   const bodyHash = createHash('sha256').update(body, 'utf8').digest('hex');
   const expected = createHmac('sha256', secret)
-    .update(`${timestamp}.${bodyHash}`, 'utf8')
+    .update(`${timestamp}.${nonce}.${bodyHash}`, 'utf8')
     .digest('hex');
   assert.equal(signature, expected);
   assert.ok(Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) <= 60);
@@ -258,12 +259,22 @@ test('生成的 signage 卡片能在机器人本地渲染成 PNG', async () => {
 
 test('HMAC 签名格式与网页端一致（固定时间戳）', () => {
   const body = '{"kind":"random","dataSource":"server"}';
-  const header = createMaterialSignature(secret, body, 1_700_000_000);
-  assert.match(header, /^1700000000\.[0-9a-f]{64}$/u);
+  const nonce = '0123456789abcdef0123456789abcdef';
+  const header = createMaterialSignature(secret, body, 1_700_000_000, nonce);
+  assert.match(header, /^1700000000\.[0-9a-f]{32}\.[0-9a-f]{64}$/u);
+  assert.equal(header.split('.')[1], nonce);
   const expected = createHmac('sha256', secret)
-    .update(`1700000000.${createHash('sha256').update(body, 'utf8').digest('hex')}`, 'utf8')
+    .update(
+      `1700000000.${nonce}.${createHash('sha256').update(body, 'utf8').digest('hex')}`,
+      'utf8',
+    )
     .digest('hex');
-  assert.equal(header.split('.')[1], expected);
+  assert.equal(header.split('.')[2], expected);
+
+  // 每次出图都必须生成新 nonce。
+  const first = createMaterialSignature(secret, body, 1_700_000_000);
+  const second = createMaterialSignature(secret, body, 1_700_000_000);
+  assert.notEqual(first.split('.')[1], second.split('.')[1]);
 });
 
 // ---------------------------------------------------------------------------
