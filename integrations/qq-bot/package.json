@@ -15,7 +15,7 @@
     ".env.example"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.5.0"
   },
   "dependencies": {
     "@yct/railway-query": "workspace:*",
