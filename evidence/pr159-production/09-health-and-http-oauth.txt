@@ -1,0 +1,6 @@
+=== public /api/health ===
+{"ok":true,"name":"Yuchengtong","abbreviation":"YCT","buildId":"20261218-130214","releaseVersion":"2.34.2","basePath":"/","siteUrl":"https://yct.shangxiaoguan.top","ldpassConfigured":true}
+=== HTTP (port 80) OAuth start ===
+HTTP/1.1 307 Temporary Redirect
+location: https://ldpass.shangxiaoguan.top/login?client_id=yuchengtong&redirect_uri=http%3A%2F%2Fyct.shangxiaoguan.top%2Fauth%2Fldpass%2Fcallback&state=72a60dac-a3b7-42a7-b168-e3521575e085
+set-cookie: yct.ldpass_state=72a60dac-a3b7-42a7-b168-e3521575e085; Path=/; Expires=Fri, 18 Dec 2026 08:13:44 GMT; Max-Age=600; HttpOnly; SameSite=lax

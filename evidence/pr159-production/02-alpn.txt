@@ -1,0 +1,3 @@
+=== 7.1 ALPN (openssl, sandbox add -proxy) ===
+No ALPN negotiated
+FAIL: ALPN is not h2

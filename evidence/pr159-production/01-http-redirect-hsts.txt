@@ -1,0 +1,25 @@
+=== 2.6 HTTP -> HTTPS redirect ===
+HTTP/1.1 200 OK
+server: nginx
+date: Fri, 18 Dec 2026 08:00:32 GMT
+content-type: text/html; charset=utf-8
+transfer-encoding: chunked
+connection: keep-alive
+vary: Accept-Encoding
+vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Accept-Encoding
+=== 2.6 HTTPS HSTS ===
+HTTP/1.1 200 OK
+date: Fri, 18 Dec 2026 08:00:32 GMT
+
+HTTP/1.1 200 OK
+Server: nginx
+Date: Fri, 18 Dec 2026 08:00:32 GMT
+Content-Type: text/html; charset=utf-8
+Transfer-Encoding: chunked
+Connection: keep-alive
+Vary: Accept-Encoding
+cache-control: no-store, max-age=0, must-revalidate
+pragma: no-cache
+Vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Accept-Encoding
+link: </_next/static/css/0dc137e8280c92fd.css>; rel=preload; as="style", </_next/static/css/ecd7bedff09c10ce.css>; rel=preload; as="style", </_next/static/css/d23aaeda00842d75.css>; rel=preload; as="style", </_next/static/css/c0a459d938b0f8cd.css>; rel=preload; as="style", </_next/static/css/eca3bfe64bb9bf66.css>; rel=preload; as="style", </_next/static/css/b050097f25542dea.css>; rel=preload; as="style", </_next/static/css/4cccfbab314281fe.css>; rel=preload; as="style", </_next/static/css/d4099d80e95082b4.css>; rel=preload; as="style", </_next/static/css/60b9442393f49378.css>; rel=preload; as="style", </_next/static/css/8b16d9e22209aaae.css>; rel=preload; as="style"
+

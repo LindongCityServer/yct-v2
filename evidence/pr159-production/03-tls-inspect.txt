@@ -1,0 +1,16 @@
+* ALPN: curl offers h2,http/1.1
+* TLSv1.3 (OUT), TLS handshake, Client hello (1):
+* TLSv1.3 (IN), TLS handshake, Server hello (2):
+* TLSv1.2 (IN), TLS handshake, Certificate (11):
+* TLSv1.2 (IN), TLS handshake, Server key exchange (12):
+* TLSv1.2 (IN), TLS handshake, Server finished (14):
+* TLSv1.2 (OUT), TLS handshake, Client key exchange (16):
+* TLSv1.2 (OUT), TLS change cipher, Change cipher spec (1):
+* TLSv1.2 (OUT), TLS handshake, Finished (20):
+* TLSv1.2 (IN), TLS handshake, Finished (20):
+* SSL connection using TLSv1.2 / ECDHE-RSA-AES128-GCM-SHA256 / x25519 / RSASSA-PSS
+* ALPN: server accepted http/1.1
+*  subject: CN=yct.shangxiaoguan.top
+*  subjectAltName: host "yct.shangxiaoguan.top" matched cert's "yct.shangxiaoguan.top"
+*  issuer: C=US; O=Let's Encrypt; CN=YR1
+* Connected to 127.0.0.1 (127.0.0.1) port 18080

@@ -1,0 +1,7 @@
+=== chat anonymous ===
+HTTP/1.1 200 OK
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+cache-control: no-store, max-age=0, must-revalidate
+--- body ---
+{"error":{"code":"login_required","message":"使用站点默认模型需要先用临东通登录；也可以在问一问里配置自己的模型 Key。"}}

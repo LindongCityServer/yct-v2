@@ -1,0 +1,8 @@
+=== curl --http2 silent fallback ===
+HTTP/1.1 200 OK
+=== homepage gzip (Accept-Encoding: gzip) ===
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+Vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Accept-Encoding
+Content-Encoding: gzip
+=== homepage identity ===

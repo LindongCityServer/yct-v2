@@ -1,0 +1,17 @@
+=== redirect headers ===
+HTTP/1.1 200 OK
+date: Fri, 18 Dec 2026 08:03:08 GMT
+
+HTTP/1.1 307 Temporary Redirect
+Server: nginx
+Date: Fri, 18 Dec 2026 08:03:18 GMT
+Transfer-Encoding: chunked
+Connection: keep-alive
+cache-control: no-store, max-age=0, must-revalidate
+pragma: no-cache
+vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch
+expires: 0
+location: https://ldpass.shangxiaoguan.top/login?client_id=yuchengtong&redirect_uri=https%3A%2F%2Fyct.shangxiaoguan.top%2Fauth%2Fldpass%2Fcallback&state=d0cc9ae4-11e5-45b3-8bdd-566220955935
+set-cookie: yct.ldpass_state=d0cc9ae4-11e5-45b3-8bdd-566220955935; Path=/; Expires=Fri, 18 Dec 2026 08:13:18 GMT; Max-Age=600; Secure; HttpOnly; SameSite=lax
+set-cookie: yct.ldpass_return_origin=https%3A%2F%2Fyct.shangxiaoguan.top; Path=/; Expires=Fri, 18 Dec 2026 08:13:18 GMT; Max-Age=600; Secure; HttpOnly; SameSite=lax
+

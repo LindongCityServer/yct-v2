@@ -1,0 +1,11 @@
+[selftest] expect a FAIL line below:
+login_host=ldpass.example
+redirect_uri=http://yct.shangxiaoguan.top/auth/ldpass/callback
+FAIL: redirect_uri is not https
+SELFTEST PASS: http:// redirect_uri rejected (non-zero)
+location=https://ldpass.shangxiaoguan.top/login?client_id=yuchengtong&redirect_uri=https%3A%2F%2Fyct.shangxiaoguan.top%2Fauth%2Fldpass%2Fcallback&state=a83f4ffd-f2cb-4af2-93cb-e5554e517306
+login_host=ldpass.shangxiaoguan.top
+redirect_uri=https://yct.shangxiaoguan.top/auth/ldpass/callback
+PASS: redirect_uri=https://yct.shangxiaoguan.top/auth/ldpass/callback
+set-cookie: yct.ldpass_state=23fe3420-ad33-4a7e-afe0-657785c71390; Path=/; Expires=Fri, 18 Dec 2026 08:13:35 GMT; Max-Age=600; Secure; HttpOnly; SameSite=lax
+PASS: OAuth redirect_uri and Set-Cookie checks

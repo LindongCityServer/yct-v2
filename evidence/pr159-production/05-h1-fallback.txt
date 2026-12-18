@@ -1,0 +1,3 @@
+=== 7.3 h1 fallback ===
+HTTP/1.1 200 OK
+http_version=1.1

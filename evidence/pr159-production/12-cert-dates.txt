@@ -1,0 +1,4 @@
+subject=CN=yct.shangxiaoguan.top
+issuer=C=US, O=Let's Encrypt, CN=YR1
+notBefore=Nov  2 08:48:49 2026 GMT
+notAfter=Jan 31 08:48:48 2027 GMT

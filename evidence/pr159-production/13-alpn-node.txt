@@ -1,0 +1,2 @@
+offer=h2,http/1.1 -> alpn=http/1.1 tls=TLSv1.2 authorized=true cn=yct.shangxiaoguan.top
+offer=http/1.1  -> alpn=http/1.1
