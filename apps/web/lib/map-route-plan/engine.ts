@@ -1716,6 +1716,7 @@ export function buildRoadRouteGraph(
   return {
     adjacency,
     defaultY: mapDefaultY,
+    junctionSnapTolerance: Math.max(0, junctionSnapTolerance),
     nodes,
     nodesById,
     roadSegments,
@@ -2895,15 +2896,55 @@ interface NavigationTurnInstructionInfo {
   prefix: string;
 }
 
+export type NavigationTurnKind = 'straight' | 'slight_left' | 'left' | 'slight_right' | 'right';
+
+function normalizeNavigationRoadName(value: string | undefined): string {
+  return (value ?? '').trim().toLocaleLowerCase();
+}
+
+/**
+ * 判断一次转弯是否应按“在道路尽头”播报：
+ * - 必须是转弯（直行进入另一条路不算道路尽头）；
+ * - 目标道路与当前道路路名不同（缺路名时退回 roadId 比较）；
+ * - 路口不能直行通过——只要还有任何朝行驶方向直行的路段（包括直行进入另一条路），
+ *   就不算道路尽头。
+ * 满足这三条时“道路尽头”优先于“第 X 个路口”，不再额外要求当前道路几何上终止，
+ * 也不再因为目标道路从路口接入/起始而否定。
+ */
+export function isRoadEndTurnAction(input: {
+  turnKind: NavigationTurnKind;
+  currentRoadLabel?: string;
+  targetRoadLabel?: string;
+  currentRoadId?: string;
+  targetRoadId?: string;
+  continuesStraight: boolean;
+}): boolean {
+  if (input.turnKind === 'straight' || input.continuesStraight) return false;
+  const currentName = normalizeNavigationRoadName(input.currentRoadLabel);
+  const targetName = normalizeNavigationRoadName(input.targetRoadLabel);
+  if (currentName && targetName) return currentName !== targetName;
+  if (input.currentRoadId && input.targetRoadId) return input.currentRoadId !== input.targetRoadId;
+  return false;
+}
+
+/**
+ * “在第 X 个路口”的 X 上限：只有 2/3 个路口（含转弯点）才使用该前缀；
+ * 只经过转弯点本身时沿用旧逻辑直接说动作，>3 时不再显示“第 4/5…”的大数字
+ * （详细档仍会在剩 3 个路口时动态播报“第 3 个路口”）。
+ */
+export function getNavigationTurnIntersectionPrefixCount(junctionCount: number): 2 | 3 | undefined {
+  return junctionCount === 2 || junctionCount === 3 ? junctionCount : undefined;
+}
+
 /**
  * 计算转向指令的位置信息：
- * - 只有当前道路真正在动作点终止、且路口没有直行续路（同路或换名都算）时才算“道路尽头”，
- *   优先级高于路口数；当前路只是拐弯、或直行换路名都不算道路尽头；
+ * - “道路尽头”按 isRoadEndTurnAction 的条件判断，优先于“第 X 个路口”；
  * - 否则统计当前道路从驶入点到动作点经过的图节点路口，并记录各路口到动作点的距离，
- *   供语音按当前位置动态计算“还需要几个路口”。
+ *   供语音按当前位置动态计算还需要几个路口（X 只显示 2/3，>3 由详细档取最后三个）；
+ * - 道路尽头也记录这些距离，供详细档做“通过第 N 个路口 → 前方路口请转弯”的连续提示。
  * 无道路图、或当前道路与动作点接不上时宁可不加前缀，避免误报。
  */
-function getNavigationTurnInstructionInfo(input: {
+export function getNavigationTurnInstructionInfo(input: {
   actionPoint: [number, number];
   currentGroup: NavigationInstructionGroup | undefined;
   junctionNodes: readonly RoadRouteNode[];
@@ -2911,19 +2952,51 @@ function getNavigationTurnInstructionInfo(input: {
   segmentsByRoadId: ReadonlyMap<string, RoadRouteSegment[]>;
   t: Translate;
   targetRoadId?: string;
-  turnKind: 'straight' | 'slight_left' | 'left' | 'slight_right' | 'right';
+  targetRoadLabel?: string;
+  turnKind: NavigationTurnKind;
 }): NavigationTurnInstructionInfo {
   const empty: NavigationTurnInstructionInfo = { intersectionDistancesToAction: [], prefix: '' };
+  // “第 X 个路口 / 在道路尽头 / 通过第 N 个路口”只用于转弯动作：
+  // 直行动作（包括沿路直行、路名在直行中切换）不再加路口前缀，也不做通过路口计数。
+  if (input.turnKind === 'straight') return empty;
   const { actionPoint, currentGroup, junctionNodes, roadGraph, segmentsByRoadId, t } = input;
   if (!roadGraph || !currentGroup?.roadId) return empty;
   const segments = segmentsByRoadId.get(currentGroup.roadId) ?? [];
   if (segments.length === 0) return empty;
   const near = (left: [number, number], right: [number, number], tolerance = 2.5) =>
     Math.hypot(left[0] - right[0], left[1] - right[1]) <= tolerance;
-  const touchesAction = segments.some(
-    (segment) => near(segment.end, actionPoint) || near(segment.start, actionPoint),
+  // 端点是否算“接到动作点”使用地图设置里的推断路口吸附容差（roadTiming.junctionSnapTolerance），
+  // 不再写死 2.5 格；取离动作点最近的当前道路端点，避免把更早的路口节点算进来。
+  const junctionSnapTolerance = Math.max(0, roadGraph.junctionSnapTolerance ?? 30);
+  let nearestEndpointNodeId: string | undefined;
+  let nearestEndpointDistance = Number.POSITIVE_INFINITY;
+  const currentRoadEndpoints: Array<{
+    distance: number;
+    nodeId: string;
+  }> = [];
+  for (const segment of segments) {
+    for (const endpoint of [
+      { coordinate: segment.end, nodeId: segment.endNodeId },
+      { coordinate: segment.start, nodeId: segment.startNodeId },
+    ]) {
+      const distance = getCoordinateDistance(endpoint.coordinate, actionPoint);
+      currentRoadEndpoints.push({ distance, nodeId: endpoint.nodeId });
+      if (distance < nearestEndpointDistance) {
+        nearestEndpointDistance = distance;
+        nearestEndpointNodeId = endpoint.nodeId;
+      }
+    }
+  }
+  if (!nearestEndpointNodeId || nearestEndpointDistance > junctionSnapTolerance) return empty;
+  const currentEndpointNodeIds = new Set(
+    currentRoadEndpoints
+      .filter(
+        (endpoint) =>
+          endpoint.distance <= nearestEndpointDistance + 0.01 &&
+          endpoint.distance <= junctionSnapTolerance,
+      )
+      .map((endpoint) => endpoint.nodeId),
   );
-  if (!touchesAction) return empty;
 
   const coordinates = currentGroup.coordinates;
   const start = coordinates[0] ?? currentGroup.start;
@@ -2945,13 +3018,19 @@ function getNavigationTurnInstructionInfo(input: {
   /*
    * 道路图里的道路段可能以动作点为起点，也可能以动作点为终点（路线反向进入/驶出），
    * 因此“从路口能驶出的方向”要同时检查两端，并遵守单行方向。
+   * 地图绘制常有几格偏差（例如市府大路尽头外 5 格的丰兴路、3 格外的文化街；
+   * 兴东隧道尽头外 21 格的拉布尼路），只看 2.5 格端点会漏掉或误判。
+   * “直行续路”按真实路段方向判断（不是连接边的方向，否则斜着接上的转弯目标路
+   * 会被误当直行）；端点吸附使用后台设置 junctionSnapTolerance（不再写死 30 格），
+   * 连接边只用于判断动作点是否有分支。
    */
-  const outgoingVectors = (segment: RoadRouteSegment): Array<[number, number]> => {
+  const visualSnapTolerance = junctionSnapTolerance;
+  const outgoingVectors = (segment: RoadRouteSegment, tolerance = 2.5): Array<[number, number]> => {
     const vectors: Array<[number, number]> = [];
-    if (near(segment.start, actionPoint) && segment.direction !== 'reverse') {
+    if (near(segment.start, actionPoint, tolerance) && segment.direction !== 'reverse') {
       vectors.push([segment.end[0] - segment.start[0], segment.end[1] - segment.start[1]]);
     }
-    if (near(segment.end, actionPoint) && segment.direction !== 'forward') {
+    if (near(segment.end, actionPoint, tolerance) && segment.direction !== 'forward') {
       vectors.push([segment.start[0] - segment.end[0], segment.start[1] - segment.end[1]]);
     }
     return vectors;
@@ -2962,45 +3041,40 @@ function getNavigationTurnInstructionInfo(input: {
     if (length < 0.01) return undefined;
     return (vector[0] / length) * travelDirection[0] + (vector[1] / length) * travelDirection[1];
   };
-  // 当前道路只是拐弯（非掉头）仍算继续延伸；转入其他道路且当前路还在，就不是道路尽头。
-  const currentRoadContinues = segments.some((segment) =>
-    outgoingVectors(segment).some((vector) => {
-      const dot = dotWithTravel(vector);
-      return dot === undefined || dot > -0.35;
-    }),
+  // 只要路口还有任何朝前直行的路段（同路或换名都算），就不算“不能直行经过”。
+  // 按真实路段判断：连接边可能斜着指向转弯目标路（如兴东隧道→拉布尼路），方向看似
+  // 朝前但并不是直行续路；零长度连接边也不能当成直行。
+  const isStraightVector = (vector: [number, number]): boolean => {
+    if (!travelDirection) return true;
+    const dot = dotWithTravel(vector);
+    return dot !== undefined && dot > 0.35;
+  };
+  const rawStraight = roadGraph.roadSegments.some((segment) =>
+    outgoingVectors(segment, visualSnapTolerance).some((vector) => isStraightVector(vector)),
   );
-  // 路口处若还有一条朝行驶方向直行的路（同路或换名），只是路名变更，不是道路尽头。
-  const continuesStraight =
-    !travelDirection ||
-    roadGraph.roadSegments.some((segment) =>
-      outgoingVectors(segment).some((vector) => {
-        const dot = dotWithTravel(vector);
-        return dot === undefined || dot > 0.35;
-      }),
-    );
-  /*
-   * 转入目标道路“一端”时也不说“在道路尽头”：这类路口只是接入一条路的起点/终点，
-   * 并不是当前道路走到实际尽头（常见于短连接路、桥、出入口道路）。
-   */
-  const targetSegments = input.targetRoadId ? (segmentsByRoadId.get(input.targetRoadId) ?? []) : [];
-  // 目标道路端点与动作点之间可能隔着一小段图连接线，容差比普通节点匹配放宽。
-  const targetEnteredAtEnd = targetSegments.some(
+  const continuesStraight = !travelDirection || rawStraight;
+  // 判断动作点是否真的在路口上：除直行续路外，还要有其他道路的分支/连接。
+  const adjacencyHasOtherRoad = [...currentEndpointNodeIds].some((nodeId) =>
+    (roadGraph.adjacency.get(nodeId) ?? []).some(
+      (edge) => edge.kind === 'connection' || edge.roadId !== currentGroup.roadId,
+    ),
+  );
+  const rawOtherRoadAtAction = roadGraph.roadSegments.some(
     (segment) =>
-      (near(segment.start, actionPoint, 12) && segment.startIsRoadTerminus) ||
-      (near(segment.end, actionPoint, 12) && segment.endIsRoadTerminus),
+      segment.roadId !== currentGroup.roadId &&
+      (near(segment.start, actionPoint, visualSnapTolerance) ||
+        near(segment.end, actionPoint, visualSnapTolerance)),
   );
-  const atRoadEnd =
-    input.turnKind !== 'straight' &&
-    !currentRoadContinues &&
-    !continuesStraight &&
-    !targetEnteredAtEnd;
-  if (atRoadEnd) {
-    return {
-      intersectionDistancesToAction: [],
-      kind: 'roadEnd',
-      prefix: t('map.navigation.action.prefix.roadEnd'),
-    };
-  }
+  const atRoadEnd = isRoadEndTurnAction({
+    turnKind: input.turnKind,
+    currentRoadLabel: formatMarkerDisplayName(currentGroup.label).trim(),
+    targetRoadLabel: input.targetRoadLabel,
+    currentRoadId: currentGroup.roadId,
+    targetRoadId: input.targetRoadId,
+    continuesStraight,
+  });
+  const hasBranchAtAction =
+    atRoadEnd || continuesStraight || adjacencyHasOtherRoad || rawOtherRoadAtAction;
 
   const cumulative = [0];
   for (let index = 1; index < coordinates.length; index += 1) {
@@ -3028,22 +3102,40 @@ function getNavigationTurnInstructionInfo(input: {
     if (junctionArc <= 2.5) continue;
     junctionDistances.push(Math.max(0, totalArc - junctionArc));
   }
-  if (junctionDistances.length === 0) return empty;
+  // 动作点本身也是“第 X 个路口”的最后一个路口；有些路口在图上没有 degree≥3 的
+  // 节点（例如目标道路从动作点经无路段连接接入），靠上面的分支/直行判断补上 0。
+  if (hasBranchAtAction && !junctionDistances.some((distance) => distance <= 2.5)) {
+    junctionDistances.push(0);
+  }
+  if (junctionDistances.length === 0) {
+    return atRoadEnd
+      ? {
+          intersectionDistancesToAction: [],
+          kind: 'roadEnd',
+          prefix: t('map.navigation.action.prefix.roadEnd'),
+        }
+      : empty;
+  }
   junctionDistances.sort((left, right) => left - right);
-  // 道路图里同一物理路口可能落成多个相邻节点，按位置去重后再计数。
+  // 道路图里同一物理路口可能落成多个相邻节点（如相差 3 格的重复节点），
+  // 按位置去重后再计数；8 格以内视为同一路口。
   const distinctDistances = junctionDistances.filter(
-    (distance, index) => index === 0 || distance - junctionDistances[index - 1]! > 2.5,
+    (distance, index) => index === 0 || distance - junctionDistances[index - 1]! > 8,
   );
+  if (atRoadEnd) {
+    return {
+      intersectionDistancesToAction: distinctDistances,
+      kind: 'roadEnd',
+      prefix: t('map.navigation.action.prefix.roadEnd'),
+    };
+  }
+  const prefixCount = getNavigationTurnIntersectionPrefixCount(distinctDistances.length);
   return {
     intersectionDistancesToAction: distinctDistances,
     kind: 'intersection',
-    // 只经过转弯点这一个路口时省略“在第 1 个路口”，直接说“左转，进入 XX 路”。
-    prefix:
-      distinctDistances.length > 1
-        ? t('map.navigation.action.prefix.intersection', {
-            count: distinctDistances.length,
-          })
-        : '',
+    prefix: prefixCount
+      ? t('map.navigation.action.prefix.intersection', { count: prefixCount })
+      : '',
   };
 }
 
@@ -3137,6 +3229,7 @@ function buildNavigationLeg(input: {
       segmentsByRoadId,
       t: input.t,
       targetRoadId: entry.group.roadId,
+      targetRoadLabel: entry.roadLabel,
       turnKind: kind,
     });
     const baseLabel = formatNavigationTurnClause(kind, entry.roadLabel, input.t);
@@ -3393,12 +3486,20 @@ function attachTrailingOffRoadWalk(
     if ((!travel || Math.hypot(travel[0], travel[1]) < 0.01) && previousLast) {
       travel = [tailStart[0] - previousLast[0], tailStart[1] - previousLast[1]];
     }
-    if (travel && Math.hypot(travel[0], travel[1]) >= 0.01) {
+    const travelDistance = travel ? Math.hypot(travel[0], travel[1]) : 0;
+    if (travel && travelDistance >= 0.01) {
       const targetX = destination[0] - tailStart[0];
       const targetZ = destination[1] - tailStart[1];
+      const targetDistance = Math.hypot(targetX, targetZ);
       // 与转向分类相同的叉积约定：cross > 0 为右。
       const cross = travel[0] * targetZ - travel[1] * targetX;
-      side = cross < 0 ? 'left' : 'right';
+      // 目的地几乎正对前进方向（例如 POI 中心正对道路、又没有大门位置）时左右没有意义；
+      // 横向偏移占比足够大时才给“左侧/右侧”判断。
+      const lateral = Math.abs(cross) / travelDistance;
+      const lateralRatio = targetDistance > 0 ? lateral / targetDistance : 0;
+      if (lateralRatio >= 0.12) {
+        side = cross < 0 ? 'left' : 'right';
+      }
     }
   }
   return {

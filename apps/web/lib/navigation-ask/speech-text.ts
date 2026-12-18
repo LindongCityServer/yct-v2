@@ -120,7 +120,20 @@ export function verbalizeNavigationSpeechNumbers(
   // 3) 字母紧邻数字（如 K881 路）：先留出空格，英文避免粘成 "Keight..."。
   output = output.replace(/([A-Za-z])(?=\d)/gu, '$1 ');
 
-  // 4) 普通数字（含千分位、小数、量词前的“两”）。
+  // 4) 英文序数（1st / 2nd / 3rd / 4th / 21st…）：先整体转成英文序数词，
+  //    否则继续走普通数字会得到 "two-nd"、"one-st"。
+  if (language === 'en') {
+    output = output.replace(
+      /(?<![A-Za-z0-9])(\d{1,3}(?:,\d{3})+|\d+)(st|nd|rd|th)\b/giu,
+      (match, token: string) => {
+        const value = Number(token.replace(/,/gu, ''));
+        if (!Number.isSafeInteger(value) || value < 0) return match;
+        return englishOrdinal(value);
+      },
+    );
+  }
+
+  // 5) 普通数字（含千分位、小数、量词前的“两”）。
   output = output.replace(
     /(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?/gu,
     (
@@ -135,8 +148,12 @@ export function verbalizeNavigationSpeechNumbers(
       if (language === 'en') {
         return fractionText ? `${integerWords} point ${fractionWords}` : integerWords;
       }
+      const before = whole.slice(0, offset);
       const after = whole.slice(offset + match.length);
+      // 序数（“第 2 个路口”“第 2 次”）必须读“二”；只有量词前的基数 2 才读“两”。
+      const isOrdinal = /第\s*$/u.test(before);
       const useLiang =
+        !isOrdinal &&
         !fractionText &&
         /^2$/u.test(integerText.replace(/,/gu, '')) &&
         !/^0\d/u.test(integerText) &&
@@ -146,7 +163,7 @@ export function verbalizeNavigationSpeechNumbers(
     },
   );
 
-  // 5) 中文/粤语：去掉汉字与汉字/中文标点之间因模板留下的空格，让数字与量词连读自然。
+  // 6) 中文/粤语：去掉汉字与汉字/中文标点之间因模板留下的空格，让数字与量词连读自然。
   if (language !== 'en') {
     output = output
       .replace(/([\u3000-\u303f\u3400-\u9fff\uf900-\ufaff])\s+/gu, '$1')
@@ -265,6 +282,57 @@ function englishInteger(value: number): string {
     }
   }
   return String(value);
+}
+
+const englishOrdinalWords: Readonly<Record<string, string>> = {
+  zero: 'zeroth',
+  one: 'first',
+  two: 'second',
+  three: 'third',
+  four: 'fourth',
+  five: 'fifth',
+  six: 'sixth',
+  seven: 'seventh',
+  eight: 'eighth',
+  nine: 'ninth',
+  ten: 'tenth',
+  eleven: 'eleventh',
+  twelve: 'twelfth',
+  thirteen: 'thirteenth',
+  fourteen: 'fourteenth',
+  fifteen: 'fifteenth',
+  sixteen: 'sixteenth',
+  seventeen: 'seventeenth',
+  eighteen: 'eighteenth',
+  nineteen: 'nineteenth',
+  twenty: 'twentieth',
+  thirty: 'thirtieth',
+  forty: 'fortieth',
+  fifty: 'fiftieth',
+  sixty: 'sixtieth',
+  seventy: 'seventieth',
+  eighty: 'eightieth',
+  ninety: 'ninetieth',
+  hundred: 'hundredth',
+  thousand: 'thousandth',
+  million: 'millionth',
+  billion: 'billionth',
+  trillion: 'trillionth',
+};
+
+/**
+ * 阿拉伯数字序数 → 英文序数词：2nd → second，21st → twenty-first。
+ * 先取基数词，再只改最后一个词（复合词可能带连字符），保留前缀。
+ */
+function englishOrdinal(value: number): string {
+  const cardinal = englishInteger(value);
+  const match = /^(.*?)([a-z]+)$/i.exec(cardinal);
+  if (!match) return cardinal;
+  const prefix = match[1] ?? '';
+  const last = (match[2] ?? '').toLowerCase();
+  const ordinal =
+    englishOrdinalWords[last] ?? (last.endsWith('y') ? `${last.slice(0, -1)}ieth` : `${last}th`);
+  return `${prefix}${ordinal}`;
 }
 
 /**

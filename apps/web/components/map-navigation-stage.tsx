@@ -35,6 +35,7 @@ import { getLiveLocationFreshnessLevel } from '../lib/map-navigation/live-locati
 import {
   createLiveProgressState,
   evaluateLiveProgress,
+  getLiveInertiaSpeedKmh,
   getLiveRemainingMinutes,
   getLiveVoiceSpeedRate,
   pickLiveReplanMode,
@@ -66,8 +67,21 @@ import {
   isNavigationOffRoadAtDistance,
   type NavigationIndex,
 } from '../lib/map-navigation/progress';
-import { localizeCantoneseSpeech } from '../lib/map-navigation/cantonese';
+import {
+  appendDeepSeekCantoneseTail,
+  ensureCantoneseLanguageMarker,
+  localizeCantoneseSpeech,
+} from '../lib/map-navigation/cantonese';
 import { expandEnglishAbbreviationsForSpeech } from '../lib/map-navigation/speech';
+import { buildNavigationSpeechNameIndex } from '../lib/map-navigation/speech-names';
+import {
+  createLiveVisualVelocity,
+  resolveLiveVisualHeading,
+  sampleLiveVisualMotion,
+  updateLiveVisualMotion,
+  type LiveVisualMotion,
+  type LiveVisualPoint,
+} from '../lib/map-navigation/live-visual';
 import {
   buildMapNavigationSearchParams,
   buildMapRoutePlanPath,
@@ -79,11 +93,15 @@ import {
   buildLiveNavigationStartPrompt,
   buildNavigationCatchUpPrompt,
   buildNavigationStartPrompt,
+  confirmNavigationVoicePrompt,
   createNavigationVoiceState,
+  getAllowedNavigationVoiceLanguages,
+  getExperimentalNavigationVoiceLanguages,
   isCantoneseNavigationVoice,
-  isEnglishNavigationVoice,
   navigationVoiceSpeechLanguage,
-  normalizeNavigationVoiceLanguage,
+  resolveEffectiveNavigationVoiceLanguage,
+  resolveNavigationVoiceTarget,
+  selectMandarinNavigationVoice,
   selectNavigationVoice,
   type NavigationVoiceDensity,
   type NavigationVoiceGender,
@@ -109,9 +127,14 @@ import {
   type NavigationAskCueKind,
   type NavigationAskCueStatus,
 } from '../lib/navigation-ask/cues';
-import { navigationAskReminderFirstDelayMs } from '../lib/navigation-ask/press';
 import {
+  navigationAskAnswerAutoDismissMs,
+  navigationAskReminderFirstDelayMs,
+} from '../lib/navigation-ask/press';
+import {
+  canStartNavigationAskSpeech,
   decideNavigationAskPromptDuringAnswer,
+  estimateNavigationAskSpeechSeconds,
   splitNavigationAskAnswerSentences,
 } from '../lib/navigation-ask/speech';
 import {
@@ -140,6 +163,13 @@ const LazyMap3DView = dynamic(() => import('./map-3d-scene').then((module) => mo
 const navigationBlue = '#1a73e8';
 // 导航页允许比普通地图更大的手动缩放范围（相对 300 基准约 10.7x 放大 / 200x 缩小）。
 const navigationCameraDistanceBounds = { min: 28, max: 60000 } as const;
+/** 偏航提示先响提示音、再开口；给钟声约 0.26s 尾音留出间隔。 */
+const OFF_ROUTE_CUE_LEAD_MS = 420;
+/**
+ * DeepSeek 粤语在总文本不超过该长度时整段一次请求，让句尾粤语标记同时作用于整段；
+ * 超过时才按句分块（仍受服务端 1024 字符上限约束）。
+ */
+const DEEPSEEK_CANTONESE_SINGLE_CHUNK_MAX_CHARS = 900;
 
 /**
  * 为转弯箭头采集动作点前后的真实路线中心线，供 3D 场景生成多段箭柄；
@@ -564,11 +594,33 @@ function NavigationSimulationStage({
   voiceModeRef.current = voiceMode;
   const [voiceGender, setVoiceGender] = useState<NavigationVoiceGender>('auto');
   const [voiceLanguage, setVoiceLanguage] = useState<NavigationVoiceLanguage>('auto');
-  const effectiveVoiceLanguage = normalizeNavigationVoiceLanguage(locale, voiceLanguage);
-  const llmTtsLanguageSwitchable = llmTtsProviderId
-    ? getAssistantProvider(llmTtsProviderId)?.ttsLanguageSwitch !== false
-    : true;
-  const llmTtsLanguageLocked = llmTtsEnabled && llmTtsAvailable && !llmTtsLanguageSwitchable;
+  const llmTtsProvider = llmTtsProviderId ? getAssistantProvider(llmTtsProviderId) : undefined;
+  const llmTtsActive = llmTtsEnabled && llmTtsAvailable && Boolean(llmTtsProvider);
+  // 大模型 TTS 只支持按语种切换：移除只属于系统语音的地区变体与不支持的语言；
+  // 英文界面默认选中普通话（拼音地名更准），中文界面只剩“跟随”时隐藏整组控件。
+  const allowedVoiceLanguages = getAllowedNavigationVoiceLanguages(
+    locale,
+    llmTtsActive ? llmTtsProvider?.ttsLanguages : undefined,
+  );
+  const experimentalVoiceLanguages = getExperimentalNavigationVoiceLanguages(
+    locale,
+    llmTtsActive ? llmTtsProvider?.ttsExperimentalLanguages : undefined,
+  );
+  const effectiveVoiceLanguage = resolveEffectiveNavigationVoiceLanguage(
+    locale,
+    voiceLanguage,
+    allowedVoiceLanguages,
+  );
+  // 英文标签多由拼音 + 英文后缀生成；仅英文界面需要建立拼音地名替换索引。
+  const speechNameIndex = useMemo(
+    () =>
+      locale === 'en'
+        ? buildNavigationSpeechNameIndex(data.markers)
+        : buildNavigationSpeechNameIndex([]),
+    [data.markers, locale],
+  );
+  const speechNameIndexRef = useRef(speechNameIndex);
+  speechNameIndexRef.current = speechNameIndex;
   const voiceEnabled = voiceMode !== 'off';
   const voiceEnabledRef = useRef(true);
   voiceEnabledRef.current = voiceEnabled;
@@ -585,6 +637,7 @@ function NavigationSimulationStage({
   const speakingRef = useRef(false);
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const speechStartTimerRef = useRef<number | null>(null);
+  const speechCueLeadTimerRef = useRef<number | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   /** 无法立即播出的近播报：等当前语句结束后补播；期间有相近指令则合并成一条。 */
   const pendingSpeechRef = useRef<{
@@ -598,6 +651,9 @@ function NavigationSimulationStage({
   const speechOwnerRef = useRef<NavigationSpeechOwner | null>(null);
   const activeNavSpeechTextRef = useRef('');
   const answerSpeechRef = useRef<{ chunks: string[]; index: number } | null>(null);
+  /** 回答已显示但因导航播报/即将到路口而暂缓开口；等空余时间再播。 */
+  const pendingAnswerNarrationRef = useRef<string | null>(null);
+  const tryStartPendingAnswerRef = useRef<() => void>(() => undefined);
   const deferredNavigationSpeechRef = useRef<{ text: string; cue: boolean } | null>(null);
   const hadDeferredNavigationSpeechRef = useRef(false);
   const answerNarrationActionsRef = useRef<{
@@ -635,6 +691,28 @@ function NavigationSimulationStage({
   const liveDistanceRef = useRef(0);
   const liveHeadingRef = useRef(0);
   const liveEvalRef = useRef<LiveProgressState | undefined>(undefined);
+  /** 光标/相机的视觉外推模型；逻辑进度仍用 liveDistanceRef / liveFixRef。 */
+  const liveVisualRef = useRef<LiveVisualMotion | null>(null);
+  /** 本次定位中断是否已语音提醒；位置恢复后重置，避免每次轮询重复播报。 */
+  const liveSignalAnnouncedRef = useRef(false);
+  const updateLiveVisualTarget = useCallback(
+    (
+      target: LiveVisualPoint,
+      options: {
+        snap?: boolean;
+        velocity?: { x: number; z: number; distance: number };
+      } = {},
+    ) => {
+      const nowMs = typeof performance === 'undefined' ? 0 : performance.now();
+      liveVisualRef.current = updateLiveVisualMotion(liveVisualRef.current, {
+        point: target,
+        velocity: options.velocity ?? { x: 0, z: 0, distance: 0 },
+        nowMs,
+        snap: options.snap,
+      });
+    },
+    [],
+  );
   const liveReplanStateRef = useRef<LiveReplanState>(createLiveReplanState());
   const liveReplanningRef = useRef(false);
   const [liveReplanStatus, setLiveReplanStatus] = useState<LiveReplanStatus>('idle');
@@ -886,6 +964,13 @@ function NavigationSimulationStage({
     }
   }, []);
 
+  const clearSpeechCueLeadTimer = useCallback(() => {
+    if (speechCueLeadTimerRef.current !== null) {
+      window.clearTimeout(speechCueLeadTimerRef.current);
+      speechCueLeadTimerRef.current = null;
+    }
+  }, []);
+
   /**
    * 浏览器拿不到系统静音/音量状态，这里做当前能做到的输出可用性检查：
    * - enumerateDevices 明确没有 audiooutput 设备；
@@ -934,10 +1019,27 @@ function NavigationSimulationStage({
   type NavigationSpeechOptions = {
     owner: NavigationSpeechOwner;
     cue?: boolean;
+    /** 先播提示音、再等这段时间（ms）才开口；0/未传时提示音与语音开头同步。 */
+    cueLeadMs?: number;
     urgent?: boolean;
     ignoreAskMute?: boolean;
     ignoreVoiceMode?: boolean;
     onEnd?: () => void;
+  };
+
+  type NavigationSpeechPlan = {
+    /** 分句/回退拼接使用的基础文本语言。 */
+    textLanguage: NavigationSpeechNumberLanguage;
+    /** 传给大模型 TTS 的语种：英文界面选普通话时整段 zh，选 English 时 en。 */
+    voiceLanguage: NavigationSpeechNumberLanguage;
+    /** 大模型 TTS 的分句。 */
+    llmChunks: string[];
+    /** 大模型 TTS 失败后回退浏览器语音的分句；与 llmChunks 等长，便于按已播索引补播。 */
+    browserChunks: string[];
+    /** 浏览器回退时是否优先普通话系统音色。 */
+    browserPreferMandarin: boolean;
+    /** 浏览器回退时的语音语言设置。 */
+    browserLanguageSetting: NavigationVoiceLanguage;
   };
 
   const canUseBrowserSpeech = useCallback(
@@ -951,6 +1053,7 @@ function NavigationSimulationStage({
   /** 停止当前浏览器/大模型播报，不改变待补播与回答续句状态。 */
   const stopActivePlayback = useCallback(() => {
     clearSpeechStartTimer();
+    clearSpeechCueLeadTimer();
     const activeLlm = llmSpeechRef.current;
     llmSpeechRef.current = null;
     if (activeLlm) {
@@ -977,7 +1080,7 @@ function NavigationSimulationStage({
     currentUtteranceRef.current = null;
     speechOwnerRef.current = null;
     activeNavSpeechTextRef.current = '';
-  }, [canUseBrowserSpeech, clearSpeechStartTimer]);
+  }, [canUseBrowserSpeech, clearSpeechCueLeadTimer, clearSpeechStartTimer]);
 
   const cancelCurrentSpeech = useCallback(() => {
     pendingSpeechRef.current = null;
@@ -999,6 +1102,7 @@ function NavigationSimulationStage({
       spokenText: string,
       options: NavigationSpeechOptions,
       languageSetting: NavigationVoiceLanguage,
+      preferMandarin = false,
     ): boolean => {
       if (!canUseBrowserSpeech()) return false;
       const synth = window.speechSynthesis;
@@ -1007,16 +1111,27 @@ function NavigationSimulationStage({
         const currentVoices = synth.getVoices();
         if (currentVoices.length > 0) voicesRef.current = currentVoices;
         const utterance = new SpeechSynthesisUtterance(spokenText);
-        // Edge 默认本地 Huihui 音色较生硬：在线优先自然语音，离线时退回本地语音。
-        const voice = selectNavigationVoice(voicesRef.current, localeRef.current, {
-          offline: isOffline(),
-          gender: voiceGenderRef.current,
-          language: languageSetting,
-        });
+        // 英文界面选“普通话”时，整段用普通话系统音色（文本已把拼音地名换回汉字）；
+        // 选英文时整段用英语系统音色和英文原文；同一句内不混用中英文音色。
+        const mandarinVoice = preferMandarin
+          ? selectMandarinNavigationVoice(voicesRef.current, {
+              offline: isOffline(),
+              gender: voiceGenderRef.current,
+            })
+          : undefined;
+        const voice =
+          mandarinVoice ??
+          selectNavigationVoice(voicesRef.current, localeRef.current, {
+            offline: isOffline(),
+            gender: voiceGenderRef.current,
+            language: languageSetting,
+          });
         if (voice) {
           utterance.voice = voice;
         }
-        utterance.lang = navigationVoiceSpeechLanguage(localeRef.current, languageSetting);
+        utterance.lang = mandarinVoice
+          ? 'zh-CN'
+          : navigationVoiceSpeechLanguage(localeRef.current, languageSetting);
         utterance.rate = 1;
         utterance.volume = 1;
         currentUtteranceRef.current = utterance;
@@ -1024,8 +1139,15 @@ function NavigationSimulationStage({
         speechOwnerRef.current = options.owner;
         activeNavSpeechTextRef.current =
           options.owner === 'nav' || options.owner === 'near' ? text : '';
+        let cuePlayed = false;
+        const playCueOnce = () => {
+          if (cuePlayed) return;
+          cuePlayed = true;
+          playNavigationCue();
+        };
         const finishUtterance = () => {
           clearSpeechStartTimer();
+          clearSpeechCueLeadTimer();
           if (currentUtteranceRef.current !== utterance) {
             return;
           }
@@ -1039,29 +1161,47 @@ function NavigationSimulationStage({
             // 播报回调异常不应影响后续语音队列。
           }
         };
-        // 提示音跟随语音真正开口的瞬间播放；既不被 TTS 启动延迟拉开，也不会在
-        // 语音被取消/无法播出时单独响一声。
+        const startPlayback = () => {
+          // 语音引擎有音色却迟迟不开口时，多半是输出被设备静音/系统策略拦住，提示检查音量。
+          if (voicesRef.current.length > 0) {
+            speechStartTimerRef.current = window.setTimeout(() => {
+              speechStartTimerRef.current = null;
+              if (currentUtteranceRef.current === utterance && speakingRef.current) {
+                reportAudioOutputProblem();
+              }
+            }, 2600);
+          }
+          synth.speak(utterance);
+        };
+        // 没有 cueLeadMs 时，提示音跟随语音真正开口的瞬间播放；偏航这类需要“先提示音、
+        // 后说话”的播报会传入 cueLeadMs，先响提示音，延时后再开始语音。
         utterance.onstart = () => {
           clearSpeechStartTimer();
-          if (options.cue && currentUtteranceRef.current === utterance) {
-            playNavigationCue();
+          if (options.cue && !cuePlayed && currentUtteranceRef.current === utterance) {
+            playCueOnce();
           }
         };
         utterance.onend = finishUtterance;
         utterance.onerror = finishUtterance;
-        // 语音引擎有音色却迟迟不开口时，多半是输出被设备静音/系统策略拦住，提示检查音量。
-        if (voicesRef.current.length > 0) {
-          speechStartTimerRef.current = window.setTimeout(() => {
-            speechStartTimerRef.current = null;
-            if (currentUtteranceRef.current === utterance && speakingRef.current) {
-              reportAudioOutputProblem();
+        const cueLeadMs = Math.max(0, options.cueLeadMs ?? 0);
+        if (options.cue && cueLeadMs > 0) {
+          playCueOnce();
+          speechCueLeadTimerRef.current = window.setTimeout(() => {
+            speechCueLeadTimerRef.current = null;
+            if (currentUtteranceRef.current !== utterance) return;
+            try {
+              startPlayback();
+            } catch {
+              finishUtterance();
             }
-          }, 2600);
+          }, cueLeadMs);
+        } else {
+          startPlayback();
         }
-        synth.speak(utterance);
         return true;
       } catch {
         clearSpeechStartTimer();
+        clearSpeechCueLeadTimer();
         speakingRef.current = false;
         currentUtteranceRef.current = null;
         speechOwnerRef.current = null;
@@ -1069,8 +1209,31 @@ function NavigationSimulationStage({
         return false;
       }
     },
-    [canUseBrowserSpeech, clearSpeechStartTimer, playNavigationCue, reportAudioOutputProblem],
+    [
+      canUseBrowserSpeech,
+      clearSpeechCueLeadTimer,
+      clearSpeechStartTimer,
+      playNavigationCue,
+      reportAudioOutputProblem,
+    ],
   );
+
+  /** 系统是否有普通话系统音色；英文界面选“普通话”时整段使用，没有则退回英文原文/英语音色。 */
+  const canUseMandarinBrowserVoice = useCallback(() => {
+    if (!canUseBrowserSpeech()) return false;
+    try {
+      const currentVoices = window.speechSynthesis.getVoices();
+      if (currentVoices.length > 0) voicesRef.current = currentVoices;
+    } catch {
+      return false;
+    }
+    return Boolean(
+      selectMandarinNavigationVoice(voicesRef.current, {
+        offline: isOffline(),
+        gender: voiceGenderRef.current,
+      }),
+    );
+  }, [canUseBrowserSpeech]);
 
   /**
    * 大模型 TTS 播放（实验性开关）：按句/分句依次请求合成 wav，用已解锁的 Web Audio 播放；
@@ -1078,17 +1241,18 @@ function NavigationSimulationStage({
    * 失败或音频不可用时回退浏览器系统语音（只补播尚未播放的部分），保证回答/提醒尽量念出来。
    */
   const startLlmSpeech = useCallback(
-    (
-      text: string,
-      spokenText: string,
-      options: NavigationSpeechOptions,
-      language: NavigationSpeechNumberLanguage,
-      browserLanguageSetting: NavigationVoiceLanguage,
-    ): boolean => {
+    (text: string, options: NavigationSpeechOptions, plan: NavigationSpeechPlan): boolean => {
       const runtime = llmTtsRuntimeRef.current;
       if (!runtime) return false;
-      const chunks = splitNavigationSpeechChunks(spokenText, { language });
-      if (chunks.length === 0) return false;
+      if (plan.llmChunks.length === 0) return false;
+      // DeepSeek 没有 language 字段；粤语分句补句首标记；浏览器回退沿用同一分句。
+      const deepSeekCantonese = plan.textLanguage === 'yue' && runtime.providerId === 'deepseek';
+      const ttsChunks = deepSeekCantonese
+        ? plan.llmChunks.map((chunk) => ensureCantoneseLanguageMarker(chunk))
+        : plan.llmChunks;
+      const browserChunks = deepSeekCantonese
+        ? plan.browserChunks.map((chunk) => ensureCantoneseLanguageMarker(chunk))
+        : plan.browserChunks;
       const active: {
         abort: AbortController;
         source: AudioBufferSourceNode | null;
@@ -1115,7 +1279,7 @@ function NavigationSimulationStage({
           // 播报回调异常不应影响后续语音队列。
         }
       };
-      const fallbackToBrowser = (remainingSpoken: string, withCue: boolean) => {
+      const fallbackToBrowser = (remainingChunks: readonly string[], withCue: boolean) => {
         if (llmSpeechRef.current !== active) return;
         llmSpeechRef.current = null;
         speakingRef.current = false;
@@ -1129,6 +1293,7 @@ function NavigationSimulationStage({
             tone: 'info',
           });
         }
+        const remainingSpoken = remainingChunks.join(plan.textLanguage === 'en' ? ' ' : '');
         if (
           remainingSpoken.trim() &&
           canUseBrowserSpeech() &&
@@ -1136,7 +1301,8 @@ function NavigationSimulationStage({
             text,
             remainingSpoken,
             { ...options, cue: withCue },
-            browserLanguageSetting,
+            plan.browserLanguageSetting,
+            plan.browserPreferMandarin,
           )
         ) {
           return;
@@ -1152,11 +1318,11 @@ function NavigationSimulationStage({
         try {
           const fetchChunk = (index: number) =>
             synthesizeAssistantSpeech({
-              text: chunks[index]!,
+              text: ttsChunks[index]!,
               providerId: runtime.providerId,
               apiKey: runtime.apiKey,
               gender: voiceGenderRef.current,
-              language,
+              language: plan.voiceLanguage,
               signal: active.abort.signal,
             });
           // 先发首段请求，再准备音频上下文，减少首段等待。
@@ -1169,11 +1335,11 @@ function NavigationSimulationStage({
           }
           if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
           if (context.state !== 'running') throw new Error('audio context blocked');
-          for (let index = 0; index < chunks.length; index += 1) {
+          for (let index = 0; index < ttsChunks.length; index += 1) {
             currentIndex = index;
             const audio = await nextPromise;
             if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
-            if (index + 1 < chunks.length) {
+            if (index + 1 < ttsChunks.length) {
               nextPromise = fetchChunk(index + 1);
               nextPromise.catch(() => undefined);
             }
@@ -1196,16 +1362,22 @@ function NavigationSimulationStage({
               source.onended = finishPlayback;
               if (index === 0 && options.cue) {
                 playNavigationCue();
+                const cueLeadMs = Math.max(0, options.cueLeadMs ?? 0);
+                if (cueLeadMs > 0) {
+                  source.start(context.currentTime + cueLeadMs / 1000);
+                } else {
+                  source.start();
+                }
+              } else {
+                source.start();
               }
-              source.start();
             });
             if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
           }
           done();
         } catch {
           if (active.abort.signal.aborted || llmSpeechRef.current !== active) return;
-          const remaining = chunks.slice(currentIndex).join(language === 'en' ? ' ' : '');
-          fallbackToBrowser(remaining, currentIndex === 0);
+          fallbackToBrowser(browserChunks.slice(currentIndex), currentIndex === 0);
         }
       })();
       return true;
@@ -1232,31 +1404,87 @@ function NavigationSimulationStage({
       if (options.urgent) {
         stopActivePlayback();
       }
-      // 大模型 TTS 的服务商不支持切换语言时，保持默认并忽略已保存的语言选择；
-      // 支持切换时按所选语言选择音色、做对应语言的口语化（如粤语/英文缩写展开）。
-      const runtimeProvider = llmTtsRuntimeRef.current?.providerId;
-      const languageSwitchable = runtimeProvider
-        ? getAssistantProvider(runtimeProvider)?.ttsLanguageSwitch !== false
-        : true;
-      const languageSetting =
-        llmAvailable && !languageSwitchable ? 'auto' : voiceLanguageRef.current;
-      const english = isEnglishNavigationVoice(localeRef.current, languageSetting);
-      const cantonese = isCantoneseNavigationVoice(localeRef.current, languageSetting);
-      const ttsLanguage: NavigationSpeechNumberLanguage = english ? 'en' : cantonese ? 'yue' : 'zh';
-      const localizedText = english
-        ? expandEnglishAbbreviationsForSpeech(text)
+      // 语音语言已经在渲染时按当前大模型 TTS 能力过滤：不可用的选项不会出现在「更多」里。
+      const languageSetting = voiceLanguageRef.current;
+      // 播报文本语种由界面语言决定：英文界面始终生成英文播报（选普通话 TTS 时只把拼音地名换回汉字），
+      // 中文界面才根据粤语选项切换粤语口语。语音语言选项只决定用哪种音色读这段文本。
+      const english = localeRef.current === 'en';
+      const cantonese = !english && isCantoneseNavigationVoice(localeRef.current, languageSetting);
+      const textLanguage: NavigationSpeechNumberLanguage = english
+        ? 'en'
         : cantonese
-          ? localizeCantoneseSpeech(text)
-          : text;
-      // 交给 TTS 前把阿拉伯数字改成对应语言的读法，避免模型按字符/英文读数字。
-      const spokenText = verbalizeNavigationSpeechNumbers(localizedText, ttsLanguage);
+          ? 'yue'
+          : 'zh';
+      const runtimeProviderId = llmTtsRuntimeRef.current?.providerId;
+      // DeepSeek TTS 没有语种参数、按文本自动识别；粤语时除句首标记外，末尾补一句
+      // 粤语特征密集的短语并整段一次请求，让整段更可能被识别成粤语（实验性兜底）。
+      const emphasizeDeepSeekCantonese =
+        cantonese && llmAvailable && runtimeProviderId === 'deepseek';
+      if (english) {
+        const englishText = verbalizeNavigationSpeechNumbers(
+          expandEnglishAbbreviationsForSpeech(text),
+          'en',
+        );
+        const baseChunks = splitNavigationSpeechChunks(englishText, { language: 'en' });
+        const namedChunks = baseChunks.map((chunk) => speechNameIndexRef.current.replace(chunk));
+        // 英文界面默认选普通话；用户改选英文后不再强制普通话，也不再替换拼音地名。
+        const wantsMandarin =
+          resolveNavigationVoiceTarget(localeRef.current, languageSetting) === 'zh-CN';
+        const canMandarinBrowser = wantsMandarin && canUseMandarinBrowserVoice();
+        // 选了普通话但系统没有普通话音色时，整段退回英文原文 + 英语音色。
+        const browserLanguageSetting: NavigationVoiceLanguage =
+          wantsMandarin && !canMandarinBrowser ? 'en-US' : languageSetting;
+        if (llmAvailable) {
+          const providerLanguages = runtimeProviderId
+            ? (getAssistantProvider(runtimeProviderId)?.ttsLanguages ?? [])
+            : [];
+          const useMandarinLlm = wantsMandarin && providerLanguages.includes('zh');
+          return startLlmSpeech(text, options, {
+            textLanguage: 'en',
+            voiceLanguage: useMandarinLlm ? 'zh' : 'en',
+            llmChunks: useMandarinLlm ? namedChunks : baseChunks,
+            browserChunks: canMandarinBrowser ? namedChunks : baseChunks,
+            browserPreferMandarin: canMandarinBrowser,
+            browserLanguageSetting,
+          });
+        }
+        return startBrowserSpeech(
+          text,
+          canMandarinBrowser ? speechNameIndexRef.current.replace(englishText) : englishText,
+          options,
+          browserLanguageSetting,
+          canMandarinBrowser,
+        );
+      }
+      const localizedText = cantonese
+        ? localizeCantoneseSpeech(text, { emphasizeLanguage: emphasizeDeepSeekCantonese })
+        : text;
+      let spokenText = verbalizeNavigationSpeechNumbers(localizedText, textLanguage);
+      if (emphasizeDeepSeekCantonese) {
+        spokenText = appendDeepSeekCantoneseTail(
+          spokenText,
+          options.owner === 'answer' ? 'answer' : 'navigation',
+        );
+      }
+      const chunks =
+        emphasizeDeepSeekCantonese && spokenText.length <= DEEPSEEK_CANTONESE_SINGLE_CHUNK_MAX_CHARS
+          ? [spokenText]
+          : splitNavigationSpeechChunks(spokenText, { language: textLanguage });
       if (llmAvailable) {
-        return startLlmSpeech(text, spokenText, options, ttsLanguage, languageSetting);
+        return startLlmSpeech(text, options, {
+          textLanguage,
+          voiceLanguage: textLanguage,
+          llmChunks: chunks,
+          browserChunks: chunks,
+          browserPreferMandarin: false,
+          browserLanguageSetting: languageSetting,
+        });
       }
       return startBrowserSpeech(text, spokenText, options, languageSetting);
     },
     [
       canUseBrowserSpeech,
+      canUseMandarinBrowserVoice,
       clearSpeechStartTimer,
       startBrowserSpeech,
       startLlmSpeech,
@@ -1265,19 +1493,29 @@ function NavigationSimulationStage({
   );
 
   const speakText = useCallback(
-    (text: string, options: { cue?: boolean; urgent?: boolean } = {}) => {
+    (
+      text: string,
+      options: { cue?: boolean; cueLeadMs?: number; urgent?: boolean } = {},
+    ): boolean => {
       // 回答（或近提醒打断前后）期间，普通导航播报不抢话；等回答结束后按最新情况补播一次。
       if (answerSpeechRef.current) {
         if (voiceEnabledRef.current) {
           deferredNavigationSpeechRef.current = { text, cue: Boolean(options.cue) };
           hadDeferredNavigationSpeechRef.current = true;
         }
-        return;
+        return false;
       }
-      startSpeech(text, { owner: 'nav', cue: options.cue, urgent: options.urgent });
+      return startSpeech(text, {
+        owner: 'nav',
+        cue: options.cue,
+        cueLeadMs: options.cueLeadMs,
+        urgent: options.urgent,
+      });
     },
     [startSpeech],
   );
+  const speakTextRef = useRef(speakText);
+  speakTextRef.current = speakText;
 
   const handleExit = useCallback(() => {
     cancelSpeech();
@@ -1294,6 +1532,8 @@ function NavigationSimulationStage({
       fix: LiveFixSnapshot;
       mode: 'walk' | 'taxi';
       planForReplan: MapNavigationPlanResult;
+      /** 自动重算时保留刚发出的偏航提示语音（含提示音），不要立即打断。 */
+      preserveSpeech?: boolean;
     }): Promise<{ index: NavigationIndex; plan: MapNavigationPlanResult } | null> => {
       const nowMs = Date.now();
       liveReplanStateRef.current = input.auto
@@ -1301,7 +1541,9 @@ function NavigationSimulationStage({
         : setLiveReplanning(liveReplanStateRef.current, true);
       liveReplanningRef.current = true;
       setLiveReplanStatus('replanning');
-      cancelSpeech();
+      if (!input.preserveSpeech) {
+        cancelSpeech();
+      }
       pendingSpeechRef.current = null;
       voiceStateRef.current = null;
 
@@ -1354,9 +1596,11 @@ function NavigationSimulationStage({
   );
 
   const finishLiveArrival = useCallback(
-    (arrivalIndex: NavigationIndex) => {
+    (arrivalIndex: NavigationIndex, options: { preserveSpeech?: boolean } = {}) => {
       if (phaseRef.current === 'arrived') return;
-      cancelSpeech();
+      if (!options.preserveSpeech) {
+        cancelSpeech();
+      }
       phaseRef.current = 'arrived';
       setPhase('arrived');
       followingRef.current = true;
@@ -1396,6 +1640,18 @@ function NavigationSimulationStage({
       const elapsed = getNavigationElapsedAtDistance(nextIndex, evalResult.distance);
       elapsedRef.current = elapsed;
       setDisplayElapsed(elapsed);
+      const replanVisualHeading = resolveLiveVisualHeading(
+        evalResult.heading,
+        getNavigationHeadingAtDistance(nextIndex, evalResult.distance),
+        evalResult.offRoute,
+      );
+      updateLiveVisualTarget(
+        { x: fix.x, z: fix.z, heading: replanVisualHeading, distance: evalResult.distance },
+        {
+          snap: evalResult.jumped,
+          velocity: createLiveVisualVelocity(evalResult.speedKmh, replanVisualHeading, 0),
+        },
+      );
       setLiveHud((current) =>
         current
           ? {
@@ -1432,7 +1688,7 @@ function NavigationSimulationStage({
         finishLiveArrival(nextIndex);
       }
     },
-    [finishLiveArrival, t],
+    [finishLiveArrival, t, updateLiveVisualTarget],
   );
 
   /** 启动实时导航：位置驱动播放头，复用现有模拟导航的 HUD/相机/语音/步骤。 */
@@ -1480,9 +1736,22 @@ function NavigationSimulationStage({
       liveEvalRef.current = evalResult.state;
       liveHeadingRef.current = evalResult.heading;
       liveDistanceRef.current = evalResult.distance;
+      liveSignalAnnouncedRef.current = false;
       const elapsed = getNavigationElapsedAtDistance(startIndex, evalResult.distance);
       elapsedRef.current = elapsed;
       setDisplayElapsed(elapsed);
+      const startVisualHeading = resolveLiveVisualHeading(
+        evalResult.heading,
+        getNavigationHeadingAtDistance(startIndex, evalResult.distance),
+        evalResult.offRoute,
+      );
+      updateLiveVisualTarget(
+        { x: live.x, z: live.z, heading: startVisualHeading, distance: evalResult.distance },
+        {
+          snap: true,
+          velocity: createLiveVisualVelocity(evalResult.speedKmh, startVisualHeading, 0),
+        },
+      );
       setLiveHud({
         ageMs: effectiveAge,
         offRoute: evalResult.offRoute,
@@ -1570,6 +1839,7 @@ function NavigationSimulationStage({
       primeNavigationAudio,
       speakText,
       t,
+      updateLiveVisualTarget,
     ],
   );
 
@@ -1691,6 +1961,8 @@ function NavigationSimulationStage({
     setLiveHud(null);
     liveEvalRef.current = undefined;
     liveDistanceRef.current = 0;
+    liveVisualRef.current = null;
+    liveSignalAnnouncedRef.current = false;
     pendingSpeechRef.current = null;
     setLiveReplanStatus('idle');
     setAskRouteEvent(undefined);
@@ -1782,7 +2054,33 @@ function NavigationSimulationStage({
     let timer: number | null = null;
     let controller: AbortController | null = null;
     let failureCount = 0;
+    // 连续两次“新鲜但坐标未变”才退回 15s：BDSLM 约 5s 刷新，单次 5s 轮询可能落在
+    // 刷新前的相位上而拿到重复坐标；一次重复不足以判定静止。
+    let unchangedFreshPolls = 0;
     let inFlight = false;
+
+    /** 退出新鲜态时停掉陈旧播报；重复返回非新鲜态时不再打断已发出的信号提醒。 */
+    const clearStaleSpeech = (): boolean => {
+      const previousStatus = liveHudRef.current?.status;
+      const leavingFresh = previousStatus === 'ready' || previousStatus === undefined;
+      if (leavingFresh || voiceStateRef.current || pendingSpeechRef.current) {
+        if (speakingRef.current || pendingSpeechRef.current || voiceStateRef.current) {
+          cancelSpeech();
+        }
+        voiceStateRef.current = null;
+        pendingSpeechRef.current = null;
+      }
+      return leavingFresh;
+    };
+
+    /** 一次定位中断只播报一次；播报走统一语音出口，尊重语音开关/语言/大模型 TTS 设置。 */
+    const announceSignalWeak = () => {
+      if (liveSignalAnnouncedRef.current) return;
+      liveSignalAnnouncedRef.current = true;
+      speakTextRef.current(tRef.current('map.navigation.live.voice.signalWeak'), {
+        urgent: true,
+      });
+    };
 
     const schedule = (delay: number) => {
       if (disposed) return;
@@ -1824,6 +2122,7 @@ function NavigationSimulationStage({
 
       if (!result.ok) {
         failureCount += 1;
+        unchangedFreshPolls = 0;
         if (result.code === 'login_required' || result.code === 'binding_required') {
           const reason: LiveBlockedReason =
             result.code === 'login_required' ? 'login_required' : 'binding_required';
@@ -1832,10 +2131,13 @@ function NavigationSimulationStage({
         } else {
           setLiveHud((current) => (current ? { ...current, status: 'error' } : current));
         }
-        if (speakingRef.current || pendingSpeechRef.current || voiceStateRef.current) {
-          cancelSpeech();
-          voiceStateRef.current = null;
-          pendingSpeechRef.current = null;
+        const leavingFresh = clearStaleSpeech();
+        if (
+          leavingFresh &&
+          result.code !== 'login_required' &&
+          result.code !== 'binding_required'
+        ) {
+          announceSignalWeak();
         }
         const backoff = Math.min(
           LIVE_NAVIGATION_CONFIG.pollMs * 2 ** Math.min(failureCount, 2),
@@ -1860,6 +2162,7 @@ function NavigationSimulationStage({
         effectiveAge <= staleAfterMs;
 
       if (!fresh) {
+        unchangedFreshPolls = 0;
         const status: LiveHudState['status'] =
           live.status === 'offline'
             ? 'offline'
@@ -1878,15 +2181,15 @@ function NavigationSimulationStage({
           suspectedWrongWay: false,
           warnAfterMs,
         }));
-        if (speakingRef.current || pendingSpeechRef.current || voiceStateRef.current) {
-          cancelSpeech();
-          voiceStateRef.current = null;
-          pendingSpeechRef.current = null;
+        const leavingFresh = clearStaleSpeech();
+        if (leavingFresh) {
+          announceSignalWeak();
         }
         schedule(LIVE_NAVIGATION_CONFIG.pollMs);
         return;
       }
 
+      liveSignalAnnouncedRef.current = false;
       const x = live.x as number;
       const z = live.z as number;
       const currentIndex = indexRef.current;
@@ -1902,17 +2205,46 @@ function NavigationSimulationStage({
         setLiveAvailability({ status: 'ready', live, receivedAt: result.receivedAt });
       }
       const previousHud = liveHudRef.current;
+      const previousEvalState = liveEvalRef.current;
+      const previousLiveDistance = liveDistanceRef.current;
       const evalResult = evaluateLiveProgress(
-        liveEvalRef.current,
+        previousEvalState,
         currentIndex,
         { ageMs: effectiveAge, observedAt: live.observedAt, x, z },
         { mode: currentPlan.mode, nowMs, staleAfterMs, warnAfterMs },
+      );
+      // 只有坐标实际变化才重设视觉速度；同坐标重复刷新时继续按上次速度外推并减速。
+      const moved = evalResult.state.lastMoveAtMs !== previousEvalState?.lastMoveAtMs;
+      unchangedFreshPolls = moved ? 0 : unchangedFreshPolls + 1;
+      const distanceDelta = evalResult.distance - previousLiveDistance;
+      const distanceRateSign: 1 | -1 | 0 =
+        evalResult.offRoute || Math.abs(distanceDelta) < 0.01 ? 0 : distanceDelta > 0 ? 1 : -1;
+      // 在路线上时，视觉外推方向取规划路径当前切线（而不是玩家当前朝向）；
+      // 偏航时没有可信的规划方向，保留真实朝向让相机跟随真实位置并等待重算。
+      const visualHeading = resolveLiveVisualHeading(
+        evalResult.heading,
+        getNavigationHeadingAtDistance(currentIndex, evalResult.distance),
+        evalResult.offRoute,
+      );
+      const visualVelocity = createLiveVisualVelocity(
+        evalResult.speedKmh,
+        visualHeading,
+        distanceRateSign,
       );
       liveEvalRef.current = evalResult.state;
       liveHeadingRef.current = evalResult.heading;
       setLiveClock(nowMs);
 
       if (evalResult.arrived) {
+        if (moved) {
+          updateLiveVisualTarget(
+            { x, z, heading: visualHeading, distance: evalResult.distance },
+            {
+              snap: evalResult.jumped,
+              velocity: createLiveVisualVelocity(evalResult.speedKmh, visualHeading, 0),
+            },
+          );
+        }
         setLiveHud({
           ageMs: effectiveAge,
           offRoute: false,
@@ -1933,6 +2265,12 @@ function NavigationSimulationStage({
       const elapsed = getNavigationElapsedAtDistance(currentIndex, evalResult.distance);
       elapsedRef.current = elapsed;
       setDisplayElapsed(elapsed);
+      if (moved) {
+        updateLiveVisualTarget(
+          { x, z, heading: visualHeading, distance: evalResult.distance },
+          { snap: evalResult.jumped, velocity: visualVelocity },
+        );
+      }
       setLiveHud({
         ageMs: effectiveAge,
         offRoute: evalResult.offRoute,
@@ -1957,9 +2295,16 @@ function NavigationSimulationStage({
         previousHud.offRoute ||
         !voiceStateRef.current;
       if (evalResult.offRoute) {
-        if (voiceStateRef.current || speakingRef.current || pendingSpeechRef.current) {
+        if (
+          voiceStateRef.current ||
+          speakingRef.current ||
+          pendingSpeechRef.current ||
+          answerSpeechRef.current ||
+          pendingAnswerNarrationRef.current
+        ) {
           cancelSpeech();
           pendingSpeechRef.current = null;
+          pendingAnswerNarrationRef.current = null;
         }
         voiceStateRef.current = null;
       } else if (evalResult.jumped || evalResult.leftOffRoute || voiceWasInactive) {
@@ -1971,6 +2316,20 @@ function NavigationSimulationStage({
           speedRate,
         );
         voiceSkipUntilRef.current = performance.now() + 800;
+      }
+
+      // 刚进入偏航：按语音设置播报偏航提示，先响提示音；自动重算在随后发起，
+      // requestLiveReplan 会保留这句提示不要把它打断。
+      if (evalResult.enteredOffRoute) {
+        const willAutoReplan = autoReplanRef.current && phaseRef.current === 'running';
+        speakTextRef.current(
+          tRef.current(
+            willAutoReplan
+              ? 'map.navigation.live.voice.offRoute'
+              : 'map.navigation.live.voice.offRouteNoReplan',
+          ),
+          { cue: true, cueLeadMs: OFF_ROUTE_CUE_LEAD_MS, urgent: true },
+        );
       }
 
       if (
@@ -1999,13 +2358,14 @@ function NavigationSimulationStage({
             fix: fixForReplan,
             mode,
             planForReplan: currentPlan,
+            preserveSpeech: true,
           }).then((replanned) => {
             if (sourceRef.current !== 'live' || phaseRef.current === 'arrived') return;
             if (!replanned) {
               publishToastRequested({
                 dedupeKey: 'navigation-live-replan-failed',
-                message: t('map.navigation.live.replanFailed'),
-                tone: 'error',
+                message: t('map.navigation.live.replanAutoRetry'),
+                tone: 'info',
               });
               return;
             }
@@ -2013,7 +2373,14 @@ function NavigationSimulationStage({
           });
         }
       }
-      schedule(LIVE_NAVIGATION_CONFIG.pollMs);
+      // 移动中加快到 5s（贴近 BDSLM 约 5s 的真实刷新）；连续两次新鲜坐标都没变才
+      // 退回 15s，避免“BDSLM 只返回旧坐标”时高频率空轮询，也避免单次相位撞上
+      // 重复坐标就误判静止。
+      schedule(
+        unchangedFreshPolls >= 2
+          ? LIVE_NAVIGATION_CONFIG.pollMs
+          : LIVE_NAVIGATION_CONFIG.movingPollMs,
+      );
     };
 
     const handleVisibility = () => {
@@ -2038,7 +2405,16 @@ function NavigationSimulationStage({
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
     };
-  }, [applyReplannedPlan, finishLiveArrival, phase, requestLiveReplan, source, t]);
+  }, [
+    applyReplannedPlan,
+    cancelSpeech,
+    finishLiveArrival,
+    phase,
+    requestLiveReplan,
+    source,
+    t,
+    updateLiveVisualTarget,
+  ]);
 
   const pauseSimulation = useCallback(() => {
     if (phaseRef.current !== 'running') return;
@@ -2464,7 +2840,13 @@ function NavigationSimulationStage({
     }
   }, [cancelSpeech, voiceEnabled]);
 
-  useEffect(() => () => clearSpeechStartTimer(), [clearSpeechStartTimer]);
+  useEffect(
+    () => () => {
+      clearSpeechStartTimer();
+      clearSpeechCueLeadTimer();
+    },
+    [clearSpeechCueLeadTimer, clearSpeechStartTimer],
+  );
 
   useEffect(() => {
     if (phase !== 'arrived') {
@@ -2607,40 +2989,49 @@ function NavigationSimulationStage({
         }
       }
 
+      const liveVisual = liveMode ? sampleLiveVisualMotion(liveVisualRef.current, now) : null;
+      const cameraDistance = liveVisual?.distance ?? distance;
       const point = getNavigationPointAtDistance(index, distance);
+      const visualPoint = liveMode ? getNavigationPointAtDistance(index, cameraDistance) : point;
       const controller = controllerRef.current;
       if (controller) {
         const liveFix = liveMode ? liveFixRef.current : null;
+        const cursorX = liveVisual?.x ?? liveFix?.x;
+        const cursorZ = liveVisual?.z ?? liveFix?.z;
+        const liveHeading = liveVisual?.heading ?? liveHeadingRef.current;
         controller.setNavigationCursor({
           label: '',
-          x: liveFix?.x ?? point.x,
-          y: 8 + (point.y - (plan.navigation.referenceY ?? 64)),
-          z: liveFix?.z ?? point.z,
-          heading: liveMode
-            ? liveHeadingRef.current
-            : getNavigationHeadingAtDistance(index, distance),
+          x: cursorX ?? point.x,
+          y: 8 + (visualPoint.y - (plan.navigation.referenceY ?? 64)),
+          z: cursorZ ?? point.z,
+          heading: liveMode ? liveHeading : getNavigationHeadingAtDistance(index, distance),
         });
         if (followingRef.current && !askCameraFrozenRef.current) {
           const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-          if (liveMode && liveHudRef.current?.offRoute && liveFix) {
-            // 偏航时相机跟随玩家真实位置，而不是继续盯着路线投影点。
+          if (
+            liveMode &&
+            liveHudRef.current?.offRoute &&
+            cursorX !== undefined &&
+            cursorZ !== undefined
+          ) {
+            // 偏航时相机跟随玩家真实位置（补间后的位置），而不是继续盯着路线投影点。
             const baseCamera = getNavigationFollowCamera(
               index,
-              distance,
+              cameraDistance,
               viewModeRef.current,
               aspect,
             );
             controller.setNavigationView({
               ...baseCamera,
-              heading: liveHeadingRef.current || baseCamera.heading,
-              x: liveFix.x,
-              z: liveFix.z,
+              heading: liveHeading || baseCamera.heading,
+              x: cursorX,
+              z: cursorZ,
             });
           } else {
             controller.setNavigationView(
               phaseRef.current === 'arrived'
                 ? getNavigationArrivalCamera(index, viewModeRef.current, aspect)
-                : getNavigationFollowCamera(index, distance, viewModeRef.current, aspect),
+                : getNavigationFollowCamera(index, cameraDistance, viewModeRef.current, aspect),
             );
           }
         }
@@ -2697,7 +3088,15 @@ function NavigationSimulationStage({
             const urgent = prompt.kind === 'transition';
             const isNear = prompt.cue === 'near';
             const queued = pendingSpeechRef.current;
-            if (answerSpeechRef.current) {
+            let priorityDelivered = false;
+            if (prompt.priority) {
+              // 路口前缀/通过路口提示优先播报：正在播的早提醒/近提醒让位，避免用户听不到
+              // 第 X 个路口或通过路口；若有已排队的近提醒，合并进来以免丢动作。
+              const text = queued ? `${queued.text} ${prompt.text}` : prompt.text;
+              const combinedCue = queued ? queued.cue || isNear : isNear;
+              pendingSpeechRef.current = null;
+              priorityDelivered = speakText(text, { cue: combinedCue, urgent: true });
+            } else if (answerSpeechRef.current) {
               // 回答播报期间：普通导航播报延后到回答结束按最新情况补播一次；
               // 近提醒则打断回答，节目播完后从被打断那句的开头继续。
               answerNarrationActionsRef.current.handlePrompt(prompt, { near: isNear });
@@ -2732,17 +3131,26 @@ function NavigationSimulationStage({
             } else {
               speakText(prompt.text, { cue: prompt.cue === 'near', urgent });
             }
-            if (prompt.endNavigation && !liveMode) {
-              // 模拟导航：终点前提前结束语音一响即结束。实时到达只看位置围栏，不能被语音提前结束。
+            if (prompt.junctionPrefix && priorityDelivered) {
+              // 只有前缀确实开始播报，才允许后续“通过第 N 个路口”；被回答等延后时
+              // 保持未确认，宁可不报通过提示。
+              confirmNavigationVoicePrompt(state, prompt);
+            }
+            if (prompt.endNavigation) {
+              // 进入最后纯步行段即结束导航（实时与模拟一致）；不再等几何中心/到达围栏。
               endingAnnouncedRef.current = true;
-              voiceStateRef.current = null;
-              elapsedRef.current = totalDurationSeconds;
-              anchorRef.current = null;
-              phaseRef.current = 'arrived';
-              setDisplayElapsed(totalDurationSeconds);
-              setPhase('arrived');
-              followingRef.current = true;
-              setFollowing(true);
+              if (liveMode) {
+                finishLiveArrival(index, { preserveSpeech: true });
+              } else {
+                voiceStateRef.current = null;
+                elapsedRef.current = totalDurationSeconds;
+                anchorRef.current = null;
+                phaseRef.current = 'arrived';
+                setDisplayElapsed(totalDurationSeconds);
+                setPhase('arrived');
+                followingRef.current = true;
+                setFollowing(true);
+              }
             }
           }
         }
@@ -2773,6 +3181,7 @@ function NavigationSimulationStage({
     return () => cancelAnimationFrame(frameId);
   }, [
     controllerReady,
+    finishLiveArrival,
     index,
     phase,
     plan.navigation.referenceY,
@@ -2829,8 +3238,14 @@ function NavigationSimulationStage({
   // 底栏只服务运行/暂停态；准备态把退出与更多收进准备卡片，到达态使用到达面板。
   const showBottomBar = showActiveHud;
   const recenterVisible = phase !== 'prepare' && phase !== 'arrived' && !following;
-  // 速度表显示物理车速：打车按限速 90% 巡航并随加减速变化；演示倍速只影响时间流逝。
-  const estimatedSpeed = Math.round(getNavigationPhysicalSpeedKmh(index, currentDistance));
+  // 速度表：实时导航用最近速度样本，并按摩擦/发动机制动随时间衰减；没有样本时显示 0，
+  // 不再用路线配速顶替。模拟导航仍显示路线物理车速：打车按限速 90% 巡航并随加减速变化；
+  // 演示倍速只影响时间流逝。
+  const estimatedSpeed = Math.round(
+    source === 'live'
+      ? getLiveInertiaSpeedKmh(liveEvalRef.current, liveClock ?? Date.now())
+      : getNavigationPhysicalSpeedKmh(index, currentDistance),
+  );
   // 当前道路 chip 只在虚线的“不沿路”轨迹段隐藏，回到道路后重新显示；实时偏航时同样隐藏。
   const onOffRoad =
     source === 'live'
@@ -3115,6 +3530,53 @@ function NavigationSimulationStage({
     });
   }
 
+  /** 距下一动作还有多少真实秒（用于问一问回答/手势提醒找空余时间）。 */
+  function getSecondsUntilNextNavigationAction(): number {
+    const activeIndex = indexRef.current;
+    if (!activeIndex || phaseRef.current !== 'running') {
+      return Number.POSITIVE_INFINITY;
+    }
+    if (sourceRef.current === 'live') {
+      if (
+        liveHudRef.current?.offRoute ||
+        liveHudRef.current?.status !== 'ready' ||
+        liveReplanningRef.current
+      ) {
+        return Number.POSITIVE_INFINITY;
+      }
+      const distance = liveDistanceRef.current;
+      const elapsed = getNavigationElapsedAtDistance(activeIndex, distance);
+      const speed = getLiveVoiceSpeedRate(activeIndex, distance, liveEvalRef.current?.speedKmh);
+      const next = getNavigationView(activeIndex, distance).nextAction;
+      if (!next) return Number.POSITIVE_INFINITY;
+      return Math.max(0, (next.globalElapsedSeconds - elapsed) / Math.max(0.25, speed));
+    }
+    const elapsed = readElapsedNow();
+    const distance = getNavigationDistanceAtElapsed(activeIndex, elapsed);
+    const speed = getNavigationEffectiveSpeedRate(activeIndex, distance, speedRef.current);
+    const next = getNavigationView(activeIndex, distance).nextAction;
+    if (!next) return Number.POSITIVE_INFINITY;
+    return Math.max(0, (next.globalElapsedSeconds - elapsed) / Math.max(0.25, speed));
+  }
+
+  /** 回答开始前：当前是否有导航/近提醒/提醒在播，或排队了待播导航。旧的回答会被替换，不算忙。 */
+  function isNavigationSpeechBusyForAnswerStart(): boolean {
+    const owner = speechOwnerRef.current;
+    if (speakingRef.current && owner !== 'answer') return true;
+    if (pendingSpeechRef.current) return true;
+    return owner === 'nav' || owner === 'near' || owner === 'reminder';
+  }
+
+  /** 手势提醒开始前：任何语音（含回答/待播回答）都算不空闲。 */
+  function isNavigationSpeechBusyForReminder(): boolean {
+    return Boolean(
+      speakingRef.current ||
+      pendingSpeechRef.current ||
+      answerSpeechRef.current ||
+      pendingAnswerNarrationRef.current,
+    );
+  }
+
   function speakCatchUpNavigationAfterAnswer() {
     if (!hadDeferredNavigationSpeechRef.current) {
       return;
@@ -3206,7 +3668,28 @@ function NavigationSimulationStage({
     if (!speechSupportedRef.current && !(llmTtsEnabledRef.current && llmTtsRuntimeRef.current)) {
       return;
     }
-    // 回答开始时若正在播报导航/近提醒，先记下；回答结束后按最新导航状态补播一次。
+    const speechLanguage = localeRef.current === 'en' ? 'en' : 'zh';
+    const estimatedSeconds = estimateNavigationAskSpeechSeconds(text, speechLanguage);
+    const canStart = canStartNavigationAskSpeech({
+      voiceEnabled: voiceEnabledRef.current,
+      navigationSpeechBusy: isNavigationSpeechBusyForAnswerStart(),
+      secondsUntilNextAction: getSecondsUntilNextNavigationAction(),
+      estimatedSpeechSeconds: estimatedSeconds,
+      marginSeconds: 3,
+    });
+    if (!canStart) {
+      // 没有足够空余时间：等导航/近提醒播完、离下一动作足够远再开口。
+      // 旧回答若正在播，先停掉（新回答已替换浮层文本）；导航播报本身不要打断。
+      if (speechOwnerRef.current === 'answer' || answerSpeechRef.current) {
+        cancelCurrentSpeech();
+        answerSpeechRef.current = null;
+      }
+      pendingAnswerNarrationRef.current = text;
+      return;
+    }
+    pendingAnswerNarrationRef.current = null;
+    // 能走到这里说明当前没有导航/近提醒/提醒在播、也没有排队导航；保留补播记录逻辑
+    // 以兼容极小时间窗内的竞态。
     const currentOwner = speechOwnerRef.current;
     if (
       voiceEnabledRef.current &&
@@ -3231,10 +3714,21 @@ function NavigationSimulationStage({
       return;
     }
     answerSpeechRef.current = { chunks, index: 0 };
+    // 回答可能要读十几秒；延长浮层自动消失时间，避免读一半被关闭。
+    const keepVisibleMs = Math.max(
+      navigationAskAnswerAutoDismissMs,
+      estimatedSeconds * 1000 + 3_000,
+    );
+    window.setTimeout(() => {
+      if (answerSpeechRef.current || pendingAnswerNarrationRef.current) {
+        navigationAskRef.current?.extendAnswerDismiss(keepVisibleMs);
+      }
+    }, 0);
     speakAnswerChunk(0);
   }
 
   function stopAnswerNarration(catchUp: boolean) {
+    pendingAnswerNarrationRef.current = null;
     if (!answerSpeechRef.current) {
       return;
     }
@@ -3246,6 +3740,21 @@ function NavigationSimulationStage({
     }
     deferredNavigationSpeechRef.current = null;
     hadDeferredNavigationSpeechRef.current = false;
+  }
+
+  /** 待播回答在浮层仍显示时定期检查空余时间，并保持浮层不提前消失。 */
+  function tryStartPendingAnswer() {
+    const text = pendingAnswerNarrationRef.current;
+    if (!text) {
+      return;
+    }
+    const ask = navigationAskRef.current;
+    if (!ask || ask.status !== 'answer' || !ask.overlayVisible) {
+      pendingAnswerNarrationRef.current = null;
+      return;
+    }
+    ask.extendAnswerDismiss(navigationAskAnswerAutoDismissMs);
+    startAnswerNarration(text);
   }
 
   function handleAnswerPromptDuringAnswer(prompt: NavigationVoicePrompt, near: boolean) {
@@ -3281,6 +3790,7 @@ function NavigationSimulationStage({
     stop: stopAnswerNarration,
     handlePrompt: (prompt, options) => handleAnswerPromptDuringAnswer(prompt, options.near),
   };
+  tryStartPendingAnswerRef.current = tryStartPendingAnswer;
   reminderSpeakRef.current = speakReminder;
 
   const handleAskRecordingChange = useCallback(
@@ -3289,6 +3799,7 @@ function NavigationSimulationStage({
       if (recording) {
         cancelSpeech();
         pendingSpeechRef.current = null;
+        pendingAnswerNarrationRef.current = null;
         return;
       }
       if (phaseRef.current !== 'running') return;
@@ -3361,6 +3872,9 @@ function NavigationSimulationStage({
 
   // 回答被关闭 / 自动消失 / 被新一轮询问替换时，停止回答播报，并在合适时机按最新情况补播导航。
   useEffect(() => {
+    if (navigationAsk.status !== 'answer') {
+      pendingAnswerNarrationRef.current = null;
+    }
     if (!answerSpeechRef.current) {
       return;
     }
@@ -3373,6 +3887,31 @@ function NavigationSimulationStage({
       navigationAsk.status === 'error';
     answerNarrationActionsRef.current.stop(catchUp);
   }, [navigationAsk.status, navigationAsk.overlayVisible]);
+
+  // 回答已显示但暂缓开口时，定期检查导航空余时间；同时给浮层续时，避免还没播就消失。
+  useEffect(() => {
+    const timer = window.setInterval(() => tryStartPendingAnswerRef.current(), 700);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // 回答朗读时间可能超过默认 12 秒；浮层按预计朗读时长续时，读完后仍保持原自动消失逻辑。
+  useEffect(() => {
+    if (navigationAsk.status !== 'answer') {
+      return;
+    }
+    if (!answerSpeechRef.current && !pendingAnswerNarrationRef.current) {
+      return;
+    }
+    const seconds = estimateNavigationAskSpeechSeconds(
+      navigationAsk.answer,
+      localeRef.current === 'en' ? 'en' : 'zh',
+    );
+    navigationAsk.extendAnswerDismiss(
+      Math.max(navigationAskAnswerAutoDismissMs, seconds * 1000 + 3_000),
+    );
+    // extendAnswerDismiss 读的是 hook 内部 stateRef，不需要把函数身份放进依赖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigationAsk.status, navigationAsk.overlayVisible, navigationAsk.answer]);
 
   // 手势提醒：
   // - 准备页/到达页不提示，只在运行/暂停态计时与触发；
@@ -3407,15 +3946,28 @@ function NavigationSimulationStage({
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
       }
-      if (
-        askVoiceMutedRef.current ||
-        speakingRef.current ||
-        pendingSpeechRef.current ||
-        answerSpeechRef.current
-      ) {
+      if (askVoiceMutedRef.current || isNavigationSpeechBusyForReminder()) {
         return;
       }
       if (Date.now() - askReminderBaselineRef.current < navigationAskReminderFirstDelayMs) {
+        return;
+      }
+      // 手势提醒只在导航有足够空余时间时播：避开正在播的语音、近提醒 10 秒提前量
+      // 和路口前缀窗口；条件不满足就等下一轮检查，仍只提醒一次。
+      const reminderText = tRef.current('navigationAsk.reminder.spoken');
+      const reminderSeconds = estimateNavigationAskSpeechSeconds(
+        reminderText,
+        localeRef.current === 'en' ? 'en' : 'zh',
+      );
+      if (
+        !canStartNavigationAskSpeech({
+          voiceEnabled: voiceEnabledRef.current,
+          navigationSpeechBusy: isNavigationSpeechBusyForReminder(),
+          secondsUntilNextAction: getSecondsUntilNextNavigationAction(),
+          estimatedSpeechSeconds: reminderSeconds,
+          marginSeconds: 12,
+        })
+      ) {
         return;
       }
       askReminderShownRef.current = true;
@@ -3659,7 +4211,11 @@ function NavigationSimulationStage({
                 {liveReplanStatus === 'replanning'
                   ? t('map.navigation.live.replanning')
                   : liveReplanStatus === 'failed'
-                    ? t('map.navigation.live.replanFailed')
+                    ? t(
+                        autoReplan
+                          ? 'map.navigation.live.replanAutoRetry'
+                          : 'map.navigation.live.replanFailed',
+                      )
                     : t('map.navigation.live.offRoute', {
                         distance: Math.round(liveHud?.offRouteDistance ?? 0),
                       })}
@@ -3710,16 +4266,14 @@ function NavigationSimulationStage({
               <span>{t('map.navigation.remainingTime', { minutes: remainingMinutes })}</span>
             </span>
           </div>
-          {source === 'simulation' ? (
-            <div
-              className="map-navigation-speed-estimate"
-              role="img"
-              aria-label={t('map.navigation.speedEstimate', { speed: estimatedSpeed })}
-            >
-              <span className="map-navigation-speed-value">{estimatedSpeed}</span>
-              <span className="map-navigation-speed-unit">km/h</span>
-            </div>
-          ) : null}
+          <div
+            className="map-navigation-speed-estimate"
+            role="img"
+            aria-label={t('map.navigation.speedEstimate', { speed: estimatedSpeed })}
+          >
+            <span className="map-navigation-speed-value">{estimatedSpeed}</span>
+            <span className="map-navigation-speed-unit">km/h</span>
+          </div>
         </div>
       ) : null}
 
@@ -3857,8 +4411,9 @@ function NavigationSimulationStage({
         viewAppliesAfterStart={phase === 'prepare'}
         viewMode={viewMode}
         voiceGender={voiceGender}
-        voiceLanguage={llmTtsLanguageLocked ? 'auto' : effectiveVoiceLanguage}
-        voiceLanguageLocked={llmTtsLanguageLocked}
+        voiceLanguage={effectiveVoiceLanguage}
+        allowedVoiceLanguages={allowedVoiceLanguages}
+        experimentalVoiceLanguages={experimentalVoiceLanguages}
         voiceMode={voiceMode}
         onAutoReplanChange={setAutoReplan}
         onSatelliteChange={handleSatelliteChange}

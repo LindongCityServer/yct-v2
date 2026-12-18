@@ -24,6 +24,16 @@ export interface NavigationVoiceCandidate {
   name: string;
 }
 
+export interface NavigationJunctionSequence {
+  actionKey: string;
+  /** 已加入本轮的通过路口距离（到动作点），按行驶顺序：远 → 近；最多 2 个。 */
+  pendingDistances: number[];
+  /** 已播报的“通过第 N 个路口”数量。 */
+  announcedPasses: number;
+  /** 前缀是否已真正开始播报；未确认时不得播“通过第 N 个路口”。 */
+  prefixConfirmed: boolean;
+}
+
 export interface NavigationVoiceState {
   actionKey?: string;
   lastRemainingSeconds?: number;
@@ -31,8 +41,11 @@ export interface NavigationVoiceState {
   passedActionKeys: Set<string>;
   /** 已并入前一动作播报的后续动作 60 秒早提醒，避免同一动作在近播报时重复。 */
   mergedEarlyActionKeys: Set<string>;
-  /** 详细档路口提醒 / 通过路口事件的一次性标记。 */
-  triggeredJunctionKeys: Set<string>;
+  /**
+   * 详细档路口计数状态：前缀（“在道路尽头/在第 X 个路口”）已播后，
+   * 记录还需依次播报的通过路口距离（按行驶顺序，远→近）。
+   */
+  junctionSequence?: NavigationJunctionSequence;
   /** 上一次调度时的路线距离，用于判断是否穿过某个路口。 */
   lastDistance?: number;
   /** 已在终点前无路段步行尾段触发过提前结束，避免重复播报。 */
@@ -47,6 +60,22 @@ export interface NavigationVoicePrompt {
   cue?: 'near';
   /** 已提前播报“到达附近、本次导航结束”，最后一段不再输出语音。 */
   endNavigation?: boolean;
+  /** 详细档路口前缀；只有它真正开始播报后才确认本轮“通过第 N 个路口”。 */
+  junctionPrefix?: boolean;
+  /** 路口前缀/通过路口提示应优先播报，避免被早期提醒或普通播报压掉。 */
+  priority?: boolean;
+}
+
+/**
+ * 由组件在路口前缀**真正开始播报**后调用。
+ * 未确认前缀时，后续即使跨过路口也不会播“通过第 N 个路口”，避免没听到前缀却只听到通过提示。
+ */
+export function confirmNavigationVoicePrompt(
+  state: NavigationVoiceState,
+  prompt: NavigationVoicePrompt,
+): void {
+  if (!prompt.junctionPrefix || !state.junctionSequence) return;
+  state.junctionSequence.prefixConfirmed = true;
 }
 
 const preferredVoiceKeywords: Record<NavigationVoiceTarget, readonly string[]> = {
@@ -91,16 +120,101 @@ const voiceLanguagePrefixes: Record<NavigationVoiceTarget, readonly string[]> = 
   en: ['en-us', 'en-gb', 'en'],
 };
 
-/** 当前应用语言下允许选择的语音语言；不匹配时退回跟随语言设定。 */
+/** 当前应用语言下允许选择的语音语言；不匹配时退回跟随语言设定（英文界面回退见 getDefaultNavigationVoiceLanguage）。 */
 export function normalizeNavigationVoiceLanguage(
   locale: LocaleCode,
   language: NavigationVoiceLanguage | undefined,
 ): NavigationVoiceLanguage {
   if (!language || language === 'auto') return 'auto';
   if (locale === 'en') {
-    return language === 'en-US' || language === 'en-GB' ? language : 'auto';
+    return language === 'zh-CN' || language === 'en-US' || language === 'en-GB' ? language : 'auto';
   }
   return language === 'zh-CN' || language === 'zh-TW' || language === 'yue-HK' ? language : 'auto';
+}
+
+/**
+ * 「更多」里某个应用语言可展示的全部语音语言选项。
+ * 英文界面明确区分“普通话 TTS（默认，拼音地名更准）”和英文音色，不再用“跟随”隐式强制普通话；
+ * 中文界面保留中文变体（关闭大模型 TTS 时仍可用系统粤语音色）。
+ */
+export function getNavigationVoiceLanguageOptions(locale: LocaleCode): NavigationVoiceLanguage[] {
+  if (locale === 'en') return ['zh-CN', 'en-US', 'en-GB'];
+  if (locale === 'zh-Hant') return ['auto', 'zh-CN', 'yue-HK'];
+  return ['auto', 'zh-TW', 'yue-HK'];
+}
+
+/**
+ * 当前界面 + 可用选项下的默认语音语言。
+ * 英文界面默认普通话（zh-CN），没有普通话选项时才按英语选项/首项回退；
+ * 中文界面仍默认跟随。
+ */
+export function getDefaultNavigationVoiceLanguage(
+  locale: LocaleCode,
+  allowed?: readonly NavigationVoiceLanguage[],
+): NavigationVoiceLanguage {
+  const options =
+    allowed && allowed.length > 0 ? allowed : getNavigationVoiceLanguageOptions(locale);
+  if (locale === 'en') {
+    for (const preferred of ['zh-CN', 'en-US', 'en-GB'] as const) {
+      if (options.includes(preferred)) return preferred;
+    }
+    return options[0] ?? 'zh-CN';
+  }
+  return options.includes('auto') ? 'auto' : (options[0] ?? 'auto');
+}
+
+/**
+ * 大模型 TTS 按语种切换（zh/yue/en），不能区分同语的地区变体
+ * （zh-CN/zh-TW、en-US/en-GB）。开启大模型 TTS 后：
+ * - 英文界面保留中文/英文两种语种选项（默认普通话），确保“普通话更准”可选；
+ * - 中文界面保留「跟随」及服务商明确支持的粤语；当前 DeepSeek/MiMo 已不开放粤语，
+ *   所以中文界面通常只剩「跟随」并由界面隐藏整组控件；
+ * - 不再展示浏览器系统语音专用的同语地区变体，避免选了却无效。
+ */
+export function getAllowedNavigationVoiceLanguages(
+  locale: LocaleCode,
+  llmTtsLanguages?: readonly ('zh' | 'yue' | 'en')[],
+): NavigationVoiceLanguage[] {
+  const options = getNavigationVoiceLanguageOptions(locale);
+  if (!llmTtsLanguages) return options;
+  if (locale === 'en') {
+    // 大模型 TTS 只按语种切换，英文界面收起 US/UK 地区变体，只保留一个 English 选项；
+    // 普通话与英语都受支持时，用户可在两者间切换（默认普通话）。
+    const allowed: NavigationVoiceLanguage[] = [];
+    if (llmTtsLanguages.includes('zh')) allowed.push('zh-CN');
+    if (llmTtsLanguages.includes('en')) allowed.push('en-US');
+    return allowed;
+  }
+  return options.filter(
+    (value) => value === 'auto' || (value === 'yue-HK' && llmTtsLanguages.includes('yue')),
+  );
+}
+
+/**
+ * 把偏好/已选语言解析成当前界面真正生效的语音语言。
+ * - 选项仍可用时保留（如英文界面浏览器的 US/UK、中文界面的粤语）；
+ * - 英文界面开启大模型 TTS 后 US/UK 地区变体收起，已选的 en-GB 自动落到 en-US（仍读英文）；
+ * - 旧版英文 “跟随(auto)” 以及当前服务商不支持的选项，落到 getDefaultNavigationVoiceLanguage
+ *   （英文默认普通话）。
+ */
+export function resolveEffectiveNavigationVoiceLanguage(
+  locale: LocaleCode,
+  language: NavigationVoiceLanguage | undefined,
+  allowed: readonly NavigationVoiceLanguage[],
+): NavigationVoiceLanguage {
+  const normalized = normalizeNavigationVoiceLanguage(locale, language);
+  if (allowed.includes(normalized)) return normalized;
+  if (locale === 'en' && normalized === 'en-GB' && allowed.includes('en-US')) return 'en-US';
+  return getDefaultNavigationVoiceLanguage(locale, allowed);
+}
+
+/** 大模型 TTS 中与当前界面选项对应的实验性语音语言（界面在这些选项后追加“实验”）。 */
+export function getExperimentalNavigationVoiceLanguages(
+  locale: LocaleCode,
+  llmTtsExperimentalLanguages?: readonly ('zh' | 'yue' | 'en')[],
+): NavigationVoiceLanguage[] {
+  if (!llmTtsExperimentalLanguages?.includes('yue')) return [];
+  return getNavigationVoiceLanguageOptions(locale).filter((value) => value === 'yue-HK');
 }
 
 export function resolveNavigationVoiceTarget(
@@ -239,7 +353,34 @@ export function selectNavigationVoice<T extends NavigationVoiceCandidate>(
     language?: NavigationVoiceLanguage;
   } = {},
 ): T | undefined {
-  const target = resolveNavigationVoiceTarget(locale, options.language);
+  return selectNavigationVoiceForTarget(
+    voices,
+    resolveNavigationVoiceTarget(locale, options.language),
+    options,
+  );
+}
+
+/**
+ * 英语播报里的拼音地名段（已换回汉字）使用：不经过界面语言的变体归一化，
+ * 即使界面是英文也直接找普通话系统音色；找不到时返回 undefined（由调用方保持英文播报）。
+ */
+export function selectMandarinNavigationVoice<T extends NavigationVoiceCandidate>(
+  voices: readonly T[],
+  options: { offline?: boolean; gender?: NavigationVoiceGender } = {},
+): T | undefined {
+  // 只接受普通话/国语系音色，避免把粤语（zh-HK/yue）当普通话 TTS 使用。
+  const mandarinVoices = voices.filter((voice) => {
+    const lang = normalizeVoiceLanguage(voice.lang);
+    return lang === 'zh' || /^zh-(?:cn|hans|sg|tw|hant)(?:-|$)/u.test(lang);
+  });
+  return selectNavigationVoiceForTarget(mandarinVoices, 'zh-CN', options);
+}
+
+function selectNavigationVoiceForTarget<T extends NavigationVoiceCandidate>(
+  voices: readonly T[],
+  target: NavigationVoiceTarget,
+  options: { offline?: boolean; gender?: NavigationVoiceGender } = {},
+): T | undefined {
   const prefixes = voiceLanguagePrefixes[target];
   const matched = voices.filter((voice) => {
     const lang = normalizeVoiceLanguage(voice.lang);
@@ -325,13 +466,15 @@ export function createNavigationVoiceState(
       index.actions.filter((entry) => entry.globalDistance <= distance + 0.01).map(getActionKey),
     ),
     mergedEarlyActionKeys: new Set(),
-    triggeredJunctionKeys: new Set(),
     lastDistance: distance,
   };
 }
 
-/** 详细档在非转弯路口前提前多少“真实秒”播报第几个路口转弯。 */
-const JUNCTION_REMINDER_LEAD_SECONDS = 12;
+/**
+ * 详细档在首个被计数的非转弯路口前提前多少“真实秒”播报路口前缀。
+ * 取 20s：比 15s 轮询周期略长，保证轮询相位不利时也至少有一次更新落在前缀窗口内。
+ */
+const JUNCTION_REMINDER_LEAD_SECONDS = 20;
 
 /**
  * 推进一次语音调度。
@@ -372,9 +515,9 @@ export function advanceNavigationVoice(
   state.lastDistance = input.distance;
 
   /*
-   * 终点前连续两段及以上“无路段步行”（常见于穿过出入口到达目的地）时，
-   * 在进入这段尾段的瞬间提前播报到达附近并结束导航。
-   * 整段都是无路段步行的最后一段已在换段时处理，这里只处理尾段位于路段内部的场景。
+   * 终点前连续两段及以上“无路段步行”（常见于穿过院落/楼栋出入口到达目的地）时，
+   * 在进入最后纯步行段的瞬间播报到达附近并结束导航。实时与模拟一致：
+   * POI 的几何中心常常只是区域中心，不适合继续导航到“真正终点”。
    */
   const terminalWalk = view.leg.leg.trailingOffRoadWalk;
   const terminalWalkKey = terminalWalk
@@ -392,16 +535,10 @@ export function advanceNavigationVoice(
     const destinationLabel = view.leg.leg.endLabel?.trim();
     if (destinationLabel) {
       state.terminalWalkKey = terminalWalkKey;
-      const side = terminalWalk.side ?? 'right';
       return {
         key: `leg:${view.activeLegIndex}:arriveNearTail`,
         kind: 'transition',
-        text: input.t(
-          side === 'left'
-            ? 'map.navigation.voice.arriveNearLeft'
-            : 'map.navigation.voice.arriveNearRight',
-          { place: destinationLabel },
-        ),
+        text: input.t(getArriveNearFinalKey(terminalWalk.side), { place: destinationLabel }),
         endNavigation: true,
       };
     }
@@ -444,27 +581,32 @@ export function advanceNavigationVoice(
     state.actionKey = actionKey;
     state.lastRemainingSeconds = remainingSeconds;
     state.mergedEarlyActionKeys.clear();
-    state.triggeredJunctionKeys.clear();
+    state.junctionSequence = undefined;
     return undefined;
   }
 
   const previousRemaining = state.lastRemainingSeconds;
   state.lastRemainingSeconds = remainingSeconds;
-  if (previousRemaining === undefined || remainingSeconds >= previousRemaining) {
-    return undefined;
-  }
 
   /*
-   * 详细档路口提示：
-   * - 只在“转弯点前倒数第二个非转弯路口”（仅一个时就是第一个）之前播报一次
-   *   “在第 X 个路口转弯/直行，进入 XX 路”；
-   * - 穿过该路口时播“通过第一个路口”；
-   * - 穿过紧接着的路口时播“通过第二个路口，前方约 XX 格转弯/直行，进入 XX 路”；
-   * - 更早经过的非转弯路口保持安静，不再每过一个路口都报“在第 X 个路口”。
+   * 详细档路口提示（“在道路尽头”与“在第 X 个路口”共用）：
+   * - 还剩 1–2 个非转弯路口时开始计数（含转弯点共 2–3 个路口），所以“第 X 个路口”的
+   *   X 不会超过 3，“通过第 N 个路口”最多到第 2 个；
+   * - 首个被计数的路口前约 20 秒（覆盖 15s 轮询周期）播报一次前缀；详细档早期/预览提醒
+   *   不提前重复道路尽头前缀，近提醒保留，避免大跳时完全漏掉前缀；
+   * - 前缀播过后，按行驶顺序逐次报“通过第 N 个路口”；过最后一个路口报“通过第 N 个
+   *   路口，前方路口请{动作}”。计数状态跨调用保存，15 秒轮询一次跨过多个路口时会在
+   *   同一条播报里补齐（多个“通过第 N 个路口”分段）；但前缀之前已经经过的路口不进入
+   *   本轮计数。
+   * - 标准/简洁档不做这轮计数（道路尽头前缀仍按原行为保留）。
    */
   if (
     input.density === 'detailed' &&
-    next.action.instructionPrefixKind === 'intersection' &&
+    // 直行动作不使用“第 X 个路口”前缀，也不做通过路口计数；即使数据里残留了
+    // 路口距离（如旧缓存/手工数据），也不在这里播报。
+    next.action.kind !== 'straight' &&
+    (next.action.instructionPrefixKind === 'intersection' ||
+      next.action.instructionPrefixKind === 'roadEnd') &&
     next.action.intersectionDistancesToAction &&
     next.action.intersectionDistancesToAction.length >= 2
   ) {
@@ -474,79 +616,90 @@ export function advanceNavigationVoice(
     // 升序：离转弯点最近的在最前；非转弯路口要严格大于动作点本身。
     const nonTurnDistances = junctionDistances.filter((distanceToAction) => distanceToAction > 2.5);
     if (nonTurnDistances.length > 0) {
-      const targetDistance =
-        nonTurnDistances.length >= 2 ? nonTurnDistances[1]! : nonTurnDistances[0]!;
-      const secondDistance = nonTurnDistances.length >= 2 ? nonTurnDistances[0]! : undefined;
       const currentRemainingDistance = next.globalDistance - input.distance;
-      const previousRemainingDistance =
-        previousDistance === undefined
-          ? currentRemainingDistance
-          : next.globalDistance - previousDistance;
       const actionClause = next.action.baseLabel ?? next.action.label;
+      const existingSequence =
+        state.junctionSequence?.actionKey === actionKey ? state.junctionSequence : undefined;
 
-      // 先判断穿过路口；离转弯点只剩近提醒窗口时让近提醒接管，避免提示音被普通播报压掉。
-      if (remainingSeconds > 10.5 && previousRemainingDistance > currentRemainingDistance) {
-        if (
-          secondDistance !== undefined &&
-          previousRemainingDistance >= secondDistance &&
-          currentRemainingDistance < secondDistance
-        ) {
-          const passSecondKey = `${actionKey}:pass2:${Math.round(secondDistance)}`;
-          if (!state.triggeredJunctionKeys.has(passSecondKey)) {
-            state.triggeredJunctionKeys.add(passSecondKey);
+      if (existingSequence) {
+        // 只有前缀已经真正开始播报（阶段确认）才报通过路口；前缀被回答/其他播报
+        // 挤掉时宁可不报，避免用户只听到“通过第 N 个路口”却没听到第 X 个路口前缀。
+        if (existingSequence.prefixConfirmed) {
+          // 按行驶顺序（远 → 近）收集本次调用时已经跨过的通过路口。
+          // 正常速度下每次只有一个；15s 轮询大跳跨过两个时合成一条播报，避免第二个在
+          // 第一条还在播时被语音调度丢弃。
+          const duePassNumbers: number[] = [];
+          let nextPassIndex = existingSequence.announcedPasses;
+          while (nextPassIndex < existingSequence.pendingDistances.length) {
+            const nextDistance = existingSequence.pendingDistances[nextPassIndex]!;
+            if (currentRemainingDistance >= nextDistance - 0.5) break;
+            duePassNumbers.push(nextPassIndex + 1);
+            nextPassIndex += 1;
+          }
+          if (duePassNumbers.length > 0) {
+            existingSequence.announcedPasses = nextPassIndex;
+            const lastPendingIndex = existingSequence.pendingDistances.length;
+            const parts = duePassNumbers.map((passNumber) => {
+              const isLast = passNumber === lastPendingIndex;
+              if (!isLast) return input.t('map.navigation.voice.passFirst');
+              return passNumber === 1
+                ? input.t('map.navigation.voice.passFirstTurnAhead', { action: actionClause })
+                : input.t('map.navigation.voice.passSecondTurnAhead', { action: actionClause });
+            });
             return {
-              key: passSecondKey,
+              key: `${actionKey}:pass:${duePassNumbers.join('-')}`,
               kind: 'action',
-              text: input.t('map.navigation.voice.passSecondTurn', {
-                action: actionClause,
-                distance: getApproximateNavigationDistance(currentRemainingDistance),
-              }),
+              text: parts.join(' '),
+              priority: true,
             };
           }
         }
-        if (
-          previousRemainingDistance >= targetDistance &&
-          currentRemainingDistance < targetDistance
-        ) {
-          const passFirstKey = `${actionKey}:pass1:${Math.round(targetDistance)}`;
-          if (!state.triggeredJunctionKeys.has(passFirstKey)) {
-            state.triggeredJunctionKeys.add(passFirstKey);
+      } else if (remainingSeconds > 10.5) {
+        // 还没播前缀：只把仍在转弯点前方的非转弯路口纳入本轮，最多取最近 2 个。
+        // distanceToAction 是“该路口到动作点”的距离：小于当前剩余距离才在前方。
+        const aheadNonTurn = nonTurnDistances.filter(
+          (distanceToAction) => distanceToAction <= currentRemainingDistance + 0.5,
+        );
+        if (aheadNonTurn.length >= 1 && aheadNonTurn.length <= 2) {
+          // 行驶顺序：最远的先过；aheadNonTurn 升序，最后一个就是首个被计数的路口。
+          const firstPassDistance = aheadNonTurn[aheadNonTurn.length - 1]!;
+          const realSecondsToFirstPass =
+            currentRemainingDistance > 0
+              ? remainingSeconds *
+                ((currentRemainingDistance - firstPassDistance) / currentRemainingDistance)
+              : 0;
+          if (realSecondsToFirstPass <= JUNCTION_REMINDER_LEAD_SECONDS) {
+            state.junctionSequence = {
+              actionKey,
+              // 保留行驶顺序（远 → 近），供后续逐次补报。
+              pendingDistances: [...aheadNonTurn].reverse(),
+              announcedPasses: 0,
+              prefixConfirmed: false,
+            };
             return {
-              key: passFirstKey,
+              key: `${actionKey}:prefix:${Math.round(firstPassDistance)}:${next.action.instructionPrefixKind}`,
               kind: 'action',
-              text: input.t('map.navigation.voice.passFirst'),
+              text:
+                next.action.instructionPrefixKind === 'roadEnd'
+                  ? input.t('map.navigation.voice.roadEndTurn', { action: actionClause })
+                  : input.t('map.navigation.voice.junctionTurn', {
+                      action: actionClause,
+                      count: aheadNonTurn.length + 1,
+                    }),
+              junctionPrefix: true,
+              priority: true,
             };
           }
-        }
-      }
-
-      if (currentRemainingDistance > targetDistance + 0.5 && remainingSeconds > 10.5) {
-        const realSecondsToTarget =
-          remainingSeconds *
-          ((currentRemainingDistance - targetDistance) / currentRemainingDistance);
-        const announceKey = `${actionKey}:announce:${Math.round(targetDistance)}`;
-        const junctionsAhead = junctionDistances.filter(
-          (distanceToAction) => distanceToAction <= currentRemainingDistance + 2.5,
-        ).length;
-        if (
-          junctionsAhead >= 2 &&
-          realSecondsToTarget <= JUNCTION_REMINDER_LEAD_SECONDS &&
-          !state.triggeredJunctionKeys.has(announceKey)
-        ) {
-          state.triggeredJunctionKeys.add(announceKey);
-          return {
-            key: announceKey,
-            kind: 'action',
-            text: input.t('map.navigation.voice.junctionTurn', {
-              action: actionClause,
-              count: junctionsAhead,
-            }),
-          };
         }
       }
     }
   }
 
+  // 普通阈值提醒仍要求剩余时间在减少；上面的路口计数已自行处理 15s 轮询一次跨多个路口
+  // 后的补报，所以把单调性检查放在路口计数之后。
+  if (previousRemaining === undefined || remainingSeconds >= previousRemaining) {
+    return undefined;
+  }
   const crossed = getCrossedThresholds(input.density, previousRemaining, remainingSeconds, lag);
   if (crossed.length === 0) {
     return undefined;
@@ -596,7 +749,7 @@ function resetActionState(
     ? (next.globalElapsedSeconds - elapsedSeconds) / safeSpeed
     : undefined;
   state.mergedEarlyActionKeys.clear();
-  state.triggeredJunctionKeys.clear();
+  state.junctionSequence = undefined;
   state.lastDistance = distance;
 }
 
@@ -668,6 +821,56 @@ function getFollowingAction(
   return position >= 0 ? index.actions[position + 1] : undefined;
 }
 
+function getArriveNearFinalKey(
+  side: 'left' | 'right' | undefined,
+):
+  | 'map.navigation.voice.arriveNearFinalLeft'
+  | 'map.navigation.voice.arriveNearFinalRight'
+  | 'map.navigation.voice.arriveNearFinal' {
+  if (side === 'left') return 'map.navigation.voice.arriveNearFinalLeft';
+  if (side === 'right') return 'map.navigation.voice.arriveNearFinalRight';
+  return 'map.navigation.voice.arriveNearFinal';
+}
+
+/**
+ * 判断目的地在当前行驶方向的左侧还是右侧（叉积约定 cross > 0 为右）。
+ * 目的地几乎正对前进方向（例如 POI 中心正对道路、又没有大门位置）时返回 undefined，
+ * 由文案省略“目的地在您X侧”；其余情况给出大致方向。
+ */
+function getDestinationSide(
+  previousLeg: NavigationLegIndex | undefined,
+  finalLeg: NavigationLegIndex,
+): 'left' | 'right' | undefined {
+  const tailSide = finalLeg.leg.trailingOffRoadWalk?.side;
+  if (tailSide) return tailSide;
+  const previousPoints = previousLeg?.leg.points ?? [];
+  const currentPoints = finalLeg.leg.points ?? [];
+  const destination = currentPoints.at(-1);
+  const origin = previousPoints.at(-1) ?? currentPoints[0];
+  if (!destination || !origin) return undefined;
+  let travelX = 0;
+  let travelZ = 0;
+  if (previousPoints.length >= 2) {
+    const before = previousPoints[previousPoints.length - 2]!;
+    const last = previousPoints[previousPoints.length - 1]!;
+    travelX = last.x - before.x;
+    travelZ = last.z - before.z;
+  } else if (currentPoints.length >= 2) {
+    travelX = currentPoints[1]!.x - currentPoints[0]!.x;
+    travelZ = currentPoints[1]!.z - currentPoints[0]!.z;
+  }
+  const travelDistance = Math.hypot(travelX, travelZ);
+  if (travelDistance < 0.01) return undefined;
+  const targetX = destination.x - origin.x;
+  const targetZ = destination.z - origin.z;
+  const targetDistance = Math.hypot(targetX, targetZ);
+  const cross = travelX * targetZ - travelZ * targetX;
+  const lateral = Math.abs(cross) / travelDistance;
+  const lateralRatio = targetDistance > 0 ? lateral / targetDistance : 0;
+  if (lateralRatio < 0.12) return undefined;
+  return cross < 0 ? 'left' : 'right';
+}
+
 function buildLegTransitionPrompt(
   previousLeg: NavigationLegIndex | undefined,
   view: ReturnType<typeof getNavigationView>,
@@ -687,7 +890,8 @@ function buildLegTransitionPrompt(
   const currentMode = view.leg.leg.mode;
   /*
    * 下车后到目的地的最后一段若是“无路段步行”（access / direct，仅含到达动作），
-   * 就不再逐步引导，直接在最后一段开始前播报导航结束提示；随后静默到到达。
+   * 就在进入这段纯步行段时播报到达附近并结束导航；实时/模拟一致。
+   * 能判断大致方向时保留“目的地在您左/右侧”，目的地正对前方（无大门位置）时省略。
    */
   const finalAccessWalk =
     previousMode === 'taxi' &&
@@ -701,12 +905,7 @@ function buildLegTransitionPrompt(
       return {
         key: `leg:${view.activeLegIndex}:arriveNear`,
         kind: 'transition',
-        text: input.t(
-          side === 'left'
-            ? 'map.navigation.voice.arriveNearLeft'
-            : 'map.navigation.voice.arriveNearRight',
-          { place: destinationLabel },
-        ),
+        text: input.t(getArriveNearFinalKey(side), { place: destinationLabel }),
         endNavigation: true,
       };
     }
@@ -732,39 +931,6 @@ function buildLegTransitionPrompt(
 }
 
 /**
- * 判断目的地在行驶方向的左侧还是右侧：沿用转向分类的叉积约定（cross > 0 为右）。
- * 行驶方向取上一段道路末尾的切线；没有时退回最后一段的出发方向。
- */
-function getDestinationSide(
-  previousLeg: NavigationLegIndex | undefined,
-  finalLeg: NavigationLegIndex,
-): 'left' | 'right' {
-  const previousPoints = previousLeg?.leg.points ?? [];
-  const currentPoints = finalLeg.leg.points ?? [];
-  const destination = currentPoints.at(-1);
-  const origin = previousPoints.at(-1) ?? currentPoints[0];
-  if (!destination || !origin) return 'right';
-  let travelX = 0;
-  let travelZ = 0;
-  if (previousPoints.length >= 2) {
-    const before = previousPoints[previousPoints.length - 2]!;
-    const last = previousPoints[previousPoints.length - 1]!;
-    travelX = last.x - before.x;
-    travelZ = last.z - before.z;
-  } else if (currentPoints.length >= 2) {
-    travelX = currentPoints[1]!.x - currentPoints[0]!.x;
-    travelZ = currentPoints[1]!.z - currentPoints[0]!.z;
-  }
-  const targetX = destination.x - origin.x;
-  const targetZ = destination.z - origin.z;
-  if (Math.hypot(travelX, travelZ) < 0.01) {
-    return targetX < 0 ? 'left' : 'right';
-  }
-  const cross = travelX * targetZ - travelZ * targetX;
-  return cross < 0 ? 'left' : 'right';
-}
-
-/**
  * 选出下一动作在当前位置已经越过的最强提醒（near > early > preview）：
  * - near 不再播报具体距离；
  * - 若 next 仍按较早节奏触发近提醒，同时把后续动作落在上一路段的 60 秒早提醒并进来；
@@ -787,7 +953,8 @@ function buildImmediateActionReminder(input: {
   const suppressIntersectionPrefix = density === 'detailed';
   if (remainingSeconds <= 10 + 0.5) {
     let text = t('map.navigation.voice.actionNear', {
-      action: getNavigationActionInstructionLabel(next, distance, t, suppressIntersectionPrefix),
+      // 近提醒保留道路尽头前缀：即使 15s 轮询跳过了专用前缀提示，也能在最后 10 秒听到。
+      action: getNavigationActionInstructionLabel(next, distance, t, false),
     });
     const following = getFollowingAction(index, next);
     if (following && density !== 'concise') {
@@ -797,12 +964,7 @@ function buildImmediateActionReminder(input: {
           following.globalDistance - next.globalDistance,
         );
         text = `${stripTerminalPunctuation(text)}${t('map.navigation.voice.thenAction', {
-          action: getNavigationActionInstructionLabel(
-            following,
-            distance,
-            t,
-            suppressIntersectionPrefix,
-          ),
+          action: getNavigationActionInstructionLabel(following, distance, t, false),
           distance: segmentDistance,
         })}`;
       }
@@ -960,7 +1122,7 @@ function buildActionThresholdPrompt(
     next,
     currentDistance,
     t,
-    suppressIntersectionPrefix,
+    suppressIntersectionPrefix && threshold !== 'near',
   );
   // 近提醒不再播报具体距离；早提醒/预览继续带距离。
   const text =
@@ -980,21 +1142,33 @@ function buildActionThresholdPrompt(
 /**
  * 语音里的动作文字：
  * - “在第 X 个路口”只在详细档的专用路口提示里播报一次，预览/早提醒/近提醒/合并提醒都不再重复；
- * - “在道路尽头”仍作为道路真正结束时的前缀保留；
+ * - “在道路尽头”在标准/简洁档保留；详细档如果该动作还有可计数的路口（会由专用路口提示
+ *   播“在道路尽头”并接管“通过第 N 个路口”），早期/近提醒先不重复前缀；
  * - 其余只播动作与路名。
  */
 function getNavigationActionInstructionLabel(
   entry: NavigationActionIndex,
   _currentDistance: number,
   t: Translate,
-  _suppressIntersectionPrefix = false,
+  suppressDetailedPrefix = false,
 ): string {
   const action = entry.action;
   if (!action.baseLabel) return action.label;
   if (action.instructionPrefixKind === 'roadEnd') {
+    if (suppressDetailedPrefix && hasDedicatedDetailedJunctionSequence(action)) {
+      return action.baseLabel;
+    }
     return `${t('map.navigation.action.prefix.roadEnd')}${action.baseLabel}`;
   }
   return action.baseLabel;
+}
+
+/** 详细档是否会对该动作播“在道路尽头 + 通过第 N 个路口 + 前方路口请…”的连续提示。 */
+function hasDedicatedDetailedJunctionSequence(action: RouteNavigationAction): boolean {
+  return (
+    action.instructionPrefixKind === 'roadEnd' &&
+    (action.intersectionDistancesToAction?.length ?? 0) >= 2
+  );
 }
 
 function buildContinuePrompt(

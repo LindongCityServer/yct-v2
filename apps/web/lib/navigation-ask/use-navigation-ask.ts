@@ -122,6 +122,8 @@ export interface NavigationAskController {
   used: boolean;
   /** 显示一次长按手势提醒（顶部提示条）；stage 负责提醒节奏与语音开关。 */
   showReminder: () => void;
+  /** 延长回答浮层的自动消失计时；回答待播/朗读时间较长时避免提前关闭。 */
+  extendAnswerDismiss: (durationMs?: number) => void;
   /** 关闭浮层并取消在途录音/转写/请求（×、Esc、stage 状态变化时可调用）。 */
   dismiss: () => void;
   /** 同 `dismiss`，便于 stage 在重算/到达/切换模式时显式取消。 */
@@ -352,6 +354,13 @@ export function useNavigationAsk(options: UseNavigationAskOptions): NavigationAs
       dismissTimerRef.current = null;
       actionsRef.current.cancelAll();
     }, durationMs);
+  }
+
+  function extendAnswerDismiss(durationMs: number = navigationAskAnswerAutoDismissMs) {
+    if (stateRef.current.status !== 'answer') {
+      return;
+    }
+    scheduleDismiss(Math.max(2_000, durationMs));
   }
 
   // ---- 展示状态 -------------------------------------------------------------
@@ -1142,6 +1151,7 @@ export function useNavigationAsk(options: UseNavigationAskOptions): NavigationAs
     recording,
     used,
     showReminder,
+    extendAnswerDismiss,
     dismiss: cancelAll,
     cancel: cancelAll,
   };

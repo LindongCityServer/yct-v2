@@ -665,7 +665,7 @@ test('runtime config: live navigation defaults and env overrides', () => {
   try {
     const defaults = readRuntimeConfig();
     assert.equal(defaults.liveNavigationCacheMs, 2_500);
-    assert.equal(defaults.liveNavigationStaleWarnMs, 15_000);
+    assert.equal(defaults.liveNavigationStaleWarnMs, 20_000);
     assert.equal(defaults.liveNavigationStaleMs, 30_000);
   } finally {
     restoreDefaults();
@@ -694,7 +694,7 @@ test('runtime config: live navigation defaults and env overrides', () => {
   try {
     const invalid = readRuntimeConfig();
     assert.equal(invalid.liveNavigationCacheMs, 2_500);
-    assert.equal(invalid.liveNavigationStaleWarnMs, 15_000);
+    assert.equal(invalid.liveNavigationStaleWarnMs, 20_000);
     assert.equal(invalid.liveNavigationStaleMs, 30_000);
   } finally {
     restoreInvalid();

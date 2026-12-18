@@ -8,6 +8,7 @@ import {
   createLiveProgressState,
   estimateLiveHeading,
   evaluateLiveProgress,
+  getLiveInertiaSpeedKmh,
   getLiveRemainingMinutes,
   getLiveVoiceSpeedRate,
   pickLiveReplanMode,
@@ -18,7 +19,6 @@ import {
 import {
   canTriggerLiveReplan,
   createLiveReplanState,
-  getLiveReplanAttemptsInWindow,
   pickLiveReplanMode as pickLiveReplanModeFromReplan,
   recordLiveReplanAttempt,
   recordLiveReplanFailure,
@@ -35,6 +35,13 @@ import {
   type NavigationIndex,
 } from '../../apps/web/lib/map-navigation/progress';
 import { buildLiveNavigationStartPrompt } from '../../apps/web/lib/map-navigation/voice';
+import {
+  createLiveVisualVelocity,
+  interpolateHeading,
+  resolveLiveVisualHeading,
+  sampleLiveVisualMotion,
+  updateLiveVisualMotion,
+} from '../../apps/web/lib/map-navigation/live-visual';
 import type {
   RouteNavigationAction,
   RouteNavigationLeg,
@@ -195,12 +202,13 @@ function evalLive(
 
 test('live 配置常量：轮询/新鲜度/偏航滞回/到达/大跳/走反/语音/自动重算', () => {
   const config = LIVE_NAVIGATION_CONFIG;
-  assert.equal(config.pollMs, 3000);
-  assert.equal(config.freshness.warnAfterMs, 15_000);
+  assert.equal(config.pollMs, 15_000);
+  assert.equal(config.movingPollMs, 5_000);
+  assert.equal(config.freshness.warnAfterMs, 20_000);
   assert.equal(config.freshness.staleAfterMs, 30_000);
   assert.deepEqual(config.offRoute.walk, { enterDistance: 16, exitDistance: 8 });
   assert.deepEqual(config.offRoute.taxi, { enterDistance: 30, exitDistance: 15 });
-  assert.equal(config.offRoute.confirmFixes, 2);
+  assert.equal(config.offRoute.confirmFixes, 1);
   assert.equal(config.arrival.radius, 10);
   assert.equal(config.arrival.singleConfirmRadius, 5);
   assert.equal(config.arrival.confirmFixes, 2);
@@ -211,14 +219,16 @@ test('live 配置常量：轮询/新鲜度/偏航滞回/到达/大跳/走反/语
   assert.equal(config.wrongWay.minDisplacement, 4);
   assert.equal(config.wrongWay.confirmFixes, 1);
   assert.ok(config.speed.maxWalkKmh >= 30 && config.speed.maxTaxiKmh >= 120);
+  assert.equal(config.speed.holdMs, 20_000);
+  assert.equal(config.speed.samePositionEpsilon, 0.01);
   assert.equal(config.voiceSpeedRate.min, 0.25);
   assert.equal(config.voiceSpeedRate.max, 4);
-  // 设计约束：冷却 20–30s（取 25s），5 分钟最多 3 次。
-  assert.ok(config.replan.cooldownMs >= 20_000 && config.replan.cooldownMs <= 30_000);
-  assert.equal(config.replan.cooldownMs, 25_000);
-  assert.equal(config.replan.maxAttempts, 3);
+  // 驾驶中自动重算优先：较快冷却、较短失败退避；成功重算不占用尝试预算。
+  assert.equal(config.replan.cooldownMs, 10_000);
+  assert.equal(config.replan.maxAttempts, 20);
   assert.equal(config.replan.windowMs, 300_000);
-  assert.equal(config.replan.requestTimeoutMs, 8000);
+  assert.equal(config.replan.requestTimeoutMs, 15_000);
+  assert.equal(config.replan.failureBackoffMs, 15_000);
   assert.ok(config.replan.failureBackoffMs > config.replan.cooldownMs);
 
   assert.deepEqual(getLiveOffRouteThresholds('walk'), { enterDistance: 16, exitDistance: 8 });
@@ -614,64 +624,50 @@ test('evaluateLiveProgress：首帧建基线、前进更新进度/速度/朝向�
 // 6. 偏航滞回（步行）
 // ---------------------------------------------------------------------------
 
-test('偏航滞回（步行 16/8）：连续 2 个新鲜 fix 才进入；8 格以下退出；进入前/偏航中保留有效进度', () => {
+test('偏航判定（步行 16/8）：一次越过 16 格即进入；8 格以下退出；偏航中保留有效进度', () => {
   const index = straightWalkIndex(1000);
   const base = evalLive(undefined, index, { x: 100, z: 0, observedAt: T0 }, { nowMs: T0 });
   assert.equal(base.distance, 100);
 
-  // 第 1 个偏航候选（垂距 20 > 16）：只计数，不进入偏航，不推进进度。
-  const pending = evalLive(
+  // 垂距 20 > 16：立即进入偏航（不等第二个 fix），输出本次几何投影但进度保留在 100。
+  const entered = evalLive(
     base.state,
     index,
     { x: 110, z: 20, observedAt: T0 + 3000 },
     { nowMs: T0 + 3000 },
   );
-  assert.equal(pending.projection?.distance, 110);
-  assert.equal(pending.projection?.offRouteDistance, 20);
-  assert.equal(pending.offRoute, false);
-  assert.equal(pending.enteredOffRoute, false);
-  assert.equal(pending.state.offRouteFixes, 1);
-  assert.equal(pending.distance, 100);
-  assert.equal(pending.state.distance, 100);
-  assert.equal(pending.offRouteDistance, 20);
-
-  // 第 2 个偏航候选：连续 2 个新鲜 fix → 进入偏航。
-  const entered = evalLive(
-    pending.state,
-    index,
-    { x: 120, z: 25, observedAt: T0 + 6000 },
-    { nowMs: T0 + 6000 },
-  );
+  assert.equal(entered.projection?.distance, 110);
+  assert.equal(entered.projection?.offRouteDistance, 20);
   assert.equal(entered.offRoute, true);
   assert.equal(entered.enteredOffRoute, true);
   assert.equal(entered.leftOffRoute, false);
-  assert.equal(entered.state.offRouteFixes, 2);
-  assert.equal(entered.distance, 100); // 保留上次有效进度
-  assert.equal(entered.projection?.distance, 120); // 几何投影仍在前进
-  assert.equal(entered.offRouteDistance, 25);
+  assert.equal(entered.state.offRouteFixes, 1);
+  assert.equal(entered.distance, 100);
+  assert.equal(entered.state.distance, 100);
+  assert.equal(entered.offRouteDistance, 20);
   assert.equal(entered.progressDecreased, false);
   assert.equal(entered.suspectedWrongWay, false);
 
-  // 偏航中：仍离路线 20 格（> 8）→ 保持偏航，不推进进度。
+  // 偏航中：仍离路线 25 格（> 8）→ 保持偏航，不推进进度。
   const stillOff = evalLive(
     entered.state,
     index,
-    { x: 130, z: 20, observedAt: T0 + 9000 },
-    { nowMs: T0 + 9000 },
+    { x: 120, z: 25, observedAt: T0 + 6000 },
+    { nowMs: T0 + 6000 },
   );
   assert.equal(stillOff.offRoute, true);
   assert.equal(stillOff.enteredOffRoute, false);
   assert.equal(stillOff.leftOffRoute, false);
   assert.equal(stillOff.distance, 100);
-  assert.equal(stillOff.projection?.distance, 130);
-  assert.equal(stillOff.offRouteDistance, 20);
+  assert.equal(stillOff.projection?.distance, 120);
+  assert.equal(stillOff.offRouteDistance, 25);
 
   // 回到 10 格：已偏航时 10 > 退出阈值 8 → 仍保持偏航（滞回下沿，不因 ≤ 进入阈值就退出）。
   const hysteresis = evalLive(
     stillOff.state,
     index,
-    { x: 140, z: 10, observedAt: T0 + 12000 },
-    { nowMs: T0 + 12000 },
+    { x: 130, z: 10, observedAt: T0 + 9000 },
+    { nowMs: T0 + 9000 },
   );
   assert.equal(hysteresis.offRoute, true);
   assert.equal(hysteresis.leftOffRoute, false);
@@ -682,26 +678,26 @@ test('偏航滞回（步行 16/8）：连续 2 个新鲜 fix 才进入；8 格�
   const back = evalLive(
     hysteresis.state,
     index,
-    { x: 150, z: 7, observedAt: T0 + 15000 },
-    { nowMs: T0 + 15000 },
+    { x: 140, z: 7, observedAt: T0 + 12_000 },
+    { nowMs: T0 + 12_000 },
   );
   assert.equal(back.offRoute, false);
   assert.equal(back.enteredOffRoute, false);
   assert.equal(back.leftOffRoute, true);
   assert.equal(back.state.offRouteFixes, 0);
-  assert.equal(back.distance, 150);
-  assert.equal(back.state.distance, 150);
-  assert.equal(back.projection?.distance, 150);
+  assert.equal(back.distance, 140);
+  assert.equal(back.state.distance, 140);
+  assert.equal(back.projection?.distance, 140);
 
   // 回到路线后正常前进。
   const resumed = evalLive(
     back.state,
     index,
-    { x: 160, z: 0, observedAt: T0 + 18000 },
-    { nowMs: T0 + 18000 },
+    { x: 150, z: 0, observedAt: T0 + 15_000 },
+    { nowMs: T0 + 15_000 },
   );
   assert.equal(resumed.offRoute, false);
-  assert.equal(resumed.distance, 160);
+  assert.equal(resumed.distance, 150);
   assert.equal(resumed.jumped, false);
 });
 
@@ -709,7 +705,7 @@ test('偏航滞回（步行 16/8）：连续 2 个新鲜 fix 才进入；8 格�
 // 7. 偏航滞回（打车 30/15）
 // ---------------------------------------------------------------------------
 
-test('偏航滞回（打车 30/15）：20 格不算偏航，35 格连续 2 次进入，15 格以下退出', () => {
+test('偏航判定（打车 30/15）：20 格不算偏航，35 格立即进入，15 格以下退出', () => {
   const index = straightTaxiIndex(1000, 100);
   const base = evalLive(
     undefined,
@@ -719,7 +715,7 @@ test('偏航滞回（打车 30/15）：20 格不算偏航，35 格连续 2 次�
   );
   assert.equal(base.distance, 100);
 
-  // 20 格：步行会算偏航候选，打车在 30 走廊内 → 直接采纳进度。
+  // 20 格：打车在 30 走廊内 → 直接采纳进度。
   const within = evalLive(
     base.state,
     index,
@@ -731,61 +727,63 @@ test('偏航滞回（打车 30/15）：20 格不算偏航，35 格连续 2 次�
   assert.equal(within.distance, 110);
   assert.equal(within.offRouteDistance, 20);
 
-  // 对比：同样的 20 格在步行模式下是偏航候选（20 > 16）。
+  // 对比：同样的 20 格在步行模式下（20 > 16）立即进入偏航。
   const walkIndex = straightWalkIndex(1000);
   const walkBase = evalLive(undefined, walkIndex, { x: 100, z: 0, observedAt: T0 }, { nowMs: T0 });
-  const walkPending = evalLive(
+  const walkOff = evalLive(
     walkBase.state,
     walkIndex,
     { x: 110, z: 20, observedAt: T0 + 3000 },
     { nowMs: T0 + 3000 },
   );
-  assert.equal(walkPending.offRoute, false);
-  assert.equal(walkPending.state.offRouteFixes, 1);
-  assert.equal(walkPending.distance, 100);
+  assert.equal(walkOff.offRoute, true);
+  assert.equal(walkOff.enteredOffRoute, true);
+  assert.equal(walkOff.state.offRouteFixes, 1);
+  assert.equal(walkOff.distance, 100);
 
-  // 35 格：第 1 次只计数。
-  const pending = evalLive(
+  // 35 格（> 30）：一次确认即进入偏航，进度保留在 110。
+  const entered = evalLive(
     within.state,
     index,
     { x: 110, z: 35, observedAt: T0 + 6000 },
     { nowMs: T0 + 6000, mode: 'taxi' },
   );
-  assert.equal(pending.offRoute, false);
-  assert.equal(pending.state.offRouteFixes, 1);
-  assert.equal(pending.distance, 110);
-  assert.equal(pending.offRouteDistance, 35);
+  assert.equal(entered.offRoute, true);
+  assert.equal(entered.enteredOffRoute, true);
+  assert.equal(entered.state.offRouteFixes, 1);
+  assert.equal(entered.distance, 110);
+  assert.equal(entered.offRouteDistance, 35);
 
-  // 32 格：第 2 次（仍 > 30）→ 进入偏航，进度保留在 110。
-  const entered = evalLive(
-    pending.state,
+  // 32 格：仍 > 30 → 保持偏航，进度仍为 110。
+  const stillOff = evalLive(
+    entered.state,
     index,
     { x: 120, z: 32, observedAt: T0 + 9000 },
     { nowMs: T0 + 9000, mode: 'taxi' },
   );
-  assert.equal(entered.offRoute, true);
-  assert.equal(entered.enteredOffRoute, true);
-  assert.equal(entered.state.offRouteFixes, 2);
-  assert.equal(entered.distance, 110);
-  assert.equal(entered.projection?.distance, 120);
-
-  // 18 格：> 退出阈值 15 → 仍偏航。
-  const stillOff = evalLive(
-    entered.state,
-    index,
-    { x: 130, z: 18, observedAt: T0 + 12000 },
-    { nowMs: T0 + 12000, mode: 'taxi' },
-  );
   assert.equal(stillOff.offRoute, true);
+  assert.equal(stillOff.enteredOffRoute, false);
   assert.equal(stillOff.leftOffRoute, false);
   assert.equal(stillOff.distance, 110);
+  assert.equal(stillOff.projection?.distance, 120);
+
+  // 18 格：> 退出阈值 15 → 仍偏航。
+  const hysteresis = evalLive(
+    stillOff.state,
+    index,
+    { x: 130, z: 18, observedAt: T0 + 12_000 },
+    { nowMs: T0 + 12_000, mode: 'taxi' },
+  );
+  assert.equal(hysteresis.offRoute, true);
+  assert.equal(hysteresis.leftOffRoute, false);
+  assert.equal(hysteresis.distance, 110);
 
   // 12 格：≤ 15 → 退出偏航并 seek 到 140。
   const back = evalLive(
-    stillOff.state,
+    hysteresis.state,
     index,
-    { x: 140, z: 12, observedAt: T0 + 15000 },
-    { nowMs: T0 + 15000, mode: 'taxi' },
+    { x: 140, z: 12, observedAt: T0 + 15_000 },
+    { nowMs: T0 + 15_000, mode: 'taxi' },
   );
   assert.equal(back.offRoute, false);
   assert.equal(back.leftOffRoute, true);
@@ -797,12 +795,12 @@ test('偏航滞回（打车 30/15）：20 格不算偏航，35 格连续 2 次�
 // 8. 陈旧 / 新鲜度边界
 // ---------------------------------------------------------------------------
 
-test('陈旧与新鲜度：15s/30s 边界；陈旧/离线不推进偏航、到达、进度、速度、朝向，状态原样保留', () => {
+test('陈旧与新鲜度：20s/30s 边界；陈旧/离线不推进偏航、到达、进度、速度、朝向，状态原样保留', () => {
   const index = straightWalkIndex(1000);
   const base = evalLive(undefined, index, { x: 100, z: 0, observedAt: T0 }, { nowMs: T0 });
   assert.equal(base.freshness, 'fresh');
 
-  // 年龄边界：≤15s fresh；15–30s warn；>30s stale（ageMs 优先于 observedAt 与 nowMs 的差值）。
+  // 年龄边界：≤20s fresh；20–30s warn；>30s stale（ageMs 优先于 observedAt 与 nowMs 的差值）。
   const at = (ageMs: number) =>
     evalLive(
       base.state,
@@ -810,26 +808,26 @@ test('陈旧与新鲜度：15s/30s 边界；陈旧/离线不推进偏航、到�
       { x: 101, z: 0, observedAt: T0 + 3000, ageMs },
       { nowMs: T0 + 3000 },
     );
-  assert.equal(at(15_000).stale, false);
-  assert.equal(at(15_000).freshness, 'fresh');
-  assert.equal(at(15_001).stale, false);
-  assert.equal(at(15_001).freshness, 'warn');
+  assert.equal(at(20_000).stale, false);
+  assert.equal(at(20_000).freshness, 'fresh');
+  assert.equal(at(20_001).stale, false);
+  assert.equal(at(20_001).freshness, 'warn');
   assert.equal(at(30_000).stale, false);
   assert.equal(at(30_000).freshness, 'warn');
   assert.equal(at(30_001).stale, true);
   assert.equal(at(30_001).freshness, 'stale');
   assert.deepEqual(at(30_001).state, base.state);
 
-  // observedAt 推导年龄（无 ageMs）：20s → warn；31s → stale。
+  // observedAt 推导年龄（无 ageMs）：21s → warn；31s → stale。
   const oldWarn = evalLive(
     base.state,
     index,
-    { x: 105, z: 0, observedAt: T0 + 3000 - 20_000 },
+    { x: 105, z: 0, observedAt: T0 + 3000 - 21_000 },
     { nowMs: T0 + 3000 },
   );
   assert.equal(oldWarn.stale, false);
   assert.equal(oldWarn.freshness, 'warn');
-  assert.equal(oldWarn.fixAgeMs, 20_000);
+  assert.equal(oldWarn.fixAgeMs, 21_000);
   const oldStale = evalLive(
     base.state,
     index,
@@ -942,13 +940,15 @@ test('陈旧与新鲜度：15s/30s 边界；陈旧/离线不推进偏航、到�
   assert.equal(afterStaleFirst.distance, 300);
   assert.equal(afterStaleFirst.jumped, false); // 首帧只有诊断投影，不把 300 当跳变
 
-  // 陈旧不推进偏航确认：1 个新鲜偏航候选 + 2 个陈旧偏航 fix → 仍未进入偏航；再来 1 个新鲜候选才进入。
+  // 一次新鲜偏航 fix 即进入偏航；陈旧 fix 不推进、不退出偏航状态。
   const offPending = evalLive(
     base.state,
     index,
     { x: 110, z: 20, observedAt: T0 + 3000 },
     { nowMs: T0 + 3000 },
   );
+  assert.equal(offPending.offRoute, true);
+  assert.equal(offPending.enteredOffRoute, true);
   assert.equal(offPending.state.offRouteFixes, 1);
   const staleOff1 = evalLive(
     offPending.state,
@@ -957,7 +957,7 @@ test('陈旧与新鲜度：15s/30s 边界；陈旧/离线不推进偏航、到�
     { nowMs: T0 + 6000 },
   );
   assert.equal(staleOff1.stale, true);
-  assert.equal(staleOff1.offRoute, false);
+  assert.equal(staleOff1.offRoute, true);
   assert.equal(staleOff1.enteredOffRoute, false);
   assert.equal(staleOff1.distance, 100);
   assert.equal(staleOff1.speedKmh, undefined);
@@ -972,10 +972,10 @@ test('陈旧与新鲜度：15s/30s 边界；陈旧/离线不推进偏航、到�
     { x: 125, z: 26, observedAt: T0 + 9000, ageMs: 30_001 },
     { nowMs: T0 + 9000 },
   );
-  assert.equal(staleOff2.offRoute, false);
+  assert.equal(staleOff2.offRoute, true);
   assert.equal(staleOff2.state.offRouteFixes, 1);
   assert.deepEqual(staleOff2.state, offPending.state);
-  // 后续新鲜 fix（第 2 个偏航候选）才进入偏航。
+  // 后续新鲜 fix 仍处于偏航（不再重复 triggered 进入事件），并继续累积偏航计数。
   const confirmed = evalLive(
     staleOff2.state,
     index,
@@ -984,8 +984,8 @@ test('陈旧与新鲜度：15s/30s 边界；陈旧/离线不推进偏航、到�
   );
   assert.equal(confirmed.stale, false);
   assert.equal(confirmed.offRoute, true);
-  assert.equal(confirmed.enteredOffRoute, true);
-  assert.equal(confirmed.state.offRouteFixes, 2);
+  assert.equal(confirmed.enteredOffRoute, false);
+  assert.equal(confirmed.state.offRouteFixes, 1);
   assert.equal(confirmed.distance, 100);
   // 偏航已确认后收到陈旧 fix：偏航状态与进度保留，不退出也不推进。
   const staleWhileOff = evalLive(
@@ -1177,7 +1177,8 @@ test('到达优先于偏航：偏航中进入围栏仍可到达；≤5 格一次
     { x: 460, z: 20, observedAt: T0 + 3000 },
     { nowMs: T0 + 3000 },
   );
-  assert.equal(off1.offRoute, false);
+  assert.equal(off1.offRoute, true);
+  assert.equal(off1.enteredOffRoute, true);
   assert.equal(off1.state.offRouteFixes, 1);
   const off2 = evalLive(
     off1.state,
@@ -1186,7 +1187,7 @@ test('到达优先于偏航：偏航中进入围栏仍可到达；≤5 格一次
     { nowMs: T0 + 6000 },
   );
   assert.equal(off2.offRoute, true);
-  assert.equal(off2.enteredOffRoute, true);
+  assert.equal(off2.enteredOffRoute, false);
   assert.equal(off2.distance, 450);
 
   // (498, 8.5)：到终点直线距离 sqrt(4+72.25) ≈ 8.73 ≤ 10 → 到达计数 +1；
@@ -1337,7 +1338,8 @@ test('载具大跳：位移 >120 且投影在走廊内 → jumped 沿路线 seek
     { nowMs: T0 + 3000 },
   );
   assert.equal(walkFar.jumped, false);
-  assert.equal(walkFar.offRoute, false);
+  assert.equal(walkFar.offRoute, true);
+  assert.equal(walkFar.enteredOffRoute, true);
   assert.equal(walkFar.state.offRouteFixes, 1);
   assert.equal(walkFar.distance, 100); // 不丢进度
   assert.equal(walkFar.projection?.distance, 300);
@@ -1372,7 +1374,8 @@ test('载具大跳：位移 >120 且投影在走廊内 → jumped 沿路线 seek
     { nowMs: T0 + 3000 },
   );
   assert.equal(far1.jumped, false);
-  assert.equal(far1.offRoute, false);
+  assert.equal(far1.offRoute, true);
+  assert.equal(far1.enteredOffRoute, true);
   assert.equal(far1.state.offRouteFixes, 1);
   assert.equal(far1.distance, 100);
   assert.equal(far1.offRouteDistance, 60);
@@ -1384,8 +1387,8 @@ test('载具大跳：位移 >120 且投影在走廊内 → jumped 沿路线 seek
   );
   assert.equal(far2.jumped, false);
   assert.equal(far2.offRoute, true);
-  assert.equal(far2.enteredOffRoute, true);
-  assert.equal(far2.state.offRouteFixes, 2);
+  assert.equal(far2.enteredOffRoute, false);
+  assert.equal(far2.state.offRouteFixes, 1);
   assert.equal(far2.distance, 100);
   assert.equal(far2.projection?.distance, 310);
   assert.equal(far2.offRouteDistance, 60);
@@ -1615,7 +1618,8 @@ test('疑似走反：反向位移 ≥4 格；回退/静止/小抖动/垂直移�
     { nowMs: T0 + 3000 },
   );
   assert.equal(offFar.projection?.onRoute, false);
-  assert.equal(offFar.offRoute, false);
+  assert.equal(offFar.offRoute, true);
+  assert.equal(offFar.enteredOffRoute, true);
   assert.equal(offFar.state.offRouteFixes, 1);
   assert.equal(offFar.suspectedWrongWay, false);
   assert.equal(offFar.state.wrongWayFixes, 0);
@@ -1799,6 +1803,137 @@ test('速度估算：observedAt / ageMs 间隔、异常间隔与大跳返回 und
     { nowMs: T0 + 3000 },
   );
   assert.equal(clockSkew.speedKmh, undefined); // interval = -1000 → 异常
+
+  // 位置源刷新快于实际坐标更新：同一坐标重复返回时沿用上次速度，超过 holdMs 才归零。
+  const moved = evalLive(
+    base.state,
+    index,
+    { x: 110, z: 0, observedAt: T0 + 3000 },
+    { nowMs: T0 + 3000 },
+  );
+  assert.ok(Math.abs((moved.speedKmh ?? 0) - 12) < 1e-9);
+  const repeated = evalLive(
+    moved.state,
+    index,
+    { x: 110, z: 0, observedAt: T0 + 6000 },
+    { nowMs: T0 + 6000 },
+  );
+  assert.equal(repeated.speedKmh, moved.speedKmh);
+  assert.equal(repeated.state.lastMoveAtMs, T0 + 3000);
+  const expired = evalLive(
+    repeated.state,
+    index,
+    { x: 110, z: 0, observedAt: T0 + 23_001 },
+    { nowMs: T0 + 23_001 },
+  );
+  assert.equal(expired.speedKmh, 0);
+  assert.equal(expired.state.lastMoveAtMs, T0 + 23_001);
+  const resumed = evalLive(
+    expired.state,
+    index,
+    { x: 120, z: 0, observedAt: T0 + 26_001 },
+    { nowMs: T0 + 26_001 },
+  );
+  assert.ok(Math.abs((resumed.speedKmh ?? 0) - 12) < 1e-9);
+});
+
+test('实时速度惯性显示：无样本为 0、不拿路线配速；随间隔衰减，20s 归零', () => {
+  const index = straightWalkIndex(1000);
+  const base = evalLive(undefined, index, { x: 100, z: 0, observedAt: T0 }, { nowMs: T0 });
+  // 从未有速度样本：显示 0，不再回退路线物理车速。
+  assert.equal(getLiveInertiaSpeedKmh(base.state, T0), 0);
+  assert.equal(getLiveInertiaSpeedKmh(undefined, T0), 0);
+
+  const moved = evalLive(
+    base.state,
+    index,
+    { x: 110, z: 0, observedAt: T0 + 3000 },
+    { nowMs: T0 + 3000 },
+  );
+  assert.ok(Math.abs((moved.state.speedKmh ?? 0) - 12) < 1e-9); // 10 格 / 3s = 12 km/h
+  assert.equal(getLiveInertiaSpeedKmh(moved.state, T0 + 3000), 12);
+  // 10s 后衰减一半，20s 归零。
+  assert.equal(getLiveInertiaSpeedKmh(moved.state, T0 + 13_000), 6);
+  assert.equal(getLiveInertiaSpeedKmh(moved.state, T0 + 23_000), 0);
+
+  // 重复坐标：lastMoveAt 不刷新，速度按距离上次真实位移的时间衰减。
+  const duplicate = evalLive(
+    moved.state,
+    index,
+    { x: 110, z: 0, observedAt: T0 + 6000 },
+    { nowMs: T0 + 6000 },
+  );
+  assert.ok(Math.abs((duplicate.state.speedKmh ?? 0) - 12) < 1e-9);
+  assert.ok(Math.abs(getLiveInertiaSpeedKmh(duplicate.state, T0 + 9000) - 8.4) < 1e-9);
+});
+
+test('实时视觉外推：20 秒上限与线性减速、沿路径方向、新位置平滑修正、最短角度', () => {
+  const start = { x: 0, z: 0, heading: 170, distance: 0 };
+  const velocity = { x: 10, z: 0, distance: 10 };
+  const motion = updateLiveVisualMotion(null, {
+    point: start,
+    velocity,
+    nowMs: 0,
+    snap: true,
+  });
+  assert.deepEqual(sampleLiveVisualMotion(motion, 0), start);
+
+  // 5s：v(t) = 10 * (1 - t/20)，行进秒数 = t - t²/(2*20) = 5 - 25/40。
+  const five = sampleLiveVisualMotion(motion, 5000)!;
+  const fiveSeconds = 5 - 25 / 40;
+  assert.ok(Math.abs(five.x - 10 * fiveSeconds) < 1e-9);
+  assert.ok(Math.abs(five.distance - 10 * fiveSeconds) < 1e-9);
+
+  // 20s 上限 + 20s 线性减速到 0：之后不再移动。
+  const twenty = sampleLiveVisualMotion(motion, 20_000)!;
+  assert.ok(Math.abs(twenty.x - 10 * (20 - 400 / 40)) < 1e-9);
+  assert.equal(sampleLiveVisualMotion(motion, 25_000)!.x, twenty.x);
+
+  // 新位置到达：先保持视觉连续，再用 600ms 修正到实际位置并继续外推。
+  const actual = { x: 200, z: 10, heading: -170, distance: 200 };
+  const previousSample = sampleLiveVisualMotion(motion, 6000)!;
+  const nextMotion = updateLiveVisualMotion(motion, {
+    point: actual,
+    velocity,
+    nowMs: 6000,
+  });
+  const atUpdate = sampleLiveVisualMotion(nextMotion, 6000)!;
+  assert.ok(Math.abs(atUpdate.x - previousSample.x) < 1e-9);
+  assert.ok(Math.abs(atUpdate.z - previousSample.z) < 1e-9);
+  assert.ok(Math.abs(atUpdate.distance - previousSample.distance) < 1e-9);
+  assert.equal(atUpdate.heading, previousSample.heading);
+  // 600ms 后修正归零，朝向完成最短路径过渡。
+  const afterCorrection = sampleLiveVisualMotion(nextMotion, 6600)!;
+  assert.ok(Math.abs(afterCorrection.x - (actual.x + 10 * (0.6 - 0.36 / 40))) < 1e-9);
+  assert.equal(afterCorrection.heading, -170);
+
+  const snap = updateLiveVisualMotion(motion, {
+    point: actual,
+    velocity: { x: 0, z: 0, distance: 0 },
+    nowMs: 6000,
+    snap: true,
+  });
+  assert.deepEqual(sampleLiveVisualMotion(snap, 6000), actual);
+  assert.equal(sampleLiveVisualMotion(null, 0), null);
+
+  // 朝向插值走最短路径。
+  assert.equal(interpolateHeading(170, -170, 0.5), 180);
+  assert.equal(interpolateHeading(-170, 170, 0.5), -180);
+  assert.equal(interpolateHeading(10, 20, 0), 10);
+  assert.equal(interpolateHeading(10, 20, 1), 20);
+
+  // 外推方向：在路线上用规划路径切线（平行于规划路径），偏航时才退回实际朝向。
+  assert.equal(resolveLiveVisualHeading(170, -90, false), -90);
+  assert.equal(resolveLiveVisualHeading(170, -90, true), 170);
+  assert.equal(resolveLiveVisualHeading(170, undefined, false), 170);
+  assert.equal(resolveLiveVisualHeading(Number.NaN, -90, false), -90);
+
+  // 36 km/h = 10 格/秒；-90° 指向 +X。
+  const east = createLiveVisualVelocity(36, -90, 1);
+  assert.ok(Math.abs(east.x - 10) < 1e-9);
+  assert.ok(Math.abs(east.z) < 1e-9);
+  assert.equal(east.distance, 10);
+  assert.equal(createLiveVisualVelocity(undefined, 0, 1).x, 0);
 });
 
 // ---------------------------------------------------------------------------
@@ -2014,7 +2149,7 @@ test('pickLiveReplanMode：步行方案始终 walk；打车方案按当前 leg �
 // 16. 自动重规划策略：冷却 / 5 分钟次数 / 在途 / 失败退避
 // ---------------------------------------------------------------------------
 
-test('自动重规划：冷却 25s、5 分钟最多 3 次、在途不重复、失败退避 60s、成功后清除退避', () => {
+test('自动重规划：驾驶优先的冷却/失败退避，成功清零尝试预算', () => {
   const initial = createLiveReplanState();
   assert.deepEqual(initial, { attempts: [], replanning: false });
 
@@ -2034,7 +2169,7 @@ test('自动重规划：冷却 25s、5 分钟最多 3 次、在途不重复、�
   assert.deepEqual(JSON.parse(JSON.stringify(attempt1)), attempt1);
 
   // 在途期间不重复触发（即使冷却已过）。
-  const whileReplanning = canTriggerLiveReplan(attempt1, { nowMs: T0 + 30_000 });
+  const whileReplanning = canTriggerLiveReplan(attempt1, { nowMs: T0 + 20_000 });
   assert.equal(whileReplanning.allowed, false);
   assert.equal(whileReplanning.reason, 'replanning');
   assert.equal(whileReplanning.attemptsInWindow, 1);
@@ -2042,57 +2177,76 @@ test('自动重规划：冷却 25s、5 分钟最多 3 次、在途不重复、�
   const cooling = canTriggerLiveReplan(attempt1, { nowMs: T0 + 1000, replanning: false });
   assert.equal(cooling.allowed, false);
   assert.equal(cooling.reason, 'cooldown');
-  assert.equal(cooling.remainingMs, 24_000);
-  assert.equal(cooling.retryAtMs, T0 + 25_000);
+  assert.equal(cooling.remainingMs, 9_000);
+  assert.equal(cooling.retryAtMs, T0 + 10_000);
 
-  // 成功：清除在途，保留尝试次数；冷却从上次尝试起算。
+  // 成功：清除在途、失败退避与尝试预算；冷却从上次尝试起算。
   const success1 = recordLiveReplanSuccess(attempt1, T0 + 5000);
   assert.equal(success1.replanning, false);
   assert.equal(success1.lastSuccessAt, T0 + 5000);
-  assert.equal(success1.attempts.length, 1);
+  assert.deepEqual(success1.attempts, []);
   assert.equal('lastFailureAt' in success1, false);
-  assert.equal(canTriggerLiveReplan(success1, { nowMs: T0 + 24_999 }).allowed, false);
-  assert.equal(canTriggerLiveReplan(success1, { nowMs: T0 + 24_999 }).remainingMs, 1);
-  assert.equal(canTriggerLiveReplan(success1, { nowMs: T0 + 25_000 }).allowed, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(success1)), success1);
+  assert.equal(canTriggerLiveReplan(success1, { nowMs: T0 + 9_999 }).allowed, false);
+  assert.equal(canTriggerLiveReplan(success1, { nowMs: T0 + 9_999 }).remainingMs, 1);
+  assert.equal(canTriggerLiveReplan(success1, { nowMs: T0 + 10_000 }).allowed, true);
   // 即使 state 无在途，options.replanning=true 仍会拦截。
   assert.equal(
-    canTriggerLiveReplan(success1, { nowMs: T0 + 30_000, replanning: true }).reason,
+    canTriggerLiveReplan(success1, { nowMs: T0 + 20_000, replanning: true }).reason,
     'replanning',
   );
 
-  // 第 2、3 次尝试（间隔 ≥ 冷却）。
-  const attempt2 = recordLiveReplanAttempt(success1, T0 + 25_000);
-  const success2 = recordLiveReplanSuccess(attempt2, T0 + 26_000);
-  const attempt3 = recordLiveReplanAttempt(success2, T0 + 50_000);
-  const success3 = recordLiveReplanSuccess(attempt3, T0 + 51_000);
-  assert.deepEqual(success3.attempts, [T0, T0 + 25_000, T0 + 50_000]);
-  assert.deepEqual(JSON.parse(JSON.stringify(success3)), success3);
-  assert.equal(canTriggerLiveReplan(success3, { nowMs: T0 + 75_000 }).allowed, false);
+  // 连续成功不累计尝试次数（驾驶中多次偏航仍可自动重算）。
+  const attempt2 = recordLiveReplanAttempt(success1, T0 + 10_000);
+  assert.deepEqual(attempt2.attempts, [T0 + 10_000]);
+  const success2 = recordLiveReplanSuccess(attempt2, T0 + 11_000);
+  assert.deepEqual(success2.attempts, []);
+  assert.equal(canTriggerLiveReplan(success2, { nowMs: T0 + 20_000 }).allowed, true);
 
-  // 5 分钟窗口内已 3 次：冷却已过也被次数上限拦截，retryAt = 最老一次 + 5 分钟。
-  const limited = canTriggerLiveReplan(success3, { nowMs: T0 + 75_000 });
+  // 失败：清除在途、记录失败时间；失败退避 15s 比冷却 10s 更长；失败尝试计入次数。
+  const failedAttempt = recordLiveReplanAttempt(success2, T0 + 20_000);
+  const failed1 = recordLiveReplanFailure(failedAttempt, T0 + 20_000);
+  assert.equal(failed1.replanning, false);
+  assert.equal(failed1.lastFailureAt, T0 + 20_000);
+  assert.deepEqual(failed1.attempts, [T0 + 20_000]);
+  assert.deepEqual(JSON.parse(JSON.stringify(failed1)), failed1);
+  const afterCooldown = canTriggerLiveReplan(failed1, { nowMs: T0 + 30_000 });
+  assert.equal(afterCooldown.allowed, false);
+  assert.equal(afterCooldown.reason, 'failureBackoff');
+  assert.equal(afterCooldown.remainingMs, 5_000);
+  assert.equal(afterCooldown.retryAtMs, T0 + 35_000);
+  assert.equal(canTriggerLiveReplan(failed1, { nowMs: T0 + 34_999 }).allowed, false);
+  assert.equal(canTriggerLiveReplan(failed1, { nowMs: T0 + 34_999 }).remainingMs, 1);
+  assert.equal(canTriggerLiveReplan(failed1, { nowMs: T0 + 35_000 }).allowed, true);
+
+  // 连续失败达到窗口上限：冷却/退避已过仍被次数上限拦截。
+  let failedMany = createLiveReplanState();
+  for (let index = 0; index < LIVE_NAVIGATION_CONFIG.replan.maxAttempts; index += 1) {
+    const at = T0 + index * 10_000;
+    failedMany = recordLiveReplanFailure(recordLiveReplanAttempt(failedMany, at), at);
+  }
+  const limited = canTriggerLiveReplan(failedMany, { nowMs: T0 + 210_000 });
   assert.equal(limited.allowed, false);
   assert.equal(limited.reason, 'attemptLimit');
-  assert.equal(limited.attemptsInWindow, 3);
-  assert.equal(limited.retryAtMs, T0 + 300_000);
-  assert.equal(limited.remainingMs, 225_000);
-
-  // 冷却与次数上限同时生效：选等待更久的一项（attemptLimit）。
-  const bothBlocked = canTriggerLiveReplan(success3, { nowMs: T0 + 60_000 });
-  assert.equal(bothBlocked.allowed, false);
-  assert.equal(bothBlocked.reason, 'attemptLimit');
-  assert.equal(bothBlocked.retryAtMs, T0 + 300_000);
-  assert.equal(bothBlocked.remainingMs, 240_000);
-
-  // 滑动窗口：最老一次过期后允许（窗口内剩 2 次）。
-  assert.deepEqual(getLiveReplanAttemptsInWindow(success3, T0 + 300_000), [
-    T0 + 25_000,
-    T0 + 50_000,
-  ]);
-  const afterWindow = canTriggerLiveReplan(success3, { nowMs: T0 + 300_000 });
+  assert.equal(limited.attemptsInWindow, LIVE_NAVIGATION_CONFIG.replan.maxAttempts);
+  assert.equal(limited.retryAtMs, T0 + LIVE_NAVIGATION_CONFIG.replan.windowMs);
+  assert.equal(limited.remainingMs, 90_000);
+  // 最老一次过期后窗口内少一次，允许再次自动重算。
+  const afterWindow = canTriggerLiveReplan(failedMany, {
+    nowMs: T0 + LIVE_NAVIGATION_CONFIG.replan.windowMs,
+  });
   assert.equal(afterWindow.allowed, true);
-  assert.equal(afterWindow.attemptsInWindow, 2);
+  assert.equal(afterWindow.attemptsInWindow, LIVE_NAVIGATION_CONFIG.replan.maxAttempts - 1);
   assert.equal(afterWindow.remainingMs, 0);
+
+  // 失败后重试成功：清除失败退避与尝试预算，冷却过后即可再触发。
+  const retryAttempt = recordLiveReplanAttempt(failed1, T0 + 35_000);
+  const retrySuccess = recordLiveReplanSuccess(retryAttempt, T0 + 36_000);
+  assert.equal('lastFailureAt' in retrySuccess, false);
+  assert.deepEqual(retrySuccess.attempts, []);
+  const afterRetry = canTriggerLiveReplan(retrySuccess, { nowMs: T0 + 46_000 });
+  assert.equal(afterRetry.allowed, true);
+  assert.equal(afterRetry.attemptsInWindow, 0);
 
   // 自定义冷却/次数/窗口。
   const custom1 = recordLiveReplanAttempt(undefined, T0);
@@ -2118,41 +2272,6 @@ test('自动重规划：冷却 25s、5 分钟最多 3 次、在途不重复、�
     true,
   );
 
-  // 失败：清除在途、记录失败时间；失败退避 60s 比普通冷却更长；失败尝试仍计入次数。
-  const failed1 = recordLiveReplanFailure(attempt1, T0);
-  assert.equal(failed1.replanning, false);
-  assert.equal(failed1.lastFailureAt, T0);
-  assert.deepEqual(failed1.attempts, [T0]);
-  assert.deepEqual(JSON.parse(JSON.stringify(failed1)), failed1);
-  const afterCooldown = canTriggerLiveReplan(failed1, { nowMs: T0 + 25_000 });
-  assert.equal(afterCooldown.allowed, false);
-  assert.equal(afterCooldown.reason, 'failureBackoff');
-  assert.equal(afterCooldown.remainingMs, 35_000);
-  assert.equal(afterCooldown.retryAtMs, T0 + 60_000);
-  assert.equal(canTriggerLiveReplan(failed1, { nowMs: T0 + 59_999 }).allowed, false);
-  assert.equal(canTriggerLiveReplan(failed1, { nowMs: T0 + 59_999 }).remainingMs, 1);
-  assert.equal(canTriggerLiveReplan(failed1, { nowMs: T0 + 60_000 }).allowed, true);
-  // 冷却与失败退避同时生效时取更久的一项。
-  const backoffWins = canTriggerLiveReplan(failed1, { nowMs: T0 + 10_000 });
-  assert.equal(backoffWins.allowed, false);
-  assert.equal(backoffWins.reason, 'failureBackoff');
-  assert.equal(backoffWins.retryAtMs, T0 + 60_000);
-  assert.equal(backoffWins.remainingMs, 50_000);
-  // 可覆盖失败退避（例如重试策略调参）。
-  assert.equal(
-    canTriggerLiveReplan(failed1, { nowMs: T0 + 25_000, failureBackoffMs: 0 }).allowed,
-    true,
-  );
-
-  // 成功清除失败退避：失败后重试成功，冷却过后即可再触发。
-  const retryAttempt = recordLiveReplanAttempt(failed1, T0 + 60_000);
-  const retrySuccess = recordLiveReplanSuccess(retryAttempt, T0 + 61_000);
-  assert.equal('lastFailureAt' in retrySuccess, false);
-  assert.deepEqual(retrySuccess.attempts, [T0, T0 + 60_000]);
-  const afterRetry = canTriggerLiveReplan(retrySuccess, { nowMs: T0 + 86_000 });
-  assert.equal(afterRetry.allowed, true);
-  assert.equal(afterRetry.attemptsInWindow, 2);
-
   // setLiveReplanning：独立控制/清除在途标记。
   const inFlight = setLiveReplanning(undefined, true);
   assert.deepEqual(inFlight, { attempts: [], replanning: true });
@@ -2161,11 +2280,10 @@ test('自动重规划：冷却 25s、5 分钟最多 3 次、在途不重复、�
   assert.equal(cleared.replanning, false);
   assert.equal(canTriggerLiveReplan(cleared, { nowMs: T0 }).allowed, true);
   assert.equal(inFlight.replanning, true); // 不修改入参
-  // 在已有状态上设置标记时保留尝试次数。
   const marked = setLiveReplanning(success1, true);
   assert.deepEqual(marked.attempts, success1.attempts);
   assert.equal(marked.replanning, true);
-  assert.equal(canTriggerLiveReplan(marked, { nowMs: T0 + 30_000 }).reason, 'replanning');
+  assert.equal(canTriggerLiveReplan(marked, { nowMs: T0 + 20_000 }).reason, 'replanning');
 });
 
 test('路线意图：live 标记只带入导航页，退出回 /map 时剥离', () => {

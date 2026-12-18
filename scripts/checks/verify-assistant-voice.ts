@@ -2007,8 +2007,11 @@ async function checkTtsRoute() {
     const yueMessages = lastTtsBody().messages as
       Array<{ role?: string; content?: string }> | undefined;
     check(
-      'MiMo yue → 文本前加 (粤语) 风格标签，真正切换到粤语',
-      yueMessages?.[0]?.content === '(粤语)粵語廣播',
+      'MiMo yue → user 自然语言风格指令 + assistant (粤语) 标签',
+      yueMessages?.[0]?.role === 'user' &&
+        /粤语/.test(yueMessages?.[0]?.content ?? '') &&
+        yueMessages?.[1]?.role === 'assistant' &&
+        yueMessages?.[1]?.content === '(粤语)粵語廣播',
     );
 
     // 6) providerId 选择：请求头 > JSON 字段 > 缺省 DeepSeek。

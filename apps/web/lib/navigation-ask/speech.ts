@@ -9,7 +9,54 @@
  * - 导航语音关闭时不会产生导航播报，也就不涉及中断/补播。
  */
 
+/** 近提醒在动作前 10 秒触发；给问一问回答/手势提醒留空余时间时要把它算进去。 */
+const NAVIGATION_NEAR_PROMPT_LEAD_SECONDS = 10;
+
 export type NavigationAskPromptDuringAnswerPolicy = 'speak' | 'interrupt' | 'defer';
+
+/**
+ * 粗略估算一段问一问回答/提醒的朗读时长（秒）。
+ * 用于决定“现在开口是否还有足够空余时间”；中文按约 4.2 字/秒、英文按约 2.6 词/秒，
+ * 再留 1 秒安全余量。只用于调度，不要求精确匹配各个 TTS 音色。
+ */
+export function estimateNavigationAskSpeechSeconds(
+  text: string,
+  language: 'zh' | 'en' = 'zh',
+): number {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return 0;
+  const units =
+    language === 'en' ? normalized.split(' ').filter(Boolean).length : normalized.length;
+  const rate = language === 'en' ? 2.6 : 4.2;
+  return Math.max(2, Math.ceil(units / rate) + 1);
+}
+
+/**
+ * 问一问回答/手势提醒是否适合现在开始播报。
+ * - 导航语音关闭：没有导航播报可冲突，立即播；
+ * - 当前正在播导航/近提醒/提醒或有排队导航播报：先等；
+ * - 下一动作在预计朗读时长 + 近提醒 10 秒提前量 + 额外余量之内：先等，避免回答
+ *   刚开口就被近提醒打断（手势提醒也不该抢在转弯提示前）。
+ * 返回 true 表示现在可以开始；false 表示应进入待播状态，等下一次检查。
+ */
+export function canStartNavigationAskSpeech(input: {
+  voiceEnabled: boolean;
+  navigationSpeechBusy: boolean;
+  /** 距离下一动作的真实秒数；Infinity/NaN 表示没有下一动作或当前暂停。 */
+  secondsUntilNextAction: number;
+  estimatedSpeechSeconds: number;
+  /** 额外留白；回答 3 秒，手势提醒 12 秒（避开 20 秒路口前缀窗口）。 */
+  marginSeconds?: number;
+}): boolean {
+  if (!input.voiceEnabled) return true;
+  if (input.navigationSpeechBusy) return false;
+  if (!Number.isFinite(input.secondsUntilNextAction)) return true;
+  const margin = input.marginSeconds ?? 3;
+  return (
+    input.secondsUntilNextAction >=
+    input.estimatedSpeechSeconds + NAVIGATION_NEAR_PROMPT_LEAD_SECONDS + margin
+  );
+}
 
 export function decideNavigationAskPromptDuringAnswer(input: {
   answerNarrationActive: boolean;

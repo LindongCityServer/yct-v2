@@ -252,10 +252,14 @@ test('匿名 BYOK 聊天与导航快答：门禁、访客 Key 优先、快答预
     );
     assert.equal(mimoCall.calls[0]!.body.max_completion_tokens, 600);
 
-    // 7) 大模型 TTS 语言能力标记：DeepSeek/MiMo 可切换；GLM 保持默认并锁控件。
-    assert.equal(getAssistantProvider('deepseek')?.ttsLanguageSwitch, true);
-    assert.equal(getAssistantProvider('mimo')?.ttsLanguageSwitch, true);
-    assert.equal(getAssistantProvider('glm')?.ttsLanguageSwitch, false);
+    // 7) 大模型 TTS 语种能力：DeepSeek 自动识别中文/粤语/英文；GLM 只有中文；
+    //    DeepSeek/MiMo 的粤语听感都不像粤语，当前不再开放用户选择；两者只保留中文/英文。
+    assert.deepEqual(getAssistantProvider('deepseek')?.ttsLanguages, ['zh', 'en']);
+    assert.deepEqual(getAssistantProvider('glm')?.ttsLanguages, ['zh']);
+    assert.deepEqual(getAssistantProvider('mimo')?.ttsLanguages, ['zh', 'en']);
+    assert.deepEqual(getAssistantProvider('deepseek')?.ttsExperimentalLanguages, []);
+    assert.deepEqual(getAssistantProvider('glm')?.ttsExperimentalLanguages, []);
+    assert.deepEqual(getAssistantProvider('mimo')?.ttsExperimentalLanguages, []);
   } finally {
     if (originalKey === undefined) delete process.env.YCT_WEB_ASSISTANT_KEY;
     else process.env.YCT_WEB_ASSISTANT_KEY = originalKey;

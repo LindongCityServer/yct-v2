@@ -17,12 +17,46 @@ function toChineseOrdinalNumber(value: number): string {
 }
 
 /**
+ * DeepSeek 粤语实验兜底：实测只加「而家」不足以让它稳定按粤语读；
+ * 末尾补一句粤语特征密集的短语，提高整句粤语含量。播放完这句即结束（文本到此为止）。
+ */
+export const DEEPSEEK_CANTONESE_NAV_TAIL = '記住小心啲，睇住前面條路，有咩事再問我啦。';
+export const DEEPSEEK_CANTONESE_ANSWER_TAIL = '講住咁多先，有咩需要就再問我啦。';
+
+export function appendDeepSeekCantoneseTail(
+  text: string,
+  kind: 'navigation' | 'answer' = 'navigation',
+): string {
+  const tail = kind === 'answer' ? DEEPSEEK_CANTONESE_ANSWER_TAIL : DEEPSEEK_CANTONESE_NAV_TAIL;
+  const trimmed = text.trim();
+  if (!trimmed) return tail;
+  const separator = /[。！？!?；;，,]$/u.test(trimmed) ? '' : '。';
+  return `${trimmed}${separator}${tail}`;
+}
+
+/**
+ * DeepSeek 等按文本识别语种的 TTS：句首没有粤语标记时补「而家，」。
+ * 除首段外，每个分句也调用一次，避免长文本后续分句被识别成普通话。
+ */
+export function ensureCantoneseLanguageMarker(text: string): string {
+  const trimmed = text.trimStart();
+  if (!trimmed) return text;
+  if (/^(?:而家|喺|過咗|到咗|偏離咗|[，,。.、；;：:])/u.test(trimmed)) {
+    return trimmed;
+  }
+  return `而家，${trimmed}`;
+}
+
+/**
  * 粤语（中国香港）语音文本口语化：
  * 路线规划和界面文案按普通话/繁体书面语生成，直接交给粤语 TTS 会偏书面；
  * 播报前把固定短语换成香港口语说法（如“进入”→“入”、“左转”→“轉左”、“随后”→“跟住”）。
  * 仅影响语音文本，不改展示文案；道路名/地点名保持原样。
  */
-export function localizeCantoneseSpeech(text: string): string {
+export function localizeCantoneseSpeech(
+  text: string,
+  options: { emphasizeLanguage?: boolean } = {},
+): string {
   if (!text) return text;
   let result = text;
 
@@ -35,8 +69,9 @@ export function localizeCantoneseSpeech(text: string): string {
     /已到达下车点，接下来步行至终点。?|已到達下車點，接下來步行至終點。?/g,
     '到咗落車點，跟住行去終點。',
   );
+  // 进入最后纯步行段即结束导航；能判断方向时保留“目的地在您左/右侧”，否则省略。
   result = result.replace(
-    /到达(.+?)附近，目的地在您(左|右)侧，本次导航结束。?|到達(.+?)附近，目的地在您(左|右)側，本次導航結束。?/g,
+    /已到达(.+?)附近，目的地在您(左|右)侧，导航结束，请按现场指引步行前往。?|已到達(.+?)附近，目的地在您(左|右)側，導航結束，請按現場指示步行前往。?/g,
     (
       _match,
       placeSimplified: string | undefined,
@@ -46,11 +81,42 @@ export function localizeCantoneseSpeech(text: string): string {
     ) => {
       const place = placeSimplified ?? placeTraditional ?? '';
       const side = (sideSimplified ?? sideTraditional) === '左' ? '左邊' : '右邊';
-      return `到咗${place}附近，目的喺你${side}，今次導航完喇。`;
+      return `到咗${place}附近，目的喺你${side}，導航完喇，請按現場指示行過去。`;
+    },
+  );
+  result = result.replace(
+    /已到达(.+?)附近，导航结束，请按现场指引步行前往。?|已到達(.+?)附近，導航結束，請按現場指示步行前往。?/g,
+    (_match, placeSimplified: string | undefined, placeTraditional: string | undefined) => {
+      const place = placeSimplified ?? placeTraditional ?? '';
+      return `到咗${place}附近，導航完喇，請按現場指示行過去。`;
     },
   );
   result = result.replace(/已到达终点。?|已到達終點。?/g, '到咗終點喇。');
-  result = result.replace(/开始导航。?|開始導航。?/g, '而家開始導航。');
+  // 实时导航起播句是“开始实时导航。剩余约…”，必须整句转成粤语说法，
+  // 否则文本仍以普通话为主，DeepSeek TTS 按文本识别语种时会念成普通话。
+  result = result.replace(/实时/g, '即時');
+  result = result.replace(/而家(?:开始|開始)(?:即时|即時)(?:导航|導航)。?/g, '而家開始即時導航。');
+  result = result.replace(
+    /(?<!而家)(?:开始|開始)(?:即时|即時)(?:导航|導航)。?/g,
+    '而家開始即時導航。',
+  );
+  result = result.replace(/剩余约|剩餘約/g, '仲有約');
+  result = result.replace(/剩余|剩餘/g, '仲有');
+  // 定位中断提醒同样用粤语表达，避免 DeepSeek TTS 按普通话识别。
+  result = result.replace(
+    /卫星定位信号弱，导航已暂停。?|衛星定位訊號弱，導航已暫停。?/g,
+    '衛星定位訊號弱，導航暫停咗。',
+  );
+  result = result.replace(/卫星定位信号弱|衛星定位訊號弱/g, '衛星定位訊號弱');
+  result = result.replace(/导航已暂停|導航已暫停/g, '導航暫停咗');
+  // 偏航提醒同样要听起来是粤语，否则 DeepSeek 会按普通话读。
+  result = result.replace(
+    /已偏离路线，正在重新规划。?|已偏離路線，正在重新規劃。?/g,
+    '偏離咗路線，而家重新規劃緊。',
+  );
+  result = result.replace(/已偏离路线。?|已偏離路線。?/g, '偏離咗路線。');
+  result = result.replace(/而家(?:开始|開始)(?:导航|導航)。?/g, '而家開始導航。');
+  result = result.replace(/(?<!而家)(?:开始|開始)(?:导航|導航)。?/g, '而家開始導航。');
   result = result.replace(/请继续沿|請繼續沿/g, '繼續沿');
   result = result.replace(/请继续|請繼續/g, '繼續');
   result = result.replace(/步行约|步行約/g, '行約');
@@ -69,6 +135,7 @@ export function localizeCantoneseSpeech(text: string): string {
     (_match, value: string) => `第${toChineseOrdinalNumber(Number(value))}個`,
   );
   result = result.replace(/在道路尽头|在道路盡頭/g, '去到路尾');
+  result = result.replace(/前方路口请|前方路口請/g, '前面路口請');
 
   // 距离与顺序连接词。
   result = result.replace(/前方约\s*(\d+)\s*格/g, '前面約 $1 格');
@@ -105,5 +172,10 @@ export function localizeCantoneseSpeech(text: string): string {
   result = result.replace(/本次导航结束|本次導航結束/g, '今次導航完喇');
   result = result.replace(/导航结束|導航結束/g, '導航完喇');
 
+  // DeepSeek 等按文本识别语种的 TTS：句首没有粤语标记时补一个「而家，」，
+  // 让整段（包括问一问的回答）明确落到粤语，而不是被当成普通话。
+  if (options.emphasizeLanguage) {
+    result = ensureCantoneseLanguageMarker(result);
+  }
   return result;
 }

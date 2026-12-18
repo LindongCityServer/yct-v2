@@ -48,7 +48,9 @@ import {
   setNavigationAskGesturePending,
 } from '../../apps/web/lib/navigation-ask/gesture';
 import {
+  canStartNavigationAskSpeech,
   decideNavigationAskPromptDuringAnswer,
+  estimateNavigationAskSpeechSeconds,
   splitNavigationAskAnswerSentences,
 } from '../../apps/web/lib/navigation-ask/speech';
 import {
@@ -397,27 +399,30 @@ test('本地状态问答：过期/离线/无位置不估算，延迟给出警告
   const stale = liveSnapshot({ position: livePosition({ ageSeconds: 45, stale: true }) });
   assert.equal(resolveNavigationAskPositionStatus(stale), 'stale');
   const staleRemaining = answer('还有多远', stale).text;
-  assert.equal(staleRemaining, '位置已过期（最后更新约 45 秒前），暂时无法估算剩余距离和时间。');
+  assert.equal(
+    staleRemaining,
+    '卫星定位信号弱（最后更新约 45 秒前），暂时无法估算剩余距离和时间。',
+  );
   assert.equal(
     answer('下一段怎么走', stale).text,
-    '位置已过期（最后更新约 45 秒前），暂时无法提示下一段。',
+    '卫星定位信号弱（最后更新约 45 秒前），暂时无法提示下一段。',
   );
   assert.equal(
     answer('我在哪', stale).text,
-    '位置已过期（最后更新约 45 秒前），暂时无法确定当前位置。',
+    '卫星定位信号弱（最后更新约 45 秒前），暂时无法确定当前位置。',
   );
   assert.equal(
     answer('终点在哪', stale).text,
-    '终点是临东站；位置已过期（最后更新约 45 秒前），暂时无法估算距离。',
+    '终点是临东站；卫星定位信号弱（最后更新约 45 秒前），暂时无法估算距离。',
   );
   assert.equal(
     answer('我是不是走反了', stale).text,
-    '位置已过期（最后更新约 45 秒前），暂时无法判断是否走反。',
+    '卫星定位信号弱（最后更新约 45 秒前），暂时无法判断是否走反。',
   );
   for (const question of ['还有多远', '下一段怎么走', '我在哪', '终点在哪', '我是不是走反了']) {
     const text = answer(question, stale).text;
     assert.ok(!text.includes('320'), `过期回答不应估算距离：${question} → ${text}`);
-    assert.ok(text.includes('过期'), `过期回答应说明过期：${question} → ${text}`);
+    assert.ok(text.includes('卫星定位信号弱'), `过期回答应说明信号弱：${question} → ${text}`);
   }
 
   // stale 标记优先于较小的 ageSeconds（位置可能是旧数据被标脏）。
@@ -515,7 +520,7 @@ test('本地状态问答：偏航与疑似走反', () => {
     position: livePosition({ ageSeconds: 60, stale: true }),
     offRoute: { distance: 22, suspectedWrongWay: true },
   });
-  assert.ok(answer('下一段怎么走', staleOffRoute).text.includes('位置已过期'));
+  assert.ok(answer('下一段怎么走', staleOffRoute).text.includes('卫星定位信号弱'));
   assert.ok(!answer('下一段怎么走', staleOffRoute).text.includes('22 格'));
 });
 
@@ -658,7 +663,7 @@ test('本地状态问答：繁体/英文单句与 120 字符上限', () => {
       liveSnapshot({ position: livePosition({ ageSeconds: 45, stale: true }) }),
       tEn,
     ).text,
-    'Position is stale (last updated about 45 s ago); cannot estimate distance/time.',
+    'GPS signal is weak (last updated about 45s ago); cannot estimate distance/time.',
   );
   assert.equal(
     answer('where am I', liveSnapshot({ currentRoadLabel: undefined }), tEn).text,
@@ -1725,6 +1730,14 @@ test('语音数字口语化：中文/粤语汉字读法、英文数词、时间/
     verbalizeNavigationSpeechNumbers('8:00 出发，K881 路。', 'zh'),
     '八点整出发，K八百八十一路。',
   );
+  // 序数不能读成“第两”：第 2 个路口 = 第二个路口，但量词前的基数 2 仍是“两个”。
+  assert.equal(verbalizeNavigationSpeechNumbers('在第 2 个路口左转。', 'zh'), '在第二个路口左转。');
+  assert.equal(verbalizeNavigationSpeechNumbers('第 2 个路口右转。', 'yue'), '第二个路口右转。');
+  assert.equal(verbalizeNavigationSpeechNumbers('再走 2 个路口。', 'zh'), '再走两个路口。');
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('第 2 次提醒，约 2 分钟。', 'zh'),
+    '第二次提醒，约两分钟。',
+  );
   assert.equal(verbalizeNavigationSpeechNumbers('约 40 格。', 'yue'), '约四十格。');
   assert.equal(
     verbalizeNavigationSpeechNumbers('In about 4100 blocks, walk 2 minutes.', 'en'),
@@ -1737,6 +1750,26 @@ test('语音数字口语化：中文/粤语汉字读法、英文数词、时间/
   assert.equal(
     verbalizeNavigationSpeechNumbers('Route K881 and 02 stops.', 'en'),
     'Route K eight hundred eighty-one and zero two stops.',
+  );
+  // 英文序数：1st/2nd/3rd/4th/21st 等不能变成 one-st / two-nd / three-rd。
+  assert.equal(
+    verbalizeNavigationSpeechNumbers(
+      'Turn at the 1st exit, then the 2nd and 3rd intersections.',
+      'en',
+    ),
+    'Turn at the first exit, then the second and third intersections.',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('4th St, 11th Ave, 12th Rd, 21st St, 22nd St, 23rd St.', 'en'),
+    'fourth St, eleventh Ave, twelfth Rd, twenty-first St, twenty-second St, twenty-third St.',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('The 100th stop and 101st block, 2ND floor.', 'en'),
+    'The one hundredth stop and one hundred first block, second floor.',
+  );
+  assert.equal(
+    verbalizeNavigationSpeechNumbers('Take the 2nd St. and 42nd St.', 'en'),
+    'Take the second St. and forty-second St.',
   );
 });
 
@@ -1863,5 +1896,81 @@ test('导航快答预算：DeepSeek/MiMo/普通 GLM 关闭思考；GLM 强制思
       fastNavigation: true,
     }),
     'deepseek-v4-pro',
+  );
+});
+
+test('问一问回答/手势提醒只在有足够导航空余时间时开始', () => {
+  const answerSeconds = estimateNavigationAskSpeechSeconds(
+    '前方约三百格后右转进入测试路，当前路况畅通。',
+    'zh',
+  );
+  assert.ok(answerSeconds >= 4, '中文回答时长应随字数增加');
+  assert.ok(
+    estimateNavigationAskSpeechSeconds(
+      'Turn right in 300 blocks and continue on Test Road.',
+      'en',
+    ) >= 3,
+  );
+  // 导航语音关闭：没有导航播报可冲突，立即播。
+  assert.equal(
+    canStartNavigationAskSpeech({
+      voiceEnabled: false,
+      navigationSpeechBusy: true,
+      secondsUntilNextAction: 2,
+      estimatedSpeechSeconds: 10,
+    }),
+    true,
+  );
+  // 当前有导航/提醒语音：先等。
+  assert.equal(
+    canStartNavigationAskSpeech({
+      voiceEnabled: true,
+      navigationSpeechBusy: true,
+      secondsUntilNextAction: Infinity,
+      estimatedSpeechSeconds: 5,
+    }),
+    false,
+  );
+  // 距下一动作 20 秒、朗读约 5 秒：回答默认余量 3 秒，5+10+3=18 ≤ 20，能读完再接近提醒。
+  assert.equal(
+    canStartNavigationAskSpeech({
+      voiceEnabled: true,
+      navigationSpeechBusy: false,
+      secondsUntilNextAction: 20,
+      estimatedSpeechSeconds: 5,
+      marginSeconds: 3,
+    }),
+    true,
+  );
+  assert.equal(
+    canStartNavigationAskSpeech({
+      voiceEnabled: true,
+      navigationSpeechBusy: false,
+      secondsUntilNextAction: 15,
+      estimatedSpeechSeconds: 5,
+      marginSeconds: 3,
+    }),
+    false,
+  );
+  // 手势提醒额外避开路口前缀窗口（默认余量 12 秒）：20 秒不够，30 秒才够。
+  assert.equal(
+    canStartNavigationAskSpeech({
+      voiceEnabled: true,
+      navigationSpeechBusy: false,
+      secondsUntilNextAction: 20,
+      estimatedSpeechSeconds: 5,
+      marginSeconds: 12,
+    }),
+    false,
+  );
+  assert.equal(
+    canStartNavigationAskSpeech({
+      voiceEnabled: true,
+      navigationSpeechBusy: false,
+      secondsUntilNextAction: 30,
+      estimatedSpeechSeconds: 5,
+      marginSeconds: 12,
+    }),
+    true,
   );
 });

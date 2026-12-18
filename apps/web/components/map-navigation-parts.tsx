@@ -6,10 +6,11 @@ import { appPath } from '../lib/app-paths';
 import { useI18n } from '../lib/client-i18n';
 import type { NavigationViewMode } from '../lib/map-navigation/camera';
 import { clamp, type NavigationIndex } from '../lib/map-navigation/progress';
-import type {
-  NavigationVoiceGender,
-  NavigationVoiceLanguage,
-  NavigationVoiceMode,
+import {
+  resolveEffectiveNavigationVoiceLanguage,
+  type NavigationVoiceGender,
+  type NavigationVoiceLanguage,
+  type NavigationVoiceMode,
 } from '../lib/map-navigation/voice';
 import { Button, ButtonLink, IconButton } from './ui/button';
 import { Modal } from './ui/modal';
@@ -277,8 +278,10 @@ export interface NavigationMoreModalProps {
   viewMode: NavigationViewMode;
   voiceGender: NavigationVoiceGender;
   voiceLanguage: NavigationVoiceLanguage;
-  /** 大模型 TTS 服务商不支持切换语言时锁定语言控件，并保持默认（auto）。 */
-  voiceLanguageLocked?: boolean;
+  /** 当前可选的语音语言（大模型 TTS 开启时会移除其不支持的选项）；缺省为当前界面语言的全部选项。 */
+  allowedVoiceLanguages?: readonly NavigationVoiceLanguage[];
+  /** 其中听感尚不稳定的选项，标签后追加“（实验）”。 */
+  experimentalVoiceLanguages?: readonly NavigationVoiceLanguage[];
   voiceMode: NavigationVoiceMode;
 }
 
@@ -318,44 +321,61 @@ export function NavigationMoreModal({
   viewMode,
   voiceGender,
   voiceLanguage,
-  voiceLanguageLocked = false,
+  allowedVoiceLanguages,
+  experimentalVoiceLanguages,
   voiceMode,
 }: NavigationMoreModalProps) {
   const { locale, t } = useI18n();
   if (!open) return null;
-  // 中文界面只给三种中文语音变体，英文界面只给两种英语变体，避免跨语言误选。
-  // “跟随”与当前界面的默认语音合并为“默认（XXX）”；其余变体单独列出。
+  // 中文界面展示“跟随 + 中文变体”；英文界面明确列出“普通话（默认，拼音地名更准）+ 英语变体”，
+  // 不再用“跟随”隐式强制普通话，也不再给 DeepSeek/MiMo 展示粤语。
   const defaultLanguageLabel =
-    locale === 'en'
-      ? t('map.navigation.voiceLanguage.enUS')
-      : locale === 'zh-Hant'
-        ? t('map.navigation.voiceLanguage.zhTW')
-        : t('map.navigation.voiceLanguage.zhCN');
+    locale === 'zh-Hant'
+      ? t('map.navigation.voiceLanguage.zhTW')
+      : t('map.navigation.voiceLanguage.zhCN');
   const voiceLanguageOptions: Array<{
     label: string;
     value: NavigationVoiceLanguage;
-  }> = [
-    {
-      label: t('map.navigation.voiceLanguage.default', { language: defaultLanguageLabel }),
-      value: 'auto',
-    },
-    ...(locale === 'en'
-      ? [{ label: t('map.navigation.voiceLanguage.enGB'), value: 'en-GB' as const }]
-      : locale === 'zh-Hant'
-        ? [
-            { label: t('map.navigation.voiceLanguage.zhCN'), value: 'zh-CN' as const },
-            { label: t('map.navigation.voiceLanguage.yueHK'), value: 'yue-HK' as const },
-          ]
-        : [
-            { label: t('map.navigation.voiceLanguage.zhTW'), value: 'zh-TW' as const },
-            { label: t('map.navigation.voiceLanguage.yueHK'), value: 'yue-HK' as const },
-          ]),
-  ];
-  const activeVoiceLanguage = voiceLanguageLocked
-    ? 'auto'
-    : voiceLanguageOptions.some((option) => option.value === voiceLanguage)
-      ? voiceLanguage
-      : 'auto';
+  }> =
+    locale === 'en'
+      ? [
+          { label: t('map.navigation.voiceLanguage.zhCN'), value: 'zh-CN' },
+          { label: t('map.navigation.voiceLanguage.enUS'), value: 'en-US' },
+          { label: t('map.navigation.voiceLanguage.enGB'), value: 'en-GB' },
+        ]
+      : [
+          {
+            label: t('map.navigation.voiceLanguage.default', { language: defaultLanguageLabel }),
+            value: 'auto',
+          },
+          ...(locale === 'zh-Hant'
+            ? [
+                { label: t('map.navigation.voiceLanguage.zhCN'), value: 'zh-CN' as const },
+                { label: t('map.navigation.voiceLanguage.yueHK'), value: 'yue-HK' as const },
+              ]
+            : [
+                { label: t('map.navigation.voiceLanguage.zhTW'), value: 'zh-TW' as const },
+                { label: t('map.navigation.voiceLanguage.yueHK'), value: 'yue-HK' as const },
+              ]),
+        ];
+  const visibleVoiceLanguageOptions = voiceLanguageOptions.filter(
+    (option) => !allowedVoiceLanguages || allowedVoiceLanguages.includes(option.value),
+  );
+  // 中文界面只剩“跟随”时整组隐藏；英文界面的“普通话”是真实默认选项，即使只有它可选项也显示。
+  const showVoiceLanguage =
+    visibleVoiceLanguageOptions.length > 1 ||
+    (locale === 'en' && visibleVoiceLanguageOptions.length > 0);
+  const localizedVoiceLanguageOptions = visibleVoiceLanguageOptions.map((option) => {
+    const label = experimentalVoiceLanguages?.includes(option.value)
+      ? t('map.navigation.voiceLanguage.experimental', { language: option.label })
+      : option.label;
+    return { value: option.value, label, ariaLabel: label };
+  });
+  const activeVoiceLanguage = resolveEffectiveNavigationVoiceLanguage(
+    locale,
+    voiceLanguage,
+    visibleVoiceLanguageOptions.map((option) => option.value),
+  );
 
   return (
     <Modal
@@ -468,26 +488,25 @@ export function NavigationMoreModal({
           ]}
         />
       </div>
-      <div className="map-navigation-more-section">
-        <span className="map-navigation-more-section-label">
-          {t('map.navigation.voiceLanguage')}
-        </span>
-        <SegmentedControl
-          wrapperClassName="map-navigation-voice-language-control"
-          ariaLabel={t('map.navigation.voiceLanguage')}
-          value={activeVoiceLanguage}
-          disabled={voiceLanguageLocked}
-          onChange={onVoiceLanguageChange}
-          options={voiceLanguageOptions.map((option) => ({
-            value: option.value,
-            label: option.label,
-            ariaLabel: option.label,
-          }))}
-        />
-        {voiceLanguageLocked ? (
-          <p className="map-navigation-more-hint">{t('map.navigation.more.voiceLanguageLocked')}</p>
-        ) : null}
-      </div>
+      {showVoiceLanguage ? (
+        <div className="map-navigation-more-section">
+          <span className="map-navigation-more-section-label">
+            {t('map.navigation.voiceLanguage')}
+          </span>
+          <SegmentedControl
+            wrapperClassName="map-navigation-voice-language-control"
+            ariaLabel={t('map.navigation.voiceLanguage')}
+            value={activeVoiceLanguage}
+            onChange={onVoiceLanguageChange}
+            options={localizedVoiceLanguageOptions}
+          />
+          {locale === 'en' ? (
+            <p className="map-navigation-more-hint">
+              {t('map.navigation.voiceLanguage.mandarinHint')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <div className="map-navigation-more-section map-navigation-ask-reminder-switches">
         <div className="map-navigation-more-switch-row">
           <div>

@@ -17,26 +17,50 @@ import {
   getNavigationView,
   isNavigationOffRoadAtDistance,
 } from '../../apps/web/lib/map-navigation/progress';
-import { estimateVehicleRouteMinutes } from '../../apps/web/lib/map-route-plan/engine';
+import {
+  buildRoadRouteGraph,
+  estimateVehicleRouteMinutes,
+  getNavigationTurnInstructionInfo,
+  getNavigationTurnIntersectionPrefixCount,
+  isRoadEndTurnAction,
+  type NavigationTurnKind,
+} from '../../apps/web/lib/map-route-plan/engine';
 import {
   buildMapNavigationPath,
   buildMapNavigationSearchParams,
   buildMapRoutePlanPath,
   readMapNavigationRouteIntent,
 } from '../../apps/web/lib/map-navigation/route-intent';
-import { localizeCantoneseSpeech } from '../../apps/web/lib/map-navigation/cantonese';
+import {
+  appendDeepSeekCantoneseTail,
+  DEEPSEEK_CANTONESE_ANSWER_TAIL,
+  DEEPSEEK_CANTONESE_NAV_TAIL,
+  ensureCantoneseLanguageMarker,
+  localizeCantoneseSpeech,
+} from '../../apps/web/lib/map-navigation/cantonese';
 import { expandEnglishAbbreviationsForSpeech } from '../../apps/web/lib/map-navigation/speech';
+import { buildNavigationSpeechNameIndex } from '../../apps/web/lib/map-navigation/speech-names';
+import { verbalizeNavigationSpeechNumbers } from '../../apps/web/lib/navigation-ask/speech-text';
 import {
   advanceNavigationVoice,
   buildNavigationStartPrompt,
+  confirmNavigationVoicePrompt,
   createNavigationVoiceState,
   getApproximateNavigationDistance,
+  getAllowedNavigationVoiceLanguages,
+  getDefaultNavigationVoiceLanguage,
+  getExperimentalNavigationVoiceLanguages,
+  getNavigationVoiceLanguageOptions,
   navigationVoiceSpeechLanguage,
   normalizeNavigationVoiceLanguage,
+  resolveEffectiveNavigationVoiceLanguage,
+  selectMandarinNavigationVoice,
   selectNavigationVoice,
   type NavigationVoiceDensity,
 } from '../../apps/web/lib/map-navigation/voice';
 import type {
+  EndpointGroupMarker,
+  RoadRouteSegment,
   RouteNavigationAction,
   RouteNavigationLeg,
   RouteNavigationPlan,
@@ -454,7 +478,7 @@ test('语音提醒按当前倍速换算真实秒：4× 时近提醒在剩余 40 
   assert.equal(advance(normalState, 560, 'standard', 1), undefined);
 });
 
-test('详细档只在倒数第二/首个非转弯路口前预告一次，并在通过时依次提示', () => {
+test('详细档只在倒数第二/首个非转弯路口前预告一次，最后一个路口后提示前方路口请转弯', () => {
   const plan: RouteNavigationPlan = {
     distance: 1000,
     durationSeconds: 1000,
@@ -495,23 +519,25 @@ test('详细档只在倒数第二/首个非转弯路口前预告一次，并在�
       index,
       t,
     });
-  // 距动作点 150 格：离下一个非转弯路口还有 50 格，超过 12 秒提前量，不播。
+  // 距动作点 150 格：离首个计数的非转弯路口还有 50 格（约 50 秒），超过 20 秒提前量，不播。
   assert.equal(advanceAt(450), undefined);
-  advanceAt(480);
-  // 距下一个非转弯路口约 10 格（10 秒）时，额外播报当前还应在第 2 个路口转弯。
-  const junction = advanceAt(490);
+  advanceAt(479);
+  // 距首个计数的非转弯路口约 20 格（约 20 秒）时，额外播报当前还应在第 2 个路口转弯。
+  const junction = advanceAt(480);
   assert.equal(junction?.kind, 'action');
   assert.equal(junction?.cue, undefined);
   assert.equal(junction?.text, '在第 2 个路口右转，进入测试路。');
+  // 组件确认前缀真正开始播报后，才允许报“通过第 N 个路口”。
+  confirmNavigationVoicePrompt(state, junction!);
   assert.equal(advanceAt(491), undefined);
-  // 穿过这个唯一的非转弯路口时播“通过第一个路口”，之后不再重复预告。
+  // 唯一的非转弯路口也是转弯点前最后一个路口：通过它时同时报“前方路口请转弯”。
   const passedFirst = advanceAt(505);
   assert.equal(passedFirst?.kind, 'action');
-  assert.equal(passedFirst?.text, '通过第一个路口。');
+  assert.equal(passedFirst?.text, '通过第一个路口，前方路口请右转，进入测试路。');
   assert.equal(advanceAt(506), undefined);
 });
 
-test('详细档穿过两个路口时：第二个路口后提示前方距离与转弯指令', () => {
+test('详细档穿过两个路口时：第二个路口后提示前方路口请转弯', () => {
   const plan: RouteNavigationPlan = {
     distance: 1000,
     durationSeconds: 1000,
@@ -552,16 +578,690 @@ test('详细档穿过两个路口时：第二个路口后提示前方距离与�
       index,
       t,
     });
-  advanceAt(380);
-  // 倒数第二个非转弯路口（距动作点 200 格）前约 10 秒：预告当前是在第 3 个路口转弯。
-  const announce = advanceAt(390);
+  advanceAt(379);
+  // 倒数第二个非转弯路口（距动作点 200 格）前约 20 秒：预告当前是在第 3 个路口转弯。
+  const announce = advanceAt(380);
   assert.equal(announce?.text, '在第 3 个路口右转，进入测试路。');
+  confirmNavigationVoicePrompt(state, announce!);
   // 穿过这个路口：通过第一个路口。
   const passedFirst = advanceAt(401);
   assert.equal(passedFirst?.text, '通过第一个路口。');
-  // 再穿过下一个（最后一个非转弯）路口：通过第二个路口 + 剩余距离与指令。
+  // 再穿过下一个（最后一个非转弯）路口：通过第二个路口 + 前方路口请转弯。
   const passedSecond = advanceAt(501);
-  assert.match(passedSecond?.text ?? '', /^通过第二个路口，前方约 100 格右转，进入测试路。$/);
+  assert.equal(passedSecond?.text, '通过第二个路口，前方路口请右转，进入测试路。');
+});
+
+test('路网前缀（engine）：T 字尽头、直行续路、同路名与第 X 上限', () => {
+  const road = (
+    id: string,
+    label: string,
+    coordinates: Array<[number, number]>,
+  ): EndpointGroupMarker =>
+    ({
+      id,
+      label,
+      sourceLabel: label,
+      categoryId: 'road',
+      hasCurrentLanguageLabel: true,
+      geometry: { type: 'LineString', coordinates },
+      spatial: { networkKind: 'road', direction: 'both', allowedModes: ['walk', 'taxi'] },
+    }) as unknown as EndpointGroupMarker;
+  const build = (
+    roads: EndpointGroupMarker[],
+    coordinates: Array<[number, number]>,
+    turnKind: NavigationTurnKind = 'left',
+    targetRoad: { id: string; label: string } = { id: 'road:b', label: '测试路' },
+    snapTolerance = 30,
+  ) => {
+    const graph = buildRoadRouteGraph(roads, snapTolerance, 64, 0, 'world');
+    assert.ok(graph, '测试路网应能构建出道路图');
+    assert.equal(graph.junctionSnapTolerance, snapTolerance);
+    const segmentsByRoadId = new Map<string, RoadRouteSegment[]>();
+    for (const segment of graph.roadSegments) {
+      const list = segmentsByRoadId.get(segment.roadId);
+      if (list) list.push(segment);
+      else segmentsByRoadId.set(segment.roadId, [segment]);
+    }
+    const junctionNodes = graph.nodes.filter(
+      (node) => (graph.adjacency.get(node.id)?.length ?? 0) >= 3,
+    );
+    return getNavigationTurnInstructionInfo({
+      actionPoint: [100, 0],
+      currentGroup: {
+        coordinates,
+        distance: 100,
+        end: coordinates.at(-1)!,
+        endDistance: 100,
+        kind: 'road',
+        label: '起点路',
+        roadId: 'road:a',
+        start: coordinates[0]!,
+        startDistance: 0,
+        vector: [1, 0],
+      },
+      junctionNodes,
+      roadGraph: graph,
+      segmentsByRoadId,
+      t,
+      targetRoadId: targetRoad.id,
+      targetRoadLabel: targetRoad.label,
+      turnKind,
+    });
+  };
+
+  // 起点路尽头接测试路（测试路是穿过式道路），且中途有一个横路路口：
+  // 满足“路名不同 + 不能直行通过 + 转弯”→ 道路尽头，并把中途路口距离带给语音计数。
+  const tMid = build(
+    [
+      road('road:a', '起点路', [
+        [0, 0],
+        [100, 0],
+      ]),
+      road('road:x', '横路', [
+        [50, -50],
+        [50, 100],
+      ]),
+      road('road:b', '测试路', [
+        [100, -50],
+        [100, 100],
+      ]),
+    ],
+    [
+      [0, 0],
+      [50, 0],
+      [100, 0],
+    ],
+  );
+  assert.equal(tMid.kind, 'roadEnd');
+  assert.equal(tMid.prefix, '在道路尽头');
+  assert.deepEqual(tMid.intersectionDistancesToAction, [0, 50]);
+
+  // 路口还有一条朝前直行、但路名不同的路：算“能直行经过”，不能叫道路尽头；
+  // 5 个路口（含转弯点）不显示“第 5 个路口”，由详细档取最后 3 个动态播报。
+  const straightRoads = [
+    road('road:a', '起点路', [
+      [0, 0],
+      [100, 0],
+    ]),
+    road('road:b', '测试路', [
+      [100, -50],
+      [100, 100],
+    ]),
+    road('road:c', '直行路', [
+      [100, 0],
+      [200, 0],
+    ]),
+    road('road:x1', '横路1', [
+      [20, -50],
+      [20, 100],
+    ]),
+    road('road:x2', '横路2', [
+      [40, -50],
+      [40, 100],
+    ]),
+    road('road:x3', '横路3', [
+      [60, -50],
+      [60, 100],
+    ]),
+    road('road:x4', '横路4', [
+      [80, -50],
+      [80, 100],
+    ]),
+  ];
+  const fiveJunctions = build(straightRoads, [
+    [0, 0],
+    [20, 0],
+    [40, 0],
+    [60, 0],
+    [80, 0],
+    [100, 0],
+  ]);
+  assert.equal(fiveJunctions.kind, 'intersection');
+  assert.equal(fiveJunctions.prefix, '');
+  assert.equal(fiveJunctions.intersectionDistancesToAction.length, 5);
+
+  // 3 个路口（含转弯点）时才显示“在第 3 个路口”。
+  const threeJunctions = build(
+    [
+      road('road:a', '起点路', [
+        [0, 0],
+        [100, 0],
+      ]),
+      road('road:b', '测试路', [
+        [100, -50],
+        [100, 100],
+      ]),
+      road('road:c', '直行路', [
+        [100, 0],
+        [200, 0],
+      ]),
+      road('road:x2', '横路2', [
+        [40, -50],
+        [40, 100],
+      ]),
+      road('road:x4', '横路4', [
+        [80, -50],
+        [80, 100],
+      ]),
+    ],
+    [
+      [0, 0],
+      [40, 0],
+      [80, 0],
+      [100, 0],
+    ],
+  );
+  assert.equal(threeJunctions.kind, 'intersection');
+  assert.equal(threeJunctions.prefix, '在第 3 个路口');
+
+  // 直行动作：即使数据里带着路口距离，也不产生“第 X 个路口”/通过路口计数。
+  const straightAction = build(
+    [
+      road('road:a', '起点路', [
+        [0, 0],
+        [100, 0],
+      ]),
+      road('road:x', '横路', [
+        [50, -50],
+        [50, 100],
+      ]),
+      road('road:b', '测试路', [
+        [100, -50],
+        [100, 100],
+      ]),
+    ],
+    [
+      [0, 0],
+      [50, 0],
+      [100, 0],
+    ],
+    'straight',
+  );
+  assert.equal(straightAction.prefix, '');
+  assert.deepEqual(straightAction.intersectionDistancesToAction, []);
+
+  // 与市府大路/文化街/丰兴路同型的绘图偏移路口：
+  // 当前道路终点 (100,0)，目标路从 (100,3) 起（偏 3 格），另有一条直行路从 (105,0) 起
+  // （偏 5 格）。有直行续路 → 不能叫道路尽头，应按第 2 个路口（含动作点）。
+  const offsetBase = [
+    road('road:a', '起点路', [
+      [0, 0],
+      [100, 0],
+    ]),
+    road('road:x', '横路', [
+      [50, -50],
+      [50, 100],
+    ]),
+    road('road:b', '测试路', [
+      [100, 3],
+      [100, 100],
+    ]),
+  ];
+  const offsetWithStraight = build(
+    [
+      ...offsetBase,
+      road('road:c', '直行路', [
+        [105, 0],
+        [160, 0],
+      ]),
+    ],
+    [
+      [0, 0],
+      [50, 0],
+      [100, 0],
+    ],
+  );
+  assert.equal(offsetWithStraight.kind, 'intersection');
+  assert.equal(offsetWithStraight.prefix, '在第 2 个路口');
+  assert.deepEqual(offsetWithStraight.intersectionDistancesToAction, [0, 50]);
+
+  // 去掉直行续路后，同一偏移路口才回到道路尽头。
+  const offsetWithoutStraight = build(offsetBase, [
+    [0, 0],
+    [50, 0],
+    [100, 0],
+  ]);
+  assert.equal(offsetWithoutStraight.kind, 'roadEnd');
+  assert.equal(offsetWithoutStraight.prefix, '在道路尽头');
+  assert.deepEqual(offsetWithoutStraight.intersectionDistancesToAction, [0, 50]);
+
+  // 直行续路偏移 20 格：导航端点的吸附容差必须跟随地图设置
+  // roadTiming.junctionSnapTolerance（当前 64，可配置），不能写死成 30。
+  const toleranceRoads = [
+    ...offsetBase,
+    road('road:c', '直行路', [
+      [120, 0],
+      [160, 0],
+    ]),
+  ];
+  const tightTolerance = build(
+    toleranceRoads,
+    [
+      [0, 0],
+      [50, 0],
+      [100, 0],
+    ],
+    'left',
+    { id: 'road:b', label: '测试路' },
+    10,
+  );
+  assert.equal(tightTolerance.kind, 'roadEnd', '吸附容差 10 时，20 格外的直行路不应算续路');
+  const looseTolerance = build(
+    toleranceRoads,
+    [
+      [0, 0],
+      [50, 0],
+      [100, 0],
+    ],
+    'left',
+    { id: 'road:b', label: '测试路' },
+    30,
+  );
+  assert.equal(looseTolerance.kind, 'intersection', '吸附容差 30 时，20 格外的直行路应算续路');
+  assert.equal(looseTolerance.prefix, '在第 2 个路口');
+});
+
+test('转弯前缀策略：路名不同且不能直行经过才用道路尽头；第 X 最多 3', () => {
+  // 路名不同 + 转弯 + 不能直行通过（包括任何直行进入另一条路）→ 道路尽头。
+  assert.equal(
+    isRoadEndTurnAction({
+      turnKind: 'left',
+      currentRoadLabel: '起点路',
+      targetRoadLabel: '测试路',
+      continuesStraight: false,
+    }),
+    true,
+  );
+  // 有直行续路（即使进入另一条路）→ 不算道路尽头。
+  assert.equal(
+    isRoadEndTurnAction({
+      turnKind: 'left',
+      currentRoadLabel: '起点路',
+      targetRoadLabel: '测试路',
+      continuesStraight: true,
+    }),
+    false,
+  );
+  // 路名相同 → 不算道路尽头。
+  assert.equal(
+    isRoadEndTurnAction({
+      turnKind: 'right',
+      currentRoadLabel: '测试路',
+      targetRoadLabel: '测试路',
+      continuesStraight: false,
+    }),
+    false,
+  );
+  // 直行动作 → 不算道路尽头（即使换了路名）。
+  assert.equal(
+    isRoadEndTurnAction({
+      turnKind: 'straight',
+      currentRoadLabel: '起点路',
+      targetRoadLabel: '测试路',
+      continuesStraight: false,
+    }),
+    false,
+  );
+  // 缺路名时退回 roadId 判断；无法确认时不报道路尽头。
+  assert.equal(
+    isRoadEndTurnAction({
+      turnKind: 'right',
+      currentRoadId: 'road:a',
+      targetRoadId: 'road:b',
+      continuesStraight: false,
+    }),
+    true,
+  );
+  assert.equal(
+    isRoadEndTurnAction({
+      turnKind: 'right',
+      currentRoadId: 'road:a',
+      targetRoadId: 'road:a',
+      continuesStraight: false,
+    }),
+    false,
+  );
+  assert.equal(isRoadEndTurnAction({ turnKind: 'right', continuesStraight: false }), false);
+  // 第 X 个路口：2/3 才显示；1 个仍直接说动作，>3 不显示大数字。
+  assert.equal(getNavigationTurnIntersectionPrefixCount(1), undefined);
+  assert.equal(getNavigationTurnIntersectionPrefixCount(2), 2);
+  assert.equal(getNavigationTurnIntersectionPrefixCount(3), 3);
+  assert.equal(getNavigationTurnIntersectionPrefixCount(4), undefined);
+  assert.equal(getNavigationTurnIntersectionPrefixCount(9), undefined);
+});
+
+test('详细档道路尽头：专用提示后每过路口报通过第 N 个，最后一个路口后前方路口请转弯', () => {
+  const plan: RouteNavigationPlan = {
+    distance: 1000,
+    durationSeconds: 1000,
+    referenceY: 64,
+    legs: [
+      buildLeg({
+        id: 'leg-road-end',
+        mode: 'walk',
+        duration: 1000,
+        distance: 1000,
+        initialRoadLabel: '起点路',
+        actions: [
+          {
+            ...action({
+              distance: 600,
+              duration: 600,
+              kind: 'right',
+              label: '在道路尽头右转，进入测试路',
+              roadLabel: '测试路',
+            }),
+            baseLabel: '右转，进入测试路',
+            instructionPrefix: '在道路尽头',
+            instructionPrefixKind: 'roadEnd',
+            intersectionDistancesToAction: [0, 100, 200],
+          },
+          action({ distance: 1000, duration: 1000, kind: 'arrive', label: '到达终点' }),
+        ],
+      }),
+    ],
+  };
+  const index = buildNavigationIndex(plan);
+  // 详细档早期提醒先不重复“在道路尽头”，留给约 20 秒前的专用路口提示。
+  const earlyState = createNavigationVoiceState(index, 0, 0);
+  const early = advanceNavigationVoice(earlyState, {
+    density: 'detailed',
+    distance: 550,
+    elapsedSeconds: 550,
+    index,
+    t,
+  });
+  assert.equal(early?.text, '前方约 50 格，右转，进入测试路。');
+  assert.doesNotMatch(early?.text ?? '', /道路尽头/);
+
+  const state = createNavigationVoiceState(index, 350, 350);
+  const advanceAt = (elapsed: number) =>
+    advanceNavigationVoice(state, {
+      density: 'detailed',
+      distance: elapsed,
+      elapsedSeconds: elapsed,
+      index,
+      t,
+    });
+  advanceAt(379);
+  const announce = advanceAt(380);
+  assert.equal(announce?.text, '在道路尽头右转，进入测试路。');
+  confirmNavigationVoicePrompt(state, announce!);
+  assert.equal(advanceAt(401)?.text, '通过第一个路口。');
+  assert.equal(advanceAt(501)?.text, '通过第二个路口，前方路口请右转，进入测试路。');
+});
+
+test('详细档道路尽头（仅 1 个非转弯路口）：过最后一个路口即提示前方路口请转弯', () => {
+  const plan: RouteNavigationPlan = {
+    distance: 1000,
+    durationSeconds: 1000,
+    referenceY: 64,
+    legs: [
+      buildLeg({
+        id: 'leg-road-end-one',
+        mode: 'walk',
+        duration: 1000,
+        distance: 1000,
+        initialRoadLabel: '起点路',
+        actions: [
+          {
+            ...action({
+              distance: 600,
+              duration: 600,
+              kind: 'right',
+              label: '在道路尽头右转，进入测试路',
+              roadLabel: '测试路',
+            }),
+            baseLabel: '右转，进入测试路',
+            instructionPrefix: '在道路尽头',
+            instructionPrefixKind: 'roadEnd',
+            intersectionDistancesToAction: [0, 100],
+          },
+          action({ distance: 1000, duration: 1000, kind: 'arrive', label: '到达终点' }),
+        ],
+      }),
+    ],
+  };
+  const index = buildNavigationIndex(plan);
+  const state = createNavigationVoiceState(index, 450, 450);
+  const advanceAt = (elapsed: number) =>
+    advanceNavigationVoice(state, {
+      density: 'detailed',
+      distance: elapsed,
+      elapsedSeconds: elapsed,
+      index,
+      t,
+    });
+  advanceAt(479);
+  const announce = advanceAt(480);
+  assert.equal(announce?.text, '在道路尽头右转，进入测试路。');
+  confirmNavigationVoicePrompt(state, announce!);
+  assert.equal(advanceAt(505)?.text, '通过第一个路口，前方路口请右转，进入测试路。');
+});
+
+test('详细档大跳：前缀已播后一次跨过两个计数路口，合成一条补齐并提示前方路口请转弯', () => {
+  const plan: RouteNavigationPlan = {
+    distance: 1000,
+    durationSeconds: 1000,
+    referenceY: 64,
+    legs: [
+      buildLeg({
+        id: 'leg-junction-jump',
+        mode: 'walk',
+        duration: 1000,
+        distance: 1000,
+        initialRoadLabel: '起点路',
+        actions: [
+          {
+            ...action({
+              distance: 600,
+              duration: 600,
+              kind: 'right',
+              label: '在第 3 个路口右转，进入测试路',
+              roadLabel: '测试路',
+            }),
+            baseLabel: '右转，进入测试路',
+            instructionPrefix: '在第 3 个路口',
+            instructionPrefixKind: 'intersection',
+            intersectionDistancesToAction: [0, 100, 200],
+          },
+          action({ distance: 1000, duration: 1000, kind: 'arrive', label: '到达终点' }),
+        ],
+      }),
+    ],
+  };
+  const index = buildNavigationIndex(plan);
+  const state = createNavigationVoiceState(index, 350, 350);
+  const advanceAt = (elapsed: number) =>
+    advanceNavigationVoice(state, {
+      density: 'detailed',
+      distance: elapsed,
+      elapsedSeconds: elapsed,
+      index,
+      t,
+    });
+  advanceAt(379);
+  const announce = advanceAt(380);
+  assert.equal(announce?.text, '在第 3 个路口右转，进入测试路。');
+  confirmNavigationVoicePrompt(state, announce!);
+  // 15s 轮询可能一次跨过两个路口：合成一条，两个通过路口都要报，末段提示前方路口请转弯。
+  assert.equal(
+    advanceAt(550)?.text,
+    '通过第一个路口。 通过第二个路口，前方路口请右转，进入测试路。',
+  );
+  assert.equal(advanceAt(550), undefined);
+});
+
+test('详细档大跳跳过第一个计数路口：前缀按剩余路口数改为“第 2 个”并从下一个路口重新计数', () => {
+  const plan: RouteNavigationPlan = {
+    distance: 1000,
+    durationSeconds: 1000,
+    referenceY: 64,
+    legs: [
+      buildLeg({
+        id: 'leg-junction-late',
+        mode: 'walk',
+        duration: 1000,
+        distance: 1000,
+        initialRoadLabel: '起点路',
+        actions: [
+          {
+            ...action({
+              distance: 600,
+              duration: 600,
+              kind: 'right',
+              label: '在第 3 个路口右转，进入测试路',
+              roadLabel: '测试路',
+            }),
+            baseLabel: '右转，进入测试路',
+            instructionPrefix: '在第 3 个路口',
+            instructionPrefixKind: 'intersection',
+            intersectionDistancesToAction: [0, 100, 200],
+          },
+          action({ distance: 1000, duration: 1000, kind: 'arrive', label: '到达终点' }),
+        ],
+      }),
+    ],
+  };
+  const index = buildNavigationIndex(plan);
+  const state = createNavigationVoiceState(index, 0, 0);
+  // 只看到还剩 1 个非转弯路口 + 转弯点：前缀改为“第 2 个”，前面已经跳过的路口不追报。
+  const prefix = advanceNavigationVoice(state, {
+    density: 'detailed',
+    distance: 480,
+    elapsedSeconds: 480,
+    index,
+    t,
+  });
+  assert.equal(prefix?.text, '在第 2 个路口右转，进入测试路。');
+  confirmNavigationVoicePrompt(state, prefix!);
+  const passed = advanceNavigationVoice(state, {
+    density: 'detailed',
+    distance: 505,
+    elapsedSeconds: 505,
+    index,
+    t,
+  });
+  assert.equal(passed?.text, '通过第一个路口，前方路口请右转，进入测试路。');
+});
+
+test('详细档道路尽头：大跳跳过前缀时，最后 10 秒近提醒仍保留“在道路尽头”', () => {
+  const plan: RouteNavigationPlan = {
+    distance: 1000,
+    durationSeconds: 1000,
+    referenceY: 64,
+    legs: [
+      buildLeg({
+        id: 'leg-road-end-jump',
+        mode: 'walk',
+        duration: 1000,
+        distance: 1000,
+        initialRoadLabel: '起点路',
+        actions: [
+          {
+            ...action({
+              distance: 600,
+              duration: 600,
+              kind: 'right',
+              label: '在道路尽头右转，进入测试路',
+              roadLabel: '测试路',
+            }),
+            baseLabel: '右转，进入测试路',
+            instructionPrefix: '在道路尽头',
+            instructionPrefixKind: 'roadEnd',
+            intersectionDistancesToAction: [0, 100, 200],
+          },
+          action({ distance: 1000, duration: 1000, kind: 'arrive', label: '到达终点' }),
+        ],
+      }),
+    ],
+  };
+  const index = buildNavigationIndex(plan);
+  const state = createNavigationVoiceState(index, 0, 0);
+  // 从起点直接跳到最后 8 秒：前缀计数来不及播，但近提醒应保留道路尽头。
+  const near = advanceNavigationVoice(state, {
+    density: 'detailed',
+    distance: 592,
+    elapsedSeconds: 592,
+    index,
+    t,
+  });
+  assert.equal(near?.cue, 'near');
+  assert.match(near?.text ?? '', /在道路尽头右转，进入测试路/);
+  assert.doesNotMatch(near?.text ?? '', /通过第/);
+});
+
+test('详细档：前缀未确认时不播通过路口；直行动作不播第 X 个路口/通过路口', () => {
+  const makePlan = (
+    kind: 'right' | 'straight',
+    baseLabel: string,
+    prefixKind: 'intersection' | 'roadEnd',
+  ): RouteNavigationPlan => ({
+    distance: 1000,
+    durationSeconds: 1000,
+    referenceY: 64,
+    legs: [
+      buildLeg({
+        id: `leg-prefix-confirm-${kind}`,
+        mode: 'walk',
+        duration: 1000,
+        distance: 1000,
+        initialRoadLabel: '起点路',
+        actions: [
+          {
+            ...action({
+              distance: 600,
+              duration: 600,
+              kind,
+              label: kind === 'right' ? '在第 3 个路口右转，进入测试路' : '直行，进入怒江街',
+              roadLabel: '测试路',
+            }),
+            baseLabel,
+            instructionPrefix: kind === 'right' ? '在第 3 个路口' : '',
+            instructionPrefixKind: prefixKind,
+            intersectionDistancesToAction: [0, 100, 200],
+          },
+          action({ distance: 1000, duration: 1000, kind: 'arrive', label: '到达终点' }),
+        ],
+      }),
+    ],
+  });
+
+  // 转向前缀未被组件确认（例如被回答/其他播报挤掉）：跨过路口也不播通过提示。
+  const turnIndex = buildNavigationIndex(makePlan('right', '右转，进入测试路', 'intersection'));
+  const turnState = createNavigationVoiceState(turnIndex, 350, 350);
+  const advanceTurn = (elapsed: number) =>
+    advanceNavigationVoice(turnState, {
+      density: 'detailed',
+      distance: elapsed,
+      elapsedSeconds: elapsed,
+      index: turnIndex,
+      t,
+    });
+  advanceTurn(379);
+  const prefix = advanceTurn(380);
+  assert.equal(prefix?.junctionPrefix, true);
+  assert.equal(prefix?.text, '在第 3 个路口右转，进入测试路。');
+  for (const elapsed of [401, 501, 550, 592]) {
+    const prompt = advanceTurn(elapsed);
+    assert.doesNotMatch(prompt?.text ?? '', /通过第/);
+  }
+
+  // 直行动作即使带着路口距离，也不播“第 X 个路口”与“通过第 N 个路口”。
+  const straightIndex = buildNavigationIndex(
+    makePlan('straight', '直行，进入怒江街', 'intersection'),
+  );
+  const straightState = createNavigationVoiceState(straightIndex, 350, 350);
+  for (const elapsed of [379, 380, 401, 501, 550, 592]) {
+    const prompt = advanceNavigationVoice(straightState, {
+      density: 'detailed',
+      distance: elapsed,
+      elapsedSeconds: elapsed,
+      index: straightIndex,
+      t,
+    });
+    assert.doesNotMatch(prompt?.text ?? '', /第\s*\d+\s*个路口|通过第/);
+  }
 });
 
 test('通过转弯动作后，详细模式播报继续沿新道路行进', () => {
@@ -991,7 +1691,7 @@ test('开始导航播报全程距离与用时', () => {
   assert.equal(prompt.cue, undefined);
 });
 
-test('最后一段为无路段步行时，提前播报到达附近并结束导航', () => {
+test('最后一段为无路段步行时，进入尾段即结束导航，能判断方向时保留左右侧', () => {
   const plan: RouteNavigationPlan = {
     distance: 164,
     durationSeconds: 150,
@@ -1040,11 +1740,65 @@ test('最后一段为无路段步行时，提前播报到达附近并结束导�
   assert.equal(prompt?.kind, 'transition');
   assert.equal(prompt?.endNavigation, true);
   assert.equal(prompt?.cue, undefined);
-  // 出租车向东行驶，目的地在其右侧（+Z 方向）。
-  assert.equal(prompt?.text, '到达测试目的地附近，目的地在您右侧，本次导航结束。');
+  // 出租车向东行驶，目的地在其右侧（+Z 方向）；进入最后步行段即结束导航。
+  assert.equal(
+    prompt?.text,
+    '已到达测试目的地附近，目的地在您右侧，导航结束，请按现场指引步行前往。',
+  );
 });
 
-test('终点前连续两段无路段步行时，在尾段起点提前结束导航', () => {
+test('目的地在正前方、无法判断左右侧时，尾段文案省略“目的地在您X侧”', () => {
+  const plan: RouteNavigationPlan = {
+    distance: 164,
+    durationSeconds: 150,
+    referenceY: 64,
+    legs: [
+      {
+        ...buildLeg({
+          id: 'leg-taxi-end',
+          mode: 'taxi',
+          duration: 100,
+          distance: 100,
+          initialRoadLabel: '临中大街',
+          actions: [action({ distance: 100, duration: 100, kind: 'dropoff', label: '到达下车点' })],
+        }),
+        points: [
+          { x: 0, y: 64, z: 0 },
+          { x: 100, y: 64, z: 0 },
+        ],
+      },
+      {
+        ...buildLeg({
+          id: 'leg-final-access',
+          mode: 'walk',
+          duration: 50,
+          distance: 64,
+          actions: [action({ distance: 64, duration: 50, kind: 'arrive', label: '到达终点' })],
+        }),
+        quality: 'access',
+        endLabel: '正前方院落',
+        // 与出租车同向正前方，没有横向偏移；中心正对道路，左右无意义。
+        points: [
+          { x: 100, y: 64, z: 0 },
+          { x: 164, y: 64, z: 0 },
+        ],
+      },
+    ],
+  };
+  const index = buildNavigationIndex(plan);
+  const state = createNavigationVoiceState(index, 90, 90);
+  const prompt = advanceNavigationVoice(state, {
+    density: 'standard',
+    distance: 110,
+    elapsedSeconds: 110,
+    index,
+    t,
+  });
+  assert.equal(prompt?.endNavigation, true);
+  assert.equal(prompt?.text, '已到达正前方院落附近，导航结束，请按现场指引步行前往。');
+});
+
+test('终点前连续两段无路段步行时，进入尾段起点即结束导航', () => {
   const plan: RouteNavigationPlan = {
     distance: 1000,
     durationSeconds: 1000,
@@ -1082,7 +1836,10 @@ test('终点前连续两段无路段步行时，在尾段起点提前结束导�
   });
   assert.equal(prompt?.kind, 'transition');
   assert.equal(prompt?.endNavigation, true);
-  assert.equal(prompt?.text, '到达测试目的地附近，目的地在您左侧，本次导航结束。');
+  assert.equal(
+    prompt?.text,
+    '已到达测试目的地附近，目的地在您左侧，导航结束，请按现场指引步行前往。',
+  );
   // 同一尾段只触发一次，后续不再重复导航结束提示。
   const again = advanceNavigationVoice(state, {
     density: 'standard',
@@ -1092,6 +1849,8 @@ test('终点前连续两段无路段步行时，在尾段起点提前结束导�
     t,
   });
   assert.notEqual(again?.endNavigation, true);
+
+  // 尾段起点后不再出现第二次到达附近提示；实时/模拟均由 stage 在该提示后进入到达态。
 });
 
 test('上车提示合并新路段首个动作已越过的近提醒', () => {
@@ -1156,13 +1915,84 @@ test('语音语言可选跟随或对应语言的变体，音色与朗读语言�
   );
   assert.equal(selectNavigationVoice(voices, 'en', { language: 'en-US' })?.name, 'Microsoft Aria');
   assert.equal(selectNavigationVoice(voices, 'en', { language: 'en-GB' })?.name, 'Microsoft Sonia');
-  // 英文界面下不提供中文变体；中文界面下不提供英文变体，统一退回跟随语言。
+  // 英文界面选普通话时，整段使用普通话系统音色。
+  assert.equal(
+    selectNavigationVoice(voices, 'en', { language: 'zh-CN' })?.name,
+    'Microsoft Xiaoxiao',
+  );
+  // 英文界面也可绕过语言归一化，直接挑普通话系统音色；没有则返回 undefined。
+  assert.equal(selectMandarinNavigationVoice(voices)?.name, 'Microsoft Xiaoxiao');
+  assert.equal(
+    selectMandarinNavigationVoice([{ name: 'Microsoft Aria', lang: 'en-US', localService: true }]),
+    undefined,
+  );
+  assert.equal(
+    selectMandarinNavigationVoice([
+      { name: 'Microsoft HiuGaai', lang: 'zh-HK', localService: true },
+    ]),
+    undefined,
+  );
+  // 英文界面允许选普通话（默认）或英文；中文界面不提供英文变体，统一退回跟随语言。
   assert.equal(normalizeNavigationVoiceLanguage('en', 'yue-HK'), 'auto');
+  assert.equal(normalizeNavigationVoiceLanguage('en', 'zh-CN'), 'zh-CN');
   assert.equal(normalizeNavigationVoiceLanguage('zh-CN', 'en-GB'), 'auto');
   assert.equal(navigationVoiceSpeechLanguage('zh-CN', 'yue-HK'), 'zh-HK');
   assert.equal(navigationVoiceSpeechLanguage('zh-CN', 'zh-TW'), 'zh-TW');
   assert.equal(navigationVoiceSpeechLanguage('en', 'en-GB'), 'en-GB');
+  assert.equal(navigationVoiceSpeechLanguage('en', 'zh-CN'), 'zh-CN');
   assert.equal(navigationVoiceSpeechLanguage('en', 'auto'), 'en-US');
+});
+
+test('大模型 TTS 开启时只保留其支持的语音语言；英文界面默认普通话', () => {
+  // 浏览器系统语音：中文界面保留中文/粤语变体；英文界面保留普通话 + 英语变体（无“跟随”）。
+  assert.deepEqual(getNavigationVoiceLanguageOptions('zh-CN'), ['auto', 'zh-TW', 'yue-HK']);
+  assert.deepEqual(getNavigationVoiceLanguageOptions('en'), ['zh-CN', 'en-US', 'en-GB']);
+  assert.deepEqual(getAllowedNavigationVoiceLanguages('zh-CN'), ['auto', 'zh-TW', 'yue-HK']);
+  assert.deepEqual(getAllowedNavigationVoiceLanguages('en'), ['zh-CN', 'en-US', 'en-GB']);
+  // GLM 只有中文：中文界面只剩“跟随”并隐藏控件；英文界面仍显示普通话（默认）与说明。
+  assert.deepEqual(getAllowedNavigationVoiceLanguages('zh-CN', ['zh']), ['auto']);
+  assert.deepEqual(getAllowedNavigationVoiceLanguages('zh-Hant', ['zh']), ['auto']);
+  assert.deepEqual(getAllowedNavigationVoiceLanguages('en', ['zh']), ['zh-CN']);
+  assert.deepEqual(getAllowedNavigationVoiceLanguages('en', ['en']), ['en-US']);
+  // DeepSeek/MiMo 当前只开放中文/英文（粤语听感不稳定，不再给用户选择）。
+  for (const providerLanguages of [['zh', 'en']] as const) {
+    assert.deepEqual(getAllowedNavigationVoiceLanguages('zh-CN', providerLanguages), ['auto']);
+    assert.deepEqual(getAllowedNavigationVoiceLanguages('zh-Hant', providerLanguages), ['auto']);
+    assert.deepEqual(getAllowedNavigationVoiceLanguages('en', providerLanguages), [
+      'zh-CN',
+      'en-US',
+    ]);
+  }
+  // 通用能力仍保留：若将来有服务商明确支持粤语，中文界面还可显示粤语。
+  assert.deepEqual(getAllowedNavigationVoiceLanguages('zh-CN', ['zh', 'yue', 'en']), [
+    'auto',
+    'yue-HK',
+  ]);
+  // 英文界面默认普通话；无普通话选项时才按英语选项回退。
+  assert.equal(getDefaultNavigationVoiceLanguage('en'), 'zh-CN');
+  assert.equal(getDefaultNavigationVoiceLanguage('en', ['zh-CN', 'en-US']), 'zh-CN');
+  assert.equal(getDefaultNavigationVoiceLanguage('en', ['en-US', 'en-GB']), 'en-US');
+  assert.equal(getDefaultNavigationVoiceLanguage('zh-CN'), 'auto');
+  assert.equal(getDefaultNavigationVoiceLanguage('zh-Hant'), 'auto');
+  // 旧偏好/不可用选项的生效结果：英文旧 auto → 普通话；大模型收起 UK 时 en-GB → en-US；
+  // 中文界面不支持的选项回退跟随。
+  assert.equal(resolveEffectiveNavigationVoiceLanguage('en', 'auto', ['zh-CN', 'en-US']), 'zh-CN');
+  assert.equal(resolveEffectiveNavigationVoiceLanguage('en', 'en-GB', ['zh-CN', 'en-US']), 'en-US');
+  assert.equal(
+    resolveEffectiveNavigationVoiceLanguage('en', 'en-GB', ['zh-CN', 'en-US', 'en-GB']),
+    'en-GB',
+  );
+  assert.equal(resolveEffectiveNavigationVoiceLanguage('en', 'zh-CN', ['zh-CN']), 'zh-CN');
+  assert.equal(resolveEffectiveNavigationVoiceLanguage('zh-CN', 'yue-HK', ['auto']), 'auto');
+  assert.equal(resolveEffectiveNavigationVoiceLanguage('zh-CN', 'auto', ['auto']), 'auto');
+});
+
+test('大模型 TTS 的实验性语种只映射到界面里实际存在的选项', () => {
+  assert.deepEqual(getExperimentalNavigationVoiceLanguages('zh-CN', ['yue']), ['yue-HK']);
+  assert.deepEqual(getExperimentalNavigationVoiceLanguages('zh-Hant', ['yue']), ['yue-HK']);
+  assert.deepEqual(getExperimentalNavigationVoiceLanguages('en', ['yue']), []);
+  assert.deepEqual(getExperimentalNavigationVoiceLanguages('zh-CN', ['zh']), []);
+  assert.deepEqual(getExperimentalNavigationVoiceLanguages('zh-CN'), []);
 });
 
 test('粤语播报文本口语化：动词、路口与距离连接词改为香港口语', () => {
@@ -1192,8 +2022,55 @@ test('粤语播报文本口语化：动词、路口与距离连接词改为香�
     '喺第十個路口直行，入测试路',
   );
   assert.equal(
-    localizeCantoneseSpeech('到达麦当劳附近，目的地在您左侧，本次导航结束。'),
-    '到咗麦当劳附近，目的喺你左邊，今次導航完喇。',
+    localizeCantoneseSpeech('开始实时导航。剩余约 123 格，约 5 分钟。'),
+    '而家開始即時導航。仲有約 123 格，約 5 分鐘。',
+  );
+  assert.equal(
+    localizeCantoneseSpeech('卫星定位信号弱，导航已暂停。'),
+    '衛星定位訊號弱，導航暫停咗。',
+  );
+  assert.equal(
+    localizeCantoneseSpeech('已偏离路线，正在重新规划。'),
+    '偏離咗路線，而家重新規劃緊。',
+  );
+  assert.equal(
+    localizeCantoneseSpeech('已到达测试目的地附近，导航结束，请按现场指引步行前往。'),
+    '到咗测试目的地附近，導航完喇，請按現場指示行過去。',
+  );
+  assert.equal(
+    localizeCantoneseSpeech(
+      '已到达测试目的地附近，目的地在您左侧，导航结束，请按现场指引步行前往。',
+    ),
+    '到咗测试目的地附近，目的喺你左邊，導航完喇，請按現場指示行過去。',
+  );
+  assert.equal(
+    localizeCantoneseSpeech(
+      '已到达测试目的地附近，目的地在您右侧，导航结束，请按现场指引步行前往。',
+    ),
+    '到咗测试目的地附近，目的喺你右邊，導航完喇，請按現場指示行過去。',
+  );
+  assert.equal(localizeCantoneseSpeech('已偏离路线。'), '偏離咗路線。');
+  assert.equal(
+    localizeCantoneseSpeech('前面約 40 格，轉左。', { emphasizeLanguage: true }),
+    '而家，前面約 40 格，轉左。',
+  );
+  assert.equal(
+    localizeCantoneseSpeech('而家開始導航。', { emphasizeLanguage: true }),
+    '而家開始導航。',
+  );
+  assert.equal(
+    localizeCantoneseSpeech('，跟住約 40 格', { emphasizeLanguage: true }),
+    '，跟住約 40 格',
+  );
+  // 长文本分句后每个分句都可调用，已有粤语句首不重复加。
+  assert.equal(ensureCantoneseLanguageMarker('前面約 40 格。'), '而家，前面約 40 格。');
+  assert.equal(ensureCantoneseLanguageMarker('而家開始導航。'), '而家開始導航。');
+  assert.equal(ensureCantoneseLanguageMarker('過咗第一個路口。'), '過咗第一個路口。');
+  assert.equal(ensureCantoneseLanguageMarker('偏離咗路線。'), '偏離咗路線。');
+  assert.equal(ensureCantoneseLanguageMarker(''), '');
+  assert.equal(
+    localizeCantoneseSpeech('已到达麦当劳附近，导航结束，请按现场指引步行前往。'),
+    '到咗麦当劳附近，導航完喇，請按現場指示行過去。',
   );
   assert.equal(
     localizeCantoneseSpeech('已到达下车点，接下来步行至终点。'),
@@ -1201,9 +2078,14 @@ test('粤语播报文本口语化：动词、路口与距离连接词改为香�
   );
   assert.equal(localizeCantoneseSpeech('请继续沿测试路步行约 50 格。'), '繼續沿测试路行約 50 格。');
   assert.equal(
-    localizeCantoneseSpeech('通过第二个路口，前方约 100 格右转，进入测试路。'),
-    '過咗第二個路口，前面約 100 格轉右，入测试路。',
+    localizeCantoneseSpeech('通过第一个路口，前方路口请右转，进入测试路。'),
+    '過咗第一個路口，前面路口請轉右，入测试路。',
   );
+  assert.equal(
+    localizeCantoneseSpeech('通过第二个路口，前方路口请右转，进入测试路。'),
+    '過咗第二個路口，前面路口請轉右，入测试路。',
+  );
+  assert.equal(localizeCantoneseSpeech('在道路尽头右转，进入测试路。'), '去到路尾轉右，入测试路。');
   assert.equal(localizeCantoneseSpeech('在道路盡頭右轉，進入沙壇村橋'), '去到路尾轉右，入沙壇村橋');
 });
 
@@ -1237,6 +2119,75 @@ test('英语语音播报前展开道路与地点缩略词，且不误改普通�
   assert.equal(expandEnglishAbbreviationsForSpeech('Church of St. Mary'), 'Church of Saint Mary');
   assert.equal(expandEnglishAbbreviationsForSpeech("McDonald's"), "McDonald's");
   assert.equal(expandEnglishAbbreviationsForSpeech('前方约 50 格'), '前方约 50 格');
+  // 英文播报的完整预处理顺序：先展开 St./W 等缩写，再把 42nd 转成英文序数词。
+  assert.equal(
+    verbalizeNavigationSpeechNumbers(
+      expandEnglishAbbreviationsForSpeech('Turn right onto W 42nd St.'),
+      'en',
+    ),
+    'Turn right onto West forty-second Street.',
+  );
+});
+
+test('英文播报地名只还原拼音部分：Nujiang St. → 怒江 Street；英文后缀/翻译保留', () => {
+  const index = buildNavigationSpeechNameIndex([
+    { label: '怒江街', localizedLabels: { en: 'Nujiang St.' } },
+    { label: '建业街', localizedLabels: { en: 'Jianye St.' } },
+    { label: '北台路', localizedLabels: { en: 'BEITAILU' } },
+    { label: '百鸟公园', localizedLabels: { en: 'Bainiao Park' } },
+    { label: '临东大学', localizedLabels: { en: 'LINDONGDAXUE' } },
+    { label: '临东大学', localizedLabels: { en: 'LINDONG University' } },
+    { label: '北站路金阳大街', localizedLabels: { en: 'Beizhan Rd. & Jinyang Ave.' } },
+    { label: '10栋', localizedLabels: { en: 'Building 10' } },
+    { label: '公园', localizedLabels: { en: 'Park' } },
+    { label: '停车场', localizedLabels: { en: 'Park' } },
+    { label: '玩家', categoryId: 'player', localizedLabels: { en: 'Player' } },
+  ]);
+  assert.ok(index.aliasCount > 0);
+  // 只换拼音部分，St./Street 保留英文。
+  assert.equal(index.replace('Turn left onto Nujiang St.'), 'Turn left onto 怒江 St.');
+  assert.equal(index.replace('Turn left onto Nujiang Street.'), 'Turn left onto 怒江 Street.');
+  assert.equal(index.replace('Turn left onto Jianye St.'), 'Turn left onto 建业 St.');
+  assert.equal(index.replace('Turn left onto jianye street.'), 'Turn left onto 建业 Street.');
+  assert.equal(index.replace('Continue along BEITAILU.'), 'Continue along 北台路.');
+  assert.equal(index.replace('You are near Bainiao Park.'), 'You are near 百鸟 Park.');
+  assert.equal(index.replace('You are near LINDONGDAXUE.'), 'You are near 临东大学.');
+  assert.equal(index.replace('You are near LINDONG University.'), 'You are near 临东 University.');
+  // 交叉路口：只替换两段拼音路名，Rd./Ave.、&、路/大街的英文翻译保留。
+  assert.equal(
+    index.replace('Turn right onto Beizhan Rd. & Jinyang Ave.'),
+    'Turn right onto 北站 Rd. & 金阳 Ave.',
+  );
+  assert.equal(
+    index.replace('Turn right onto Beizhan Road and Jinyang Avenue.'),
+    'Turn right onto 北站 Road and 金阳 Avenue.',
+  );
+  // 纯英文翻译没有拼音可还原，保持原样（数字已由口语化处理成 ten）。
+  assert.equal(index.replace('Enter Building ten.'), 'Enter Building ten.');
+  // 同一英文名对应两个不同中文源名时放弃替换。
+  assert.equal(index.replace('Near Park.'), 'Near Park.');
+  // 玩家标记不进入播报替换。
+  assert.equal(index.replace('Player marker.'), 'Player marker.');
+  // 没有可替换地名时原样返回。
+  assert.equal(buildNavigationSpeechNameIndex([]).replace('Turn left.'), 'Turn left.');
+});
+
+test('DeepSeek 粤语在末尾补粤语特征密集的短语，随后结束', () => {
+  // 导航提示：原句完整保留，末尾追加粤语短语；不再出现左右侧提示。
+  const nav = appendDeepSeekCantoneseTail('而家，前面約 40 格，轉左，入测试路。', 'navigation');
+  assert.equal(nav, `而家，前面約 40 格，轉左，入测试路。${DEEPSEEK_CANTONESE_NAV_TAIL}`);
+  assert.ok(nav.endsWith(DEEPSEEK_CANTONESE_NAV_TAIL));
+  // 问一问回答使用另一句适合收尾的粤语短语。
+  const answer = appendDeepSeekCantoneseTail('呢度有巴士站。', 'answer');
+  assert.ok(answer.endsWith(DEEPSEEK_CANTONESE_ANSWER_TAIL));
+  assert.ok(answer.includes('呢度有巴士站。'));
+  // 原句未带句末标点时补句号，避免两句黏在一起。
+  assert.ok(appendDeepSeekCantoneseTail('前面轉左', 'navigation').includes('前面轉左。'));
+  assert.equal(appendDeepSeekCantoneseTail('', 'navigation'), DEEPSEEK_CANTONESE_NAV_TAIL);
+  // 两个尾句都包含明显粤语特征，用来提高 DeepSeek 自动识别为粤语的概率。
+  for (const tail of [DEEPSEEK_CANTONESE_NAV_TAIL, DEEPSEEK_CANTONESE_ANSWER_TAIL]) {
+    assert.match(tail, /[啲唔咗嘅咩啦呀]/u);
+  }
 });
 
 test('路线意图 URL 只包含可重建方案的信息，并剔除玩家位置临时标记', () => {

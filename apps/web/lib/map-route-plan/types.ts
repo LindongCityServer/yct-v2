@@ -330,6 +330,8 @@ export interface RoadRouteSegment {
 export interface RoadRouteGraph {
   adjacency: Map<string, RoadRouteEdge[]>;
   defaultY: number;
+  /** 构建图时使用的端点吸附容差（后台地图设置 roadTiming.junctionSnapTolerance）。 */
+  junctionSnapTolerance: number;
   worldId: string;
   nodes: RoadRouteNode[];
   nodesById: Map<string, RoadRouteNode>;

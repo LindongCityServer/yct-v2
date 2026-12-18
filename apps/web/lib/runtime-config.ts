@@ -374,7 +374,7 @@ export function readRuntimeConfig(): RuntimeConfig {
     // 建议 warn < stale；若配反则不会出现“警告但仍可用”的区间（ready 直到 stale 直接过期）。
     liveNavigationStaleWarnMs: parseIntegerInRange(
       process.env.YCT_NAV_LIVE_STALE_WARN_MS,
-      15_000,
+      20_000,
       1_000,
       300_000,
     ),

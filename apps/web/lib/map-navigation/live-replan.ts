@@ -10,7 +10,7 @@ import { LIVE_NAVIGATION_CONFIG } from './live-config';
  * 触发顺序建议（由 stage 编排）：
  *   已到达 → 不重算；偏航且位置新鲜 → canTriggerLiveReplan → 若 allowed 则 recordLiveReplanAttempt
  *   → 发请求 → 成功 recordLiveReplanSuccess / 失败 recordLiveReplanFailure。
- * 「到达优先」「位置过期/离线/暂停不重算」「重算请求 8s 超时按失败」由调用方在调用本模块前后保证。
+ * 「到达优先」「位置过期/离线/暂停不重算」「重算请求超时按失败」由调用方在调用本模块前后保证。
  * 手动「重新规划」不经过本策略，始终可用。
  */
 
@@ -32,13 +32,13 @@ export type LiveReplanBlockReason = 'replanning' | 'cooldown' | 'attemptLimit' |
 export interface LiveReplanGateOptions {
   /** 当前时间（ms）。 */
   nowMs: number;
-  /** 覆盖冷却（ms）；默认 25000。 */
+  /** 覆盖冷却（ms）；默认取 live-config。 */
   cooldownMs?: number;
-  /** 覆盖窗口内最多次数；默认 3。 */
+  /** 覆盖窗口内最多次数；默认取 live-config。 */
   maxAttempts?: number;
-  /** 覆盖滑动窗口长度（ms）；默认 300000（5 分钟）。 */
+  /** 覆盖滑动窗口长度（ms）；默认取 live-config。 */
   windowMs?: number;
-  /** 覆盖失败退避（ms）；默认 60000。 */
+  /** 覆盖失败退避（ms）；默认取 live-config。 */
   failureBackoffMs?: number;
   /** 覆盖 state.replanning（例如调用方另有在途标记）；未传时取 state.replanning。 */
   replanning?: boolean;
@@ -222,16 +222,18 @@ export function recordLiveReplanFailure(
 }
 
 /**
- * 记录自动重算成功：清除在途标记与失败退避（保留尝试次数），写入成功时间。返回新状态。
+ * 记录重算成功：清除在途标记、失败退避与滑动窗口内的尝试次数，写入成功时间。
+ * 成功后的偏航属于新的导航过程，不应消耗 5 分钟自动重算预算，否则驾驶中会退化成手动重算。
  */
 export function recordLiveReplanSuccess(
   state: LiveReplanState | undefined,
   nowMs: number,
 ): LiveReplanState {
-  // 成功即清掉失败退避；用解构而非 lastFailureAt: undefined，避免序列化后多出 undefined key。
+  // 用解构而非 lastFailureAt: undefined，避免序列化后多出 undefined key。
   const { lastFailureAt: _clearedFailure, ...current } = normalizeReplanState(state);
   return {
     ...current,
+    attempts: [],
     replanning: false,
     lastSuccessAt: normalizeNow(nowMs),
   };

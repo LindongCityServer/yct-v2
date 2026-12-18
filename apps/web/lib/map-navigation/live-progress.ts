@@ -78,6 +78,8 @@ export interface LiveProgressState {
   lastFix?: LiveFixState;
   /** 上次新鲜 fix 的时间（ms）：observedAt，或 nowMs - ageMs，或 nowMs。 */
   lastFixAtMs?: number;
+  /** 上次实际发生坐标变化的 fix 时间（ms）；同一坐标重复刷新不更新它。 */
+  lastMoveAtMs?: number;
   /** 实际采用的路线进度（格）；偏航/到达后不再前进时保留上次有效进度。 */
   distance: number;
   /** 是否已确认偏航（滞回）；到达后恒为 false。 */
@@ -539,7 +541,8 @@ function getLiveDestinationPoint(index: NavigationIndex): LiveFixState | undefin
  * - 走反：仅在路线走廊内、非大跳、未到达、有上一帧时判断；相邻位移 ≥4 格且
  *   （位移方向与投影处切线余弦 ≤ -0.5 或进度回退 ≥3 格）→ `suspectedWrongWay`；
  *   `wrongWay.confirmFixes` 默认 1，可调大降噪；静止/小抖动不判；
- * - 速度：相邻 fix 位移 / 时间间隔；时间优先 observedAt，其次 nowMs - ageMs，最后 nowMs；
+ * - 速度：相邻坐标变化 fix 的位移 / 时间间隔；时间优先 observedAt，其次 nowMs - ageMs，最后 nowMs；
+ *   同一坐标重复返回（位置源刷新快于实际位置更新）时，holdMs 内沿用上次非零速度，超过后为 0；
  *   间隔异常（<500ms 或 >120s）、大跳、stale、首帧时为 undefined；按 mode clamp（walk≤30，taxi≤200）；
  * - 朝向：位移 ≥4 格用移动方向，否则回退路线切线。
  */
@@ -742,27 +745,41 @@ export function evaluateLiveProgress(
   }
 
   // ---- 速度估算 ----
+  // 位置源常被轮询得比实际坐标更新更快：同一坐标重复返回时不能直接算成 0，
+  // 否则速度表大部分时间都是 0，语音倍率也会被压到下限。短暂沿用上次非零速度，
+  // 超过 holdMs 仍没有位移才认为真的停下来了；之后以最新 fix 为新基线。
   let speedKmh: number | undefined;
-  if (
-    !jumpSignal &&
-    hasPreviousFix &&
-    prevFix &&
-    prev.lastFixAtMs !== undefined &&
-    isFiniteNumber(prev.lastFixAtMs) &&
-    displacement !== undefined &&
-    fixValid
-  ) {
-    const intervalMs = fixTimeMs - prev.lastFixAtMs;
-    if (
-      intervalMs > 0 &&
-      intervalMs >= config.speed.minIntervalMs &&
-      intervalMs <= config.speed.maxIntervalMs
-    ) {
-      const rawSpeedKmh = (displacement / (intervalMs / 1000)) * 3.6;
-      const maxKmh = mode === 'taxi' ? config.speed.maxTaxiKmh : config.speed.maxWalkKmh;
-      speedKmh = clampNumber(rawSpeedKmh, config.speed.minKmh, maxKmh);
+  const moved = displacement !== undefined && displacement > config.speed.samePositionEpsilon;
+  const lastMoveAtMs = prev.lastMoveAtMs ?? prev.lastFixAtMs;
+  if (!jumpSignal && hasPreviousFix && prevFix && fixValid) {
+    if (!moved) {
+      speedKmh =
+        isFiniteNumber(prev.speedKmh) &&
+        prev.speedKmh > 0 &&
+        isFiniteNumber(lastMoveAtMs) &&
+        fixTimeMs - lastMoveAtMs <= config.speed.holdMs
+          ? prev.speedKmh
+          : 0;
+    } else if (isFiniteNumber(lastMoveAtMs)) {
+      const intervalMs = fixTimeMs - lastMoveAtMs;
+      if (
+        intervalMs > 0 &&
+        intervalMs >= config.speed.minIntervalMs &&
+        intervalMs <= config.speed.maxIntervalMs
+      ) {
+        const rawSpeedKmh = (displacement! / (intervalMs / 1000)) * 3.6;
+        const maxKmh = mode === 'taxi' ? config.speed.maxTaxiKmh : config.speed.maxWalkKmh;
+        speedKmh = clampNumber(rawSpeedKmh, config.speed.minKmh, maxKmh);
+      }
     }
   }
+  const nextLastMoveAtMs = !hasPreviousFix
+    ? fixTimeMs
+    : moved || speedKmh === 0
+      ? fixTimeMs
+      : isFiniteNumber(lastMoveAtMs)
+        ? lastMoveAtMs
+        : fixTimeMs;
 
   // ---- 朝向 ----
   const heading = estimateLiveHeading(prevFix, position, projection.heading);
@@ -771,6 +788,7 @@ export function evaluateLiveProgress(
   const nextState: LiveProgressState = {
     lastFix: { x: position.x, z: position.z },
     lastFixAtMs: fixTimeMs,
+    lastMoveAtMs: nextLastMoveAtMs,
     distance: acceptedDistance,
     offRoute: nextOffRoute,
     offRouteFixes,
@@ -821,6 +839,30 @@ export function getLiveRemainingMinutes(
   const elapsed = getNavigationElapsedAtDistance(index, target);
   const remainingElapsed = Math.max(0, totalElapsed - elapsed);
   return Math.max(1, Math.ceil((remainingElapsed / totalElapsed) * fallback));
+}
+
+/**
+ * 实时速度表的惯量显示：
+ * - 有新鲜速度时返回 speedKmh；随着距离上次真实位移越来越久，按摩擦/发动机制动线性衰减；
+ * - 到 holdMs（默认 20s）衰减到 0；没有速度样本（从未移动/状态缺失）直接返回 0；
+ * - 实时界面不再用路线配速顶替，避免定位还没样本时显示一个“假速度”。
+ */
+export function getLiveInertiaSpeedKmh(
+  state: Pick<LiveProgressState, 'speedKmh' | 'lastMoveAtMs'> | undefined,
+  nowMs: number,
+  holdMs: number = LIVE_NAVIGATION_CONFIG.speed.holdMs,
+): number {
+  if (!state) return 0;
+  const speed = state.speedKmh;
+  if (!isFiniteNumber(speed) || speed <= 0) return 0;
+  const lastMoveAt = state.lastMoveAtMs;
+  if (!isFiniteNumber(lastMoveAt)) return speed;
+  const horizon = Math.max(
+    1,
+    isFiniteNumber(holdMs) ? holdMs : LIVE_NAVIGATION_CONFIG.speed.holdMs,
+  );
+  const elapsed = Math.max(0, (isFiniteNumber(nowMs) ? nowMs : 0) - lastMoveAt);
+  return speed * Math.max(0, 1 - elapsed / horizon);
 }
 
 /**

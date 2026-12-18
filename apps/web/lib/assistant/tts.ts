@@ -14,12 +14,12 @@ import {
  *   直接返回 `audio/wav`；`stella`（女）/ `tide`（男）；不支持语速。
  * - GLM：`POST /audio/speech`，`{ model: 'glm-tts', input, voice, response_format: 'wav', speed: 1, volume: 1 }`；
  *   `tongtong`（女）/ `xiaochen`（男）；`input` 最长 1024 字符。
- * - MiMo：`POST /chat/completions`，`{ model: 'mimo-v2.5-tts', messages: [{ role: 'assistant', content }], audio: { format: 'wav', voice } }`；
+ * - MiMo：`POST /chat/completions`，`{ model: 'mimo-v2.5-tts', messages: [...], audio: { format: 'wav', voice } }`；
  *   音频在 `choices[0].message.audio.data`（base64）；中文 `冰糖` / `茉莉`（女）、`苏打` / `白桦`（男），
- *   英文 `Chloe`（女）/ `Milo`（男）。
+ *   英文 `Chloe`（女）/ `Milo`（男）。目标文本放在 assistant 消息；粤语时另加 user 自然语言风格指令。
  *
  * 文本统一限制 1024 字符；`gender` 缺省/auto 取女声；`language` 缺省/auto/zh 用中文音色，
- * `en` 对 MiMo 用英文音色，`yue` 仍用中文音色（不额外加口音标签，避免模型把标签读出来）。
+ * `en` 对 MiMo 用英文音色，`yue` 用中文音色、user 风格指令并在 MiMo 文本前加 `(粤语)` 风格标签。
  */
 
 export const ASSISTANT_TTS_TIMEOUT_MS = 45_000;
@@ -118,8 +118,8 @@ export function normalizeAssistantTtsLanguage(value: unknown): AssistantTtsLangu
 /**
  * 解析实际使用的音色：
  * - gender：male → 男声；female / auto / 缺省 / 未知值 → 女声；
- * - language：en → MiMo 英文音色；yue → 中文音色（暂不加口音前缀）；zh / auto / 未知值 → 中文音色；
- * - DeepSeek / GLM 只有中英文通用音色，language 不影响 voice 选择。
+ * - language：en → MiMo 英文音色；yue → 中文音色（文本前加 `(粤语)` 风格标签）；zh / auto / 未知值 → 中文音色；
+ * - DeepSeek / GLM 只有预置通用音色，language 不改变 voice 选择（DeepSeek 按文本自动识别中文/粤语/英文等语种）。
  */
 export function resolveAssistantTtsVoice(input: {
   providerId: AssistantProviderId;
@@ -321,7 +321,21 @@ async function synthesizeWithMimo(input: {
   signal: AbortSignal;
 }): Promise<Uint8Array> {
   // MiMo TTS 支持在目标文本开头用 `(粤语)` 风格标签切换粤语；中英文通过预置音色区分。
-  const content = input.language === 'yue' ? `(粤语)${input.text}` : input.text;
+  // 另按文档在 user 消息里补充自然语言风格指令，帮助模型稳定输出粤语口语。
+  const isCantonese = input.language === 'yue';
+  const content = isCantonese ? `(粤语)${input.text}` : input.text;
+  const messages = [
+    ...(isCantonese
+      ? [
+          {
+            role: 'user',
+            content:
+              '请用自然、地道的粤语（广东话）口语朗读下面的内容，保持原文意思，不要改成普通话朗读。',
+          },
+        ]
+      : []),
+    { role: 'assistant', content },
+  ];
   const response = await fetch(`${input.provider.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -330,7 +344,7 @@ async function synthesizeWithMimo(input: {
     },
     body: JSON.stringify({
       model: MIMO_TTS_MODEL,
-      messages: [{ role: 'assistant', content }],
+      messages,
       audio: { format: 'wav', voice: input.voice },
     }),
     signal: input.signal,
