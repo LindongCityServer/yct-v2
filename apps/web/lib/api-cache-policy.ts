@@ -1,5 +1,8 @@
 /**
- * API 缓存策略唯一事实源。
+ * API 缓存策略目标表（尚未接入运行时）。
+ *
+ * 当前 `proxy.ts` 与公开 Route Handler 仍可能使用旧值，本表不是已经生效的唯一事实源；
+ * 已知漂移与收敛 PR 见 `docs/API_CACHE_POLICY_PLAN.md` 的「当前已知漂移」。
  *
  * - `proxy.ts` 接入本表后只对 `private-no-store` 路径写 no-store；公开只读路径不再被覆盖。
  * - 公开 Route Handler 接入后通过本表写入 `Cache-Control`，避免每个文件各写一份字符串。
