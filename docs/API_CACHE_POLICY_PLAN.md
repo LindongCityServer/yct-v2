@@ -20,7 +20,7 @@
 | `private-no-store` | 私有、写操作、实时、随机、用户态；未列出的 `/api/*` 兜底 | `proxy.ts` 写 `no-store`                    | `alwaysNoStoreApiPrefixes` 与所有未列出的 `/api/*`                 |
 | `public-cacheable` | 公开只读，按接口分档                                     | Route Handler 按表写                        | 公开 JSON 与公开图标                                               |
 | `route-controlled` | 公开但需按资源状态决定是否可缓存                         | Route Handler 自行判断后写；`proxy.ts` 不写 | 当前无启用项；投稿图片状态门禁落地后才使用                         |
-| `pass-through`     | proxy 不接管、不写缓存头；由现有路由/上游自写            | 不写                                        | `/api/v1/public/*`（路由自写，默认 30s，按路由 15/30/60/300/3600） |
+| `pass-through`     | proxy 不接管、不写缓存头；由现有路由/上游自写            | proxy 不写（路由自写）                      | `/api/v1/public/*`（路由自写，默认 30s，按路由 15/30/60/300/3600） |
 
 `resolveApiCacheControl` 只为 `public-cacheable` 返回字符串；`private-no-store`、`route-controlled`、`pass-through` 都返回 `undefined`。验证脚本会断言这一点。
 
