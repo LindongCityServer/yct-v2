@@ -4,6 +4,8 @@ import { appPath } from './app-paths';
 
 export interface RuntimeConfig {
   siteUrl: string;
+  /** 内部任务访问本机服务的 Origin；不能依赖公网域名与端口猜测。 */
+  internalTaskOrigin: string;
   localAdminAuthEnabled: boolean;
   localAdminUserId: string;
   localAdminUsername: string;
@@ -85,6 +87,8 @@ export interface RuntimeConfig {
   pushDefaultEnabledTypes: PushNotificationType[];
   pushDeliveryMinIntervalMs: number;
   internalTaskToken?: string;
+  /** 内部任务最近一次执行的允许间隔（秒）；超过即视为调度停摆。 */
+  internalTaskMaxAgeSeconds: number;
   /** 远程管理 API 的 Bearer Token；为空时远程接口关闭。 */
   adminApiToken?: string;
   /** 管理员自助生成的远程接口 Token 仓储。 */
@@ -141,6 +145,9 @@ function resolveRuntimePath(value: string | undefined, fallback?: string): strin
 export function readRuntimeConfig(): RuntimeConfig {
   return {
     siteUrl: emptyToUndefined(process.env.YCT_PUBLIC_SITE_URL) ?? 'http://localhost:3000',
+    internalTaskOrigin:
+      emptyToUndefined(process.env.YCT_INTERNAL_TASK_ORIGIN) ??
+      `http://127.0.0.1:${emptyToUndefined(process.env.PORT) ?? '3300'}`,
     localAdminAuthEnabled:
       process.env.NODE_ENV === 'development' &&
       parseBoolean(process.env.YCT_LOCAL_ADMIN_AUTH_ENABLED, true),
@@ -414,6 +421,8 @@ export function readRuntimeConfig(): RuntimeConfig {
       5 * 60 * 1000,
     ),
     internalTaskToken: emptyToUndefined(process.env.YCT_INTERNAL_TASK_TOKEN),
+    internalTaskMaxAgeSeconds:
+      parseIntegerInRange(process.env.YCT_INTERNAL_TASK_MAX_AGE_MINUTES, 15, 1, 24 * 60) * 60,
     adminApiToken: emptyToUndefined(process.env.YCT_ADMIN_API_TOKEN),
     tripReminderStorePath: resolveRuntimePath(
       process.env.YCT_TRIP_REMINDER_STORE_PATH,

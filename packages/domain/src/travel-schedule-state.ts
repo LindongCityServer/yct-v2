@@ -18,6 +18,10 @@ export function transitionTravelScheduleRevisionStatus(
   current: TravelScheduleRevisionStatus,
   next: TravelScheduleRevisionStatus,
 ): { ok: true } | { ok: false; reason: string } {
+  if (!isTravelScheduleRevisionStatus(current)) {
+    return { ok: false, reason: `班次数据版本状态不合法：${String(current)}` };
+  }
+
   if (current === next) {
     return { ok: true };
   }
@@ -30,6 +34,12 @@ export function transitionTravelScheduleRevisionStatus(
   }
 
   return { ok: true };
+}
+
+function isTravelScheduleRevisionStatus(
+  value: unknown,
+): value is TravelScheduleRevisionStatus {
+  return typeof value === 'string' && Object.hasOwn(travelScheduleRevisionTransitions, value);
 }
 
 export function canPublishTravelScheduleRevision(input: {

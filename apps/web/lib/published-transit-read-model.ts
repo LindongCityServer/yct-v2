@@ -13,7 +13,19 @@ export interface PublishedTransitEntitySnapshot {
 export async function readPublishedTransitEntitySnapshot(): Promise<
   PublishedTransitEntitySnapshot | undefined
 > {
-  const revisions = await listTransitDataRevisions();
+  let revisions: TransitDataRevision[];
+  try {
+    revisions = await listTransitDataRevisions();
+  } catch (error) {
+    // 存储损坏时不能让地图/概览接口 500：按“暂无已发布线网”降级，
+    // 由调用方继续使用静态标记/legacy 数据，同时保留日志供运维定位。
+    console.error(
+      '[published-transit-read-model] 读取交通数据失败，按空快照降级',
+      JSON.stringify({ message: error instanceof Error ? error.message : String(error) }),
+    );
+    return undefined;
+  }
+
   const decidedLineIds = new Set<string>();
   const selectedLines: Array<{
     line: TransitDataRevision['lines'][number];
@@ -21,6 +33,9 @@ export async function readPublishedTransitEntitySnapshot(): Promise<
   }> = [];
 
   for (const revision of revisions) {
+    if (!Array.isArray(revision.lines) || !Array.isArray(revision.stations)) {
+      continue;
+    }
     for (const line of revision.lines) {
       if (decidedLineIds.has(line.sourceId)) {
         continue;
@@ -66,7 +81,9 @@ export async function readPublishedTransitEntitySnapshot(): Promise<
   const stationDetails = Array.from(
     new Map(
       selectedLines.flatMap(({ revision }) =>
-        (revision.stationDetails ?? []).map((detail) => [detail.sourceId, detail] as const),
+        (Array.isArray(revision.stationDetails) ? revision.stationDetails : []).map(
+          (detail) => [detail.sourceId, detail] as const,
+        ),
       ),
     ).values(),
   );

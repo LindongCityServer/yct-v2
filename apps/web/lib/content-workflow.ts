@@ -5,7 +5,11 @@ import type {
   YctEventPayloadMap,
   YctEventType,
 } from '@yct/contracts';
-import { canPublishContentRevision, transitionContentRevisionStatus } from '@yct/domain';
+import {
+  canPublishContentRevision,
+  isContentRevisionStatus,
+  transitionContentRevisionStatus,
+} from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
 import {
   findContentAssetRecordsByIds,
@@ -425,6 +429,13 @@ export async function archiveContentRevision(input: {
       return adoption;
     }
     record = adoption.record;
+  }
+
+  if (!isContentRevisionStatus(record.revision.status)) {
+    return invalidTransition(`内容状态数据不合法：${String(record.revision.status)}`);
+  }
+  if (record.revision.status === 'archived') {
+    return invalidTransition('内容已归档，不能重复归档。');
   }
 
   const previousStatus = record.revision.status as Exclude<ContentRevisionStatus, 'archived'>;

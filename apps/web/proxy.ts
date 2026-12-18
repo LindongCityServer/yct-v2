@@ -42,11 +42,11 @@ function isPublicAiSurface(pathname: string): boolean {
   );
 }
 
-// 历史瓦片代理自带按版本区分的 Cache-Control/ETag，不能被全局 no-store 覆盖；
-// 当前瓦片代理保持原有行为。
-function isMapTileProxySurface(request: NextRequest): boolean {
+// 瓦片代理自带按成功/缺图/故障分级的 Cache-Control，不能被全局 no-store 覆盖。
+// 这里必须匹配整个 tile-proxy 路径（不只 version 历史模式），否则正常瓦片的 max-age=300 不生效。
+export function isMapTileProxySurface(request: NextRequest): boolean {
   const tileProxyPath = appBasePath ? `${appBasePath}/api/map/tile-proxy` : '/api/map/tile-proxy';
-  return request.nextUrl.pathname === tileProxyPath && request.nextUrl.searchParams.has('version');
+  return request.nextUrl.pathname === tileProxyPath;
 }
 
 function resolveRewrittenPathname(pathname: string): string | undefined {
