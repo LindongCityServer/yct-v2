@@ -6,10 +6,19 @@
 ## Unreleased
 
 <!-- changelog:unreleased:start -->
-区间：2026-12-17T00:29:15.357Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-18T04:56:51.831Z → 当前时间；已合并 PR 0 个。
 
 本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
 <!-- changelog:unreleased:end -->
+
+## 2.34.2 — 2026-12-18
+
+<!-- changelog:release:2.34.2:start -->
+区间：2.34.1（2026-12-17T00:29:15.357Z） → 2.34.2（2026-12-18T04:56:51.831Z）；已合并 PR 1 个。
+
+### 修复
+- 恢复首页社交入口到最新资讯工具栏（[#145](https://github.com/LindongCityServer/yct-v2/pull/145)，@beepingflijo）
+<!-- changelog:release:2.34.2:end -->
 
 ## 2.34.1 — 2026-12-17
 

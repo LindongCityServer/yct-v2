@@ -3,6 +3,75 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.34.2",
+      "releasedAt": "2026-12-18T04:56:51.831Z",
+      "sourceFingerprint": "192040d1dc0b7b5476552eaf5b204658b830e8b9e4d0894f61f27e5da2d049d7",
+      "themes": ["map", "assistant", "web"],
+      "changes": [
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "首页社交入口恢复到最新资讯工具栏，在运营消息旁保持可见"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "实时导航改为移动中约 5 秒、静止或不可用时约 15 秒自适应刷新位置，光标与相机沿规划路线平滑外推并在新位置到达时修正"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "实时速度表按定位速度显示并加入 20 秒惯性衰减，没有速度样本时不再用路线配速顶替"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "实时导航偏航一次确认即自动重新规划，失败自动重试；偏航与弱信号按语音设置播报一次，关闭语音时不出声"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "进入前往终点的最后纯步行段即结束导航（实时与模拟一致），尾段播报在能判断方向时提示目的地在左/右侧，正对前方时省略"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "详细档导航语音支持“在道路尽头”“在第 2/3 个路口”与“通过第 N 个路口，前方路口请转弯”连续提示，只在转弯动作前播报，路口判断读取后台地图吸附容差"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "直行动作不再播报“在第 X 个路口”或通过路口提示，偏移的直行续路不再误判为道路尽头，相邻重复路口合并计数"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "导航大模型语音按服务商提供可选语种：DeepSeek/MiMo 下线粤语选项，英文界面默认普通话并可改选 English"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修正导航与问一问语音把“第 2 个路口”读成“第两个路口”的问题，英文序号 1st/2nd/3rd/21st 按英文序数词朗读"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "英文语音选择普通话时只把地名里的拼音部分还原为汉字、保留英文后缀，地图显示文本不变"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "导航问一问回答与手势提醒只在有足够导航空余时间时开口，回答文字先显示、等待期间延长浮层展示，避免打断导航提示"
+        },
+        {
+          "category": "perf",
+          "breaking": false,
+          "summary": "地图 3D 标签在列表悬停时淡化非目标地点，并限制视角拖动时的标签重建频率"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.34.1",
       "releasedAt": "2026-12-17T00:29:15.357Z",
       "sourceFingerprint": "ec874f50a5bce59cc3ea940f2770a53dd047c685c70d20ff22bae2e07c8a0ed8",
