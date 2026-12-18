@@ -2,6 +2,8 @@
 
 本文件是 #150b 的执行清单。当前 `apps/web/proxy.ts` 被 #119/#128/#130/#131 占用，本 PR **只提交策略表与验证脚本，不修改 `proxy.ts`**；等占用 PR 清理后再按本清单落地。
 
+> 定位：本 PR 是「策略表 + 改动清单」，**本身不改变运行时缓存行为**。`proxy.ts` 与 Route Handler 仍按现状运行；#150 不能因为本 PR 合并而关闭，必须等 `proxy.ts`/Route Handler 接入并完成生产验收后再关闭。
+
 ## 目标
 
 - `proxy.ts` 只对 `private-no-store` 路径写 `no-store`；公开只读路径不再被全局策略覆盖。
@@ -124,12 +126,92 @@ export function applyApiCachePolicy<T extends Response>(response: T, pathname: s
 - 后续单独实现 `route-controlled`：仅 `status === 'published' && visibility === 'public'` 的引用可升级为缓存；待审/驳回/私有/归档/查询失败一律 `404 + no-store`（fail closed）。
 - 该事项不阻塞本 PR；在状态门禁落地前不得把该前缀改成公开缓存。
 
-### 5. 历史瓦片 1 年 immutable 的遗留
+#### 4.1 `.png` 扩展名绕过 no-store 的根因
+
+`apps/web/proxy.ts:4-5` 的 `staticAssetPattern` 包含 `png`、`jpg`、`jpeg`、`gif`、`webp`、`avif` 等扩展名。当前条件先命中静态资源例外，所以：
+
+```text
+GET /api/map/poi-submission-images/abc.png
+→ staticAssetPattern.test(pathname) === true
+→ proxy.ts 不写 no-store
+→ 路由自己的 public, max-age=31536000, immutable 直接生效
+```
+
+已确认 `apps/web/app/api/map/poi-submission-images/[imageId]/route.ts` **不按扩展名分支**：所有图片都走同一个 handler，按 `imageId` 读取文件。因此修复点不在扩展名判断，而在代理层顺序：
+
+- `/api/*` 必须先按 `resolveApiCachePolicy` 判定；静态资源例外只用于非 `/api/*` 路径。
+- `alwaysNoStoreApiPrefixes` 的 `/api/map/poi-submission-images` 已覆盖 `.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.avif`、`.svg`、`.json` 等所有子路径。
+- 验证脚本新增扩展名用例，并在 proxy 行为门禁中断言 `.png` 返回 `no-store`（当前门禁会以「`.png 投稿图片仍绕过 no-store`」失败，证明缺口存在）。
+- 状态门禁落地前，不允许把该前缀改成 `public-cacheable` 或 `route-controlled`。
+
+### 5. 与 #119 `tile-proxy-policy.ts`、图标 31536000 的收敛顺序
+
+现状差异：
+
+| 项                      | 本策略表                                   | 现网 / #119                                                                          | 说明                                   |
+| ----------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------ | -------------------------------------- |
+| `/api/map/tile-proxy`   | `max-age=300, stale-while-revalidate=3600` | #119 `tileCacheControl` = `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 表当前值是 #119 之前的基线，不是最终值 |
+| `/api/map/poi-icons`    | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                               | 表是目标值，尚未生效                   |
+| `/api/map/marker-icons` | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                               | 同上                                   |
+| version 历史瓦片        | 1 天上限                                   | `map-history.ts:323` 仍为 31536000 immutable                                         | #119 负责，需收口或记录产品例外        |
+
+收敛顺序（建议）：
+
+1. **#119 先合**。`apps/web/lib/tile-proxy-policy.ts` 的 `tileCacheControl` 成为瓦片代理的唯一值；#150b 不在策略表里复制第二份瓦片常量，改为从该模块 import，或在 `resolveApiCacheControl('/api/map/tile-proxy')` 中委托给它。
+2. **#128/#130/#131 合入**。处理它们对 `proxy.ts`、公开 Route Handler、`http-cache.ts` 的改动，特别是 #131 的 `publiclyCacheableApiPaths` 与 `markResponsePubliclyCacheable`（见第 6 节）。
+3. **#150b 接入**。此时才：
+   - 非 version 瓦片使用 #119 的 `tileCacheControl`；
+   - poi-icons / marker-icons 从 31536000 降到 86400；
+   - version 历史瓦片按第 5.1 节收口。
+4. **生产验收**。在 #150b 合并前，不要把表里的 86400 描述成「已生效」；现网仍是 31536000。
+
+#### 5.1 version 历史瓦片 1 年 immutable
 
 `apps/web/lib/map-history.ts:323` 的 version 历史瓦片仍为 `public, max-age=31536000, immutable`，超过本次 1 天新鲜度上限。该路径已由 `proxy.ts:47-50` 单独豁免，且 #119 正在改 tile proxy；等 #119 合并后二选一：
 
 - 改为 `max-age=86400, immutable`，与本表一致；
 - 或在产品验收中明确记录“历史版本瓦片按版本不可变，允许超过 1 天”的例外。
+
+### 6. 与 #131 `markResponsePubliclyCacheable` 的合并范式
+
+#131 目前带来两份需要收口的实现：
+
+- `apps/web/proxy.ts` 的 `publiclyCacheableApiPaths`：硬编码 markers / poi-categories / schedules 三个公开路径。
+- `apps/web/lib/http-cache.ts` 的 `markResponsePubliclyCacheable(response, maxAgeSeconds)`：按 `maxAge * 10` 生成 `stale-while-revalidate`。
+
+合并原则：**公开路径只保留 `apiCachePolicies` 一份，缓存值只保留表内 `cacheControl` 一份。**
+
+具体做法：
+
+1. 删除 `proxy.ts` 的 `publiclyCacheableApiPaths`，`proxy.ts` 只调用 `resolveApiCachePolicy(stripBasePath(pathname), request.method)`。`/api/*` 必须先于 `staticAssetPattern` 判定，修复 `.png` 绕过。
+2. 保留 `markResponsePubliclyCacheable` 作为底层写头函数，但把第二个参数改为完整 `Cache-Control` 字符串；不要再按 `maxAge * 10` 推导 `stale-while-revalidate`，否则 1 天上限会被放大到 10 天。
+3. 新增 `applyApiCachePolicy(response, pathname)`：查 `resolveApiCacheControl(pathname)`，2xx 时调用 `markResponsePubliclyCacheable(response, cacheControl)`，非 2xx 时 `markResponseNoStore(response)`。
+4. 把 #131 的三个调用点（markers、poi-categories、schedules）改为 `applyApiCachePolicy`，后续新增公开接口也只改策略表。
+5. 在门禁里增加源码断言：`proxy.ts` 不得再出现 `publiclyCacheableApiPaths` 或硬编码的公开路径字面量。该断言是行为门禁的补充，不替代真实 `proxy` 调用。
+
+### 7. `YCT_REQUIRE_PROXY_CACHE_POLICY` 清障后接入片段（不落盘）
+
+当前该门禁默认关闭，默认只跑策略表测试；`proxy.ts` 接入后，建议补以下入口（本 PR 不修改 `package.json` / `ci.yml`）：
+
+```diff
+--- a/package.json
++++ b/package.json
+@@
++    "api:cache-policy:check": "tsx --test scripts/checks/verify-api-cache-policy.ts",
++    "api:cache-policy:gate": "YCT_REQUIRE_PROXY_CACHE_POLICY=1 tsx --test scripts/checks/verify-api-cache-policy.ts",
+```
+
+```diff
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@
++      - name: API cache policy
++        run: pnpm api:cache-policy:check
++      - name: API cache policy proxy gate
++        run: pnpm api:cache-policy:gate
+```
+
+门禁不是源码正则：它通过 `apps/web/lib/api-cache-policy-proxy-probe.ts` 直接调用真实的 `proxy.ts`，断言公开/私有/`.png`/POST/HEAD 的实际响应头。源码断言只用于检查「有没有第二份公开路径列表」。
 
 ## 验证
 
@@ -144,6 +226,11 @@ proxy 接入后追加：
 ```bash
 YCT_REQUIRE_PROXY_CACHE_POLICY=1 pnpm exec tsx --test scripts/checks/verify-api-cache-policy.ts
 ```
+
+当前预期：
+
+- 默认：9 pass / 2 skip（两条 proxy 行为门禁跳过）。
+- 门禁模式：2 fail；首条应为 `.png 投稿图片仍绕过 no-store`，第二条为 `proxy.ts` 仍有硬编码公开路径或未导入策略表。接入完成后应变为 11 pass。
 
 线上抽样：
 
