@@ -478,7 +478,7 @@ NODE_ORIGIN=http://127.0.0.1:3300   # 源站直连检查用；以实际 Node 监
 COOKIE=''          # 例：yct.account_snapshot=<从已登录浏览器复制>
 PROVIDER_KEY=''    # BYOK 时填写；填写后可不带 COOKIE
 PROVIDER_ID='deepseek'        # BYOK 必填；可选 deepseek / glm / mimo
-MODEL='deepseek-v4-flash'     # 可选；留空或删除则用 provider 默认模型
+MODEL=''                     # 留空用该 provider 默认模型；切换 provider 时不要保留上一家的模型名
 
 AUTH_ARGS=()
 if [ -n "$COOKIE" ]; then
