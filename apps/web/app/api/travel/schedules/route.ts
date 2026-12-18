@@ -1,5 +1,6 @@
 import type { TicketableServiceKind, TravelScheduleTimeScope } from '@yct/contracts';
 import { NextResponse } from 'next/server';
+import { markResponseNoStore, markResponsePubliclyCacheable } from '../../../../lib/http-cache';
 import { readTravelScheduleQuery } from '../../../../lib/travel-schedules';
 
 export const dynamic = 'force-dynamic';
@@ -15,27 +16,41 @@ const timeScopes = new Set<TravelScheduleTimeScope>(['all', 'upcoming', 'past'])
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const result = await readTravelScheduleQuery({
-    serviceKind: normalizeServiceKind(url.searchParams.get('serviceKind')),
-    query: normalizeString(url.searchParams.get('q')),
-    stationName: normalizeString(url.searchParams.get('stationName')),
-    originStationName: normalizeString(
-      url.searchParams.get('originStationName') ??
-        url.searchParams.get('origin') ??
-        url.searchParams.get('from'),
-    ),
-    destinationStationName: normalizeString(
-      url.searchParams.get('destinationStationName') ??
-        url.searchParams.get('destination') ??
-        url.searchParams.get('to'),
-    ),
-    serviceDate: normalizeServiceDate(
-      url.searchParams.get('serviceDate') ?? url.searchParams.get('date'),
-    ),
-    timeScope: normalizeTimeScope(url.searchParams.get('timeScope')),
-  });
 
-  return NextResponse.json(result);
+  try {
+    const result = await readTravelScheduleQuery({
+      serviceKind: normalizeServiceKind(url.searchParams.get('serviceKind')),
+      query: normalizeString(url.searchParams.get('q')),
+      stationName: normalizeString(url.searchParams.get('stationName')),
+      originStationName: normalizeString(
+        url.searchParams.get('originStationName') ??
+          url.searchParams.get('origin') ??
+          url.searchParams.get('from'),
+      ),
+      destinationStationName: normalizeString(
+        url.searchParams.get('destinationStationName') ??
+          url.searchParams.get('destination') ??
+          url.searchParams.get('to'),
+      ),
+      serviceDate: normalizeServiceDate(
+        url.searchParams.get('serviceDate') ?? url.searchParams.get('date'),
+      ),
+      timeScope: normalizeTimeScope(url.searchParams.get('timeScope')),
+    });
+
+    return markResponsePubliclyCacheable(NextResponse.json(result), 30);
+  } catch (error) {
+    // 失败响应必须显式 no-store：该路径已从代理层 no-store 豁免，不能留下可缓存的 502。
+    return markResponseNoStore(
+      NextResponse.json(
+        {
+          error: 'schedule_query_unavailable',
+          message: error instanceof Error ? error.message : '班次查询暂不可用。',
+        },
+        { status: 502 },
+      ),
+    );
+  }
 }
 
 function normalizeServiceKind(value: string | null): TicketableServiceKind | 'all' | undefined {

@@ -3,6 +3,10 @@ import { UnminedCustomMarkerProvider } from '@yct/adapters';
 import type { EntityTranslationRecord, MapMarkerSnapshot, MapSpatialProfile } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
 import {
+  markResponseNoStore,
+  markResponsePubliclyCacheable,
+} from '../../../../lib/http-cache';
+import {
   roadNameTranslationEntityId,
   mapMarkerLabelTranslationEntityId,
 } from '../../../../lib/entity-translation-keys';
@@ -120,7 +124,7 @@ export async function GET() {
       iconBaseUrl,
     };
     await writePublicMapMarkerSnapshot(response).catch(() => undefined);
-    return NextResponse.json(response);
+    return markResponsePubliclyCacheable(NextResponse.json(response), 30);
   } catch (error) {
     const localSnapshot = applyMapMarkerTranslations(
       enrichMapMarkerPlaceRelations(
@@ -151,22 +155,24 @@ export async function GET() {
         iconBaseUrl,
       };
       await writePublicMapMarkerSnapshot(response).catch(() => undefined);
-      return NextResponse.json(response);
+      return markResponsePubliclyCacheable(NextResponse.json(response), 30);
     }
 
-    return NextResponse.json(
-      {
-        meta: createApiMeta(
-          'unavailable',
-          error instanceof Error ? error.message : '标记点源暂不可用。',
-        ),
-        snapshot: {
-          fetchedAt: new Date().toISOString(),
-          markers: [],
-        } satisfies MapMarkerSnapshot,
-        iconBaseUrl,
-      },
-      { status: 502 },
+    return markResponseNoStore(
+      NextResponse.json(
+        {
+          meta: createApiMeta(
+            'unavailable',
+            error instanceof Error ? error.message : '标记点源暂不可用。',
+          ),
+          snapshot: {
+            fetchedAt: new Date().toISOString(),
+            markers: [],
+          } satisfies MapMarkerSnapshot,
+          iconBaseUrl,
+        },
+        { status: 502 },
+      ),
     );
   }
 }
