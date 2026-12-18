@@ -79,6 +79,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-analytics-overview.tsx",
         "apps/web/components/admin-home-overview.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -115,6 +116,7 @@
         "apps/web/app/admin/api-tokens/page.tsx",
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-api-token-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -150,6 +152,7 @@
         "apps/web/app/admin/audit-events/page.tsx",
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-analytics-events-panel.tsx",
         "apps/web/components/admin-audit-events-panel.tsx",
         "apps/web/components/admin-event-log-panel.tsx",
@@ -188,6 +191,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/map-areas/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-administrative-area-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -223,6 +227,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/map-areas/editor/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-administrative-area-workbench.tsx",
         "apps/web/components/admin-poi-description.tsx",
         "apps/web/components/admin-poi-panel.tsx",
@@ -280,6 +285,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/map-poi/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-poi-description.tsx",
         "apps/web/components/admin-poi-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
@@ -335,6 +341,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/map-poi/editor/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-poi-description.tsx",
         "apps/web/components/admin-poi-editor-page.tsx",
         "apps/web/components/admin-poi-panel.tsx",
@@ -390,6 +397,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/map-poi/intro-editor/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-poi-description.tsx",
         "apps/web/components/admin-poi-intro-editor-page.tsx",
         "apps/web/components/admin-poi-panel.tsx",
@@ -445,6 +453,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/map-settings/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-map-settings-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -480,6 +489,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/materials/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-materials-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -520,6 +530,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/memberships/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-membership-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -555,6 +566,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/operations/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-operations-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -594,6 +606,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/operations/editor/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-markdown-editor-page.tsx",
         "apps/web/components/admin-markdown-editor-workspace.tsx",
         "apps/web/components/app-shell.tsx",
@@ -646,6 +659,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/services/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
         "apps/web/components/admin-services-panel.tsx",
@@ -682,6 +696,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/transit/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
         "apps/web/components/admin-transit-panel.tsx",
@@ -727,6 +742,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/transit/lines/[revisionId]/[lineSourceId]/edit/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-transit-line-map-editor.tsx",
         "apps/web/components/admin-transit-panel.tsx",
@@ -785,6 +801,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/transit/lines/[revisionId]/[lineSourceId]/schedule/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-transit-trip-workbench.tsx",
         "apps/web/components/app-shell.tsx",
         "apps/web/components/assistant-card-primitives.tsx",
@@ -833,6 +850,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/translations/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-access-fallback.tsx",
         "apps/web/components/admin-entity-translations-panel.tsx",
         "apps/web/components/admin-refresh-button.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -1564,7 +1582,7 @@
           "types": [],
           "states": [],
           "lines": [
-            13
+            19
           ]
         },
         {
@@ -1576,7 +1594,7 @@
           "types": [],
           "states": [],
           "lines": [
-            17
+            23
           ]
         },
         {
@@ -1588,7 +1606,7 @@
           "types": [],
           "states": [],
           "lines": [
-            19
+            25
           ]
         }
       ]
@@ -1608,7 +1626,7 @@
           "types": [],
           "states": [],
           "lines": [
-            13
+            19
           ]
         },
         {
@@ -1620,7 +1638,7 @@
           "types": [],
           "states": [],
           "lines": [
-            18
+            24
           ]
         },
         {
@@ -1632,7 +1650,7 @@
           "types": [],
           "states": [],
           "lines": [
-            21
+            27
           ]
         }
       ]
@@ -1662,14 +1680,14 @@
       "controls": [
         {
           "owner": "AdminLayout",
-          "element": "AdminLoginRequiredGuard",
+          "element": "AdminAccessFallback",
           "kind": "component",
           "classes": [],
           "roles": [],
           "types": [],
           "states": [],
           "lines": [
-            15
+            19
           ]
         }
       ]
@@ -1689,7 +1707,7 @@
           "types": [],
           "states": [],
           "lines": [
-            16
+            22
           ]
         }
       ]
@@ -1709,7 +1727,7 @@
           "types": [],
           "states": [],
           "lines": [
-            19
+            25
           ]
         },
         {
@@ -1721,7 +1739,7 @@
           "types": [],
           "states": [],
           "lines": [
-            23
+            29
           ]
         },
         {
@@ -1733,7 +1751,7 @@
           "types": [],
           "states": [],
           "lines": [
-            25
+            31
           ]
         }
       ]
@@ -1753,7 +1771,7 @@
           "types": [],
           "states": [],
           "lines": [
-            18
+            24
           ]
         }
       ]
@@ -1773,7 +1791,7 @@
           "types": [],
           "states": [],
           "lines": [
-            18
+            24
           ]
         }
       ]
@@ -1793,7 +1811,7 @@
           "types": [],
           "states": [],
           "lines": [
-            17
+            23
           ]
         },
         {
@@ -1805,7 +1823,7 @@
           "types": [],
           "states": [],
           "lines": [
-            21
+            27
           ]
         },
         {
@@ -1817,7 +1835,7 @@
           "types": [],
           "states": [],
           "lines": [
-            23
+            29
           ]
         }
       ]
@@ -1837,7 +1855,7 @@
           "types": [],
           "states": [],
           "lines": [
-            13
+            19
           ]
         },
         {
@@ -1849,7 +1867,7 @@
           "types": [],
           "states": [],
           "lines": [
-            18
+            24
           ]
         },
         {
@@ -1861,7 +1879,7 @@
           "types": [],
           "states": [],
           "lines": [
-            21
+            27
           ]
         }
       ]
@@ -1881,7 +1899,7 @@
           "types": [],
           "states": [],
           "lines": [
-            13
+            19
           ]
         },
         {
@@ -1893,7 +1911,7 @@
           "types": [],
           "states": [],
           "lines": [
-            17
+            23
           ]
         },
         {
@@ -1905,7 +1923,7 @@
           "types": [],
           "states": [],
           "lines": [
-            19
+            25
           ]
         }
       ]
@@ -1925,7 +1943,7 @@
           "types": [],
           "states": [],
           "lines": [
-            13
+            19
           ]
         },
         {
@@ -1937,7 +1955,7 @@
           "types": [],
           "states": [],
           "lines": [
-            18
+            24
           ]
         },
         {
@@ -1949,7 +1967,7 @@
           "types": [],
           "states": [],
           "lines": [
-            21
+            27
           ]
         }
       ]
@@ -1969,7 +1987,7 @@
           "types": [],
           "states": [],
           "lines": [
-            18
+            24
           ]
         }
       ]
@@ -1989,7 +2007,7 @@
           "types": [],
           "states": [],
           "lines": [
-            19
+            25
           ]
         },
         {
@@ -2001,7 +2019,7 @@
           "types": [],
           "states": [],
           "lines": [
-            23
+            29
           ]
         },
         {
@@ -2013,7 +2031,7 @@
           "types": [],
           "states": [],
           "lines": [
-            25
+            31
           ]
         }
       ]
@@ -2033,7 +2051,7 @@
           "types": [],
           "states": [],
           "lines": [
-            14
+            20
           ]
         },
         {
@@ -2048,7 +2066,7 @@
           "types": [],
           "states": [],
           "lines": [
-            15
+            21
           ]
         },
         {
@@ -2060,7 +2078,7 @@
           "types": [],
           "states": [],
           "lines": [
-            16
+            22
           ]
         },
         {
@@ -2072,7 +2090,7 @@
           "types": [],
           "states": [],
           "lines": [
-            17
+            23
           ]
         },
         {
@@ -2084,7 +2102,7 @@
           "types": [],
           "states": [],
           "lines": [
-            18
+            24
           ]
         },
         {
@@ -2096,7 +2114,7 @@
           "types": [],
           "states": [],
           "lines": [
-            19
+            25
           ]
         }
       ]
@@ -2116,7 +2134,7 @@
           "types": [],
           "states": [],
           "lines": [
-            13
+            19
           ]
         },
         {
@@ -2128,7 +2146,7 @@
           "types": [],
           "states": [],
           "lines": [
-            17
+            23
           ]
         },
         {
@@ -2140,7 +2158,7 @@
           "types": [],
           "states": [],
           "lines": [
-            19
+            25
           ]
         }
       ]
@@ -2160,7 +2178,7 @@
           "types": [],
           "states": [],
           "lines": [
-            15
+            21
           ]
         }
       ]
@@ -2180,7 +2198,7 @@
           "types": [],
           "states": [],
           "lines": [
-            16
+            22
           ]
         }
       ]
@@ -2200,7 +2218,7 @@
           "types": [],
           "states": [],
           "lines": [
-            32
+            38
           ]
         },
         {
@@ -2212,7 +2230,7 @@
           "types": [],
           "states": [],
           "lines": [
-            36
+            42
           ]
         },
         {
@@ -2224,7 +2242,7 @@
           "types": [],
           "states": [],
           "lines": [
-            38
+            44
           ]
         }
       ]
@@ -2244,7 +2262,7 @@
           "types": [],
           "states": [],
           "lines": [
-            13
+            19
           ]
         },
         {
@@ -2256,7 +2274,7 @@
           "types": [],
           "states": [],
           "lines": [
-            17
+            23
           ]
         },
         {
@@ -2268,7 +2286,7 @@
           "types": [],
           "states": [],
           "lines": [
-            20
+            26
           ]
         }
       ]
@@ -2357,7 +2375,7 @@
           "types": [],
           "states": [],
           "lines": [
-            104
+            114
           ]
         },
         {
@@ -2369,7 +2387,7 @@
           "types": [],
           "states": [],
           "lines": [
-            105
+            115
           ]
         },
         {
@@ -2381,7 +2399,7 @@
           "types": [],
           "states": [],
           "lines": [
-            106
+            116
           ]
         },
         {
@@ -2393,7 +2411,7 @@
           "types": [],
           "states": [],
           "lines": [
-            107
+            117
           ]
         },
         {
@@ -2405,7 +2423,7 @@
           "types": [],
           "states": [],
           "lines": [
-            108
+            118
           ]
         },
         {
@@ -2417,7 +2435,7 @@
           "types": [],
           "states": [],
           "lines": [
-            109
+            119
           ]
         },
         {
@@ -2429,7 +2447,7 @@
           "types": [],
           "states": [],
           "lines": [
-            110
+            120
           ]
         },
         {
@@ -2441,7 +2459,7 @@
           "types": [],
           "states": [],
           "lines": [
-            111
+            121
           ]
         },
         {
@@ -2453,7 +2471,7 @@
           "types": [],
           "states": [],
           "lines": [
-            112
+            122
           ]
         },
         {
@@ -2465,7 +2483,7 @@
           "types": [],
           "states": [],
           "lines": [
-            113
+            123
           ]
         },
         {
@@ -2477,7 +2495,7 @@
           "types": [],
           "states": [],
           "lines": [
-            114
+            124
           ]
         },
         {
@@ -2489,7 +2507,7 @@
           "types": [],
           "states": [],
           "lines": [
-            115
+            125
           ]
         }
       ]
@@ -4609,6 +4627,96 @@
           "states": [],
           "lines": [
             2248
+          ]
+        }
+      ]
+    },
+    {
+      "source": "apps/web/components/admin-access-fallback.tsx",
+      "routes": [
+        "/admin",
+        "/admin/api-tokens",
+        "/admin/audit-events",
+        "/admin/map-areas",
+        "/admin/map-areas/editor",
+        "/admin/map-poi",
+        "/admin/map-poi/editor",
+        "/admin/map-poi/intro-editor",
+        "/admin/map-settings",
+        "/admin/materials",
+        "/admin/memberships",
+        "/admin/operations",
+        "/admin/operations/editor",
+        "/admin/services",
+        "/admin/transit",
+        "/admin/transit/lines/[revisionId]/[lineSourceId]/edit",
+        "/admin/transit/lines/[revisionId]/[lineSourceId]/schedule",
+        "/admin/translations"
+      ],
+      "controls": [
+        {
+          "owner": "AdminAccessFallback",
+          "element": "SecondaryShell",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            40
+          ]
+        },
+        {
+          "owner": "AdminAccessFallback",
+          "element": "section",
+          "kind": "surface",
+          "classes": [
+            "app-error-panel",
+            "module-panel"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            41
+          ]
+        },
+        {
+          "owner": "AdminAccessFallback",
+          "element": "EmptyState",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            42
+          ]
+        },
+        {
+          "owner": "AdminAccessFallback",
+          "element": "div",
+          "kind": "surface",
+          "classes": [
+            "app-error-actions"
+          ],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            46
+          ]
+        },
+        {
+          "owner": "AdminAccessFallback",
+          "element": "ButtonLink",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [
+            47
           ]
         }
       ]
