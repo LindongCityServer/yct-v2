@@ -56,7 +56,8 @@ const metadataTimeoutMs = 3000;
 
 /**
  * 候选链固定按线上实测顺序排列：上游只导出 webp 时 jpeg/png 都会 404。
- * 不能再用“未知格式 → jpeg”的单点回退，否则整层瓦片会一起 404。
+ * 有探测结果时用它替代“未知格式 → jpeg”的单点回退；全失败时仍由现有
+ * pick 调用方保留历史 jpeg 默认，真正的不盲退留给后续 degraded PR。
  */
 const tileFormatCandidates: readonly UnminedTileImageFormat[] = ['webp', 'jpeg', 'png'];
 /** 单次探测上限与整链总预算，避免 177 张瓦片各自等待。 */
@@ -84,7 +85,9 @@ const lastSuccessfulFormat = new Map<string, UnminedTileImageFormat>();
  *
  * `imageFormat` 决定瓦片模板的扩展名：站点用 webp 重新导出后，
  * 模板必须跟着变成 `.webp`。properties 没有声明格式（或声明了未知格式）时，
- * 会按 webp → jpeg → png 探测真实瓦片，不再盲退 jpeg。
+ * 会按 webp → jpeg → png 探测真实瓦片，用探测结果替代直接盲退 jpeg。
+ * 探测全失败时返回 `imageFormat: null`；现有 `pickUnminedTileImageFormat`
+ * 仍保留历史 jpeg 默认，真正进入 degraded 由后续 PR 接入。
  * 结果按站点缓存 5 分钟、失败结果只缓存 30 秒，并合并并发请求。
  */
 export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMapMetadata | null> {
@@ -114,6 +117,8 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
  *
  * 探测成功缓存 5 分钟；全部候选失败只负缓存 30 秒，随后允许重试。
  * 若该站点曾经探测成功过，则用上次成功的格式兜底，避免短暂抖动把整层底图打空。
+ * 返回值中的 `unresolved` 供上层进入 degraded；当前旧调用方尚未消费该状态，
+ * 因此全失败时仍会走现有 jpeg 默认，不在本 PR 内伪装成已修复。
  */
 export async function resolveUnminedTileImageFormat(
   baseUrl: string,
