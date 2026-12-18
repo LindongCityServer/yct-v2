@@ -52,6 +52,7 @@
     "fonts:web:sync": "node scripts/fonts/sync-web-fonts.mjs",
     "fonts:web:sync:check": "node scripts/fonts/sync-web-fonts.mjs --check",
     "fonts:web:check": "node scripts/checks/verify-web-font-subsets.mjs",
+    "fonts:web:glyph:check": "tsx --test scripts/checks/verify-material-glyph-font-loading.mjs",
     "fonts:web:render:check": "node scripts/checks/verify-web-font-rendering.mjs",
     "ui:controls:sync": "node scripts/ui-controls-inventory.mjs",
     "ui:controls:check": "node scripts/ui-controls-inventory.mjs --check",

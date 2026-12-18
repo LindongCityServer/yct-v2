@@ -33,8 +33,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FONT_OUT_DIR = Path("apps/web/app/fonts/generated")
 CSS_OUT_PATH = Path("apps/web/app/styles/05-fonts.generated.css")
 
-BUCKET_SIZE = 500
-MAX_CHUNK_BYTES = 120 * 1024
+BUCKET_SIZE = 300
+# 对外口径是「单分片 ≤120KB」，内控再压一档留安全余量（≈8%），避免压线分片。
+MAX_CHUNK_BYTES = 110 * 1024
 MAX_TOTAL_RATIO = 0.6
 
 # #127 的缺陷来源：Chill 的 woff2 的 format 14 cmap 不合法，禁止重新进入本管线。
@@ -333,6 +334,7 @@ def generate(output_root: Path) -> dict:
                         "unicodeRange": format_unicode_range(chunk_code_points),
                         "codepoints": len(chunk_code_points),
                         "bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
                     }
                 )
             source_bytes = font_path.stat().st_size

@@ -339,6 +339,14 @@ function main() {
           check(`分片 ≤120KB：${chunk.file}`, false, `${stats.size} 字节`);
           weightOk = false;
         }
+        if (!chunk.sha256 || sha256(readFileSync(chunkPath)) !== chunk.sha256) {
+          check(
+            `分片内容哈希与 manifest 一致：${chunk.file}`,
+            false,
+            '同尺寸损坏/被替换的文件无法靠体积发现',
+          );
+          weightOk = false;
+        }
         const chunkCodePoints = parseUnicodeRange(chunk.unicodeRange);
         if (chunkCodePoints.size !== chunk.codepoints) {
           check(
