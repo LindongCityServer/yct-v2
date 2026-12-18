@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @yct/web dev",
-    "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm fonts:web:check && pnpm changelog:check",
+    "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm fonts:web:check && pnpm fonts:web:glyph:check && pnpm changelog:check",
     "typecheck": "pnpm -r typecheck",
     "transit:check": "tsx --test scripts/checks/verify-transit-departure-editor.mjs",
     "transit-network:check": "tsx scripts/checks/verify-transit-network-profiles.ts",
@@ -47,6 +47,7 @@
     "fonts:web:sync": "node scripts/fonts/sync-web-fonts.mjs",
     "fonts:web:sync:check": "node scripts/fonts/sync-web-fonts.mjs --check",
     "fonts:web:check": "node scripts/checks/verify-web-font-subsets.mjs",
+    "fonts:web:glyph:check": "tsx --test scripts/checks/verify-material-glyph-font-loading.mjs",
     "fonts:web:render:check": "node scripts/checks/verify-web-font-rendering.mjs",
     "ui:controls:sync": "node scripts/ui-controls-inventory.mjs",
     "ui:controls:check": "node scripts/ui-controls-inventory.mjs --check",
