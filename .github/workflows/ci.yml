@@ -59,6 +59,9 @@ jobs:
       - name: UI primitives tests
         run: pnpm ui:primitives:test
 
+      - name: Public render guard regressions
+        run: pnpm public:render:check
+
       - name: UI plan gates
         run: pnpm ui:plan:check
 
