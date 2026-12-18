@@ -16,7 +16,9 @@ export function GET() {
     integrations: {
       ldpassConfigured: Boolean(config.ldpassBaseUrl && config.ldpassClientId),
       tileProvidersConfigured: Boolean(
-        config.tileFreshHttpTemplate || config.tileSafeHttpsStaticTemplate,
+        config.tileFreshHttpTemplate ||
+        config.tileSafeHttpsStaticTemplate ||
+        config.unminedMapBaseUrl,
       ),
     },
     pwa: {

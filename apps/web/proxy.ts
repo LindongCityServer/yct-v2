@@ -42,11 +42,11 @@ function isPublicAiSurface(pathname: string): boolean {
   );
 }
 
-// 历史瓦片代理自带按版本区分的 Cache-Control/ETag，不能被全局 no-store 覆盖；
-// 当前瓦片代理保持原有行为。
+// 瓦片代理自带按版本/来源区分的 Cache-Control/ETag，不能被全局 no-store 覆盖；
+// 缺少 version 的当前瓦片同样需要长缓存，否则每次平移都会穿透回源。
 function isMapTileProxySurface(request: NextRequest): boolean {
   const tileProxyPath = appBasePath ? `${appBasePath}/api/map/tile-proxy` : '/api/map/tile-proxy';
-  return request.nextUrl.pathname === tileProxyPath && request.nextUrl.searchParams.has('version');
+  return request.nextUrl.pathname === tileProxyPath;
 }
 
 function resolveRewrittenPathname(pathname: string): string | undefined {

@@ -323,6 +323,8 @@ export function createHistoryTileHeaders(
     'Cache-Control': 'public, max-age=31536000, immutable',
     ETag: `W/"yct-history-${versionId}-${etagSeed}"`,
     'X-YCT-Tile-Version': versionId,
+    // 历史瓦片同样来自上游，禁止浏览器按内容嗅探类型。
+    'X-Content-Type-Options': 'nosniff',
   });
   return headers;
 }
@@ -333,6 +335,7 @@ export function createHistoryTileEmptyResponse(versionId: string | null, reason:
     'Content-Type': 'text/plain; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-YCT-Tile-Empty': reason,
+    'X-Content-Type-Options': 'nosniff',
   });
   if (versionId) {
     headers.set('X-YCT-Tile-Version', versionId);

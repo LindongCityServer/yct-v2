@@ -12,6 +12,13 @@ import {
 } from '../../../../lib/map-tile-templates';
 import { resolveTileImageResponse } from '../../../../lib/tile-image-response';
 import {
+  createTileResponseHeaders,
+  emptyTileCacheControl,
+  isTileCoordinateWithinBounds,
+  isTileZoomWithinBounds,
+  transparentTilePng,
+} from '../../../../lib/tile-proxy-policy';
+import {
   pickUnminedTileImageFormat,
   readUnminedMapMetadata,
 } from '../../../../lib/unmined-map-metadata';
@@ -22,8 +29,6 @@ export const dynamic = 'force-dynamic';
 const tileCoordinatePattern = /^-?\d+$/;
 /** 上游瓦片超时：避免源站无响应时请求长期占住 Node 进程，拖慢工作台与地图打开。 */
 const upstreamTileTimeoutMs = 10_000;
-const transparentTileSvg =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"></svg>';
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -51,7 +56,18 @@ export async function GET(request: NextRequest) {
           message: '瓦片请求缺少有效参数：需要 source、z、x、y（可选 xd、yd）。',
         },
       },
-      { status: 400 },
+      { status: 400, headers: { 'Cache-Control': emptyTileCacheControl } },
+    );
+  }
+
+  // uNmINeD 坐标允许负数，只拒绝超出合理量级的构造请求。
+  if (
+    !isTileZoomWithinBounds(z) ||
+    ![x, y, xd, yd].every((coordinate) => isTileCoordinateWithinBounds(coordinate))
+  ) {
+    return NextResponse.json(
+      { meta: { status: 'error', message: '瓦片坐标超出允许范围。' } },
+      { status: 400, headers: { 'Cache-Control': emptyTileCacheControl } },
     );
   }
 
@@ -59,7 +75,7 @@ export async function GET(request: NextRequest) {
   if (!template) {
     return NextResponse.json(
       { meta: { status: 'not_configured', message: '瓦片代理源尚未配置。' } },
-      { status: 404 },
+      { status: 404, headers: { 'Cache-Control': emptyTileCacheControl } },
     );
   }
 
@@ -85,7 +101,7 @@ export async function GET(request: NextRequest) {
 
     return new Response(image.body, {
       status: 200,
-      headers: createTileResponseHeaders(image.contentType, upstreamResponse.headers),
+      headers: createUpstreamTileHeaders(image.contentType, upstreamResponse.headers),
     });
   } catch {
     return createTransparentTileResponse('upstream-unavailable');
@@ -208,36 +224,25 @@ async function resolveSourceTemplate(source: MapTileProxySource): Promise<string
   return null;
 }
 
-function createTileResponseHeaders(
-  contentType: string,
-  upstreamHeaders?: Headers,
-  emptyReason?: string,
-): Headers {
-  const headers = new Headers({
-    'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
-    'Content-Type': contentType,
+function createUpstreamTileHeaders(contentType: string, upstreamHeaders: Headers): Headers {
+  return createTileResponseHeaders({
+    contentType,
+    etag: upstreamHeaders.get('etag'),
+    lastModified: upstreamHeaders.get('last-modified'),
   });
+}
 
-  const etag = upstreamHeaders?.get('etag');
-  if (etag) {
-    headers.set('ETag', etag);
-  }
-
-  const lastModified = upstreamHeaders?.get('last-modified');
-  if (lastModified) {
-    headers.set('Last-Modified', lastModified);
-  }
-
-  if (emptyReason) {
-    headers.set('X-YCT-Tile-Empty', emptyReason);
-  }
-
-  return headers;
+function createEmptyTileResponseHeaders(emptyReason: string): Headers {
+  return createTileResponseHeaders({
+    contentType: 'image/png',
+    cacheControl: emptyTileCacheControl,
+    emptyReason,
+  });
 }
 
 function createTransparentTileResponse(emptyReason: string): Response {
-  return new Response(transparentTileSvg, {
+  return new Response(transparentTilePng, {
     status: 200,
-    headers: createTileResponseHeaders('image/svg+xml; charset=utf-8', undefined, emptyReason),
+    headers: createEmptyTileResponseHeaders(emptyReason),
   });
 }

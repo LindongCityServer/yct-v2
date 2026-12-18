@@ -419,9 +419,9 @@ export function readRuntimeConfig(): RuntimeConfig {
       process.env.YCT_TRIP_REMINDER_STORE_PATH,
       '.yct-data/trip-reminder-store.json',
     ),
-    tileFreshHttpTemplate:
-      emptyToUndefined(process.env.YCT_TILE_FRESH_HTTP_TEMPLATE) ??
-      'http://ld.cmsy.xyz:19136/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp',
+    // 默认源必须走 HTTPS：旧的 ld.cmsy.xyz:19136 只有明文 HTTP，未显式配置时不启用，
+    // 避免默认下发可被中间人篡改的瓦片。默认只使用 YCT_UNMINED_MAP_BASE_URL 的 HTTPS 静态源。
+    tileFreshHttpTemplate: emptyToUndefined(process.env.YCT_TILE_FRESH_HTTP_TEMPLATE),
     tileSafeHttpsStaticTemplate: emptyToUndefined(process.env.YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE),
     tileHistoryVersions: emptyToUndefined(process.env.YCT_TILE_HISTORY_VERSIONS),
     unminedMapBaseUrl:
