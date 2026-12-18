@@ -4,7 +4,7 @@
 - 所属批次：2.34.2 性能治理
 - 变更层：生产宝塔 Nginx vhost（`C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf`）
 - 仓库改动：新增本文档，并在 [SERVER_PRODUCTION_CONFIG_RUNBOOK.md](./SERVER_PRODUCTION_CONFIG_RUNBOOK.md) 增加索引；不改应用代码、不改 `deploy/nginx/yct-root-locations.conf`
-- 窗口关系：与 #150a（Nginx gzip + API 缓存策略）同窗口，**先 gzip、后 h2**，两次独立 reload、两份独立验收记录
+- 窗口关系：与 #150a（Nginx gzip + API 缓存策略）同窗口，**先 gzip、后 h2**，各自一次 reload、两份独立验收记录
 - 最后核对：2026-12-18
 
 ## 0. 先看结论
@@ -23,15 +23,15 @@
 
 ## 1. 变更边界与文件所有权
 
-| 项目                         | 归属           | 文件/位置                                                                                                              | 本次是否改动                   |
-| ---------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| h2 监听                      | 本任务         | `C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf`                                                                | 是（仅 `listen` / `http2` 行） |
+| 项目                         | 归属           | 文件/位置                                                                                                                                                       | 本次是否改动                   |
+| ---------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| h2 监听                      | 本任务         | `C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf`                                                                                                         | 是（仅 `listen` / `http2` 行） |
 | 续期安全的 server 级 include | 本任务         | `C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top\http2.conf` 或 `C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top\http2.conf`（按 2.2 实际值二选一） | 视现场 include 结构            |
-| SSE 兜底 location            | 本任务         | 同上实际 include 目录的独立 include（仅在验收失败时）                                                                  | 条件性                         |
-| gzip / API 缓存 location     | #150a          | **只新增独立 include**（如 `deploy/nginx/yct-api-cache-locations.conf`），不修改 `deploy/nginx/yct-root-locations.conf` | **否，禁止改**                 |
-| `proxy_http_version 1.1`     | 仓库既有       | `deploy/nginx/yct-root-locations.conf` 第 5、25、56 行                                                                 | **否**                         |
-| 应用代码 / Node 进程 / 数据  | 其他任务       | `apps/web`、`.yct-data`                                                                                                | **否**                         |
-| upstream keepalive           | 后续独立 issue | 需改 `deploy/nginx/yct-root-locations.conf` 三处 `proxy_pass`；与 #150a 的独立 include 不重叠，但仍属共享片段变更       | **否，本次不做**               |
+| SSE 兜底 location            | 本任务         | 同上实际 include 目录的独立 include（仅在验收失败时）                                                                                                           | 条件性                         |
+| gzip / API 缓存 location     | #150a          | **只新增独立 include**（如 `deploy/nginx/yct-api-cache-locations.conf`，由现场已有 include 通配加载），不修改 `deploy/nginx/yct-root-locations.conf`            | **否，禁止改**                 |
+| `proxy_http_version 1.1`     | 仓库既有       | `deploy/nginx/yct-root-locations.conf` 第 5、25、56 行                                                                                                          | **否**                         |
+| 应用代码 / Node 进程 / 数据  | 其他任务       | `apps/web`、`.yct-data`                                                                                                                                         | **否**                         |
+| upstream keepalive           | 后续独立 issue | 需改 `deploy/nginx/yct-root-locations.conf` 三处 `proxy_pass`；与 #150a 的独立 include 不重叠，但仍属共享片段变更                                               | **否，本次不做**               |
 
 窗口顺序：
 
@@ -102,15 +102,37 @@ Get-Item 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' | Select-Object
 
 ### 2.4 #150a 前置
 
-在 #150a 合入并验收后确认：
+在 #150a 合入并验收后确认。**必须显式发送 `Accept-Encoding: gzip`**，否则拿到的可能是未压缩长度，导致假失败或假通过：
 
 ```bash
-# 任选一个公开只读大 JSON 接口，确认已经压缩
-curl -sS -D - -o /dev/null 'https://yct.shangxiaoguan.top/api/map/markers' \
-  | grep -i -E '^HTTP/|content-encoding|cache-control|vary'
+GZ=/tmp/yct-gzip.body
+PLAIN=/tmp/yct-plain.body
+URL='https://yct.shangxiaoguan.top/api/map/markers'
+
+curl -sS --max-time 60 -H 'Accept-Encoding: gzip' -D /tmp/yct-gzip.headers -o "$GZ" "$URL"
+grep -i -E '^HTTP/|content-encoding|cache-control|vary' /tmp/yct-gzip.headers
+
+curl -sS --max-time 60 -H 'Accept-Encoding: identity' -o "$PLAIN" "$URL"
+
+GZ_BYTES=$(stat -c %s "$GZ")
+PLAIN_BYTES=$(stat -c %s "$PLAIN")
+echo "gzip_bytes=$GZ_BYTES plain_bytes=$PLAIN_BYTES"
+
+grep -qi '^content-encoding: gzip' /tmp/yct-gzip.headers \
+  || { echo "FAIL: missing Content-Encoding: gzip"; exit 1; }
+if [ "$GZ_BYTES" -ge $((PLAIN_BYTES * 9 / 10)) ]; then
+  echo "FAIL: gzip 字节降幅不足 10%"
+  exit 1
+fi
 ```
 
-通过条件：出现 `content-encoding: gzip`（或 br），且缓存头符合 #150a 的策略。**未通过就不要进入 h2 窗口**，否则协议与压缩两个变量混在一起，无法判断收益与回滚责任。
+通过条件：
+
+- `Content-Encoding: gzip` 存在。
+- `gzip_bytes < plain_bytes * 0.9`（实际字节降幅 ≥ 10%；`/api/map/markers` 的预期降幅远高于此）。
+- 缓存头符合 #150a 的策略。
+
+**未通过就不要进入 h2 窗口**，否则协议与压缩两个变量混在一起，无法判断收益与回滚责任。
 
 ### 2.5 基线记录
 
@@ -155,12 +177,16 @@ Copy-Item -LiteralPath $vhostLive -Destination $backup -Force
 $includeBackedUp = $false
 if (Test-Path -LiteralPath $proxyLive -PathType Container) {
   New-Item -ItemType Directory -Force $proxyBackup | Out-Null
-  Copy-Item (Join-Path $proxyLive '*') $proxyBackup -Recurse -Force
+  if (Get-ChildItem -LiteralPath $proxyLive -Force) {
+    Copy-Item (Join-Path $proxyLive '*') $proxyBackup -Recurse -Force
+  }
   $includeBackedUp = $true
 }
 if (Test-Path -LiteralPath $extensionLive -PathType Container) {
   New-Item -ItemType Directory -Force $extensionBackup | Out-Null
-  Copy-Item (Join-Path $extensionLive '*') $extensionBackup -Recurse -Force
+  if (Get-ChildItem -LiteralPath $extensionLive -Force) {
+    Copy-Item (Join-Path $extensionLive '*') $extensionBackup -Recurse -Force
+  }
   $includeBackedUp = $true
 }
 if (-not $includeBackedUp) {
@@ -327,7 +353,7 @@ Nginx 默认会识别 `X-Accel-Buffering: no` 并关闭该响应的缓冲，**�
 
 ### 5.2 只在验收失败时加 location
 
-如果 h1 或 h2 的 `ttfb` / 增长判定失败，并且确认不是模型一次吐完，再加兜底。放在本任务拥有的 server 级 include（不要改 `deploy/nginx/yct-root-locations.conf`，那是 #150a 的文件）：
+如果 h1 或 h2 的 `ttfb` / 增长判定失败，并且确认不是模型一次吐完，再加兜底。放在本任务拥有的 server 级 include（不要改 `deploy/nginx/yct-root-locations.conf`，那是仓库共享片段）：
 
 ```nginx
 location = /api/assistant/chat {
@@ -358,6 +384,7 @@ location = /api/assistant/chat {
 - SSE 响应不应出现 `Content-Encoding`。压缩会引入缓冲，破坏逐块到达。
 - 检查 `nginx -T` 中的 `gzip_types` 不包含 `text/event-stream`，也不要使用 `gzip_types *`。
 - 如果 #150a 使用 `gzip on` 在 server/http 层，本节的 `gzip off;` 只影响 chat 路径，不影响其他 API。
+- **验收请求必须带 `Accept-Encoding: gzip`**，否则 Nginx 不会压缩，测不到「SSE 是否被 gzip 误伤」。第 7.6.2 节已带该头，并断言响应中**没有** `Content-Encoding`；出现 `Content-Encoding: gzip` 即失败。
 
 ## 6. 回滚
 
@@ -402,7 +429,9 @@ function Restore-YctInclude {
   }
   if (Test-Path -LiteralPath $Saved -PathType Container) {
     New-Item -ItemType Directory -Force $Live | Out-Null
-    Copy-Item (Join-Path $Saved '*') $Live -Recurse -Force
+    if (Get-ChildItem -LiteralPath $Saved -Force) {
+      Copy-Item (Join-Path $Saved '*') $Live -Recurse -Force
+    }
   }
 }
 
@@ -438,12 +467,18 @@ Restore-YctInclude -Live $extensionLive -Saved $extensionBackup
 ```bash
 ORIGIN=https://yct.shangxiaoguan.top
 HOST=yct.shangxiaoguan.top
+NODE_ORIGIN=http://127.0.0.1:3300   # 源站直连检查用；以实际 Node 监听端口为准
 
 # 问一问登录门禁用 yct.account_snapshot（apps/web/lib/yct-session.ts 第 8 行），
 # 不是 ldpass_session，也不是 issue 原文里的 yct_session。
-# 二选一：登录 Cookie，或 BYOK Key；两个都留空会返回 401。
+# 两条路径二选一：
+#   1) Cookie 路径：COOKIE 非空、PROVIDER_KEY 留空；服务端必须配置 YCT_WEB_ASSISTANT_KEY。
+#   2) BYOK 路径：COOKIE 留空、PROVIDER_KEY 非空；PROVIDER_ID 必须是 deepseek / glm / mimo。
+# 两条都填时访客 Key 优先；都留空会返回 401。
 COOKIE=''          # 例：yct.account_snapshot=<从已登录浏览器复制>
 PROVIDER_KEY=''    # BYOK 时填写；填写后可不带 COOKIE
+PROVIDER_ID='deepseek'        # BYOK 必填；可选 deepseek / glm / mimo
+MODEL='deepseek-v4-flash'     # 可选；留空或删除则用 provider 默认模型
 
 AUTH_ARGS=()
 if [ -n "$COOKIE" ]; then
@@ -452,11 +487,17 @@ fi
 if [ -n "$PROVIDER_KEY" ]; then
   AUTH_ARGS+=(-H "x-yct-provider-key: $PROVIDER_KEY")
 fi
+
+BODY="{\"providerId\":\"$PROVIDER_ID\",\"model\":\"$MODEL\",\"locale\":\"zh-CN\",\"messages\":[{\"role\":\"user\",\"content\":\"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。\"}]}"
+BODY_SHORT="{\"providerId\":\"$PROVIDER_ID\",\"model\":\"$MODEL\",\"locale\":\"zh-CN\",\"messages\":[{\"role\":\"user\",\"content\":\"请用 3 段介绍雨城通。\"}]}"
 ```
 
 说明：
 
 - `/api/assistant/chat` 的登录门禁见 [route.ts 第 125、169–177 行](../apps/web/app/api/assistant/chat/route.ts#L125)：匿名且无 Key 返回 401，测不到流式行为。
+- **BYOK 必须带 `providerId`**：`resolveAssistantRequestAuth` 只从 JSON body 读取 `providerId`（[default-key.ts 第 76–87 行](../apps/web/lib/assistant/default-key.ts#L76-L87)）。缺省或非法会返回 400 `invalid_provider`，不是 401。支持的 ID 与默认模型：`deepseek` → `deepseek-v4-flash`、`glm` → `glm-4-flash`、`mimo` → `mimo-v2.6-pro`；`model` 可省略，省略时用 provider 默认值。
+- **Cookie 路径不需要 `providerId`**：没有 `x-yct-provider-key` 时，body 里的 `providerId` 会被忽略，服务端回退到 `YCT_WEB_ASSISTANT_KEY` 的站点默认模型。若该变量未配置，会返回 401 `missing_key`；这不是 SSE 缓冲问题，不要改 Nginx。
+- **两条都填时 BYOK 优先**：只要 `x-yct-provider-key` 非空，就按访客 Key + `providerId` 走，不再使用站点默认 Key。
 - 如果使用嵌入模式 Cookie（`yct.account_snapshot_embed`），还需要带本站 `Origin`，否则会返回 403 `cross_site_embed`；验收建议用普通登录 Cookie 或 BYOK。
 - 不要把占位文本留在 `COOKIE` 里直接运行；非 ASCII 的占位值可能让 curl 拒绝构造请求头。
 
@@ -509,6 +550,11 @@ grep -nE 'listen\s+.*443|http2' /tmp/yct-nginx-effective.conf
 grep -n -i 'proxy_ignore_headers' /tmp/yct-nginx-effective.conf
 grep -nE 'proxy_set_header\s+(Host|X-Forwarded-Host|X-Forwarded-Proto|X-Forwarded-Port)' /tmp/yct-nginx-effective.conf
 grep -n 'gzip_types' /tmp/yct-nginx-effective.conf
+
+if grep -q 'gzip_types.*text/event-stream' /tmp/yct-nginx-effective.conf; then
+  echo "FAIL: gzip_types contains text/event-stream"
+  exit 1
+fi
 ```
 
 通过条件：
@@ -586,12 +632,23 @@ fi
 #### 7.6.1 源站响应头（在服务器上执行，直连 Node，绕过 Nginx）
 
 ```bash
-curl -sS -N --max-time 300 -D - -o /dev/null \
+curl -sS -N --max-time 300 -D /tmp/yct-sse-origin.headers -o /dev/null \
   -H 'Content-Type: application/json' \
+  -H 'Accept-Encoding: gzip' \
   "${AUTH_ARGS[@]}" \
-  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
-  http://127.0.0.1:3300/api/assistant/chat \
-  | grep -i -E '^HTTP/|content-type|x-accel-buffering|cache-control'
+  -d "$BODY" \
+  "$NODE_ORIGIN/api/assistant/chat"
+
+grep -i -E '^HTTP/|content-type|x-accel-buffering|cache-control' /tmp/yct-sse-origin.headers
+
+grep -q '^HTTP/1.1 200' /tmp/yct-sse-origin.headers \
+  || { echo "FAIL: origin is not HTTP/1.1 200"; exit 1; }
+grep -qi '^content-type: text/event-stream' /tmp/yct-sse-origin.headers \
+  || { echo "FAIL: origin content-type is not text/event-stream"; exit 1; }
+grep -qi '^x-accel-buffering: no' /tmp/yct-sse-origin.headers \
+  || { echo "FAIL: origin missing X-Accel-Buffering: no"; exit 1; }
+grep -qi '^cache-control: no-store, no-transform' /tmp/yct-sse-origin.headers \
+  || { echo "FAIL: origin cache-control mismatch"; exit 1; }
 ```
 
 通过条件：
@@ -608,11 +665,21 @@ curl -sS -N --max-time 300 -D - -o /dev/null \
 ```bash
 curl -sS -N --http2 --max-time 300 -D /tmp/yct-sse.headers -o /dev/null \
   -H 'Content-Type: application/json' \
+  -H 'Accept-Encoding: gzip' \
   "${AUTH_ARGS[@]}" \
-  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
+  -d "$BODY" \
   "$ORIGIN/api/assistant/chat"
 
 grep -i -E '^HTTP/|content-type|cache-control|content-encoding|x-accel-buffering' /tmp/yct-sse.headers
+
+grep -q '^HTTP/2 200' /tmp/yct-sse.headers \
+  || { echo "FAIL: SSE is not HTTP/2 200"; exit 1; }
+grep -qi '^content-type: text/event-stream' /tmp/yct-sse.headers \
+  || { echo "FAIL: SSE content-type is not text/event-stream"; exit 1; }
+if grep -qi '^content-encoding:' /tmp/yct-sse.headers; then
+  echo "FAIL: SSE is compressed; gzip must not apply to text/event-stream"
+  exit 1
+fi
 ```
 
 通过条件：
@@ -627,8 +694,9 @@ grep -i -E '^HTTP/|content-type|cache-control|content-encoding|x-accel-buffering
 ```bash
 if ! STATS=$(curl -sS -N --http2 --max-time 300 -o /tmp/yct-sse-h2.body \
   -H 'Content-Type: application/json' \
+  -H 'Accept-Encoding: gzip' \
   "${AUTH_ARGS[@]}" \
-  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
+  -d "$BODY" \
   -w '%{http_version} %{time_starttransfer} %{time_total}' \
   "$ORIGIN/api/assistant/chat"); then
   echo "FAIL: curl failed"
@@ -662,8 +730,9 @@ fi
 ```bash
 if ! STATS=$(curl -sS -N --http1.1 --max-time 300 -o /tmp/yct-sse-h1.body \
   -H 'Content-Type: application/json' \
+  -H 'Accept-Encoding: gzip' \
   "${AUTH_ARGS[@]}" \
-  -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
+  -d "$BODY" \
   -w '%{http_version} %{time_starttransfer} %{time_total}' \
   "$ORIGIN/api/assistant/chat"); then
   echo "FAIL: curl failed"
@@ -693,7 +762,6 @@ fi
 下面的循环在 curl 运行期间每 0.2 秒记录一次文件大小；curl 结束后再补一条。**不要**在 curl 结束后才启动采样，那样文件不再增长，必然误判。
 
 ```bash
-BODY='{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}'
 OUT=/tmp/yct-sse-growth.body
 SIZE=/tmp/yct-sse-growth.size
 : > "$OUT"
@@ -701,6 +769,7 @@ SIZE=/tmp/yct-sse-growth.size
 
 curl -sS -N --http2 --max-time 300 \
   -H 'Content-Type: application/json' \
+  -H 'Accept-Encoding: gzip' \
   "${AUTH_ARGS[@]}" \
   -d "$BODY" \
   -o "$OUT" \
@@ -750,8 +819,9 @@ for proto in --http2 --http1.1; do
   for i in 1 2 3; do
     curl -sS -N "$proto" --max-time 300 -o /dev/null \
       -H 'Content-Type: application/json' \
+      -H 'Accept-Encoding: gzip' \
       "${AUTH_ARGS[@]}" \
-      -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 3 段介绍雨城通。"}]}' \
+      -d "$BODY_SHORT" \
       -w "$proto run=$i ttfb=%{time_starttransfer} total=%{time_total}\n" \
       "$ORIGIN/api/assistant/chat"
   done
@@ -767,8 +837,11 @@ done
 窗口：<日期 时间>  执行人：<>
 Nginx 版本/模块：<version> / http_v2_module=<yes|no>
 vhost：C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf
+实际 include 目录：<conf\proxy\... | conf\vhost\extension\... | 具体文件>
 备份：C:\wwwroot\_yct-nginx-backups\http2-<ts>
 改动：<面板开关 | http2 on | listen ... http2>
+#150a gzip：<Content-Encoding: gzip | 失败>  gzip_bytes=<>  plain_bytes=<>  降幅=<>
+YCT_PUBLIC_SITE_URL：<set | unset>
 ALPN：<h2 | http/1.1 | none>
 http_version：<2 | 1.1>
 h1 回退：<HTTP/1.1 200 | 失败>
@@ -778,18 +851,18 @@ SSE h2：ttfb=<>, total=<>, growth=<>, data=<>
 SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 证书续期方式/下次续期：<>
 回滚点：<备份目录 | 不适用>
-未执行：<未 restart、未改 Node、未改数据、未改 location 片段>
+未执行：<未 restart、未改 Node、未改数据、未改 location 片段、未重复 #150a reload>
 ```
 
 ## 8. 与 #150a / 2.34.2 的窗口编排
 
-| 时间               | 动作                           | 责任人      | 验收                                                 | 回滚点           |
-| ------------------ | ------------------------------ | ----------- | ---------------------------------------------------- | ---------------- |
-| T-1                | #150a 新增独立 gzip/API 缓存 include；自己 `nginx -t && -s reload` 并留档 | #150a owner | 大 JSON 出现 `Content-Encoding`，公开 API 缓存头正确 | #150a 自己的备份 |
-| T0                 | 本手册 Stage 1 开 h2           | 本任务      | 7.1–7.5                                              | `http2-<ts>`     |
-| T0+30m             | SSE h2 + h1                    | 本任务      | 7.6                                                  | 同上             |
-| T+24h              | h2 占比、LCP/Load、h1 回退抽检 | 质量与发布  | 7.7 记录                                             | 同上             |
-| 每次证书续期后 24h | 续期巡检                       | 运维        | 7.1/7.2/7.3/7.5/7.6                                  | 续期前快照       |
+| 时间               | 动作                                                                      | 责任人      | 验收                                                                                | 回滚点           |
+| ------------------ | ------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------- | ---------------- |
+| T-1                | #150a 新增独立 gzip/API 缓存 include；自己 `nginx -t && -s reload` 并留档 | #150a owner | 带 `Accept-Encoding: gzip` 时大 JSON 出现 `Content-Encoding: gzip` 且字节降幅 ≥ 10% | #150a 自己的备份 |
+| T0                 | 本手册 Stage 1 开 h2                                                      | 本任务      | 7.1–7.5                                                                             | `http2-<ts>`     |
+| T0+30m             | SSE h2 + h1                                                               | 本任务      | 7.6                                                                                 | 同上             |
+| T+24h              | h2 占比、LCP/Load、h1 回退抽检                                            | 质量与发布  | 7.7 记录                                                                            | 同上             |
+| 每次证书续期后 24h | 续期巡检                                                                  | 运维        | 7.1/7.2/7.3/7.5/7.6                                                                 | 续期前快照       |
 
 文件所有权再确认：
 
@@ -807,24 +880,27 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 
 实测结果：
 
-| 场景                | 命令/配置                              | 结果                                                                 |
-| ------------------- | -------------------------------------- | -------------------------------------------------------------------- |
-| ALPN 正常           | `openssl s_client -alpn h2`            | `ALPN protocol: h2`                                                  |
-| 未开 h2             | 同一命令                               | `No ALPN negotiated`；`%{http_version}` 为 `1.1`                     |
-| `curl --http2` 回退 | 对未开 h2 的 server                    | 静默回退，首行 `HTTP/1.1 200`，必须看版本号                          |
-| h1 回退             | `curl --http1.1`                       | `HTTP/1.1 200`                                                       |
-| OAuth 正常          | 完整转发头，`YCT_PUBLIC_SITE_URL` 未设 | `redirect_uri=https://yct.test/auth/ldpass/callback`，PASS           |
-| OAuth 断链          | Host 改写为 `127.0.0.1:13300` 且无 XFH | `redirect_uri=https://127.0.0.1:13300/...`，检查 FAIL                |
-| SSE h2 正常         | `X-Accel-Buffering: no`                | `ttfb=0.26`、`total=1.51`、`growth_events=6`、`data=7`               |
-| SSE h2 + ignore 头  | `proxy_buffering on` + ignore 头       | `ttfb=0.26`、`total=1.51`、`growth_events=6`（h2 仍按块到达）        |
-| SSE h1 被缓冲       | `proxy_buffering on` + ignore 头       | `ttfb=1.51`、`total=1.51`、`growth_events=1`，检查 FAIL              |
-| SSE h1 正常         | `proxy_buffering off`                  | `ttfb=0.26`、`total=1.51`、`growth_events=6`、`data=7`               |
-| 源站头              | 直连 Node                              | `X-Accel-Buffering: no` 存在                                         |
-| 经 Nginx 头         | 同一响应                               | `X-Accel-Buffering` 消失（Nginx 消费，不转发）                       |
+| 场景                | 命令/配置                              | 结果                                                          |
+| ------------------- | -------------------------------------- | ------------------------------------------------------------- |
+| ALPN 正常           | `openssl s_client -alpn h2`            | `ALPN protocol: h2`                                           |
+| 未开 h2             | 同一命令                               | `No ALPN negotiated`；`%{http_version}` 为 `1.1`              |
+| `curl --http2` 回退 | 对未开 h2 的 server                    | 静默回退，首行 `HTTP/1.1 200`，必须看版本号                   |
+| h1 回退             | `curl --http1.1`                       | `HTTP/1.1 200`                                                |
+| OAuth 正常          | 完整转发头，`YCT_PUBLIC_SITE_URL` 未设 | `redirect_uri=https://yct.test/auth/ldpass/callback`，PASS    |
+| OAuth 断链          | Host 改写为 `127.0.0.1:13300` 且无 XFH | `redirect_uri=https://127.0.0.1:13300/...`，检查 FAIL         |
+| SSE h2 正常         | `X-Accel-Buffering: no`                | `ttfb=0.26`、`total=1.51`、`growth_events=6`、`data=7`        |
+| SSE h2 + ignore 头  | `proxy_buffering on` + ignore 头       | `ttfb=0.26`、`total=1.51`、`growth_events=6`（h2 仍按块到达） |
+| SSE h1 被缓冲       | `proxy_buffering on` + ignore 头       | `ttfb=1.51`、`total=1.51`、`growth_events=1`，检查 FAIL       |
+| SSE h1 正常         | `proxy_buffering off`                  | `ttfb=0.26`、`total=1.51`、`growth_events=6`、`data=7`        |
+| 源站头              | 直连 Node                              | `X-Accel-Buffering: no` 存在                                  |
+| 经 Nginx 头         | 同一响应                               | `X-Accel-Buffering` 消失（Nginx 消费，不转发）                |
+
+补充：第 2.4 节的 gzip 命令另用本地 gzip 模拟验证——压缩端点 `gzip_bytes=10784`、`plain_bytes=109793`，PASS；不压缩对照端点报 `FAIL: missing Content-Encoding: gzip`，退出码 1。
 
 结论：
 
 - 第 7.1–7.5 的命令可直接执行，前提是生产机有 Git Bash/WSL（或按 7.1 的 Node 替代）以及支持 HTTP/2 的 curl。
+- 第 2.4 节的 gzip 检查显式带 `Accept-Encoding: gzip`，并用 `identity` 对照实际字节数；第 7.6 节的 BYOK 请求体已带 `providerId`。
 - 第 7.6 的命令可直接执行，但必须满足：真实登录 Cookie 或 BYOK Key、能产生至少 3 个 SSE `data:` 事件的长回答、以及在 curl 运行期间并发采样。
 - 原 issue 的两条验收口径不可执行，已分别改为「源站头 + 配置审计 + 时序/增长」和「并发采样」。
 - 无法在仓库内验证、必须现场确认的项：宝塔续期模板是否重写 vhost、生产 nginx 的实际版本/路径、同机其他站点、真实模型延迟与 Cookie 有效性。
