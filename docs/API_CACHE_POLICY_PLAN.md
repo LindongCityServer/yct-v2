@@ -13,17 +13,17 @@
 
 ## 当前已知漂移（本表是目标值，不是已生效事实源）
 
-在 #150b 接入前，不要引用本表作为「已生效」或「唯一事实源」；它只是目标值与验证基线。
+在后续接入 PR 完成前，不要引用本表作为「已生效」或「唯一事实源」；它只是目标值与验证基线。
 
-| 项                               | 策略表目标                                               | 现网 / 现状                                                                               | 由谁收敛                                      | 说明                               |
-| -------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------- |
-| `/api/map/poi-icons`             | `max-age=86400, immutable`                               | 路由仍为 `max-age=31536000, immutable`                                                    | #150b（Route Handler 接入时）                 | 合并本 PR 不会改变现网             |
-| `/api/map/marker-icons`          | `max-age=86400, immutable`                               | 路由仍为 `max-age=31536000, immutable`                                                    | #150b（Route Handler 接入时）                 | 合并本 PR 不会改变现网             |
-| `/api/map/tile-proxy`            | `max-age=300, stale-while-revalidate=3600`（当前表基线） | #119 `tile-proxy-policy.ts` 为 `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | #119 先合，随后 #150b import/委托             | 目前是第二份事实源，不能声称已统一 |
-| version 历史瓦片                 | 1 天上限                                                 | `map-history.ts:323` 仍为 31536000 immutable                                              | #119                                          | 需收口或记录产品例外               |
-| `/api/map/poi-submission-images` | `private-no-store`                                       | 路由 1 年 immutable，且 `.png` 可绕过 `no-store`                                          | 热修 `fix/poi-submission-image-cache-privacy` | 本 PR 只保留防回归用例，不重复修   |
-| 公开路径集合                     | `apiCachePolicies`                                       | #131 `publiclyCacheableApiPaths` 三个硬编码路径                                           | #131 合入后由 #150b 删除                      | 第二份公开路径列表                 |
-| 运行时缓存行为                   | 本表                                                     | `proxy.ts` 仍是全局 `no-store`                                                            | #150b 接入                                    | 本 PR 零运行时影响                 |
+| 项                               | 策略表目标                                         | 现网 / 现状                                                                                                                 | 由谁收敛                                          | 说明                                                     |
+| -------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------- |
+| `/api/map/poi-icons`             | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                               | 合并本 PR 不会改变现网                                   |
+| `/api/map/marker-icons`          | `max-age=86400, immutable`                         | 路由仍为 `max-age=31536000, immutable`                                                                                      | 后续接入 PR（待开）                               | 合并本 PR 不会改变现网                                   |
+| `/api/map/tile-proxy`            | `max-age=300, stale-while-revalidate=3600`（目标） | main 当前 `300/swr3600`；#119 合入后其 `tile-proxy-policy.ts` 为 `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 后续接入 PR（待开）import/委托；#119 仅引入该文件 | #119 合入后才形成第二份事实源，当前还不是                |
+| version 历史瓦片                 | 1 天上限                                           | `map-history.ts:323` 仍为 31536000 immutable                                                                                | 后续 PR 或产品例外                                | #119 只加 `X-Content-Type-Options`，未改 31536000        |
+| `/api/map/poi-submission-images` | `private-no-store`                                 | 路由 1 年 immutable，且 `.png` 可绕过 `no-store`                                                                            | 热修进行中，PR 待开                               | 本 PR 只保留防回归用例，不重复修；不把未存在分支当已承接 |
+| 公开路径集合                     | `apiCachePolicies`                                 | #131 `publiclyCacheableApiPaths` 三个硬编码路径                                                                             | 后续接入 PR（待开）删除                           | 第二份公开路径列表                                       |
+| 运行时缓存行为                   | 本表                                               | `proxy.ts` 仍是全局 `no-store`                                                                                              | 后续接入 PR（待开）                               | 本 PR 零运行时影响                                       |
 
 ## 当前占用与冲突边界
 
@@ -153,7 +153,7 @@ GET /api/map/poi-submission-images/abc.png
 
 已确认 `apps/web/app/api/map/poi-submission-images/[imageId]/route.ts` **不按扩展名分支**：所有图片都走同一个 handler，按 `imageId` 读取文件。根因在代理层顺序，不在扩展名判断。
 
-该缺陷已单开热修分支 `fix/poi-submission-image-cache-privacy`，由热修处理实际修复；本 PR 只保留策略表约束与验证用例，避免重复改路由或 proxy。接入 #150b 时仍需保证：
+该缺陷热修进行中，PR 待开；等真实 PR 出来再补链接，本 PR 不把未存在的分支当成已承接。本 PR 只保留策略表约束与验证用例，避免重复改路由或 proxy。后续接入时仍需保证：
 
 - `/api/*` 必须先按 `resolveApiCachePolicy` 判定；静态资源例外只用于非 `/api/*` 路径。
 - `alwaysNoStoreApiPrefixes` 的 `/api/map/poi-submission-images` 已覆盖 `.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.avif`、`.svg`、`.json` 等所有子路径。
@@ -164,26 +164,26 @@ GET /api/map/poi-submission-images/abc.png
 
 现状差异：
 
-| 项                      | 本策略表                                   | 现网 / #119                                                                          | 说明                                   |
-| ----------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------ | -------------------------------------- |
-| `/api/map/tile-proxy`   | `max-age=300, stale-while-revalidate=3600` | #119 `tileCacheControl` = `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 表当前值是 #119 之前的基线，不是最终值 |
-| `/api/map/poi-icons`    | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                               | 表是目标值，尚未生效                   |
-| `/api/map/marker-icons` | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                               | 同上                                   |
-| version 历史瓦片        | 1 天上限                                   | `map-history.ts:323` 仍为 31536000 immutable                                         | #119 负责，需收口或记录产品例外        |
+| 项                      | 本策略表                                   | 现网 / #119 合入后                                                                                                   | 说明                                                                  |
+| ----------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `/api/map/tile-proxy`   | `max-age=300, stale-while-revalidate=3600` | main 当前 `300/swr3600`；#119 合入后 `tileCacheControl` = `max-age=300, s-maxage=3600, stale-while-revalidate=86400` | #119 合入后才形成第二份事实源                                         |
+| `/api/map/poi-icons`    | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                                                               | 表是目标值，尚未生效                                                  |
+| `/api/map/marker-icons` | `max-age=86400, immutable`                 | 路由仍为 `max-age=31536000, immutable`                                                                               | 同上                                                                  |
+| version 历史瓦片        | 1 天上限                                   | `map-history.ts:323` 仍为 31536000 immutable                                                                         | 后续 PR 或产品例外；#119 只加 `X-Content-Type-Options`，未改 31536000 |
 
 收敛顺序（建议）：
 
-1. **#119 先合**。`apps/web/lib/tile-proxy-policy.ts` 的 `tileCacheControl` 成为瓦片代理的唯一值；#150b 不在策略表里复制第二份瓦片常量，改为从该模块 import，或在 `resolveApiCacheControl('/api/map/tile-proxy')` 中委托给它。
+1. **#119 先合**。`apps/web/lib/tile-proxy-policy.ts` 的 `tileCacheControl` 成为瓦片代理的唯一值；后续接入 PR（待开）不在策略表里复制第二份瓦片常量，改为从该模块 import，或在 `resolveApiCacheControl('/api/map/tile-proxy')` 中委托给它。
 2. **#128/#130/#131 合入**。处理它们对 `proxy.ts`、公开 Route Handler、`http-cache.ts` 的改动，特别是 #131 的 `publiclyCacheableApiPaths` 与 `markResponsePubliclyCacheable`（见第 6 节）。
-3. **#150b 接入**。此时才：
+3. **后续接入 PR（待开）接入**。此时才：
    - 非 version 瓦片使用 #119 的 `tileCacheControl`；
    - poi-icons / marker-icons 从 31536000 降到 86400；
    - version 历史瓦片按第 5.1 节收口。
-4. **生产验收**。在 #150b 合并前，不要把表里的 86400 描述成「已生效」；现网仍是 31536000。
+4. **生产验收**。在后续接入 PR 完成前，不要把表里的 86400 描述成「已生效」；现网仍是 31536000。
 
 #### 5.1 version 历史瓦片 1 年 immutable
 
-`apps/web/lib/map-history.ts:323` 的 version 历史瓦片仍为 `public, max-age=31536000, immutable`，超过本次 1 天新鲜度上限。该路径已由 `proxy.ts:47-50` 单独豁免，且 #119 正在改 tile proxy；等 #119 合并后二选一：
+`apps/web/lib/map-history.ts:323` 的 version 历史瓦片仍为 `public, max-age=31536000, immutable`，超过本次 1 天新鲜度上限。该路径已由 `proxy.ts:47-50` 单独豁免；该值不由 #119 修改（#119 只加 `X-Content-Type-Options`），由后续 PR 处理，或记录产品例外二选一：
 
 - 改为 `max-age=86400, immutable`，与本表一致；
 - 或在产品验收中明确记录“历史版本瓦片按版本不可变，允许超过 1 天”的例外。
