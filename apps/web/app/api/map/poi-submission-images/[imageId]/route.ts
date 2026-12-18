@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isPublishedPublicPoiSubmissionImage } from '../../../../../lib/poi-submission-image-access';
 import { readPoiSubmissionImageFile } from '../../../../../lib/poi-submission-image-store';
 
 export const dynamic = 'force-dynamic';
@@ -8,9 +9,14 @@ export async function GET(
   { params }: Readonly<{ params: Promise<{ imageId: string }> }>,
 ) {
   const { imageId } = await params;
+  const fileName = decodeSegment(imageId);
 
   try {
-    const image = await readPoiSubmissionImageFile(decodeSegment(imageId));
+    const image = await readPoiSubmissionImageFile(fileName);
+    if (!(await isPublishedPublicPoiSubmissionImage(fileName))) {
+      return notFoundResponse();
+    }
+
     return new NextResponse(toArrayBuffer(image.bytes), {
       headers: {
         'Cache-Control': 'public, max-age=31536000, immutable',
@@ -18,14 +24,24 @@ export async function GET(
       },
     });
   } catch {
-    return NextResponse.json(
-      {
-        error: 'poi_submission_image_not_found',
-        message: 'POI 投稿图片不存在。',
-      },
-      { status: 404 },
-    );
+    return notFoundResponse();
   }
+}
+
+function notFoundResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: 'poi_submission_image_not_found',
+      message: 'POI 投稿图片不存在。',
+    },
+    {
+      status: 404,
+      headers: {
+        // 该路由按图片扩展名会被 proxy 的静态资源规则跳过全局 no-store，必须自行声明。
+        'Cache-Control': 'no-store',
+      },
+    },
+  );
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
