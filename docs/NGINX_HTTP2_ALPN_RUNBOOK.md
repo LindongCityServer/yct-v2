@@ -165,11 +165,16 @@ curl -sS -o /dev/null -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' "$OR
 
 ```powershell
 $root = 'C:\wwwroot\yct-v2'
-'env','env.production','env.local','env.production.local' | ForEach-Object {
-  $p = Join-Path $root ".$_"
-  if (Test-Path -LiteralPath $p) { Select-String -Path $p -Pattern '^YCT_PUBLIC_SITE_URL=' }
+Push-Location $root
+try {
+  $cfg = & '.\scripts\check-runtime-config.ps1' -Json | ConvertFrom-Json
+} finally {
+  Pop-Location
 }
+$cfg.resolvedKeys.YCT_PUBLIC_SITE_URL | Select-Object value, source
 ```
+
+`source` 会指出实际生效的文件；`value` 是去掉引号后的值。若部署目录没有这个脚本，再退回读四个 `.env*`：正则用 `^\s*YCT_PUBLIC_SITE_URL\s*=`，匹配后去掉键名、首尾引号和 BOM，再判断是否为空。
 
 2. **PM2**：读进程自己的 `pm2_env.env`，不要读 shell：
 
@@ -196,7 +201,7 @@ docker inspect <container> --format '{{json .Config.Env}}'
 docker exec <container> printenv YCT_PUBLIC_SITE_URL
 ```
 
-另一种只读证据：`start-yct-web.ps1` 启动日志会打印 `Site URL` / `Callback URL` 摘要；该摘要来自应用实际环境，可直接对照。
+另一种只读证据：部署脚本 [web-deploy-artifact.ps1 第 449–453 行](../scripts/web-deploy-artifact.ps1#L449-L453) 的 `Post-deploy runtime summary` 会打印 `Site URL`（含 `source`）与 `Callback URL`；[check-runtime-config.ps1 第 407 行](../scripts/check-runtime-config.ps1#L407) 的 `- Site URL used for derivation` 也会打印推导值与来源。[DEPLOYMENT.md 第 552 行](./DEPLOYMENT.md#L552) 说的也是部署脚本，不是 `start-yct-web.ps1`；后者本身不打印这两行。
 
 如果该变量已设置，第 7.5 节的 `redirect_uri` 检查不能单独证明 `X-Forwarded-*` 还在；必须同时通过 `Set-Cookie` 的 `Secure` 检查。
 
@@ -516,7 +521,7 @@ Restore-YctInclude -Live $extensionLive -Saved $extensionBackup
 
 以下 bash 命令在 Git Bash、WSL 或 Linux 跳板机执行。生产机若不安装 bash，可用 PowerShell 执行 7.1–7.5，Node 22 已随应用部署，可替代 `openssl`。
 
-以下代码块在判定失败时会显式 `exit 1`；用于巡检时请用 `bash -e` 执行并检查退出码，不要只看最后一行输出。
+以下代码块在判定失败时会显式 `exit 1`；用于巡检时请用 `bash -e` 执行并检查退出码，不要只看最后一行输出。7.0 定义的变量与 `AUTH_ARGS` 必须在同一个 shell 会话内；不要把 7.0 和后续代码块拆到不同终端执行。
 
 ### 7.0 变量
 
@@ -674,11 +679,11 @@ console.log("PASS: redirect_uri=" + callback.origin + callback.pathname);
 COOKIE_LINE=$(curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
   | grep -i '^set-cookie: yct\.ldpass_state=' || true)
 printf '%s\n' "$COOKIE_LINE"
-if ! printf '%s' "$COOKIE_LINE" | grep -q 'Secure'; then
+if ! printf '%s' "$COOKIE_LINE" | grep -qi 'Secure'; then
   echo "FAIL: yct.ldpass_state missing Secure; X-Forwarded-Proto may be lost"
   exit 1
 fi
-if ! printf '%s' "$COOKIE_LINE" | grep -q 'HttpOnly'; then
+if ! printf '%s' "$COOKIE_LINE" | grep -qi 'HttpOnly'; then
   echo "FAIL: yct.ldpass_state missing HttpOnly"
   exit 1
 fi
