@@ -2400,6 +2400,26 @@ body .material-symbols-outlined {
   user-select: none;
 }
 
+/* 瓦片格式探测全失败时的底层占位：纯色加轻网格，避免出现空白底图。 */
+.map-tile-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      color-mix(in srgb, var(--yct-color-border) 16%, transparent) 0 1px,
+      transparent 1px 32px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--yct-color-border) 16%, transparent) 0 1px,
+      transparent 1px 32px
+    ),
+    var(--yct-map-empty-background);
+  pointer-events: none;
+}
+
 .map-marker-layer {
   position: absolute;
   inset: 0;
@@ -4466,6 +4486,22 @@ body .material-symbols-outlined {
   align-items: center;
   gap: var(--yct-space-1);
   min-width: 0;
+}
+
+/* HUD 的重试芯片是按钮，需要重新打开父级关闭的指针事件。 */
+button.map-tile-retry {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+button.map-tile-retry:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 /* 高级材质规则的选择器里含 `:is(.modal-panel ... .icon-button)` 这类三段类选择器，

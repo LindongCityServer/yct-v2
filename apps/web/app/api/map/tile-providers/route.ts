@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import type {
   MapTileProvidersResponse,
   TileProviderDescriptor,
@@ -16,27 +16,32 @@ import {
   resolveUnminedBaseUrl,
 } from '../../../../lib/map-tile-templates';
 import {
-  pickUnminedTileImageFormat,
   readUnminedMapMetadata,
+  resolveUnminedTileImageFormat,
   zoomRangeFromMetadata,
 } from '../../../../lib/unmined-map-metadata';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const config = readRuntimeConfig();
   const items: TileProviderDescriptor[] = [];
   const explicitStaticTemplate = config.tileSafeHttpsStaticTemplate ?? null;
-  // uNmINeD 静态站的瓦片扩展名必须跟随它自己的 imageFormat：
-  // 站点改成 webp 导出后仍写死 .jpeg，会让整层瓦片 404、地图全空。
+  // 点击重试时绕过 30 秒失败负缓存；普通请求仍按缓存避免连环探测上游。
+  const forceProbe = request.nextUrl.searchParams.get('refresh') === '1';
+  // uNmINeD 静态站的瓦片扩展名必须跟随站点实际可用的格式：
+  // 不能再用“未知格式 → jpeg”兜底，否则只有 webp 的站点会让整层瓦片 404。
   const unminedMetadata = config.unminedMapBaseUrl
     ? await readUnminedMapMetadata(config.unminedMapBaseUrl)
     : null;
-  const unminedTileTemplate = config.unminedMapBaseUrl
-    ? buildUnminedTileTemplate(
-        config.unminedMapBaseUrl,
-        pickUnminedTileImageFormat(config.unminedTileFormat, unminedMetadata),
-      )
+  const unminedResolution = config.unminedMapBaseUrl
+    ? await resolveUnminedTileImageFormat(config.unminedMapBaseUrl, config.unminedTileFormat, {
+        force: forceProbe,
+      })
     : null;
+  const unminedTileTemplate =
+    config.unminedMapBaseUrl && unminedResolution?.format
+      ? buildUnminedTileTemplate(config.unminedMapBaseUrl, unminedResolution.format)
+      : null;
   const staticTileTemplate = explicitStaticTemplate ?? unminedTileTemplate;
   const [staticZoomRange, freshZoomRange] = await Promise.all([
     // 显式模板以它自己的站点为准；未显式配置时直接复用上面已读到的元信息。
@@ -100,15 +105,25 @@ export async function GET() {
 
   const historyConfig = parseMapHistoryVersions(config.tileHistoryVersions);
   const history = historyConfig.versions.map(toMapHistoryVersionDescriptor);
+  // 没有显式静态模板、uNmINeD 三种候选格式又全部探测失败时，必须把降级状态
+  // 透传给前端，让 HUD 显示重试入口，而不是继续报 ready 掩盖空白底图。
+  const staticTileUnavailable =
+    Boolean(config.unminedMapBaseUrl) && !explicitStaticTemplate && !unminedTileTemplate;
   const messages = [
     items.length > 0 ? undefined : '瓦片模板尚未配置。',
+    staticTileUnavailable
+      ? '底图瓦片格式探测失败（webp / jpeg / png 均不可用），请点击重试。'
+      : undefined,
+    unminedResolution?.source === 'last-success'
+      ? `底图格式探测失败，已沿用上次成功的 ${unminedResolution.format}。`
+      : undefined,
     historyConfig.issues.length > 0
       ? `历史瓦片配置有 ${historyConfig.issues.length} 项无效，已忽略。`
       : undefined,
   ].filter((message): message is string => Boolean(message));
   const response: MapTileProvidersResponse = {
     meta: createApiMeta(
-      items.length > 0 ? 'ready' : 'not_configured',
+      staticTileUnavailable ? 'unavailable' : items.length > 0 ? 'ready' : 'not_configured',
       messages.length > 0 ? messages.join(' ') : undefined,
     ),
     items,

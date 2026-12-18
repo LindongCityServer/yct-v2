@@ -659,6 +659,7 @@ interface ScaleBarInfo {
 }
 
 type LoadStatus = 'loading' | 'ready' | 'unavailable';
+type TileLoadStatus = 'loading' | 'ready' | 'failed';
 type RoadMarkerKind = 'road' | 'highway';
 type RoutePlanStatus = 'idle' | 'loading' | 'ready';
 
@@ -1008,6 +1009,7 @@ export function MapStage() {
   );
   const [regionResponse, setRegionResponse] = useState<UnminedRegionResponse | null>(null);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>('loading');
+  const [tileLoadStatus, setTileLoadStatus] = useState<TileLoadStatus>('loading');
   const [transitLoadStatus, setTransitLoadStatus] = useState<LoadStatus>('loading');
   const [exploreReload, setExploreReload] = useState(0);
   const [mapCompletedReload, setMapCompletedReload] = useState(-1);
@@ -1419,11 +1421,13 @@ export function MapStage() {
 
     async function loadMapData() {
       setLoadStatus('loading');
+      setTileLoadStatus('loading');
 
       try {
         const [tileResult, markerResult, categoryResult, spatialProfileResult, areaResult] =
           await Promise.all([
-            fetch(appPath('/api/map/tile-providers'), {
+            // 用户点击 HUD 重试时带上 refresh=1，绕过服务端 30 秒失败负缓存。
+            fetch(appPath(`/api/map/tile-providers${exploreReload > 0 ? '?refresh=1' : ''}`), {
               cache: 'no-store',
               signal: controller.signal,
             }),
@@ -1442,7 +1446,7 @@ export function MapStage() {
             }).catch(() => null),
           ]);
 
-        const tileData = (await tileResult.json()) as ApiListResponse<TileProviderDescriptor>;
+        const tileData = (await tileResult.json()) as MapTileProvidersResponse;
         const markerData = (await markerResult.json()) as MarkerResponse;
         const categoryData = (await categoryResult.json()) as ApiListResponse<PoiCategory>;
         const spatialProfileData = spatialProfileResult
@@ -1470,10 +1474,20 @@ export function MapStage() {
               ? 'ready'
               : 'unavailable',
           );
+          // 瓦片格式探测全失败时服务端返回 unavailable；这时不能再报 ready。
+          setTileLoadStatus(
+            tileResult.ok &&
+              Array.isArray(tileData.items) &&
+              tileData.items.length > 0 &&
+              tileData.meta?.sourceStatus !== 'unavailable'
+              ? 'ready'
+              : 'failed',
+          );
         }
       } catch {
         if (!cancelled) {
           setLoadStatus('unavailable');
+          setTileLoadStatus('failed');
         }
       }
     }
@@ -6775,6 +6789,10 @@ export function MapStage() {
         onPointerUp={map3dMounted ? undefined : handlePointerUp}
         onPointerLeave={map3dMounted ? undefined : handlePointerLeave}
       >
+        {tilesVisible && tileLoadStatus === 'failed' ? (
+          // 底层占位：格式探测全失败时也不能露出空白底图。
+          <div className="map-tile-placeholder" aria-hidden="true" />
+        ) : null}
         {visibleTiles ? (
           <div className="unmined-tile-stack" aria-hidden="true">
             <TileLayerView
@@ -6840,6 +6858,19 @@ export function MapStage() {
                     })
                   : t('map.source.unavailable')}
             </MapHudChip>
+            {tileLoadStatus === 'failed' && !activeHistoryVersion ? (
+              <button
+                type="button"
+                className="map-source-chip map-tile-retry"
+                title={t('map.source.tileLoadFailedTitle')}
+                onClick={() => setExploreReload((value) => value + 1)}
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  warning
+                </span>
+                <span>{t('map.source.tileLoadFailedRetry')}</span>
+              </button>
+            ) : null}
             {activeHistoryVersion && historyTileSummary && historyTileSummary.pending > 0 ? (
               <MapHudChip
                 variant="source"

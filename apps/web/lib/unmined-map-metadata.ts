@@ -1,6 +1,8 @@
 import type { TileZoomRange } from '@yct/contracts';
+import { detectImageMimeType } from './image-signature';
 import {
-  defaultUnminedTileImageFormat,
+  buildUnminedTileTemplate,
+  fillMapTileTemplate,
   normalizeUnminedTileImageFormat,
   type UnminedTileImageFormat,
 } from './map-tile-templates';
@@ -10,6 +12,30 @@ export interface UnminedMapMetadata {
   minZoom: number | null;
   maxZoom: number | null;
   imageFormat: UnminedTileImageFormat | null;
+  defaultZoom: number | null;
+  centerX: number | null;
+  centerZ: number | null;
+}
+
+export type UnminedTileFormatSource = 'configured' | 'probe' | 'last-success' | 'unresolved';
+
+/** 瓦片格式选型结果；`last-success` 表示本轮探测全失败、已沿用上次成功的格式。 */
+export interface UnminedTileFormatResolution {
+  format: UnminedTileImageFormat | null;
+  source: UnminedTileFormatSource;
+  /** 本轮实际尝试过的候选格式，便于日志、测试与线上排查。 */
+  attempted: UnminedTileImageFormat[];
+}
+
+export interface ResolveUnminedTileFormatOptions {
+  /** 用户点击「重试」时绕过 30 秒失败负缓存。 */
+  force?: boolean;
+  /** 单次候选探测上限，默认 1.2s。 */
+  probeTimeoutMs?: number;
+  /** 整条候选链的总预算，默认 2.5s。 */
+  probeBudgetMs?: number;
+  /** 测试用时钟；生产默认 Date.now。 */
+  now?: () => number;
 }
 
 const metadataCacheTtlMs = 5 * 60 * 1000;
@@ -18,8 +44,30 @@ const metadataFailureTtlMs = 30 * 1000;
 /** 与区域索引一致：源站不可达时尽快失败，不拖住地图与工作台首屏。 */
 const metadataTimeoutMs = 3000;
 
+/**
+ * 候选链固定按线上实测顺序排列：上游只导出 webp 时 jpeg/png 都会 404。
+ * 不能再用“未知格式 → jpeg”的单点回退，否则整层瓦片会一起 404。
+ */
+const tileFormatCandidates: readonly UnminedTileImageFormat[] = ['webp', 'jpeg', 'png'];
+/** 单次探测上限与整链总预算，避免 177 张瓦片各自等待。 */
+const tileFormatProbeTimeoutMs = 1200;
+const tileFormatProbeBudgetMs = 2500;
+/** 成功格式沿用 properties 的 5 分钟缓存；全部失败只负缓存 30 秒。 */
+const tileFormatCacheTtlMs = metadataCacheTtlMs;
+const tileFormatFailureTtlMs = 30 * 1000;
+/** 与前端 `buildVisibleTiles` 保持一致：uNmINeD 瓦片 256 像素，`xd/yd` 每 10 张分组。 */
+const unminedTileSize = 256;
+const unminedTileGroupSize = 10;
+
 const metadataCache = new Map<string, { expiresAt: number; value: UnminedMapMetadata | null }>();
 const pendingMetadata = new Map<string, Promise<UnminedMapMetadata | null>>();
+const formatResolutionCache = new Map<
+  string,
+  { expiresAt: number; resolution: UnminedTileFormatResolution }
+>();
+const pendingFormatResolution = new Map<string, Promise<UnminedTileFormatResolution>>();
+/** 进程内记住每个站点最后一次探测成功的格式，供本轮候选链全失败时兜底。 */
+const lastSuccessfulFormat = new Map<string, UnminedTileImageFormat>();
 
 /**
  * 读取 uNmINeD 静态站元信息（缩放范围与瓦片图片格式）。
@@ -60,16 +108,62 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
   return task;
 }
 
-/** 显式配置优先，其次跟随站点 `imageFormat`，最后回退历史默认 jpeg。 */
+/**
+ * 解析 uNmINeD 瓦片格式：显式配置优先，否则按 webp → jpeg → png 依次短超时探测。
+ *
+ * 探测成功缓存 5 分钟；全部候选失败只负缓存 30 秒，随后允许重试。
+ * 若该站点曾经探测成功过，则用上次成功的格式兜底，避免短暂抖动把整层底图打空。
+ */
+export async function resolveUnminedTileImageFormat(
+  baseUrl: string,
+  configured: string | null | undefined,
+  options: ResolveUnminedTileFormatOptions = {},
+): Promise<UnminedTileFormatResolution> {
+  const configuredFormat = normalizeUnminedTileImageFormat(configured);
+  if (configuredFormat) {
+    return { attempted: [], format: configuredFormat, source: 'configured' };
+  }
+
+  const normalized = normalizeBaseUrl(baseUrl);
+  if (!normalized) {
+    return { attempted: [], format: null, source: 'unresolved' };
+  }
+
+  const now = options.now ?? Date.now;
+  const cached = formatResolutionCache.get(normalized);
+  if (!options.force && cached && cached.expiresAt > now()) {
+    return cached.resolution;
+  }
+
+  const pending = pendingFormatResolution.get(normalized);
+  if (pending) {
+    return pending;
+  }
+
+  const task = probeUnminedTileImageFormat(normalized, options)
+    .then((resolution) => {
+      // 只有探测成功才长缓存；沿用上次成功格式仍算本轮探测失败，30 秒后重试。
+      const ttl = resolution.source === 'probe' ? tileFormatCacheTtlMs : tileFormatFailureTtlMs;
+      formatResolutionCache.set(normalized, {
+        expiresAt: now() + ttl,
+        resolution,
+      });
+      return resolution;
+    })
+    .finally(() => {
+      pendingFormatResolution.delete(normalized);
+    });
+
+  pendingFormatResolution.set(normalized, task);
+  return task;
+}
+
+/** 显式配置优先，其次跟随站点 `imageFormat`；没有可靠来源时返回 null，不再盲退 jpeg。 */
 export function pickUnminedTileImageFormat(
   configured: string | null | undefined,
   metadata: UnminedMapMetadata | null,
-): UnminedTileImageFormat {
-  return (
-    normalizeUnminedTileImageFormat(configured) ??
-    metadata?.imageFormat ??
-    defaultUnminedTileImageFormat
-  );
+): UnminedTileImageFormat | null {
+  return normalizeUnminedTileImageFormat(configured) ?? metadata?.imageFormat ?? null;
 }
 
 /** properties 缺少缩放字段或区间非法时返回 undefined，交给前端不限层级。 */
@@ -118,9 +212,134 @@ async function fetchUnminedMapMetadata(baseUrl: string): Promise<UnminedMapMetad
       minZoom: readNumberProperty(source, 'minZoom'),
       maxZoom: readNumberProperty(source, 'maxZoom'),
       imageFormat: normalizeUnminedTileImageFormat(readStringProperty(source, 'imageFormat')),
+      defaultZoom: readNumberProperty(source, 'defaultZoom'),
+      centerX: readNumberProperty(source, 'centerX'),
+      centerZ: readNumberProperty(source, 'centerZ'),
     };
   } catch {
     return null;
+  }
+}
+
+async function probeUnminedTileImageFormat(
+  baseUrl: string,
+  options: ResolveUnminedTileFormatOptions,
+): Promise<UnminedTileFormatResolution> {
+  const now = options.now ?? Date.now;
+  const metadata = await readUnminedMapMetadata(baseUrl);
+  const probeTile = buildProbeTile(metadata);
+  const budgetMs = options.probeBudgetMs ?? tileFormatProbeBudgetMs;
+  const perAttemptMs = options.probeTimeoutMs ?? tileFormatProbeTimeoutMs;
+  const deadline = now() + budgetMs;
+  const attempted: UnminedTileImageFormat[] = [];
+
+  for (const format of tileFormatCandidates) {
+    const remainingMs = deadline - now();
+    if (remainingMs <= 0) {
+      break;
+    }
+
+    attempted.push(format);
+    const available = await probeTileUrl(
+      baseUrl,
+      format,
+      probeTile,
+      Math.min(perAttemptMs, remainingMs),
+    );
+    if (available) {
+      lastSuccessfulFormat.set(baseUrl, format);
+      return { attempted, format, source: 'probe' };
+    }
+  }
+
+  const fallback = lastSuccessfulFormat.get(baseUrl);
+  if (fallback) {
+    return { attempted, format: fallback, source: 'last-success' };
+  }
+
+  return { attempted, format: null, source: 'unresolved' };
+}
+
+/**
+ * 用 properties 的默认缩放与中心点推导一张真实存在的瓦片，避免拿地图外的 (0,0)
+ * 误判格式不可用。properties 读不到时才退回原点。
+ */
+function buildProbeTile(metadata: UnminedMapMetadata | null): {
+  z: number;
+  x: number;
+  y: number;
+  xd: number;
+  yd: number;
+} {
+  let zoom = metadata?.defaultZoom ?? 0;
+  if (
+    metadata?.minZoom !== null &&
+    metadata?.minZoom !== undefined &&
+    metadata.maxZoom !== null &&
+    metadata.maxZoom !== undefined &&
+    metadata.minZoom <= metadata.maxZoom
+  ) {
+    zoom = Math.max(metadata.minZoom, Math.min(metadata.maxZoom, zoom));
+  }
+
+  const scale = 2 ** zoom;
+  const tileX = Math.floor(((metadata?.centerX ?? 0) * scale) / unminedTileSize);
+  const tileY = Math.floor(((metadata?.centerZ ?? 0) * scale) / unminedTileSize);
+  return {
+    x: tileX,
+    xd: Math.floor(tileX / unminedTileGroupSize),
+    y: tileY,
+    yd: Math.floor(tileY / unminedTileGroupSize),
+    z: zoom,
+  };
+}
+
+async function probeTileUrl(
+  baseUrl: string,
+  format: UnminedTileImageFormat,
+  tile: { z: number; x: number; y: number; xd: number; yd: number },
+  timeoutMs: number,
+): Promise<boolean> {
+  const url = fillMapTileTemplate(buildUnminedTileTemplate(baseUrl, format), {
+    x: String(tile.x),
+    xd: String(tile.xd),
+    y: String(tile.y),
+    yd: String(tile.yd),
+    z: String(tile.z),
+  });
+
+  try {
+    // 只取文件头即可判断格式，避免为三张候选瓦片各拉一整张图。
+    const response = await fetch(url, {
+      cache: 'no-store',
+      headers: { Range: 'bytes=0-31' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+      void response.body?.cancel();
+      return false;
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (/^image\//i.test(contentType)) {
+      void response.body?.cancel();
+      return true;
+    }
+    // 静态站没给 webp 配 MIME 时会返回 application/octet-stream，继续按文件头判断。
+    if (contentType && !/^application\/octet-stream/i.test(contentType)) {
+      void response.body?.cancel();
+      return false;
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      return false;
+    }
+    const { value } = await reader.read();
+    void reader.cancel();
+    return detectImageMimeType(value ?? new Uint8Array()) !== undefined;
+  } catch {
+    return false;
   }
 }
 

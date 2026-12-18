@@ -652,6 +652,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.history.versionMeta':
       '世界数据日期：{date}{note}；缩放 z={minZoom} ~ z={maxZoom}；覆盖 X {minX} ~ {maxX}、Z {minZ} ~ {maxZ}',
     'map.source.tileFallback': '地图瓦片',
+    'map.source.tileLoadFailedRetry': '底图加载失败，点击重试',
+    'map.source.tileLoadFailedTitle': '底图瓦片格式探测失败，可点击重新尝试。',
     'map.source.tileProvider': '当前瓦片源：{name}',
     'map.source.tooltipLoading': '地图数据正在读取。',
     'map.source.unavailable': '地图数据暂不可用',
@@ -3390,6 +3392,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.history.versionMeta':
       '世界資料日期：{date}{note}；縮放 z={minZoom} ~ z={maxZoom}；覆蓋 X {minX} ~ {maxX}、Z {minZ} ~ {maxZ}',
     'map.source.tileFallback': '地圖瓦片',
+    'map.source.tileLoadFailedRetry': '底圖載入失敗，點擊重試',
+    'map.source.tileLoadFailedTitle': '底圖瓦片格式探測失敗，可點擊重新嘗試。',
     'map.source.tileProvider': '目前瓦片源：{name}',
     'map.source.tooltipLoading': '地圖資料正在讀取。',
     'map.source.unavailable': '地圖資料暫不可用',
@@ -6164,6 +6168,8 @@ export const commonCatalogs: Record<LocaleCode, CommonCatalog> = {
     'map.history.versionMeta':
       'World data date: {date}{note}; zoom z={minZoom} to z={maxZoom}; coverage X {minX} to {maxX}, Z {minZ} to {maxZ}',
     'map.source.tileFallback': 'map tiles',
+    'map.source.tileLoadFailedRetry': 'Base map failed to load. Click to retry.',
+    'map.source.tileLoadFailedTitle': 'Tile format probing failed. Click to try again.',
     'map.source.tileProvider': 'Current tile source: {name}',
     'map.source.tooltipLoading': 'Map data is still loading.',
     'map.source.unavailable': 'Map data is temporarily unavailable',

@@ -11,10 +11,7 @@ import {
   type MapTileProxySource,
 } from '../../../../lib/map-tile-templates';
 import { resolveTileImageResponse } from '../../../../lib/tile-image-response';
-import {
-  pickUnminedTileImageFormat,
-  readUnminedMapMetadata,
-} from '../../../../lib/unmined-map-metadata';
+import { resolveUnminedTileImageFormat } from '../../../../lib/unmined-map-metadata';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
 
 export const dynamic = 'force-dynamic';
@@ -22,8 +19,6 @@ export const dynamic = 'force-dynamic';
 const tileCoordinatePattern = /^-?\d+$/;
 /** 上游瓦片超时：避免源站无响应时请求长期占住 Node 进程，拖慢工作台与地图打开。 */
 const upstreamTileTimeoutMs = 10_000;
-const transparentTileSvg =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"></svg>';
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -58,8 +53,13 @@ export async function GET(request: NextRequest) {
   const template = await resolveSourceTemplate(source);
   if (!template) {
     return NextResponse.json(
-      { meta: { status: 'not_configured', message: '瓦片代理源尚未配置。' } },
-      { status: 404 },
+      {
+        meta: {
+          status: 'not_configured',
+          message: '瓦片代理源尚未配置，或底图格式探测失败。',
+        },
+      },
+      { headers: { 'Cache-Control': 'no-store' }, status: 404 },
     );
   }
 
@@ -71,16 +71,17 @@ export async function GET(request: NextRequest) {
       signal: AbortSignal.timeout(upstreamTileTimeoutMs),
     });
     if (upstreamResponse.status === 404 || upstreamResponse.status === 204) {
-      return createTransparentTileResponse('not-found');
+      // 缺瓦片不再伪装成 200 透明图；前端可据此保留静态底图或显示占位。
+      return createTileFailureResponse('not-found', 404);
     }
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
-      return createTransparentTileResponse(`upstream-${upstreamResponse.status}`);
+      return createTileFailureResponse(`upstream-${upstreamResponse.status}`, 502);
     }
 
     const image = await resolveTileImageResponse(upstreamResponse);
     if (!image) {
-      return createTransparentTileResponse('invalid-content-type');
+      return createTileFailureResponse('invalid-content-type', 502);
     }
 
     return new Response(image.body, {
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
       headers: createTileResponseHeaders(image.contentType, upstreamResponse.headers),
     });
   } catch {
-    return createTransparentTileResponse('upstream-unavailable');
+    return createTileFailureResponse('upstream-unavailable', 502);
   }
 }
 
@@ -197,22 +198,20 @@ async function resolveSourceTemplate(source: MapTileProxySource): Promise<string
     if (!config.unminedMapBaseUrl) {
       return null;
     }
-    // 代理自己也要跟随站点 imageFormat，否则 webp 站点经代理会全是 404。
-    const metadata = await readUnminedMapMetadata(config.unminedMapBaseUrl);
-    return buildUnminedTileTemplate(
+    // 代理与 tile-providers 共用同一套候选链探测结果，避免 webp 站点经代理全 404。
+    const resolution = await resolveUnminedTileImageFormat(
       config.unminedMapBaseUrl,
-      pickUnminedTileImageFormat(config.unminedTileFormat, metadata),
+      config.unminedTileFormat,
     );
+    return resolution.format
+      ? buildUnminedTileTemplate(config.unminedMapBaseUrl, resolution.format)
+      : null;
   }
 
   return null;
 }
 
-function createTileResponseHeaders(
-  contentType: string,
-  upstreamHeaders?: Headers,
-  emptyReason?: string,
-): Headers {
+function createTileResponseHeaders(contentType: string, upstreamHeaders?: Headers): Headers {
   const headers = new Headers({
     'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
     'Content-Type': contentType,
@@ -228,16 +227,20 @@ function createTileResponseHeaders(
     headers.set('Last-Modified', lastModified);
   }
 
-  if (emptyReason) {
-    headers.set('X-YCT-Tile-Empty', emptyReason);
-  }
-
   return headers;
 }
 
-function createTransparentTileResponse(emptyReason: string): Response {
-  return new Response(transparentTileSvg, {
-    status: 200,
-    headers: createTileResponseHeaders('image/svg+xml; charset=utf-8', undefined, emptyReason),
+/**
+ * 代理失败必须透传真实状态：缺图 404、上游/内容类型故障 502，并禁止缓存。
+ * 前端据此显示纯色占位瓦片或保留静态底图，不再把失败当成加载成功。
+ */
+function createTileFailureResponse(reason: string, status: 404 | 502): Response {
+  return new Response('', {
+    status,
+    headers: new Headers({
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/plain; charset=utf-8',
+      'X-YCT-Tile-Empty': reason,
+    }),
   });
 }

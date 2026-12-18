@@ -630,6 +630,8 @@ export type CommonMessageKey =
   | 'map.source.providerNote.lindongSafeHttpsStatic'
   | 'map.source.providerNote.lindongUnminedStatic'
   | 'map.source.tileFallback'
+  | 'map.source.tileLoadFailedRetry'
+  | 'map.source.tileLoadFailedTitle'
   | 'map.source.tileProvider'
   | 'map.source.tooltipLoading'
   | 'map.source.unavailable'
