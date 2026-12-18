@@ -21,6 +21,11 @@ type ProgressiveImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & 
    * 首页 hero 一次会渲染多张，全部提前请求会把优化器与带宽打满。
    */
   deferPlaceholder?: boolean;
+  /**
+   * 是否允许走 Next 图片优化器。后台预览未发布投稿图时必须关闭：
+   * 优化器内部取图不带管理员会话，会在图片路由上得到 404。
+   */
+  optimize?: boolean;
   src: string;
 };
 
@@ -51,6 +56,7 @@ export function ProgressiveImage({
   maxDisplayWidth,
   onError,
   onLoad,
+  optimize = true,
   placeholderSrc,
   showStatus = true,
   src,
@@ -66,9 +72,10 @@ export function ProgressiveImage({
   }));
 
   // 前景图使用展示宽度的优化图；无法优化时保持原图，避免出现必然 400 的请求。
-  const optimizerSrc = maxDisplayWidth
-    ? buildProgressiveImageOptimizerSrc(src, maxDisplayWidth)
-    : undefined;
+  const optimizerSrc =
+    optimize && maxDisplayWidth
+      ? buildProgressiveImageOptimizerSrc(src, maxDisplayWidth)
+      : undefined;
   // 优化器运行时失败（域名未放行、上游超时等）时退回原图重试一次，避免主图直接破图。
   const [optimizerFallbackSrc, setOptimizerFallbackSrc] = useState<string | null>(null);
   const foregroundSrc =
@@ -114,6 +121,9 @@ export function ProgressiveImage({
     let observer: IntersectionObserver | undefined;
 
     const startLadder = () => {
+      if (!optimize) {
+        return;
+      }
       let index = 0;
       const loadNext = () => {
         if (cancelled || index >= widths.length || loadedSrcRef.current === foregroundSrc) {
@@ -193,7 +203,7 @@ export function ProgressiveImage({
       cancelled = true;
       observer?.disconnect();
     };
-  }, [deferPlaceholder, foregroundSrc, loading, placeholderSrc, src]);
+  }, [deferPlaceholder, foregroundSrc, loading, optimize, placeholderSrc, src]);
 
   return (
     <>

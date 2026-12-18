@@ -142,9 +142,17 @@ async function readSnapshot(): Promise<PoiSubmissionStoreSnapshot> {
         ? parsed.submissions.map(normalizeStoredPoiSubmission)
         : [],
     };
-  } catch {
+  } catch (error) {
+    if (!isMissingFileError(error)) {
+      // 仓储损坏或不可读时仍按空快照降级，但必须留下日志，避免图片路由全站静默 404。
+      console.warn('[poi-submission-store] 读取投稿仓储失败，已按空快照处理。', storePath, error);
+    }
     return emptySnapshot;
   }
+}
+
+function isMissingFileError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
 }
 
 export function normalizePoiImageUrls(

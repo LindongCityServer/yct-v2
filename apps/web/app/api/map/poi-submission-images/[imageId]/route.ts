@@ -1,25 +1,29 @@
-import { NextResponse } from 'next/server';
-import { isPublishedPublicPoiSubmissionImage } from '../../../../../lib/poi-submission-image-access';
+import { NextRequest, NextResponse } from 'next/server';
+import { resolvePoiSubmissionImageAccess } from '../../../../../lib/poi-submission-image-access';
 import { readPoiSubmissionImageFile } from '../../../../../lib/poi-submission-image-store';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(
-  _request: Request,
+  request: NextRequest,
   { params }: Readonly<{ params: Promise<{ imageId: string }> }>,
 ) {
   const { imageId } = await params;
   const fileName = decodeSegment(imageId);
 
   try {
-    const image = await readPoiSubmissionImageFile(fileName);
-    if (!(await isPublishedPublicPoiSubmissionImage(fileName))) {
+    // 先判权再读文件：未发布/非公开图片不再产生无谓的磁盘 IO。
+    const access = await resolvePoiSubmissionImageAccess(request, fileName);
+    if (access === 'denied') {
       return notFoundResponse();
     }
 
+    const image = await readPoiSubmissionImageFile(fileName);
     return new NextResponse(toArrayBuffer(image.bytes), {
       headers: {
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        // 管理员预览属于私有响应，禁止任何中间缓存留存。
+        'Cache-Control':
+          access === 'admin' ? 'private, no-store' : 'public, max-age=31536000, immutable',
         'Content-Type': image.mimeType,
       },
     });
