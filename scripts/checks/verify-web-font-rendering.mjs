@@ -1,15 +1,23 @@
 #!/usr/bin/env node
 /**
- * 渲染后缺字检测（issue #148 Step 5）。
+ * 渲染后缺字检测（issue #148 Step 5）——**本地 / 预发工具，不是 CI 或生产门禁**。
  *
  * 构建期的 verify-web-font-subsets.mjs 只能证明「源字体有、分片也有」，
  * 不能证明页面真的按 unicode-range 命中了分片。本脚本在真实浏览器里：
- * 1. 等待 document.fonts.ready 与字体请求结束；
+ * 1. 等页面 DOMContentLoaded + load，再等 document.fonts.ready（不依赖 networkidle，
+ *    生产环境的轮询/长连接会让 networkidle 永远等不到）；
  * 2. 遍历可见文本节点，按计算样式的字重逐字符执行 document.fonts.check；
  * 3. 用 manifest 的 unicode-range 覆盖表交叉判定，把结果分成三类：
  *    - in-cmap-not-rendered：字体有该字形但页面没命中分片/没加载 → 阻断；
  *    - not-in-cmap：源字体本身没有该字形，子集化无法解决 → 登记，不阻断；
  *    - ok。
+ *
+ * 局限（不要当成生产可用门禁）：
+ * - 依赖外部 Playwright 与浏览器，仓库与 CI 都不内置；
+ * - 面向回环地址，生产环境需要鉴权/数据，本脚本不处理登录态；
+ * - 字体超限判定以 **响应体实际字节**（`response.body()`）为准，不读 `content-length`：
+ *   分块编码（chunked）/ HTTP2 下该头可能缺失或与解压后体积不一致；
+ *   若只关心「是否命中分片」，以 `document.fonts.check` + manifest 覆盖表为准。
  *
  * 仓库不直接依赖 Playwright，沿用 scripts/visual-regression/capture-controls.mjs 的
  * PLAYWRIGHT_MODULE_PATH 注入方式（可选 PLAYWRIGHT_CHANNEL / PLAYWRIGHT_EXECUTABLE_PATH）。
@@ -23,6 +31,7 @@
  *   YCT_FONT_ROUTES       逗号分隔的路由，默认 /、/services/telegraph、/map、/services/transit-materials
  *   YCT_FONT_REPORT       报告输出路径，默认 .screenshots/font-render-report.json
  *   YCT_FONT_REQUIRE_SUBSETS=1  同时断言不再请求 >100KB 的 HarmonyOS/Telegraph .ttf/.otf
+ *                              （按响应体字节，不看 content-length）
  */
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -207,7 +216,7 @@ try {
     });
     for (const route of routes) {
       const page = await context.newPage();
-      page.on('response', (response) => {
+      page.on('response', async (response) => {
         const request = response.request();
         if (request.resourceType() !== 'font') {
           return;
@@ -216,13 +225,24 @@ try {
         if (!/\.(ttf|otf)(\?|$)/i.test(url)) {
           return;
         }
-        const length = Number.parseInt(response.headers()['content-length'] ?? '0', 10);
-        if (length > 100 * 1024 && /harmonyos|telegraph/i.test(url)) {
-          oversizedFontRequests.push({ route, viewport: viewport.name, url, bytes: length });
+        // 以响应体实际字节为准：分块编码/HTTP2 下 content-length 可能缺失或与解压后不一致。
+        let bytes = 0;
+        try {
+          bytes = (await response.body()).length;
+        } catch {
+          return;
+        }
+        if (bytes > 100 * 1024 && /harmonyos|telegraph/i.test(url)) {
+          oversizedFontRequests.push({ route, viewport: viewport.name, url, bytes });
         }
       });
-      await page.goto(new URL(route, baseUrl).href, { waitUntil: 'networkidle', timeout: 60000 });
+      await page.goto(new URL(route, baseUrl).href, {
+        waitUntil: 'domcontentloaded',
+        timeout: 60000,
+      });
+      await page.waitForLoadState('load', { timeout: 30000 }).catch(() => {});
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.waitForTimeout(1000);
       const checks = await page.evaluate(collectGlyphChecks);
       for (const item of checks) {
         if (!allowedFamilies.has(item.family)) {
