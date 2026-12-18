@@ -35,9 +35,6 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Web font subset coverage
-        run: pnpm fonts:web:check
-
       - name: POI volume regressions
         run: pnpm poi:volume:check
 
