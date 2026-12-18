@@ -84,10 +84,11 @@ const lastSuccessfulFormat = new Map<string, UnminedTileImageFormat>();
  * 读取 uNmINeD 静态站元信息（缩放范围与瓦片图片格式）。
  *
  * `imageFormat` 决定瓦片模板的扩展名：站点用 webp 重新导出后，
- * 模板必须跟着变成 `.webp`。properties 没有声明格式（或声明了未知格式）时，
- * 会按 webp → jpeg → png 探测真实瓦片，用探测结果替代直接盲退 jpeg。
- * 探测全失败时返回 `imageFormat: null`；现有 `pickUnminedTileImageFormat`
- * 仍保留历史 jpeg 默认，真正进入 degraded 由后续 PR 接入。
+ * 模板必须跟着变成 `.webp`。properties 没有声明格式（或声明了未知格式），
+ * 甚至 properties 本身 5xx/超时时，都会按 webp → jpeg → png 探测真实瓦片，
+ * 用探测结果替代直接盲退 jpeg；只有 properties 和三种候选瓦片全部不可达
+ * 才返回 null。探测全失败但站点可达时返回 `imageFormat: null`，现有
+ * `pickUnminedTileImageFormat` 仍保留历史 jpeg 默认，真正进入 degraded 由后续 PR 接入。
  * 结果按站点缓存 5 分钟、失败结果只缓存 30 秒，并合并并发请求。
  */
 export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMapMetadata | null> {
@@ -97,10 +98,9 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
   }
 
   const raw = await readRawUnminedMapMetadata(normalized);
-  if (!raw) {
-    return null;
-  }
 
+  // properties 读不到（5xx/超时/404）时不能早退，否则 tile-proxy 仍会盲退 jpeg。
+  // buildProbeTile 会在缺少中心点时退回 (0,0)，仍然能探到真实可用的 webp。
   // 显式配置优先且必须能绕过探测；这里读取同一条环境变量，保证旧调用方
   // （tile-providers / tile-proxy）不改代码也能获得止血能力。
   // properties 声明的格式也走候选链校验：声明与实际文件不一致时以探测结果为准。
@@ -109,7 +109,17 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
     process.env.YCT_UNMINED_TILE_FORMAT,
   );
 
-  return { imageFormat: resolution.format, maxZoom: raw.maxZoom, minZoom: raw.minZoom };
+  // 站点连 properties 和三种候选瓦片都不可达时保持旧契约返回 null；
+  // 只要有任一候选可用（含上次成功兜底），就必须把真实格式交给上层。
+  if (!raw && resolution.source === 'unresolved') {
+    return null;
+  }
+
+  return {
+    imageFormat: resolution.format,
+    maxZoom: raw?.maxZoom ?? null,
+    minZoom: raw?.minZoom ?? null,
+  };
 }
 
 /**
@@ -361,18 +371,9 @@ async function probeTileUrl(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      void response.body?.cancel();
-      return false;
-    }
-
-    const contentType = response.headers.get('content-type') ?? '';
-    if (/^image\//i.test(contentType)) {
-      void response.body?.cancel();
-      return true;
-    }
-    // 静态站没给 webp 配 MIME 时会返回 application/octet-stream，继续按文件头判断。
-    if (contentType && !/^application\/octet-stream/i.test(contentType)) {
-      void response.body?.cancel();
+      if (response.body) {
+        await response.body.cancel().catch(() => {});
+      }
       return false;
     }
 
@@ -380,9 +381,33 @@ async function probeTileUrl(
     if (!reader) {
       return false;
     }
-    const { value } = await reader.read();
-    void reader.cancel();
-    return detectImageMimeType(value ?? new Uint8Array()) !== undefined;
+
+    try {
+      // 不能只听静态站的 Content-Type：有的站点会用 200 + text/html 占位图冒充图片。
+      // 统一按 magic bytes 判定，直到拿满 24 字节或流结束。
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (total < 24) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value) {
+          chunks.push(value);
+          total += value.byteLength;
+        }
+      }
+
+      const signature = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        signature.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return detectImageMimeType(signature) !== undefined;
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
   } catch {
     return false;
   }

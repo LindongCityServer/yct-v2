@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
+import { GET as tileProxyGet } from '../../apps/web/app/api/map/tile-proxy/route.ts';
+// 从 apps/web 的依赖目录解析 next；根目录没有直接声明 next 依赖。
+import { NextRequest } from '../../apps/web/node_modules/next/server.js';
 import {
   pickUnminedTileImageFormat,
   readUnminedMapMetadata,
@@ -22,12 +25,27 @@ const imageBytes: Record<string, Uint8Array> = {
 interface Scenario {
   declared: string | null;
   formats: Set<string>;
+  /** 这些扩展名返回 200 + text/html，用来验证 magic bytes 校验。 */
+  htmlFormats: Set<string>;
+  /** properties 返回的 HTTP 状态；>400 用来模拟 properties 5xx。 */
+  propertiesStatus: number;
   requests: string[];
 }
 
 const scenarios = new Map<string, Scenario>();
-function scenario(name: string, declared: string | null, formats: string[]) {
-  scenarios.set(name, { declared, formats: new Set(formats), requests: [] });
+function scenario(
+  name: string,
+  declared: string | null,
+  formats: string[],
+  options: { htmlFormats?: string[]; propertiesStatus?: number } = {},
+) {
+  scenarios.set(name, {
+    declared,
+    formats: new Set(formats),
+    htmlFormats: new Set(options.htmlFormats ?? []),
+    propertiesStatus: options.propertiesStatus ?? 200,
+    requests: [],
+  });
 }
 
 const propertiesSource = (declared: string | null) =>
@@ -52,6 +70,11 @@ const server = createServer((request, response) => {
   }
 
   if (url.pathname.endsWith('/unmined.map.properties.js')) {
+    if (current.propertiesStatus >= 400) {
+      response.writeHead(current.propertiesStatus, { 'Content-Type': 'text/plain; charset=utf-8' });
+      response.end('properties unavailable');
+      return;
+    }
     response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
     response.end(propertiesSource(current.declared));
     return;
@@ -60,6 +83,11 @@ const server = createServer((request, response) => {
   if (url.pathname.includes('/tiles/')) {
     current.requests.push(url.pathname);
     const format = url.pathname.slice(url.pathname.lastIndexOf('.') + 1);
+    if (current.htmlFormats.has(format)) {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      response.end('<!DOCTYPE html><html>placeholder</html>');
+      return;
+    }
     const bytes = imageBytes[format];
     if (current.formats.has(format) && bytes) {
       response.writeHead(200, { 'Content-Type': `image/${format}` });
@@ -154,4 +182,56 @@ test('YCT_UNMINED_TILE_FORMAT 显式优先于上次成功格式，且不触发�
   } finally {
     delete process.env.YCT_UNMINED_TILE_FORMAT;
   }
+});
+
+test('properties 5xx + webp 瓦片存在：仍探测为 webp，tile-proxy 不请求 jpeg', async () => {
+  scenario('probe-properties-500', null, ['webp'], { propertiesStatus: 500 });
+
+  const metadata = await readUnminedMapMetadata(baseUrlOf('probe-properties-500'));
+  assert.deepEqual(metadata, { maxZoom: null, minZoom: null, imageFormat: 'webp' });
+
+  const resolution = await resolveUnminedTileImageFormat(
+    baseUrlOf('probe-properties-500'),
+    undefined,
+  );
+  assert.equal(resolution.format, 'webp');
+  assert.equal(resolution.source, 'probe');
+
+  scenario('probe-proxy-500', null, ['webp'], { propertiesStatus: 500 });
+  process.env.YCT_UNMINED_MAP_BASE_URL = baseUrlOf('probe-proxy-500');
+  try {
+    const response = await tileProxyGet(
+      new NextRequest(
+        'http://127.0.0.1/api/map/tile-proxy?source=unmined-static&z=0&x=0&y=0&xd=0&yd=0',
+      ),
+    );
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /^image\/webp/);
+  } finally {
+    delete process.env.YCT_UNMINED_MAP_BASE_URL;
+  }
+
+  const requests = scenarios.get('probe-proxy-500')!.requests;
+  assert.ok(
+    requests.some((path) => path.endsWith('.webp')),
+    `tile-proxy 应请求 webp，实际：${requests.join(', ')}`,
+  );
+  assert.ok(
+    requests.every((path) => !path.endsWith('.jpeg')),
+    `tile-proxy 不应请求 jpeg，实际：${requests.join(', ')}`,
+  );
+});
+
+test('200 + text/html 占位图不会被误选为 webp，按 magic bytes 继续探测 jpeg', async () => {
+  scenario('probe-html-webp', null, ['jpeg'], { htmlFormats: ['webp'] });
+
+  const resolution = await resolveUnminedTileImageFormat(baseUrlOf('probe-html-webp'), undefined);
+  assert.deepEqual(resolution, {
+    attempted: ['webp', 'jpeg'],
+    format: 'jpeg',
+    source: 'probe',
+  });
+
+  const metadata = await readUnminedMapMetadata(baseUrlOf('probe-html-webp'));
+  assert.equal(metadata?.imageFormat, 'jpeg');
 });
