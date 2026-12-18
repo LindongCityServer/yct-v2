@@ -113,13 +113,13 @@ Get-Item 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' | Select-Object
 | ----------------------------- | ------------------- | ------------------ | ------------------ | ---------------------- | ------- |
 | `/api/map/markers`            | 582,185 B           | 582,185 B          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
 | `/api/transit/overview`       | 约 423 KB           | 约 423 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
-| `/api/transit/network-health` | 187,036 B           | 187,036 B          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
+| `/api/transit/network-health` | 269,893 B           | 269,893 B          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
 | `/api/travel/schedules`       | 约 471 KB           | 约 471 KB          | 空                 | 不含 `Accept-Encoding` | 未压缩  |
 | `/`（首页 HTML）              | 126,186 B           | 29,467 B           | `gzip`             | 未记录                 | 有 gzip |
 
 结论：首页 HTML 有 gzip，说明压缩链路本身可用；缺的是 API 的 gzip 类型/规则（#150a）。`/api/map/markers` 带 AE 仍为 582,185 B，说明不是 Next 压缩，也不是客户端解压问题。
 
-`network-health` 的 187,036 B 为 **2026-12-18** 取样；接口版本为无 `/v1` 前缀的站内 API `GET /api/transit/network-health`，取样构建为 yct-v2 **2.34.2 批次**；`/api/v1/public/transit/network-health` 别名未取样。表中其他路径同为当日取样。
+`network-health` 的 269,893 B 为 **2026-12-18 13:02:14** 取样（构建 2.34.2，buildId `20261218-130214`；HTTPS 三次 + HTTP 一次均为该值）；接口版本为无 `/v1` 前缀的站内 API `GET /api/transit/network-health`；`/api/v1/public/transit/network-health` 别名未取样。该接口含实时线路/班次数据，字节数会随数据变化，后续对比需记录同一取样时刻或同一数据快照。
 
 只有在 #150a 合入后，下面的检查才应 PASS；未合入时 FAIL 是预期结果，不要据此认为命令写错。**必须显式发送 `Accept-Encoding: gzip`**，否则 #150a 的 gzip 不会触发，会拿到未压缩长度，导致假失败：
 
