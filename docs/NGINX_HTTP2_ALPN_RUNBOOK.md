@@ -14,6 +14,7 @@
    - 三处反代到 Node 的 `proxy_http_version 1.1;`（[第 5、25、56 行](../deploy/nginx/yct-root-locations.conf#L5)）只决定 **Nginx → Node** 的协议，与浏览器协商 h2 无关，本次不改。
 2. 本次只改 vhost 的监听协议，不改证书、DNS、Node 进程、`.yct-data`、应用代码；唯一可回滚变更，符合 [SERVER_PRODUCTION_CONFIG_RUNBOOK.md 第 22–23 行](./SERVER_PRODUCTION_CONFIG_RUNBOOK.md#L22-L23) 的「一次只做一个可回滚变更」。
 3. 必须保留 `Host`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`X-Forwarded-Port`。YCT 的登录回跳地址由 [request-site-url.ts 第 4–30、90–107、133–160 行](../apps/web/lib/request-site-url.ts#L4-L30) 优先按这些转发头推导；丢失后 `redirect_uri` 会退回 `127.0.0.1:3300`，ldpass OAuth 回跳直接断。
+   - **前提**：如果生产已设置公网 `YCT_PUBLIC_SITE_URL`，即使 `X-Forwarded-*` 全丢，`redirect_uri` 仍可能显示公网地址。此时不能只靠 `redirect_uri` 判定，必须同时要求 `Set-Cookie: yct.ldpass_state=...` 含 `Secure`，并用 `redirect_uri` 的 `https://` 协议作为辅助判据（`http://` 一律失败）。
 4. **原 issue 的 SSE 验收有两处不可执行，本文已修正**：
    - `X-Accel-Buffering` 会被 Nginx 作为内部指令消费，**不会转发给客户端**。在客户端 `grep x-accel-buffering` 必然失败，不能作为「代理没有忽略该头」的证据。
    - 原第 3 步在 curl 已经结束后再采样文件大小，文件不再增长，必然得到 `growth_events=0`。采样必须与 curl **并发**执行。
@@ -22,19 +23,19 @@
 
 ## 1. 变更边界与文件所有权
 
-| 项目                         | 归属           | 文件/位置                                                                     | 本次是否改动                   |
-| ---------------------------- | -------------- | ----------------------------------------------------------------------------- | ------------------------------ |
-| h2 监听                      | 本任务         | `C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf`                       | 是（仅 `listen` / `http2` 行） |
-| 续期安全的 server 级 include | 本任务         | `C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top\http2.conf`（可选）         | 视现场 include 结构            |
-| SSE 兜底 location            | 本任务         | 同上 proxy 目录的独立 include（仅在验收失败时）                               | 条件性                         |
-| gzip / API 缓存 location     | #150a          | `deploy/nginx/yct-root-locations.conf`、生成的 `yct-api-cache-locations.conf` | **否，禁止改**                 |
-| `proxy_http_version 1.1`     | 仓库既有       | `deploy/nginx/yct-root-locations.conf` 第 5、25、56 行                        | **否**                         |
-| 应用代码 / Node 进程 / 数据  | 其他任务       | `apps/web`、`.yct-data`                                                       | **否**                         |
-| upstream keepalive           | 后续独立 issue | 需改三处 `proxy_pass` 目标，必然触碰 #150a 的文件                             | **否，本次不做**               |
+| 项目                         | 归属           | 文件/位置                                                                                                              | 本次是否改动                   |
+| ---------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| h2 监听                      | 本任务         | `C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf`                                                                | 是（仅 `listen` / `http2` 行） |
+| 续期安全的 server 级 include | 本任务         | `C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top\http2.conf` 或 `C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top\http2.conf`（按 2.2 实际值二选一） | 视现场 include 结构            |
+| SSE 兜底 location            | 本任务         | 同上实际 include 目录的独立 include（仅在验收失败时）                                                                  | 条件性                         |
+| gzip / API 缓存 location     | #150a          | **只新增独立 include**（如 `deploy/nginx/yct-api-cache-locations.conf`），不修改 `deploy/nginx/yct-root-locations.conf` | **否，禁止改**                 |
+| `proxy_http_version 1.1`     | 仓库既有       | `deploy/nginx/yct-root-locations.conf` 第 5、25、56 行                                                                 | **否**                         |
+| 应用代码 / Node 进程 / 数据  | 其他任务       | `apps/web`、`.yct-data`                                                                                                | **否**                         |
+| upstream keepalive           | 后续独立 issue | 需改 `deploy/nginx/yct-root-locations.conf` 三处 `proxy_pass`；与 #150a 的独立 include 不重叠，但仍属共享片段变更       | **否，本次不做**               |
 
 窗口顺序：
 
-1. #150a 先落 gzip 与缓存策略，按它的验收确认大 JSON 出现 `Content-Encoding: gzip`，记录基线。
+1. #150a 先落 gzip 与缓存策略：由 #150a **自己执行 `nginx -t && nginx -s reload` 并留档**，本任务不重复 reload；确认大 JSON 出现 `Content-Encoding: gzip`，记录基线。
 2. 本任务再开 h2，只 reload 一次，立即跑第 7.1–7.5 节。
 3. 同一天内跑第 7.6 节 SSE（h2 + h1）。
 4. 24 小时后统计 h2 占比与首屏指标；需要 `$server_protocol` 日志字段时单独再开一个变更窗口，不与本次 reload 合并。
@@ -75,11 +76,12 @@ Select-String -Path $snapshot -Pattern 'listen\s+.*443|http2|ssl_certificate|pro
 
 确认：
 
-- `listen 443 ssl`（或 `listen 443 ssl http2`）只出现一次；不要出现两条同地址同端口的 `listen`。
+- 每条 `listen 443 ssl`（或 `listen 443 ssl http2`）只出现一次；IPv4 与 IPv6 各一条属正常，但不要出现两条同地址同端口的 `listen`。
 - vhost 中 `Host` / `X-Forwarded-*` 六行仍在，三处 location 都要有（[片段第 6–11、26–31、57–62 行](../deploy/nginx/yct-root-locations.conf#L6-L11)）。
-- 记录 vhost 是否包含 server 级 `include`，例如：
-  `include C:/BtSoft/nginx/conf/proxy/yct.shangxiaoguan.top/*.conf;`
-  这决定第 4.2 节能否使用续期安全的 include。
+- **记录 server 级 `include` 的实际目录与通配符**，后续 3.1、4.2、6.3 都使用这个实际值，不要凭目录存在猜测。候选：
+  - `C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top\*.conf`
+  - `C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top\*.conf`
+  - 若 `nginx -T` 显示 include 指向具体文件而不是目录，记录该文件的完整路径。
 - 记录 `proxy_ignore_headers` 是否出现、在哪个层级；第 5 节要用。
 
 ### 2.3 证书续期方式
@@ -122,6 +124,16 @@ curl -sS -o /dev/null -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' "$OR
 
 同时记录第 7.6 节的 SSE h1 基线（当前只有 h1）。如果 h1 基线本身就被缓冲，先修 SSE，再开 h2。
 
+还要只读记录 `YCT_PUBLIC_SITE_URL` 是否设置（不打印其它环境变量）：
+
+```powershell
+$envFiles = Get-ChildItem 'C:\wwwroot\yct-v2' -Filter '.env*' -Force
+$envFiles | Select-String -Pattern '^YCT_PUBLIC_SITE_URL=' | Select-Object Path, LineNumber
+[Environment]::GetEnvironmentVariable('YCT_PUBLIC_SITE_URL', 'Process') -ne $null
+```
+
+如果该变量已设置，第 7.5 节的 `redirect_uri` 检查不能单独证明 `X-Forwarded-*` 还在；必须同时通过 `Set-Cookie` 的 `Secure` 检查。
+
 ## 3. Stage 1：vhost 开 HTTP/2
 
 ### 3.1 备份
@@ -131,13 +143,33 @@ curl -sS -o /dev/null -w 'ttfb=%{time_starttransfer} total=%{time_total}\n' "$OR
 ```powershell
 $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = "C:\wwwroot\_yct-nginx-backups\http2-$ts"
+$vhostLive = 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf'
+$proxyLive = 'C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top'
+$extensionLive = 'C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top'
+$proxyBackup = Join-Path $backup 'proxy\yct.shangxiaoguan.top'
+$extensionBackup = Join-Path $backup 'extension\yct.shangxiaoguan.top'
+
 New-Item -ItemType Directory -Force $backup | Out-Null
-Copy-Item 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' $backup -Force
-Copy-Item 'C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top' $backup -Recurse -Force
+Copy-Item -LiteralPath $vhostLive -Destination $backup -Force
+
+$includeBackedUp = $false
+if (Test-Path -LiteralPath $proxyLive -PathType Container) {
+  New-Item -ItemType Directory -Force $proxyBackup | Out-Null
+  Copy-Item (Join-Path $proxyLive '*') $proxyBackup -Recurse -Force
+  $includeBackedUp = $true
+}
+if (Test-Path -LiteralPath $extensionLive -PathType Container) {
+  New-Item -ItemType Directory -Force $extensionBackup | Out-Null
+  Copy-Item (Join-Path $extensionLive '*') $extensionBackup -Recurse -Force
+  $includeBackedUp = $true
+}
+if (-not $includeBackedUp) {
+  Write-Warning "未发现候选 include 目录；如果 2.2 记录的是具体文件，请单独备份该文件。"
+}
 Get-ChildItem $backup -Recurse | Select-Object FullName, Length
 ```
 
-备份结构沿用 [prepare-yct-root-migration.ps1 第 243–251 行](../scripts/prepare-yct-root-migration.ps1#L243-L251)：vhost 单文件 + proxy 目录递归。确认备份可读后再改。
+备份结构沿用 [prepare-yct-root-migration.ps1 第 243–251 行](../scripts/prepare-yct-root-migration.ps1#L243-L251) 的条件复制：vhost 单文件 + **2.2 记录的实际 include 目录**（`proxy` 或 `vhost\extension`）递归；两者都不存在时只备份 vhost，并由 6.3 按实际值处理。确认备份可读后再改。
 
 ### 3.2 首选：宝塔面板开关
 
@@ -223,11 +255,13 @@ $nginx = 'C:\BtSoft\nginx\nginx.exe'
 前提：`nginx -T` 显示 vhost 的 `include` 位于 `server { }` 内，且 include 的目录不被续期模板重写。
 
 ```nginx
+# 写入 2.2 记录的实际 server 级 include 目录，二选一：
 # C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top\http2.conf
+# C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top\http2.conf
 http2 on;
 ```
 
-vhost 只保留原有的 `include`，不再手写 `http2 on;`。这样续期重写 vhost 时，include 文件仍在。
+vhost 只保留原有的 `include`，不再手写 `http2 on;`。这样续期重写 vhost 时，include 文件仍在。目录以 `nginx -T` 实际展开为准；宝塔版本不同，`vhost\extension\<站点>` 也可能承担 include。
 
 注意：
 
@@ -352,23 +386,39 @@ location = /api/assistant/chat {
 
 ```powershell
 $backup = 'C:\wwwroot\_yct-nginx-backups\http2-<ts>'
+$vhostLive = 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf'
 $proxyLive = 'C:\BtSoft\nginx\conf\proxy\yct.shangxiaoguan.top'
-$proxyBackup = Join-Path $backup 'yct.shangxiaoguan.top'
+$extensionLive = 'C:\BtSoft\nginx\conf\vhost\extension\yct.shangxiaoguan.top'
+$proxyBackup = Join-Path $backup 'proxy\yct.shangxiaoguan.top'
+$extensionBackup = Join-Path $backup 'extension\yct.shangxiaoguan.top'
 
-Copy-Item (Join-Path $backup 'yct.shangxiaoguan.top.conf') 'C:\BtSoft\nginx\conf\vhost\yct.shangxiaoguan.top.conf' -Force
+Copy-Item (Join-Path $backup 'yct.shangxiaoguan.top.conf') $vhostLive -Force
 
-if (Test-Path $proxyBackup) {
-  # 先删掉本次可能新增的两个 include，再把备份内容覆盖回 live 目录。
-  # 不要直接 Copy-Item 整个目录到已存在的 live 目录，否则会嵌套成 yct...\yct...。
-  Remove-Item (Join-Path $proxyLive 'http2.conf'), (Join-Path $proxyLive 'sse.conf') -ErrorAction SilentlyContinue
-  Copy-Item (Join-Path $proxyBackup '*') $proxyLive -Recurse -Force
+function Restore-YctInclude {
+  param([string]$Live, [string]$Saved)
+  # 无论备份是否存在，都先删除本次新增的两个 include；否则 extension 目录会留下 h2。
+  if (Test-Path -LiteralPath $Live -PathType Container) {
+    Remove-Item (Join-Path $Live 'http2.conf'), (Join-Path $Live 'sse.conf') -ErrorAction SilentlyContinue
+  }
+  if (Test-Path -LiteralPath $Saved -PathType Container) {
+    New-Item -ItemType Directory -Force $Live | Out-Null
+    Copy-Item (Join-Path $Saved '*') $Live -Recurse -Force
+  }
 }
+
+Restore-YctInclude -Live $proxyLive -Saved $proxyBackup
+Restore-YctInclude -Live $extensionLive -Saved $extensionBackup
 
 & 'C:\BtSoft\nginx\nginx.exe' -t
 & 'C:\BtSoft\nginx\nginx.exe' -s reload
 ```
 
-如果本次没有新增 include 文件，只恢复了 vhost 的 `listen` / `http2` 行，用第 6.2 节的快速回滚即可，不需要动 proxy 目录。
+说明：
+
+- 以第 2.2 节记录的**实际 include 目录**为准；上面同时处理 `conf\proxy\` 与 `conf\vhost\extension\` 两个候选，实际只有存在的那一个会生效。
+- 如果 2.2 记录的是**具体文件**而不是目录，恢复该文件，并同样删除本次新增的 `http2.conf` / `sse.conf`；如果新增的是 vhost 里的 `include` 行，恢复 vhost 即移除。
+- 如果 `vhost\extension\<站点>` 是本次新建、删除两个新文件后已为空，可手动移除该空目录；不要删除含其它文件的目录。
+- 如果本次没有新增 include 文件，只恢复了 vhost 的 `listen` / `http2` 行，用第 6.2 节的快速回滚即可，不需要动 include 目录。
 
 ### 6.4 回滚后验收
 
@@ -380,6 +430,8 @@ if (Test-Path $proxyBackup) {
 ## 7. 验收命令
 
 以下 bash 命令在 Git Bash、WSL 或 Linux 跳板机执行。生产机若不安装 bash，可用 PowerShell 执行 7.1–7.5，Node 22 已随应用部署，可替代 `openssl`。
+
+以下代码块在判定失败时会显式 `exit 1`；用于巡检时请用 `bash -e` 执行并检查退出码，不要只看最后一行输出。
 
 ### 7.0 变量
 
@@ -468,11 +520,19 @@ grep -n 'gzip_types' /tmp/yct-nginx-effective.conf
 
 ### 7.5 OAuth 回跳与转发头
 
-不登录也能验证：`/api/auth/ldpass/start` 会 302 到 ldpass 登录页，`redirect_uri` 参数就是 YCT 的回调地址。解析它即可判断 Host/Forwarded 头是否完整。
+**前置：确认 `YCT_PUBLIC_SITE_URL` 是否设置。** 如果已设置，即使 `X-Forwarded-*` 全丢，`redirect_uri` 也可能仍是公网地址；此时必须同时通过下面的 `Secure` Cookie 检查，不能只看 `redirect_uri`。
+
+```powershell
+$envFiles = Get-ChildItem 'C:\wwwroot\yct-v2' -Filter '.env*' -Force
+$envFiles | Select-String -Pattern '^YCT_PUBLIC_SITE_URL=' | Select-Object Path, LineNumber
+[Environment]::GetEnvironmentVariable('YCT_PUBLIC_SITE_URL', 'Process') -ne $null
+```
+
+不登录也能验证：`/api/auth/ldpass/start` 会 307 到 ldpass 登录页（`NextResponse.redirect` 默认 307），`redirect_uri` 参数就是 YCT 的回调地址。解析它，并同时检查安全 Cookie。
 
 ```bash
 LOCATION=$(curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
-  | awk 'BEGIN{IGNORECASE=1} /^location:/{sub(/^[^:]+:[[:space:]]*/,""); sub(/\r$/,""); print; exit}')
+  | awk '/^[Ll]ocation:/{sub(/^[^:]+:[[:space:]]*/,""); sub(/\r$/,""); print; exit}')
 
 echo "location=$LOCATION"
 
@@ -487,6 +547,9 @@ console.log("redirect_uri=" + redirectUri);
 if (!redirectUri) { console.error("FAIL: missing redirect_uri"); process.exit(1); }
 const callback = new URL(redirectUri);
 const expectedUrl = new URL(expected);
+if (callback.protocol !== "https:") {
+  console.error("FAIL: redirect_uri is not https"); process.exit(1);
+}
 if (callback.origin !== expectedUrl.origin || callback.pathname !== "/auth/ldpass/callback") {
   console.error("FAIL: redirect_uri is not the public callback"); process.exit(1);
 }
@@ -495,18 +558,28 @@ if (/:3300|127\.0\.0\.1|localhost/i.test(redirectUri)) {
 }
 console.log("PASS: redirect_uri=" + callback.origin + callback.pathname);
 ' "$LOCATION"
+
+# Secure 是 X-Forwarded-Proto 生效的直接证据；YCT_PUBLIC_SITE_URL 已设置时尤其重要。
+COOKIE_LINE=$(curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
+  | grep -i '^set-cookie: yct\.ldpass_state=' || true)
+printf '%s\n' "$COOKIE_LINE"
+if ! printf '%s' "$COOKIE_LINE" | grep -q 'Secure'; then
+  echo "FAIL: yct.ldpass_state missing Secure; X-Forwarded-Proto may be lost"
+  exit 1
+fi
+if ! printf '%s' "$COOKIE_LINE" | grep -q 'HttpOnly'; then
+  echo "FAIL: yct.ldpass_state missing HttpOnly"
+  exit 1
+fi
 ```
 
-通过条件：`PASS: redirect_uri=https://yct.shangxiaoguan.top/auth/ldpass/callback`。
+通过条件：
 
-补充检查安全 Cookie：
+- `PASS: redirect_uri=https://yct.shangxiaoguan.top/auth/ldpass/callback`。
+- `redirect_uri` 协议必须是 `https://`；`http://` 一律失败。
+- `Set-Cookie: yct.ldpass_state=...` 同时包含 `Secure` 和 `HttpOnly`。
 
-```bash
-curl -sS -D - -o /dev/null "$ORIGIN/api/auth/ldpass/start" \
-  | grep -i '^set-cookie: yct\.ldpass_state='
-```
-
-通过条件：包含 `Secure` 和 `HttpOnly`。若丢失 `Secure`，优先检查 `X-Forwarded-Proto` 是否还在（[request-site-url.ts 第 32–41 行](../apps/web/lib/request-site-url.ts#L32-L41) 与 [start/route.ts 第 42–49 行](../apps/web/app/api/auth/ldpass/start/route.ts#L42-L49)）。
+若 `redirect_uri` 通过但 `Secure` 缺失，说明 `X-Forwarded-Proto` 已丢；优先检查 `Host` / `X-Forwarded-*` 是否被改写（[request-site-url.ts 第 32–41 行](../apps/web/lib/request-site-url.ts#L32-L41) 与 [start/route.ts 第 42–49 行](../apps/web/app/api/auth/ldpass/start/route.ts#L42-L49)）。
 
 ### 7.6 SSE 未被整段缓冲
 
@@ -552,16 +625,28 @@ grep -i -E '^HTTP/|content-type|cache-control|content-encoding|x-accel-buffering
 #### 7.6.3 h2 时序判定
 
 ```bash
-STATS=$(curl -sS -N --http2 --max-time 300 -o /tmp/yct-sse-h2.body \
+if ! STATS=$(curl -sS -N --http2 --max-time 300 -o /tmp/yct-sse-h2.body \
   -H 'Content-Type: application/json' \
   "${AUTH_ARGS[@]}" \
   -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
   -w '%{http_version} %{time_starttransfer} %{time_total}' \
-  "$ORIGIN/api/assistant/chat")
+  "$ORIGIN/api/assistant/chat"); then
+  echo "FAIL: curl failed"
+  exit 1
+fi
 
 echo "$STATS"
-echo "$STATS" | awk '{printf "http_version=%s ttfb=%.3f total=%.3f\n",$1,$2,$3; exit !($1==2 && $2 < $3*0.8)}'
-grep -c '^data:' /tmp/yct-sse-h2.body
+if ! echo "$STATS" | awk '{printf "http_version=%s ttfb=%.3f total=%.3f\n",$1,$2,$3; exit !($1==2 && $2 < $3*0.8)}'; then
+  echo "FAIL: h2 protocol or ttfb/total ratio"
+  exit 1
+fi
+COUNT=$(grep -c '^data:' /tmp/yct-sse-h2.body || true)
+COUNT=${COUNT:-0}
+echo "data_events=$COUNT"
+if [ "$COUNT" -lt 3 ]; then
+  echo "FAIL: too few SSE data events"
+  exit 1
+fi
 ```
 
 通过条件：
@@ -575,16 +660,28 @@ grep -c '^data:' /tmp/yct-sse-h2.body
 #### 7.6.4 h1 时序判定（必需）
 
 ```bash
-STATS=$(curl -sS -N --http1.1 --max-time 300 -o /tmp/yct-sse-h1.body \
+if ! STATS=$(curl -sS -N --http1.1 --max-time 300 -o /tmp/yct-sse-h1.body \
   -H 'Content-Type: application/json' \
   "${AUTH_ARGS[@]}" \
   -d '{"locale":"zh-CN","messages":[{"role":"user","content":"请用 8 段、每段至少 80 字介绍雨城通，逐段输出。"}]}' \
   -w '%{http_version} %{time_starttransfer} %{time_total}' \
-  "$ORIGIN/api/assistant/chat")
+  "$ORIGIN/api/assistant/chat"); then
+  echo "FAIL: curl failed"
+  exit 1
+fi
 
 echo "$STATS"
-echo "$STATS" | awk '{printf "http_version=%s ttfb=%.3f total=%.3f\n",$1,$2,$3; exit !($1=="1.1" && $2 < $3*0.8)}'
-grep -c '^data:' /tmp/yct-sse-h1.body
+if ! echo "$STATS" | awk '{printf "http_version=%s ttfb=%.3f total=%.3f\n",$1,$2,$3; exit !($1=="1.1" && $2 < $3*0.8)}'; then
+  echo "FAIL: h1 protocol or ttfb/total ratio"
+  exit 1
+fi
+COUNT=$(grep -c '^data:' /tmp/yct-sse-h1.body || true)
+COUNT=${COUNT:-0}
+echo "data_events=$COUNT"
+if [ "$COUNT" -lt 3 ]; then
+  echo "FAIL: too few SSE data events"
+  exit 1
+fi
 ```
 
 通过条件：`http_version=1.1`、`ttfb < total * 0.8`、`data:` ≥ 3。
@@ -616,14 +713,24 @@ while kill -0 "$cpid" 2>/dev/null; do
   printf '%s %s\n' "$(date +%s.%N)" "$size" >> "$SIZE"
   sleep 0.2
 done
-wait "$cpid"
-curl_rc=$?
+if wait "$cpid"; then
+  curl_rc=0
+else
+  curl_rc=$?
+fi
 size=$(stat -c %s "$OUT" 2>/dev/null || echo 0)
 printf '%s %s\n' "$(date +%s.%N)" "$size" >> "$SIZE"
 
-awk 'NR>1 && $2>prev {grow++} {prev=$2} END {print "growth_events=" grow+0}' "$SIZE"
-grep -c '^data:' "$OUT"
+GROWTH=$(awk 'NR>1 && $2>prev {grow++} {prev=$2} END {print grow+0}' "$SIZE")
+COUNT=$(grep -c '^data:' "$OUT" || true)
+COUNT=${COUNT:-0}
+echo "growth_events=$GROWTH"
+echo "data_events=$COUNT"
 echo "curl_exit=$curl_rc"
+if [ "$GROWTH" -lt 2 ] || [ "$COUNT" -lt 3 ] || [ "$curl_rc" -ne 0 ]; then
+  echo "FAIL: SSE growth/data/curl"
+  exit 1
+fi
 ```
 
 通过条件：
@@ -678,7 +785,7 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 
 | 时间               | 动作                           | 责任人      | 验收                                                 | 回滚点           |
 | ------------------ | ------------------------------ | ----------- | ---------------------------------------------------- | ---------------- |
-| T-1                | #150a 合入 gzip/缓存改动       | #150a owner | 大 JSON 出现 `Content-Encoding`，公开 API 缓存头正确 | #150a 自己的备份 |
+| T-1                | #150a 新增独立 gzip/API 缓存 include；自己 `nginx -t && -s reload` 并留档 | #150a owner | 大 JSON 出现 `Content-Encoding`，公开 API 缓存头正确 | #150a 自己的备份 |
 | T0                 | 本手册 Stage 1 开 h2           | 本任务      | 7.1–7.5                                              | `http2-<ts>`     |
 | T0+30m             | SSE h2 + h1                    | 本任务      | 7.6                                                  | 同上             |
 | T+24h              | h2 占比、LCP/Load、h1 回退抽检 | 质量与发布  | 7.7 记录                                             | 同上             |
@@ -686,9 +793,9 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 
 文件所有权再确认：
 
-- #150a 改 `deploy/nginx/yct-root-locations.conf` 与生成的公开 API location；本任务**不碰**这些文件。
-- 本任务只改 vhost 与可选的 server 级 include；如果现场 vhost 没有 server 级 include，就只用面板开关，不为了放 `http2 on;` 去改 #150a 的片段。
-- upstream keepalive 需要改三处 `proxy_pass`，与 #150a 的文件重叠，**另开 issue/PR**，不并入本次。
+- #150a **只新增独立 gzip/API 缓存 include**（由现场已有 include 通配加载）；本任务不碰该 include，也不修改 `deploy/nginx/yct-root-locations.conf`。
+- 本任务只改 vhost 与 2.2 记录的实际 server 级 include 目录；如果现场没有可用的 server 级 include，就只用面板开关，不为了放 `http2 on;` 去改 #150a 的独立 include。
+- upstream keepalive 需要改 `deploy/nginx/yct-root-locations.conf` 三处 `proxy_pass`；它不与 #150a 的独立 include 重叠，但仍属共享片段变更，**另开 issue/PR**，不并入本次。
 
 ## 9. 实际可执行性判断（实验室证据）
 
@@ -700,19 +807,20 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 
 实测结果：
 
-| 场景                | 命令/配置                              | 结果                                                        |
-| ------------------- | -------------------------------------- | ----------------------------------------------------------- |
-| ALPN 正常           | `openssl s_client -alpn h2`            | `ALPN protocol: h2`                                         |
-| 未开 h2             | 同一命令                               | `No ALPN negotiated`；`%{http_version}` 为 `1.1`            |
-| `curl --http2` 回退 | 对未开 h2 的 server                    | 静默回退，首行 `HTTP/1.1 200`，必须看版本号                 |
-| h1 回退             | `curl --http1.1`                       | `HTTP/1.1 200`                                              |
-| OAuth 正常          | 完整转发头                             | `redirect_uri=https://localhost/auth/ldpass/callback`，PASS |
-| OAuth 断链          | Host 改写为 `127.0.0.1:13300` 且无 XFH | `redirect_uri=https://127.0.0.1:13300/...`，检查 FAIL       |
-| SSE h2 正常         | `X-Accel-Buffering: no`                | `ttfb=1.01`、`total=2.01`、`growth_events=2`                |
-| SSE h1 被缓冲       | `proxy_buffering on` + ignore 头       | `ttfb=2.01`、`total=2.01`、`growth_events=1`，检查 FAIL     |
-| SSE h1 正常         | `proxy_buffering off`                  | `ttfb=1.01`、`total=2.01`、`growth_events=2`                |
-| 源站头              | 直连 Node                              | `X-Accel-Buffering: no` 存在                                |
-| 经 Nginx 头         | 同一响应                               | `X-Accel-Buffering` 消失（Nginx 消费，不转发）              |
+| 场景                | 命令/配置                              | 结果                                                                 |
+| ------------------- | -------------------------------------- | -------------------------------------------------------------------- |
+| ALPN 正常           | `openssl s_client -alpn h2`            | `ALPN protocol: h2`                                                  |
+| 未开 h2             | 同一命令                               | `No ALPN negotiated`；`%{http_version}` 为 `1.1`                     |
+| `curl --http2` 回退 | 对未开 h2 的 server                    | 静默回退，首行 `HTTP/1.1 200`，必须看版本号                          |
+| h1 回退             | `curl --http1.1`                       | `HTTP/1.1 200`                                                       |
+| OAuth 正常          | 完整转发头，`YCT_PUBLIC_SITE_URL` 未设 | `redirect_uri=https://yct.test/auth/ldpass/callback`，PASS           |
+| OAuth 断链          | Host 改写为 `127.0.0.1:13300` 且无 XFH | `redirect_uri=https://127.0.0.1:13300/...`，检查 FAIL                |
+| SSE h2 正常         | `X-Accel-Buffering: no`                | `ttfb=0.26`、`total=1.51`、`growth_events=6`、`data=7`               |
+| SSE h2 + ignore 头  | `proxy_buffering on` + ignore 头       | `ttfb=0.26`、`total=1.51`、`growth_events=6`（h2 仍按块到达）        |
+| SSE h1 被缓冲       | `proxy_buffering on` + ignore 头       | `ttfb=1.51`、`total=1.51`、`growth_events=1`，检查 FAIL              |
+| SSE h1 正常         | `proxy_buffering off`                  | `ttfb=0.26`、`total=1.51`、`growth_events=6`、`data=7`               |
+| 源站头              | 直连 Node                              | `X-Accel-Buffering: no` 存在                                         |
+| 经 Nginx 头         | 同一响应                               | `X-Accel-Buffering` 消失（Nginx 消费，不转发）                       |
 
 结论：
 
@@ -725,11 +833,13 @@ SSE h1：ttfb=<>, total=<>, growth=<>, data=<>
 
 - [ ] 确认 PR 只新增本文档与一行索引，未改 `deploy/nginx/yct-root-locations.conf`、未改应用代码。
 - [ ] 确认分支名为可读英文短语（`docs/nginx-http2-alpn-runbook`），未自动 merge。
-- [ ] 确认 #150a 已先验收 gzip，再进入 h2 窗口。
-- [ ] 按第 2 节做只读核对，保存 `nginx -T` 快照与 vhost 哈希。
+- [ ] 确认 #150a 只新增独立 gzip/API 缓存 include，已自跑 `nginx -t && -s reload` 并留档；本任务未重复 reload。
+- [ ] 按第 2 节做只读核对，保存 `nginx -T` 快照、vhost 哈希、实际 include 目录，以及 `YCT_PUBLIC_SITE_URL` 是否设置。
 - [ ] 按第 3 节执行，保存 `nginx -t` 输出与 reload 时间。
+- [ ] 按第 7.5 节同时检查 `redirect_uri` 与 `Set-Cookie ... Secure`；不要只看 `redirect_uri`。
+- [ ] 按第 7.6 节用 `bash -e` 跑 h2 与 h1，确认退出码为 0，而不是只看输出。
 - [ ] 按第 7.7 节填写台账，附 ALPN、`%{http_version}`、OAuth `redirect_uri`、SSE h2/h1 四项原始输出。
-- [ ] 确认回滚备份可读，回滚命令已由执行人复述。
+- [ ] 确认回滚备份可读，回滚命令已由执行人复述；确认 `proxy` 与 `vhost\extension` 两个候选目录都被覆盖。
 - [ ] 把「证书续期后 24h 巡检」加入运维日历/巡检任务。
 
 ## 11. 参考
