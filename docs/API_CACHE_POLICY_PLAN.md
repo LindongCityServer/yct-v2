@@ -199,7 +199,7 @@ GET /api/map/poi-submission-images/abc.png
 
 #### 5.1 version 历史瓦片 1 年 immutable
 
-`apps/web/lib/map-history.ts:323` 的 version 历史瓦片仍为 `public, max-age=31536000, immutable`，超过本次 1 天新鲜度上限。该路径已由 `proxy.ts:47-50` 单独豁免；该值不由 #119 修改（#119 只加 `X-Content-Type-Options`），由后续 PR 处理，或记录产品例外二选一：
+`apps/web/lib/map-history.ts:323` 的 version 历史瓦片仍为 `public, max-age=31536000, immutable`，超过本次 1 天新鲜度上限。该路径已由 `proxy.ts:47-50` 单独豁免；历史瓦片 31536000 由后续 PR 或产品例外收敛，#119 只加 `X-Content-Type-Options`，未改 31536000。二选一：
 
 - 改为 `max-age=86400, immutable`，与本表一致；
 - 或在产品验收中明确记录“历史版本瓦片按版本不可变，允许超过 1 天”的例外。
