@@ -14,13 +14,22 @@ import type {
   TransportMode,
 } from '@yct/contracts';
 import type { TransitLineSummary, TransitOverview } from './legacy-transit';
+import { createStaleWhileRevalidateCache } from './server-cache';
 import { readTransitOverview } from './transit-data';
 import {
+  createTransitNetworkPlanningPointIndex,
   readTransitNetworkPlanningData,
   resolveTransitStationCoordinate,
   type TransitNetworkPlanningData,
   type TransitNetworkPlanningPoint,
+  type TransitNetworkPlanningPointIndex,
 } from './transit-network-planning-data';
+import {
+  collectNearbyCoordinateIndices,
+  createSpatialCoordinateGrid,
+  hasNearbyCoordinate,
+  type SpatialCoordinateGrid,
+} from './transit-spatial-grid';
 
 type TransitMode = Exclude<TransportMode, 'walk'>;
 
@@ -77,6 +86,41 @@ interface ScopeBuildContext {
   mode?: TransitMode;
   lines: TransitLineSummary[];
   planningData: TransitNetworkPlanningData;
+  planningIndex: PlanningAnalysisIndex;
+}
+
+interface PlanningAnalysisIndex {
+  pointLookup: TransitNetworkPlanningPointIndex;
+  points: TransitNetworkPlanningPoint[];
+  analyzedPoints: TransitNetworkPlanningPoint[];
+  roadPoints: TransitNetworkPlanningPoint[];
+  analyzedGrid: SpatialCoordinateGrid;
+}
+
+interface StationDemandEntry {
+  station: NetworkStation & { coordinates: [number, number] };
+  nearbyPlaceCount: number;
+  demandProxyScore: number;
+  leadingCategories: string[];
+}
+
+interface PlanningScopeScan {
+  locatedStations: Array<NetworkStation & { coordinates: [number, number] }>;
+  analyzedPoints: TransitNetworkPlanningPoint[];
+  roadPoints: TransitNetworkPlanningPoint[];
+  coveredPointIds: Set<string>;
+  coveredPointPositions: Set<number>;
+  coveredRoadPositions: Set<number>;
+  stationDemand: StationDemandEntry[];
+  nearbyCountsByDefinition: Map<PlaceCategoryDefinition, number>;
+}
+
+interface NearbyPlaceSummary {
+  nearbyPositions: number[];
+  nearbyPlaceCount: number;
+  score: number;
+  counts: Map<TransitNetworkHealthPlaceCategory, number>;
+  definitionCounts: Map<PlaceCategoryDefinition, number>;
 }
 
 const placeCategoryDefinitions: PlaceCategoryDefinition[] = [
@@ -124,26 +168,121 @@ const placeCategoryDefinitions: PlaceCategoryDefinition[] = [
   },
 ];
 
+const definitionsBySourceCategory = new Map<string, PlaceCategoryDefinition[]>();
+for (const definition of placeCategoryDefinitions) {
+  for (const categoryId of definition.sourceCategoryIds) {
+    const definitions = definitionsBySourceCategory.get(categoryId);
+    if (definitions) {
+      definitions.push(definition);
+    } else {
+      definitionsBySourceCategory.set(categoryId, [definition]);
+    }
+  }
+}
+
+const definitionBySourceCategory = new Map(
+  placeCategoryDefinitions.flatMap((definition) =>
+    definition.sourceCategoryIds.map((categoryId) => [categoryId, definition] as const),
+  ),
+);
+
 const emptyPlanningData: TransitNetworkPlanningData = {
   points: [],
   sourceMessage: '地点数据不可用',
   staticSourceAvailable: false,
 };
 
+/** 规划地点源不可用且没有可降级的旧报告时抛出；接口层据此返回可重试的 5xx。 */
+export class TransitNetworkHealthPlanningUnavailableError extends Error {
+  readonly code = 'transit_network_health_planning_unavailable';
+  readonly retryable = true;
+
+  constructor(detail?: string) {
+    super(
+      detail
+        ? detail.startsWith('规划地点源暂不可用')
+          ? detail
+          : `规划地点源暂不可用：${detail}`
+        : '规划地点源暂不可用，请稍后重试。',
+    );
+    this.name = 'TransitNetworkHealthPlanningUnavailableError';
+  }
+}
+
+/** 报告级 SWR：5 分钟新鲜，之后 30 分钟仍可先返回旧值并后台刷新。 */
+const reportCache = createStaleWhileRevalidateCache<TransitNetworkHealthReport>(
+  5 * 60 * 1000,
+  30 * 60 * 1000,
+);
+
 export async function readTransitNetworkHealthReport(): Promise<TransitNetworkHealthReport> {
-  const [overview, planningData] = await Promise.all([
-    readTransitOverview(),
-    readTransitNetworkPlanningData().catch(() => emptyPlanningData),
-  ]);
-  return buildTransitNetworkHealthReport(overview, planningData);
+  return reportCache.read('transit-network-health', async () => {
+    const [overview, planningData] = await Promise.all([
+      readTransitOverview(),
+      readTransitNetworkPlanningData(),
+    ]);
+    if (!planningData.staticSourceAvailable && planningData.points.length === 0) {
+      // 规划源失败且没有任何本地地点时，空报告没有分析价值；
+      // 不写入报告缓存，让没有旧值的调用方拿到可重试错误，有旧值的 SWR 继续返回旧值。
+      throw new TransitNetworkHealthPlanningUnavailableError(planningData.sourceMessage);
+    }
+    return buildTransitNetworkHealthReportAsync(overview, planningData);
+  });
+}
+
+export function clearTransitNetworkHealthReportCache(): void {
+  reportCache.clear();
 }
 
 export function buildTransitNetworkHealthReport(
   overview: TransitOverview,
   planningData: TransitNetworkPlanningData = emptyPlanningData,
 ): TransitNetworkHealthReport {
-  const allStats = buildScopeStats({ lines: overview.lines, planningData });
-  const modes = buildModeStats(overview, planningData);
+  const planningIndex = createPlanningAnalysisIndex(planningData.points);
+  const allStats = buildScopeStats({ lines: overview.lines, planningData, planningIndex });
+  const modes = buildModeStats(overview, planningData, planningIndex);
+  return assembleReport(overview, planningData, allStats, modes);
+}
+
+/**
+ * 报告缓存刷新专用：按 scope 分批计算，并在批次之间让出事件循环。
+ * 计算结果与同步版本逐字段一致，但单个 scope 的长计算不会连续占满事件循环，
+ * 让 stale 窗口内的请求仍能及时拿到旧报告。
+ */
+export async function buildTransitNetworkHealthReportAsync(
+  overview: TransitOverview,
+  planningData: TransitNetworkPlanningData = emptyPlanningData,
+): Promise<TransitNetworkHealthReport> {
+  const planningIndex = createPlanningAnalysisIndex(planningData.points);
+  await yieldToEventLoop();
+  const allStats = buildScopeStats({ lines: overview.lines, planningData, planningIndex });
+
+  const profileByMode = new Map(overview.modeProfiles?.map((profile) => [profile.mode, profile]));
+  const summaryByMode = new Map(overview.summary.map((summary) => [summary.mode, summary]));
+  const modes: TransitNetworkHealthModeStats[] = [];
+  for (const mode of resolveModeOrder(overview, profileByMode)) {
+    await yieldToEventLoop();
+    modes.push(
+      buildModeStatsEntry({
+        overview,
+        planningData,
+        planningIndex,
+        mode,
+        profileByMode,
+        summaryByMode,
+      }),
+    );
+  }
+  await yieldToEventLoop();
+  return assembleReport(overview, planningData, allStats, modes);
+}
+
+function assembleReport(
+  overview: TransitOverview,
+  planningData: TransitNetworkPlanningData,
+  allStats: TransitNetworkHealthScopeStats,
+  modes: TransitNetworkHealthModeStats[],
+): TransitNetworkHealthReport {
   return {
     ...allStats,
     analyzedAt: new Date().toISOString(),
@@ -154,33 +293,82 @@ export function buildTransitNetworkHealthReport(
   };
 }
 
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+function createPlanningAnalysisIndex(points: TransitNetworkPlanningPoint[]): PlanningAnalysisIndex {
+  const analyzedPoints = points.filter((point) =>
+    point.categoryId ? definitionBySourceCategory.has(point.categoryId) : false,
+  );
+  const roadPoints = points.filter((point) => point.categoryId === 'road');
+  return {
+    pointLookup: createTransitNetworkPlanningPointIndex(points),
+    points,
+    analyzedPoints,
+    roadPoints,
+    analyzedGrid: createSpatialCoordinateGrid(
+      analyzedPoints.map((point) => point.coordinates),
+      catchmentRadius,
+    ),
+  };
+}
+
 function buildModeStats(
   overview: TransitOverview,
   planningData: TransitNetworkPlanningData,
+  planningIndex: PlanningAnalysisIndex,
 ): TransitNetworkHealthModeStats[] {
   const profileByMode = new Map(overview.modeProfiles?.map((profile) => [profile.mode, profile]));
   const summaryByMode = new Map(overview.summary.map((summary) => [summary.mode, summary]));
-  const modes = Array.from(new Set(overview.lines.map((line) => line.mode))).sort((left, right) => {
+
+  return resolveModeOrder(overview, profileByMode).map((mode) =>
+    buildModeStatsEntry({
+      overview,
+      planningData,
+      planningIndex,
+      mode,
+      profileByMode,
+      summaryByMode,
+    }),
+  );
+}
+
+function resolveModeOrder(
+  overview: TransitOverview,
+  profileByMode: Map<string, NonNullable<TransitOverview['modeProfiles']>[number]>,
+): TransitMode[] {
+  return Array.from(new Set(overview.lines.map((line) => line.mode))).sort((left, right) => {
     const leftOrder = profileByMode.get(left)?.sortOrder ?? Number.MAX_SAFE_INTEGER;
     const rightOrder = profileByMode.get(right)?.sortOrder ?? Number.MAX_SAFE_INTEGER;
     return leftOrder - rightOrder || left.localeCompare(right);
   });
+}
 
-  return modes.map((mode) => {
-    const profile = profileByMode.get(mode);
-    const defaults = defaultModePresentation(mode);
-    return {
-      ...buildScopeStats({
-        mode,
-        lines: overview.lines.filter((line) => line.mode === mode),
-        planningData,
-      }),
-      mode,
-      label: profile?.label ?? summaryByMode.get(mode)?.label ?? defaults.label,
-      color: profile?.color ?? defaults.color,
-      icon: profile?.icon ?? defaults.icon,
-    };
-  });
+function buildModeStatsEntry(input: {
+  overview: TransitOverview;
+  planningData: TransitNetworkPlanningData;
+  planningIndex: PlanningAnalysisIndex;
+  mode: TransitMode;
+  profileByMode: Map<string, NonNullable<TransitOverview['modeProfiles']>[number]>;
+  summaryByMode: Map<string, TransitOverview['summary'][number]>;
+}): TransitNetworkHealthModeStats {
+  const profile = input.profileByMode.get(input.mode);
+  const defaults = defaultModePresentation(input.mode);
+  return {
+    ...buildScopeStats({
+      mode: input.mode,
+      lines: input.overview.lines.filter((line) => line.mode === input.mode),
+      planningData: input.planningData,
+      planningIndex: input.planningIndex,
+    }),
+    mode: input.mode,
+    label: profile?.label ?? input.summaryByMode.get(input.mode)?.label ?? defaults.label,
+    color: profile?.color ?? defaults.color,
+    icon: profile?.icon ?? defaults.icon,
+  };
 }
 
 function buildScopeStats(input: ScopeBuildContext): TransitNetworkHealthScopeStats {
@@ -218,10 +406,14 @@ function buildScopeStats(input: ScopeBuildContext): TransitNetworkHealthScopeSta
       station.modes.add(line.mode);
       station.operators.add(operator);
       station.lineIds.add(line.id);
-      station.coordinates ??= resolveTransitStationCoordinate(input.planningData, {
-        mode: line.mode,
-        stop,
-      });
+      station.coordinates ??= resolveTransitStationCoordinate(
+        input.planningData,
+        {
+          mode: line.mode,
+          stop,
+        },
+        input.planningIndex.pointLookup,
+      );
       operatorTopology.stationKeys.add(station.key);
 
       if (previousStationKey && previousStationKey !== station.key) {
@@ -263,8 +455,9 @@ function buildScopeStats(input: ScopeBuildContext): TransitNetworkHealthScopeSta
     (segment) => segment.lineIds.size > 1,
   ).length;
   const operating = buildOperatingStats(input.lines, serviceWindows);
-  const spatial = buildSpatialStats(stations, segments, input.planningData.points);
-  const planning = buildPlanningStats(stations, input.planningData.points);
+  const planningScan = buildPlanningScopeScan(stations, input.planningIndex);
+  const spatial = buildSpatialStats(stations, segments, planningScan);
+  const planning = buildPlanningStats(planningScan, input.planningIndex);
 
   return {
     lineCount: input.lines.length,
@@ -287,7 +480,7 @@ function buildScopeStats(input: ScopeBuildContext): TransitNetworkHealthScopeSta
       stations,
       segments,
       serviceWindows,
-      planningPoints: input.planningData.points,
+      planningScan,
       sharedSegmentCount,
       stationIdentityFallbackCount,
       incompleteLineCount,
@@ -296,6 +489,107 @@ function buildScopeStats(input: ScopeBuildContext): TransitNetworkHealthScopeSta
       planning,
     }),
   };
+}
+
+function buildPlanningScopeScan(
+  stations: Map<string, NetworkStation>,
+  planningIndex: PlanningAnalysisIndex,
+): PlanningScopeScan {
+  const locatedStations = Array.from(stations.values()).filter(
+    (station): station is NetworkStation & { coordinates: [number, number] } =>
+      Boolean(station.coordinates),
+  );
+  const stationGrid = createSpatialCoordinateGrid(
+    locatedStations.map((station) => station.coordinates),
+    catchmentRadius,
+  );
+  const coveredPointIds = new Set<string>();
+  const coveredPointPositions = new Set<number>();
+  const nearbyCountsByDefinition = new Map<PlaceCategoryDefinition, number>();
+  const stationDemand = locatedStations.map((station) => {
+    const summary = summarizeNearbyPlaces(planningIndex, station.coordinates);
+    for (const position of summary.nearbyPositions) {
+      coveredPointIds.add(planningIndex.analyzedPoints[position].id);
+      coveredPointPositions.add(position);
+    }
+    for (const [definition, count] of summary.definitionCounts) {
+      nearbyCountsByDefinition.set(
+        definition,
+        (nearbyCountsByDefinition.get(definition) ?? 0) + count,
+      );
+    }
+    return {
+      station,
+      nearbyPlaceCount: summary.nearbyPlaceCount,
+      demandProxyScore: roundMetric(summary.score),
+      leadingCategories: leadingCategoryLabels(summary.counts),
+    };
+  });
+  const coveredRoadPositions = new Set<number>();
+  planningIndex.roadPoints.forEach((point, position) => {
+    if (hasNearbyCoordinate(stationGrid, point.coordinates, catchmentRadius)) {
+      coveredRoadPositions.add(position);
+    }
+  });
+
+  return {
+    locatedStations,
+    analyzedPoints: planningIndex.analyzedPoints,
+    roadPoints: planningIndex.roadPoints,
+    coveredPointIds,
+    coveredPointPositions,
+    coveredRoadPositions,
+    stationDemand,
+    nearbyCountsByDefinition,
+  };
+}
+
+function summarizeNearbyPlaces(
+  planningIndex: PlanningAnalysisIndex,
+  coordinate: [number, number],
+): NearbyPlaceSummary {
+  const nearbyPositions = collectNearbyCoordinateIndices(
+    planningIndex.analyzedGrid,
+    coordinate,
+    catchmentRadius,
+  );
+  const counts = new Map<TransitNetworkHealthPlaceCategory, number>();
+  const definitionCounts = new Map<PlaceCategoryDefinition, number>();
+  let score = 0;
+  for (const position of nearbyPositions) {
+    const point = planningIndex.analyzedPoints[position];
+    const definition = point.categoryId
+      ? definitionBySourceCategory.get(point.categoryId)
+      : undefined;
+    if (!definition) {
+      continue;
+    }
+    counts.set(definition.category, (counts.get(definition.category) ?? 0) + 1);
+    score += definition.demandWeight;
+    for (const matchedDefinition of point.categoryId
+      ? (definitionsBySourceCategory.get(point.categoryId) ?? [])
+      : []) {
+      definitionCounts.set(matchedDefinition, (definitionCounts.get(matchedDefinition) ?? 0) + 1);
+    }
+  }
+  return {
+    nearbyPositions,
+    nearbyPlaceCount: nearbyPositions.length,
+    score,
+    counts,
+    definitionCounts,
+  };
+}
+
+function leadingCategoryLabels(counts: Map<TransitNetworkHealthPlaceCategory, number>): string[] {
+  return Array.from(counts.entries())
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 2)
+    .map(
+      ([category]) =>
+        placeCategoryDefinitions.find((definition) => definition.category === category)?.label,
+    )
+    .filter((label): label is string => Boolean(label));
 }
 
 function connectNetwork(
@@ -400,27 +694,18 @@ function buildOperatingStats(
 function buildSpatialStats(
   stations: Map<string, NetworkStation>,
   segments: Map<string, NetworkSegment>,
-  points: TransitNetworkPlanningPoint[],
+  scan: PlanningScopeScan,
 ): TransitNetworkHealthSpatialStats {
-  const locatedStations = Array.from(stations.values()).filter((station) => station.coordinates);
   const locatedSegments = Array.from(segments.values()).filter(
     (segment): segment is NetworkSegment & { distance: number } => segment.distance !== undefined,
   );
-  const roadPoints = points.filter((point) => point.categoryId === 'road');
-  const coveredRoadNodeCount = roadPoints.filter((point) =>
-    locatedStations.some(
-      (station) =>
-        station.coordinates &&
-        coordinateDistance(station.coordinates, point.coordinates) <= catchmentRadius,
-    ),
-  ).length;
-  const coordinates = locatedStations
-    .map((station) => station.coordinates)
-    .filter((coordinate): coordinate is [number, number] => Boolean(coordinate));
+  const roadPoints = scan.roadPoints;
+  const coveredRoadNodeCount = scan.coveredRoadPositions.size;
+  const coordinates = scan.locatedStations.map((station) => station.coordinates);
 
   return {
-    locatedStationCount: locatedStations.length,
-    stationLocationCoverageRate: roundMetric(safeRatio(locatedStations.length, stations.size)),
+    locatedStationCount: scan.locatedStations.length,
+    stationLocationCoverageRate: roundMetric(safeRatio(scan.locatedStations.length, stations.size)),
     locatedSegmentCount: locatedSegments.length,
     approximateRouteLength: roundMetric(
       locatedSegments.reduce((total, segment) => total + segment.distance, 0),
@@ -436,98 +721,41 @@ function buildSpatialStats(
 }
 
 function buildPlanningStats(
-  stations: Map<string, NetworkStation>,
-  points: TransitNetworkPlanningPoint[],
+  scan: PlanningScopeScan,
+  planningIndex: PlanningAnalysisIndex,
 ): TransitNetworkHealthPlanningStats {
-  const locatedStations = Array.from(stations.values()).filter(
-    (station): station is NetworkStation & { coordinates: [number, number] } =>
-      Boolean(station.coordinates),
-  );
-  const definitionBySourceCategory = new Map(
-    placeCategoryDefinitions.flatMap((definition) =>
-      definition.sourceCategoryIds.map((categoryId) => [categoryId, definition] as const),
-    ),
-  );
-  const analyzedPoints = points.filter((point) =>
-    point.categoryId ? definitionBySourceCategory.has(point.categoryId) : false,
-  );
+  const analyzedPoints = planningIndex.analyzedPoints;
+  const coveredPointIds = scan.coveredPointIds;
   const demandWeightByPointId = new Map(
     analyzedPoints.map((point) => [
       point.id,
       point.categoryId ? (definitionBySourceCategory.get(point.categoryId)?.demandWeight ?? 0) : 0,
     ]),
   );
-  const coveredPointIds = new Set(
-    analyzedPoints
-      .filter((point) =>
-        locatedStations.some(
-          (station) =>
-            coordinateDistance(station.coordinates, point.coordinates) <= catchmentRadius,
-        ),
-      )
-      .map((point) => point.id),
-  );
-  const stationDemand = locatedStations.map((station) => {
-    const nearbyPoints = analyzedPoints.filter(
-      (point) => coordinateDistance(station.coordinates, point.coordinates) <= catchmentRadius,
-    );
-    const counts = new Map<TransitNetworkHealthPlaceCategory, number>();
-    let score = 0;
-    for (const point of nearbyPoints) {
-      const definition = point.categoryId
-        ? definitionBySourceCategory.get(point.categoryId)
-        : undefined;
-      if (!definition) {
-        continue;
+  const categoryTotals = new Map<
+    PlaceCategoryDefinition,
+    { placeCount: number; coveredPlaceCount: number }
+  >();
+  for (const point of analyzedPoints) {
+    for (const definition of point.categoryId
+      ? (definitionsBySourceCategory.get(point.categoryId) ?? [])
+      : []) {
+      const totals = categoryTotals.get(definition) ?? { placeCount: 0, coveredPlaceCount: 0 };
+      totals.placeCount += 1;
+      if (coveredPointIds.has(point.id)) {
+        totals.coveredPlaceCount += 1;
       }
-      counts.set(definition.category, (counts.get(definition.category) ?? 0) + 1);
-      score += definition.demandWeight;
+      categoryTotals.set(definition, totals);
     }
-    return {
-      station,
-      nearbyPlaceCount: nearbyPoints.length,
-      demandProxyScore: roundMetric(score),
-      leadingCategories: Array.from(counts.entries())
-        .sort((left, right) => right[1] - left[1])
-        .slice(0, 2)
-        .map(
-          ([category]) =>
-            placeCategoryDefinitions.find((definition) => definition.category === category)?.label,
-        )
-        .filter((label): label is string => Boolean(label)),
-    };
-  });
+  }
   const potentialDemandHotspots = selectPotentialDemandHotspots(
     analyzedPoints.map((centerPoint) => {
-      const nearbyPoints = analyzedPoints.filter(
-        (point) =>
-          coordinateDistance(centerPoint.coordinates, point.coordinates) <= catchmentRadius,
-      );
-      const counts = new Map<TransitNetworkHealthPlaceCategory, number>();
-      let score = 0;
-      for (const point of nearbyPoints) {
-        const definition = point.categoryId
-          ? definitionBySourceCategory.get(point.categoryId)
-          : undefined;
-        if (!definition) {
-          continue;
-        }
-        score += definition.demandWeight;
-        counts.set(definition.category, (counts.get(definition.category) ?? 0) + 1);
-      }
+      const summary = summarizeNearbyPlaces(planningIndex, centerPoint.coordinates);
       return {
         point: centerPoint,
-        nearbyPlaceCount: nearbyPoints.length,
-        demandProxyScore: roundMetric(score),
-        leadingCategories: Array.from(counts.entries())
-          .sort((left, right) => right[1] - left[1])
-          .slice(0, 2)
-          .map(
-            ([category]) =>
-              placeCategoryDefinitions.find((definition) => definition.category === category)
-                ?.label,
-          )
-          .filter((label): label is string => Boolean(label)),
+        nearbyPlaceCount: summary.nearbyPlaceCount,
+        demandProxyScore: roundMetric(summary.score),
+        leadingCategories: leadingCategoryLabels(summary.counts),
         servedByNetwork: coveredPointIds.has(centerPoint.id),
       };
     }),
@@ -542,7 +770,7 @@ function buildPlanningStats(
   );
 
   return {
-    sourcePlaceCount: points.length,
+    sourcePlaceCount: planningIndex.points.length,
     analyzedPlaceCount: analyzedPoints.length,
     coveredPlaceCount: coveredPointIds.size,
     placeCoverageRate: roundMetric(safeRatio(coveredPointIds.size, analyzedPoints.length)),
@@ -550,34 +778,21 @@ function buildPlanningStats(
     attainedDemandProxyScore: roundMetric(attainedDemandProxyScore),
     demandAttainmentRate: roundMetric(safeRatio(attainedDemandProxyScore, totalDemandProxyScore)),
     averageDemandProxyScore: roundMetric(
-      average(stationDemand.map((station) => station.demandProxyScore)),
+      average(scan.stationDemand.map((station) => station.demandProxyScore)),
     ),
     placeCategories: placeCategoryDefinitions.map((definition) => {
-      const categoryPoints = analyzedPoints.filter((point) =>
-        point.categoryId ? definition.sourceCategoryIds.includes(point.categoryId) : false,
-      );
-      const coveredPlaceCount = categoryPoints.filter((point) =>
-        coveredPointIds.has(point.id),
-      ).length;
-      const nearbyCount = stationDemand.reduce((total, station) => {
-        const nearbyCategoryCount = analyzedPoints.filter(
-          (point) =>
-            Boolean(point.categoryId && definition.sourceCategoryIds.includes(point.categoryId)) &&
-            station.station.coordinates &&
-            coordinateDistance(station.station.coordinates, point.coordinates) <= catchmentRadius,
-        ).length;
-        return total + nearbyCategoryCount;
-      }, 0);
+      const totals = categoryTotals.get(definition) ?? { placeCount: 0, coveredPlaceCount: 0 };
+      const nearbyCount = scan.nearbyCountsByDefinition.get(definition) ?? 0;
       return {
         category: definition.category,
         label: definition.label,
-        placeCount: categoryPoints.length,
-        coveredPlaceCount,
-        coverageRate: roundMetric(safeRatio(coveredPlaceCount, categoryPoints.length)),
-        nearbyPlacesPerStation: roundMetric(safeRatio(nearbyCount, locatedStations.length)),
+        placeCount: totals.placeCount,
+        coveredPlaceCount: totals.coveredPlaceCount,
+        coverageRate: roundMetric(safeRatio(totals.coveredPlaceCount, totals.placeCount)),
+        nearbyPlacesPerStation: roundMetric(safeRatio(nearbyCount, scan.locatedStations.length)),
       };
     }),
-    demandHotspots: stationDemand
+    demandHotspots: scan.stationDemand
       .filter((station) => station.nearbyPlaceCount > 0)
       .sort(
         (left, right) =>
@@ -635,7 +850,7 @@ function buildSuggestions(input: {
   stations: Map<string, NetworkStation>;
   segments: Map<string, NetworkSegment>;
   serviceWindows: Map<string, LineServiceWindow>;
-  planningPoints: TransitNetworkPlanningPoint[];
+  planningScan: PlanningScopeScan;
   sharedSegmentCount: number;
   stationIdentityFallbackCount: number;
   incompleteLineCount: number;
@@ -645,10 +860,6 @@ function buildSuggestions(input: {
 }): TransitNetworkHealthSuggestion[] {
   const suggestions: TransitNetworkHealthSuggestion[] = [];
   const lineById = new Map(input.lines.map((line) => [line.id, line]));
-  const locatedStations = Array.from(input.stations.values()).filter(
-    (station): station is NetworkStation & { coordinates: [number, number] } =>
-      Boolean(station.coordinates),
-  );
   const incompleteLines = input.lines.filter((line) => countLineSegments(line) === 0);
   const fallbackStations = Array.from(
     new Map(
@@ -955,7 +1166,8 @@ function buildSuggestions(input: {
       .slice(0, 2)
       .map((category) => category.label)
       .join('、');
-    const uncoveredPlaces = input.planningPoints
+    const uncoveredPlaces = input.planningScan.analyzedPoints
+      .filter((point, position) => !input.planningScan.coveredPointPositions.has(position))
       .map((point) => ({ point, definition: findPlaceCategoryDefinition(point.categoryId) }))
       .filter(
         (
@@ -963,12 +1175,7 @@ function buildSuggestions(input: {
         ): item is {
           point: TransitNetworkPlanningPoint;
           definition: PlaceCategoryDefinition;
-        } =>
-          Boolean(item.definition) &&
-          !locatedStations.some(
-            (station) =>
-              coordinateDistance(station.coordinates, item.point.coordinates) <= catchmentRadius,
-          ),
+        } => Boolean(item.definition),
       )
       .sort((left, right) => right.definition.demandWeight - left.definition.demandWeight);
     suggestions.push({
@@ -995,15 +1202,8 @@ function buildSuggestions(input: {
     input.spatial.roadNodeCoverageRate < 0.65
   ) {
     const uncoveredRoads = Array.from(
-      input.planningPoints
-        .filter(
-          (point) =>
-            point.categoryId === 'road' &&
-            !locatedStations.some(
-              (station) =>
-                coordinateDistance(station.coordinates, point.coordinates) <= catchmentRadius,
-            ),
-        )
+      input.planningScan.roadPoints
+        .filter((point, position) => !input.planningScan.coveredRoadPositions.has(position))
         .reduce((groups, point) => {
           const key = normalizeStationName(point.label);
           const group = groups.get(key) ?? { label: point.label, count: 0 };
@@ -1042,8 +1242,7 @@ function buildSuggestions(input: {
   ) {
     const demandTargetThreshold = Math.max(5, input.planning.averageDemandProxyScore * 1.7);
     const demandTargets = buildDemandSuggestionTargets(
-      input.stations,
-      input.planningPoints,
+      input.planningScan.stationDemand,
       demandTargetThreshold,
     );
     suggestions.push({
@@ -1210,55 +1409,20 @@ function findPlaceCategoryDefinition(
 }
 
 function buildDemandSuggestionTargets(
-  stations: Map<string, NetworkStation>,
-  points: TransitNetworkPlanningPoint[],
+  stationDemand: StationDemandEntry[],
   threshold: number,
 ): TransitNetworkHealthSuggestionTarget[] {
-  const analyzedPoints = points
-    .map((point) => ({ point, definition: findPlaceCategoryDefinition(point.categoryId) }))
-    .filter(
-      (
-        item,
-      ): item is {
-        point: TransitNetworkPlanningPoint;
-        definition: PlaceCategoryDefinition;
-      } => Boolean(item.definition),
-    );
-  return Array.from(stations.values())
-    .filter((station): station is NetworkStation & { coordinates: [number, number] } =>
-      Boolean(station.coordinates),
-    )
-    .map((station) => {
-      const nearbyPoints = analyzedPoints.filter(
-        ({ point }) =>
-          coordinateDistance(station.coordinates, point.coordinates) <= catchmentRadius,
-      );
-      const categoryCounts = new Map<string, number>();
-      let score = 0;
-      for (const { definition } of nearbyPoints) {
-        score += definition.demandWeight;
-        categoryCounts.set(definition.label, (categoryCounts.get(definition.label) ?? 0) + 1);
-      }
-      const leadingCategories = Array.from(categoryCounts.entries())
-        .sort((left, right) => right[1] - left[1])
-        .slice(0, 2)
-        .map(([label]) => label);
-      return {
-        station,
-        score: roundMetric(score),
-        nearbyPlaceCount: nearbyPoints.length,
-        leadingCategories,
-      };
-    })
-    .filter((item) => item.score >= threshold)
+  return [...stationDemand]
+    .filter((item) => item.demandProxyScore >= threshold)
     .sort(
       (left, right) =>
-        right.score - left.score || left.station.name.localeCompare(right.station.name, 'zh-CN'),
+        right.demandProxyScore - left.demandProxyScore ||
+        left.station.name.localeCompare(right.station.name, 'zh-CN'),
     )
     .map((item) => ({
       kind: 'station',
       label: item.station.name,
-      detail: `需求代理值 ${formatMetric(item.score)} · ${item.nearbyPlaceCount} 个周边地点 · ${item.leadingCategories.join('、')}`,
+      detail: `需求代理值 ${formatMetric(item.demandProxyScore)} · ${item.nearbyPlaceCount} 个周边地点 · ${item.leadingCategories.join('、')}`,
     }));
 }
 
