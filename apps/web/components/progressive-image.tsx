@@ -263,6 +263,31 @@ export function ProgressiveImage({
     src,
   ]);
 
+  // React 的 onError 只能覆盖 hydration 之后的失败；如果首屏变体在 hydration 前已经
+  // 404，浏览器会停在 broken image。挂载后补一次 complete && naturalWidth === 0 探测，
+  // 让 SSR 首屏失败也能切回原图。
+  useEffect(() => {
+    const image = imageRef.current;
+    if (!image || !image.complete || image.naturalWidth !== 0) {
+      return;
+    }
+
+    if (responsiveSrc && !responsiveFailed) {
+      setResponsiveFallbackSrc(src);
+      return;
+    }
+    if (optimizerSrc && foregroundSrc !== src && optimizerFallbackSrc !== src) {
+      setOptimizerFallbackSrc(src);
+    }
+  }, [
+    foregroundSrc,
+    optimizerFallbackSrc,
+    optimizerSrc,
+    responsiveFailed,
+    responsiveSrc,
+    src,
+  ]);
+
   return (
     <>
       <img

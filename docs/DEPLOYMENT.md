@@ -255,6 +255,8 @@ pnpm web:player-locations:run
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\deploy-yct-web.ps1 -TargetRoot C:\wwwroot\yct-v2
 ```
 
+`yct-image-variants-cache.conf` 的两段 `alias` 默认指向 `C:\wwwroot\yct-v2\apps\web\public\legacy-assets\__variants__\`；如果 `-TargetRoot` 不是 `C:\wwwroot\yct-v2`，部署前先同步修改这两段 alias，否则首页变体会全部 404。
+
 如果希望部署完成后直接启动：
 
 ```powershell

@@ -46,8 +46,19 @@ console.log(`存在变体：${variantUrl}`);
 console.log(`缺失变体：${missingUrl}`);
 
 const errors = [];
-const existing = await head(variantUrl);
+let existing;
+let missing;
+try {
+  existing = await head(variantUrl);
+  missing = await head(missingUrl);
+} catch (error) {
+  console.error('');
+  console.error(`验收失败：${error.message}`);
+  process.exit(1);
+}
+
 const variantCacheControl = existing.headers['cache-control'] ?? '';
+const variantExpires = existing.headers.expires ?? '';
 if (existing.status !== 200) {
   errors.push(`存在变体应返回 200，实际 ${existing.status}`);
 }
@@ -60,8 +71,10 @@ if (!/immutable/i.test(variantCacheControl)) {
 if (/no-store/i.test(variantCacheControl)) {
   errors.push(`存在变体不应带 no-store：${variantCacheControl}`);
 }
+if (variantExpires) {
+  errors.push(`存在变体不应带 Expires（已移除 expires 1y）：${variantExpires}`);
+}
 
-const missing = await head(missingUrl);
 const missingCacheControl = missing.headers['cache-control'] ?? '';
 if (missing.status !== 404) {
   errors.push(`缺失变体应返回 404，实际 ${missing.status}`);
@@ -74,7 +87,9 @@ if (/max-age=31536000|immutable/i.test(missingCacheControl)) {
 }
 
 console.log('');
-console.log(`200 检查：status=${existing.status} cache-control=${variantCacheControl || '(无)'}`);
+console.log(
+  `200 检查：status=${existing.status} cache-control=${variantCacheControl || '(无)'} expires=${variantExpires || '(无)'}`,
+);
 console.log(`404 检查：status=${missing.status} cache-control=${missingCacheControl || '(无)'}`);
 
 if (errors.length > 0) {
@@ -136,7 +151,10 @@ async function head(url) {
       encoding: 'utf8',
     }));
   } catch (error) {
-    throw new Error(`curl 请求失败：${url}\n${error.stderr ?? error.message}`);
+    const detail = String(error.stderr ?? error.message).trim();
+    throw new Error(
+      `无法访问 ${url}（curl 退出码 ${error.code ?? '未知'}）：${detail || '无输出'}`,
+    );
   }
 
   return parseHeaders(stdout);
@@ -146,7 +164,7 @@ function parseHeaders(text) {
   const lines = text.split(/\r?\n/);
   const statusLine = lines.find((line) => /^HTTP\//i.test(line));
   if (!statusLine) {
-    throw new Error(`无法解析 curl 响应：\n${text}`);
+    throw new Error(`无法解析 curl 响应：${text.slice(0, 300)}`);
   }
 
   const status = Number(statusLine.split(/\s+/)[1]);
