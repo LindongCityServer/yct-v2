@@ -70,4 +70,4 @@ if (stepSummaryPath) {
   appendFileSync(stepSummaryPath, `${lines.join('\n')}\n`);
 }
 
-if (failures.length) process.exit(1);
+if (failures.length) process.exitCode = 1;

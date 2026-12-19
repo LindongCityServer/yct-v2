@@ -239,29 +239,82 @@ const sampleModulePath = resolve(
 );
 const sampleModuleSource = readFileSync(sampleModulePath, 'utf8');
 /**
+ * 断言前先剥掉 `//` 与块注释：否则「注释里写着 loadOpenMapCityBundle('shenyang')」
+ * 会让断言假通过。字符串 / 模板串整体跳过，里面的内容不算注释。
+ */
+function stripComments(source: string): string {
+  let output = '';
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index]!;
+    const next = source[index + 1];
+    if (char === '/' && next === '/') {
+      const lineEnd = source.indexOf('\n', index);
+      index = lineEnd === -1 ? source.length : lineEnd;
+      continue;
+    }
+    if (char === '/' && next === '*') {
+      const blockEnd = source.indexOf('*/', index + 2);
+      index = blockEnd === -1 ? source.length : blockEnd + 2;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      let cursor = index + 1;
+      while (cursor < source.length) {
+        if (source[cursor] === '\\') {
+          cursor += 2;
+          continue;
+        }
+        if (source[cursor] === char) {
+          cursor += 1;
+          break;
+        }
+        cursor += 1;
+      }
+      output += source.slice(index, cursor);
+      index = cursor;
+      continue;
+    }
+    output += char;
+    index += 1;
+  }
+  return output;
+}
+const sampleModuleCode = stripComments(sampleModuleSource);
+/**
  * 示例线网的入口调用必须指向沈阳。参数在 prettier 下会被折行成
  * `loadOpenMapCityBundle(\n  'shenyang',\n…)`，所以断言要容忍换行，
  * 不能要求单行字面量（否则源码本身就被迫超过 printWidth 100）。
  */
 const shenyangCityBundleCall = /loadOpenMapCityBundle\(\s*'shenyang'/u;
 function callsShenyangCityBundle(source: string): boolean {
-  return shenyangCityBundleCall.test(source);
+  return shenyangCityBundleCall.test(stripComments(source));
 }
 check(
   '示例线网改由 OpenMap 沈阳城市项目构建（不再有 RMP 示例 URL / fetch）',
   callsShenyangCityBundle(sampleModuleSource) &&
-    !sampleModuleSource.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
-    !/fetch\(/u.test(sampleModuleSource),
+    !sampleModuleCode.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
+    !/fetch\(/u.test(sampleModuleCode),
 );
 // 反向用例：把入口城市改成非沈阳时必须失配，防止断言退化成「只要出现调用就通过」。
-const nonShenyangSampleSource = sampleModuleSource.replace(
+const nonShenyangSampleSource = sampleModuleCode.replace(
   shenyangCityBundleCall,
   "loadOpenMapCityBundle('beijing'",
 );
 check(
   '反向用例：示例线网入口不指向沈阳时断言必须失败',
-  nonShenyangSampleSource !== sampleModuleSource &&
-    !callsShenyangCityBundle(nonShenyangSampleSource),
+  nonShenyangSampleSource !== sampleModuleCode && !callsShenyangCityBundle(nonShenyangSampleSource),
+);
+// 回归用例：真实入参不是沈阳、沈阳调用只留在注释里时，断言必须失配（防止假通过）。
+const commentOnlySampleSource = [
+  "// 历史示例：await loadOpenMapCityBundle('shenyang');",
+  "/* await loadOpenMapCityBundle('shenyang') */",
+  "const bundle = await loadOpenMapCityBundle('beijing');",
+].join('\n');
+check(
+  '回归用例：沈阳调用只出现在注释里时断言必须失败',
+  commentOnlySampleSource.includes("loadOpenMapCityBundle('shenyang')") &&
+    !callsShenyangCityBundle(commentOnlySampleSource),
 );
 check(
   '示例线网返回 supplement（出入口/无障碍电梯站内资料）',
