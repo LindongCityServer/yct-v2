@@ -47,6 +47,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Content image variants
+        run: pnpm content:images:check
+
       - name: Metro and material checks
         run: pnpm metro:check
 
