@@ -2292,6 +2292,158 @@ body .material-symbols-outlined {
   box-shadow: var(--yct-shadow-sm);
 }
 
+/* 地图 SSR 骨架：尺寸与 .map-stage 共用变量，首屏先画出地图形状，再等客户端地图接管。 */
+.map-stage-skeleton {
+  position: relative;
+  display: block;
+  background: var(--yct-map-empty-background);
+}
+
+.map-skeleton-canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--yct-map-grid-primary) 1px, transparent 1px),
+    linear-gradient(90deg, var(--yct-map-grid-secondary) 1px, transparent 1px);
+  background-size: 64px 64px, 64px 64px;
+}
+
+.map-skeleton-tiles {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+}
+
+.map-skeleton-tile {
+  border: 1px solid color-mix(in srgb, var(--yct-color-border) 55%, transparent);
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 42%, transparent);
+  animation: map-skeleton-pulse 2.4s ease-in-out infinite;
+}
+
+.map-skeleton-tile:nth-child(2n) {
+  animation-delay: 0.25s;
+}
+
+.map-skeleton-tile:nth-child(3n) {
+  animation-delay: 0.5s;
+}
+
+.map-skeleton-toolbar,
+.map-skeleton-hud {
+  position: absolute;
+  display: flex;
+  gap: var(--yct-space-2);
+}
+
+.map-skeleton-toolbar {
+  top: var(--yct-space-4);
+  left: var(--yct-space-4);
+}
+
+.map-skeleton-hud {
+  left: 50%;
+  bottom: var(--yct-space-6);
+  transform: translateX(-50%);
+}
+
+.map-skeleton-sidebar {
+  position: absolute;
+  top: var(--yct-space-4);
+  right: var(--yct-space-4);
+  display: grid;
+  gap: var(--yct-space-2);
+  width: min(260px, 28vw);
+  padding: var(--yct-space-3);
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-lg);
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 88%, transparent);
+  box-shadow: var(--yct-shadow-sm);
+}
+
+.map-skeleton-pill,
+.map-skeleton-line,
+.map-skeleton-card {
+  display: block;
+  border-radius: var(--yct-radius-sm);
+  background: color-mix(in srgb, var(--yct-color-text-muted) 18%, transparent);
+  animation: map-skeleton-pulse 2.4s ease-in-out infinite;
+}
+
+.map-skeleton-pill {
+  width: 132px;
+  height: 34px;
+  border-radius: 999px;
+}
+
+.map-skeleton-pill-short {
+  width: 84px;
+}
+
+.map-skeleton-pill-hud {
+  width: 220px;
+  height: 40px;
+}
+
+.map-skeleton-line {
+  height: 12px;
+}
+
+.map-skeleton-line-title {
+  width: 62%;
+  height: 16px;
+}
+
+.map-skeleton-line-short {
+  width: 44%;
+}
+
+.map-skeleton-card {
+  height: 64px;
+}
+
+.map-skeleton-status {
+  position: absolute;
+  left: var(--yct-space-4);
+  bottom: var(--yct-space-4);
+  margin: 0;
+  padding: var(--yct-space-2) var(--yct-space-3);
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background: color-mix(in srgb, var(--yct-color-surface-panel) 92%, transparent);
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-13);
+  box-shadow: var(--yct-shadow-sm);
+}
+
+@keyframes map-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 0.78;
+  }
+}
+
+@media (max-width: 760px) {
+  .map-skeleton-sidebar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-skeleton-pill,
+  .map-skeleton-line,
+  .map-skeleton-card,
+  .map-skeleton-tile {
+    animation: none;
+  }
+}
+
 .map-viewport {
   position: relative;
   overflow: hidden;

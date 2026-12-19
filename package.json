@@ -34,6 +34,7 @@
     "poi:image-cache:check": "tsx --test scripts/checks/verify-poi-submission-image-cache.test.ts",
     "map:measure:check": "tsx --test scripts/checks/verify-map-measure.mjs",
     "map:route-plan:check": "tsx --test scripts/checks/verify-map-route-plan-scoring.ts",
+    "map:ssr-shell:check": "tsx --test scripts/checks/verify-map-ssr-shell.tsx scripts/checks/verify-map-ssr-shell-standalone.tsx",
     "map:history:check": "tsx --test scripts/checks/verify-map-history.ts",
     "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",

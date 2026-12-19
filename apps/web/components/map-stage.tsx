@@ -57,6 +57,11 @@ import {
   type MapHistoryNotice,
 } from '../lib/map-history';
 import { buildProgressiveImageOptimizerSrc } from '../lib/progressive-image-source';
+import {
+  buildMapTileUrl,
+  getMapTileZoom,
+  mapTileSize,
+} from '../lib/map-tile-coordinates';
 import { buildExploreCandidates, pickExploreCandidate } from '../lib/random-explore';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
 import { publishAssistantPageContext } from '../lib/client-assistant-page-context';
@@ -848,7 +853,7 @@ function isRouteTransportMode(mode: string): mode is RouteTransportMode {
   return routeTransportModeOptions.some((option) => option.mode === mode);
 }
 
-const tileSize = 256;
+const tileSize = mapTileSize;
 const LazyMap3DView = dynamic(() => import('./map-3d-scene').then((module) => module.Map3DView), {
   ssr: false,
 });
@@ -1866,7 +1871,7 @@ export function MapStage() {
   const tileBaseUrl = currentTileTemplate ? getTileBaseUrl(currentTileTemplate) : '';
   const markerIconBaseUrl = markerResponse?.iconBaseUrl ?? tileBaseUrl;
   const tilesVisible = browseMode === 'satellite' || activeHistoryVersion !== null;
-  const activeTileZoom = getTileZoom(mapView.zoom);
+  const activeTileZoom = getMapTileZoom(mapView.zoom);
   const regionIndex = useMemo(() => buildUnminedRegionIndex(regionResponse), [regionResponse]);
 
   const applyMapHistoryUrl = useCallback((versionId: string | null, view: MapView) => {
@@ -13168,7 +13173,7 @@ function buildVisibleTiles(
   }
 
   const viewScale = getScale(view.zoom);
-  const tileZoom = options?.tileZoom ?? getTileZoom(view.zoom);
+  const tileZoom = options?.tileZoom ?? getMapTileZoom(view.zoom);
   const tileScale = getScale(tileZoom);
   const tileDisplaySize = tileSize * (viewScale / tileScale);
   const worldMinX = view.centerX - size.width / (2 * viewScale);
@@ -13194,7 +13199,7 @@ function buildVisibleTiles(
         id: options?.versionId
           ? buildMapHistoryTileCacheKey(options.versionId, tileZoom, tileX, tileZ)
           : `${tileZoom}:${tileX}:${tileZ}`,
-        url: buildTileUrl(tileTemplate, tileZoom, tileX, tileZ),
+        url: buildMapTileUrl(tileTemplate, tileZoom, tileX, tileZ),
         left:
           size.width / 2 + (tileX * tileSize * viewScale) / tileScale - view.centerX * viewScale,
         top:
@@ -13283,15 +13288,6 @@ function hasRegion(regionIndex: UnminedRegionIndex, x: number, z: number): boole
 
 function getRegionKey(x: number, z: number): string {
   return `${x}:${z}`;
-}
-
-function buildTileUrl(template: string, zoom: number, tileX: number, tileZ: number): string {
-  return template
-    .replaceAll('{z}', String(zoom))
-    .replaceAll('{xd}', String(Math.floor(tileX / 10)))
-    .replaceAll('{yd}', String(Math.floor(tileZ / 10)))
-    .replaceAll('{x}', String(tileX))
-    .replaceAll('{y}', String(tileZ));
 }
 
 function projectPointMarkers(
@@ -15617,10 +15613,6 @@ function getMidpoint(left: ActivePointer, right: ActivePointer): ActivePointer {
 
 function clampZoom(zoom: number): number {
   return Math.max(mapDefaults.minZoom, Math.min(mapDefaults.maxZoom, zoom));
-}
-
-function getTileZoom(zoom: number): number {
-  return Math.max(mapDefaults.minZoom, Math.min(mapDefaults.maxZoom, Math.round(zoom)));
 }
 
 function clamp(value: number, min: number, max: number): number {
