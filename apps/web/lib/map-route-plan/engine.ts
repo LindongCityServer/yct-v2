@@ -6331,7 +6331,7 @@ export function shouldUseRoadGraphForTransitMode(mode: RouteTransportMode): bool
   return mode === 'bus' || mode === 'coach';
 }
 
-function findRoadRouteBetweenCoordinates(
+export function findRoadRouteBetweenCoordinates(
   origin: [number, number],
   destination: [number, number],
   graph: RoadRouteGraph,
