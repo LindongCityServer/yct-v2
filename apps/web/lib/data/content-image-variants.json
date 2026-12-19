@@ -1,0 +1,225 @@
+{
+  "generatedAt": "2026-12-19T06:11:42.166Z",
+  "widths": [
+    32,
+    160,
+    320,
+    390,
+    720,
+    768,
+    1080,
+    1440
+  ],
+  "sources": {
+    "/legacy-assets/data/content_banner/155路3月时刻表.jpg": {
+      "hash": "76cf9ef4",
+      "width": 865,
+      "height": 505,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/155路3月时刻表.jpg.76cf9ef4.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/181路3月时刻表.jpg": {
+      "hash": "bce38acd",
+      "width": 865,
+      "height": 477,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/181路3月时刻表.jpg.bce38acd.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/181路3月时刻表.jpg.bce38acd.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/181路3月时刻表.jpg.bce38acd.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/181路3月时刻表.jpg.bce38acd.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/181路3月时刻表.jpg.bce38acd.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/181路3月时刻表.jpg.bce38acd.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/181路3月时刻表.jpg.bce38acd.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/181路3月时刻表.jpg.bce38acd.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/25报告头图.png": {
+      "hash": "c5d0e4fb",
+      "width": 3840,
+      "height": 1657,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/25报告头图.png.c5d0e4fb.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/25报告头图.png.c5d0e4fb.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/25报告头图.png.c5d0e4fb.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/25报告头图.png.c5d0e4fb.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/25报告头图.png.c5d0e4fb.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/25报告头图.png.c5d0e4fb.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/25报告头图.png.c5d0e4fb.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/25报告头图.png.c5d0e4fb.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/25贺词头图.png": {
+      "hash": "3c1af6ac",
+      "width": 1920,
+      "height": 1080,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/25贺词头图.png.3c1af6ac.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/25贺词头图.png.3c1af6ac.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/25贺词头图.png.3c1af6ac.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/25贺词头图.png.3c1af6ac.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/25贺词头图.png.3c1af6ac.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/25贺词头图.png.3c1af6ac.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/25贺词头图.png.3c1af6ac.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/25贺词头图.png.3c1af6ac.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/北联轨交展展厅.png": {
+      "hash": "4819e109",
+      "width": 2878,
+      "height": 1638,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/北联轨交展展厅.png.4819e109.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/北联轨交展展厅.png.4819e109.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/北联轨交展展厅.png.4819e109.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/北联轨交展展厅.png.4819e109.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/北联轨交展展厅.png.4819e109.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/北联轨交展展厅.png.4819e109.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/北联轨交展展厅.png.4819e109.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/北联轨交展展厅.png.4819e109.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/服管会呼吁共同维护线路运营秩序.png": {
+      "hash": "af8b999f",
+      "width": 1920,
+      "height": 1080,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/服管会呼吁共同维护线路运营秩序.png.af8b999f.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/公交水镜未来馆站.png": {
+      "hash": "e40672e9",
+      "width": 1920,
+      "height": 1080,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/公交水镜未来馆站.png.e40672e9.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/公交水镜未来馆站.png.e40672e9.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/公交水镜未来馆站.png.e40672e9.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/公交水镜未来馆站.png.e40672e9.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/公交水镜未来馆站.png.e40672e9.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/公交水镜未来馆站.png.e40672e9.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/公交水镜未来馆站.png.e40672e9.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/公交水镜未来馆站.png.e40672e9.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/临东3号线延长线开工.png": {
+      "hash": "72b26a45",
+      "width": 1280,
+      "height": 720,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/临东3号线延长线开工.png.72b26a45.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/临东3号线延长线开工.png.72b26a45.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/临东3号线延长线开工.png.72b26a45.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/临东3号线延长线开工.png.72b26a45.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/临东3号线延长线开工.png.72b26a45.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/临东3号线延长线开工.png.72b26a45.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/临东3号线延长线开工.png.72b26a45.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/临东3号线延长线开工.png.72b26a45.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/临东金桦机场开工.png": {
+      "hash": "0b946a1d",
+      "width": 1920,
+      "height": 1080,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/临东金桦机场开工.png.0b946a1d.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/临东金桦机场开工.png.0b946a1d.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/临东金桦机场开工.png.0b946a1d.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/临东金桦机场开工.png.0b946a1d.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/临东金桦机场开工.png.0b946a1d.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/临东金桦机场开工.png.0b946a1d.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/临东金桦机场开工.png.0b946a1d.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/临东金桦机场开工.png.0b946a1d.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/市府广场-升旗台卫星图像.png": {
+      "hash": "4755a0f0",
+      "width": 900,
+      "height": 900,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/市府广场-升旗台卫星图像.png.4755a0f0.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/五间房公交枢纽.jpg": {
+      "hash": "d5b9829c",
+      "width": 1920,
+      "height": 1080,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/五间房公交枢纽.jpg.d5b9829c.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/主题纪念章海报.png": {
+      "hash": "91ba84ff",
+      "width": 1600,
+      "height": 900,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/主题纪念章海报.png.91ba84ff.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/主题纪念章海报.png.91ba84ff.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/主题纪念章海报.png.91ba84ff.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/主题纪念章海报.png.91ba84ff.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/主题纪念章海报.png.91ba84ff.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/主题纪念章海报.png.91ba84ff.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/主题纪念章海报.png.91ba84ff.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/主题纪念章海报.png.91ba84ff.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/综合保税区部分公交站更名.png": {
+      "hash": "87329c4f",
+      "width": 1484,
+      "height": 940,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/综合保税区部分公交站更名.png.87329c4f.webp"
+      }
+    },
+    "/legacy-assets/data/content_banner/yct-v2.jpg": {
+      "hash": "8e963357",
+      "width": 1280,
+      "height": 688,
+      "variants": {
+        "32": "/legacy-assets/__variants__/32/data/content_banner/yct-v2.jpg.8e963357.webp",
+        "160": "/legacy-assets/__variants__/160/data/content_banner/yct-v2.jpg.8e963357.webp",
+        "320": "/legacy-assets/__variants__/320/data/content_banner/yct-v2.jpg.8e963357.webp",
+        "390": "/legacy-assets/__variants__/390/data/content_banner/yct-v2.jpg.8e963357.webp",
+        "720": "/legacy-assets/__variants__/720/data/content_banner/yct-v2.jpg.8e963357.webp",
+        "768": "/legacy-assets/__variants__/768/data/content_banner/yct-v2.jpg.8e963357.webp",
+        "1080": "/legacy-assets/__variants__/1080/data/content_banner/yct-v2.jpg.8e963357.webp",
+        "1440": "/legacy-assets/__variants__/1440/data/content_banner/yct-v2.jpg.8e963357.webp"
+      }
+    }
+  }
+}

@@ -60,6 +60,16 @@ const nextConfig = {
         source: '/:path*/sw.js',
         headers: serviceWorkerHeaders,
       },
+      {
+        // 变体文件名带源文件内容哈希，可以安全地按不可变资源长缓存。
+        source: '/legacy-assets/__variants__/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
     ];
   },
 };
