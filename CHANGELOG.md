@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+### 性能
+- 公开只读 JSON 接口启用 nginx gzip（[#157](https://github.com/LindongCityServer/yct-v2/pull/157)，@WangKai-878787）
+- 固化公开 API 缓存策略表并列出 no-store 收窄清单（[#160](https://github.com/LindongCityServer/yct-v2/pull/160)，@WangKai-878787）
+
 <!-- changelog:unreleased:start -->
 区间：2026-12-18T04:56:51.831Z → 当前时间；已合并 PR 0 个。
 
