@@ -1,6 +1,9 @@
+import type { ReactNode } from 'react';
+
 interface MapStageSkeletonProps {
   ariaLabel: string;
-  loadingLabel: string;
+  /** 可读状态文案；由 loader 注入，保留原来的 role=status 语义。 */
+  status?: ReactNode;
 }
 
 /**
@@ -9,7 +12,7 @@ interface MapStageSkeletonProps {
  * 尺寸与真实 `.map-stage` 共用同一组 CSS 变量；瓦片、工具栏、HUD、侧栏只做占位，
  * 不包含任何地图数据或网络请求。
  */
-export function MapStageSkeleton({ ariaLabel, loadingLabel }: MapStageSkeletonProps) {
+export function MapStageSkeleton({ ariaLabel, status }: MapStageSkeletonProps) {
   return (
     <section
       className="map-stage map-stage-skeleton"
@@ -38,9 +41,7 @@ export function MapStageSkeleton({ ariaLabel, loadingLabel }: MapStageSkeletonPr
           <span className="map-skeleton-pill map-skeleton-pill-hud" />
         </div>
       </div>
-      <p className="map-skeleton-status" role="status">
-        {loadingLabel}
-      </p>
+      {status}
     </section>
   );
 }

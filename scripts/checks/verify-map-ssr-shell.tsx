@@ -162,12 +162,12 @@ test('首屏骨架包含 3×3 占位与可读文案，而不是只有一段加�
   assert.ok(skeletonSource.includes('className="map-skeleton-tile"'), '骨架应包含瓦片占位');
   assert.ok(skeletonSource.includes('map-skeleton-toolbar'), '骨架应包含顶部工具栏占位');
   assert.ok(skeletonSource.includes('map-skeleton-hud'), '骨架应包含底部 HUD 占位');
-  assert.ok(skeletonSource.includes('role="status"'), '骨架应保留可读的状态文案');
   assert.ok(skeletonSource.includes('aria-busy="true"'), '骨架应标记为忙碌状态');
-  assert.ok(skeletonSource.includes('loadingLabel'), '状态文案应由调用方注入');
 
   const loaderSource = readSource('apps/web/components/map-stage-loader.tsx');
   assert.ok(loaderSource.includes('MapStageSkeleton'), '动态加载 fallback 必须使用骨架');
+  assert.ok(loaderSource.includes('role="status"'), '骨架应保留可读的状态文案');
+  assert.ok(loaderSource.includes('map-loading-panel'), '状态文案沿用既有面板样式类');
 
   const cssSource = readSource('apps/web/app/styles/10-base.css');
   assert.ok(cssSource.includes('.map-stage-skeleton'), '骨架样式必须落盘');

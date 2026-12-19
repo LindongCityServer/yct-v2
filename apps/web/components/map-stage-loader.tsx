@@ -14,7 +14,11 @@ function MapStageLoadingFallback() {
   return (
     <MapStageSkeleton
       ariaLabel={t('mapStageLoader.aria')}
-      loadingLabel={t('mapStageLoader.loading')}
+      status={
+        <p className="map-loading-panel map-skeleton-status" role="status">
+          {t('mapStageLoader.loading')}
+        </p>
+      }
     />
   );
 }

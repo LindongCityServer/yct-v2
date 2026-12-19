@@ -35037,6 +35037,23 @@
           ]
         },
         {
+          "owner": "MapStageLoadingFallback",
+          "element": "p",
+          "kind": "surface",
+          "classes": [
+            "map-loading-panel",
+            "map-skeleton-status"
+          ],
+          "roles": [
+            "status"
+          ],
+          "types": [],
+          "states": [],
+          "lines": [
+            18
+          ]
+        },
+        {
           "owner": "MapStageLoader",
           "element": "LazyMapStage",
           "kind": "component",
@@ -35045,7 +35062,7 @@
           "types": [],
           "states": [],
           "lines": [
-            23
+            27
           ]
         }
       ]
@@ -35070,7 +35087,7 @@
             "aria-busy"
           ],
           "lines": [
-            14
+            17
           ]
         },
         {
@@ -35084,7 +35101,7 @@
           "types": [],
           "states": [],
           "lines": [
-            20
+            23
           ]
         },
         {
@@ -35098,7 +35115,7 @@
           "types": [],
           "states": [],
           "lines": [
-            21
+            24
           ]
         },
         {
@@ -35112,7 +35129,7 @@
           "types": [],
           "states": [],
           "lines": [
-            23
+            26
           ]
         },
         {
@@ -35126,7 +35143,7 @@
           "types": [],
           "states": [],
           "lines": [
-            26
+            29
           ]
         },
         {
@@ -35140,7 +35157,7 @@
           "types": [],
           "states": [],
           "lines": [
-            27
+            30
           ]
         },
         {
@@ -35155,7 +35172,7 @@
           "types": [],
           "states": [],
           "lines": [
-            28
+            31
           ]
         },
         {
@@ -35169,7 +35186,7 @@
           "types": [],
           "states": [],
           "lines": [
-            30
+            33
           ]
         },
         {
@@ -35184,7 +35201,7 @@
           "types": [],
           "states": [],
           "lines": [
-            31
+            34
           ]
         },
         {
@@ -35198,7 +35215,7 @@
           "types": [],
           "states": [],
           "lines": [
-            32
+            35
           ]
         },
         {
@@ -35213,7 +35230,7 @@
           "types": [],
           "states": [],
           "lines": [
-            33
+            36
           ]
         },
         {
@@ -35227,8 +35244,8 @@
           "types": [],
           "states": [],
           "lines": [
-            34,
-            35
+            37,
+            38
           ]
         },
         {
@@ -35242,7 +35259,7 @@
           "types": [],
           "states": [],
           "lines": [
-            37
+            40
           ]
         },
         {
@@ -35254,22 +35271,6 @@
             "map-skeleton-pill-hud"
           ],
           "roles": [],
-          "types": [],
-          "states": [],
-          "lines": [
-            38
-          ]
-        },
-        {
-          "owner": "MapStageSkeleton",
-          "element": "p",
-          "kind": "surface",
-          "classes": [
-            "map-skeleton-status"
-          ],
-          "roles": [
-            "status"
-          ],
           "types": [],
           "states": [],
           "lines": [
