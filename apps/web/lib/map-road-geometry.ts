@@ -152,7 +152,11 @@ export function collectMapRoadConnectionProjections(
     }
   }
 
-  const tolerance = Math.max(0, junctionSnapTolerance);
+  // 止血（可回退）：生产 MapSpatialProfile 的 junctionSnapTolerance 当前为 64，
+  // 端点吸附会跨 60 格以上落到目标道路中段，产生路线几何跳变（#147③）。
+  // 这里先把推断路口吸附上限压到 schema 默认值 30；下一提交用规则消除假连接后恢复按设置生效，
+  // 回退时只需去掉 Math.min。
+  const tolerance = Math.max(0, Math.min(30, junctionSnapTolerance));
   if (tolerance <= 0) {
     return [...connections.values()];
   }
