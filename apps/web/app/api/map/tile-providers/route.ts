@@ -16,8 +16,8 @@ import {
   resolveUnminedBaseUrl,
 } from '../../../../lib/map-tile-templates';
 import {
-  pickUnminedTileImageFormat,
   readUnminedMapMetadata,
+  resolveUnminedTileImageFormat,
   zoomRangeFromMetadata,
 } from '../../../../lib/unmined-map-metadata';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
@@ -31,11 +31,14 @@ export async function GET() {
   const unminedMetadata = config.unminedMapBaseUrl
     ? await readUnminedMapMetadata(config.unminedMapBaseUrl)
     : null;
+  const unminedFormat = await resolveUnminedTileImageFormat({
+    baseUrl: config.unminedMapBaseUrl,
+    configured: config.unminedTileFormat,
+    hintTemplate: config.tileFreshHttpTemplate,
+    metadata: unminedMetadata,
+  });
   const unminedTileTemplate = config.unminedMapBaseUrl
-    ? buildUnminedTileTemplate(
-        config.unminedMapBaseUrl,
-        pickUnminedTileImageFormat(config.unminedTileFormat, unminedMetadata),
-      )
+    ? buildUnminedTileTemplate(config.unminedMapBaseUrl, unminedFormat)
     : null;
   const staticTileTemplate = explicitStaticTemplate ?? unminedTileTemplate;
   const [staticZoomRange, freshZoomRange] = await Promise.all([

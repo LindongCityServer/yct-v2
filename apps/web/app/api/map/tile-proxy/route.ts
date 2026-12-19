@@ -12,8 +12,8 @@ import {
 } from '../../../../lib/map-tile-templates';
 import { resolveTileImageResponse } from '../../../../lib/tile-image-response';
 import {
-  pickUnminedTileImageFormat,
   readUnminedMapMetadata,
+  resolveUnminedTileImageFormat,
 } from '../../../../lib/unmined-map-metadata';
 import { readRuntimeConfig } from '../../../../lib/runtime-config';
 
@@ -201,7 +201,12 @@ async function resolveSourceTemplate(source: MapTileProxySource): Promise<string
     const metadata = await readUnminedMapMetadata(config.unminedMapBaseUrl);
     return buildUnminedTileTemplate(
       config.unminedMapBaseUrl,
-      pickUnminedTileImageFormat(config.unminedTileFormat, metadata),
+      await resolveUnminedTileImageFormat({
+        baseUrl: config.unminedMapBaseUrl,
+        configured: config.unminedTileFormat,
+        hintTemplate: config.tileFreshHttpTemplate,
+        metadata,
+      }),
     );
   }
 
