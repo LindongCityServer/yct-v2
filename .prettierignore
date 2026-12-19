@@ -14,4 +14,6 @@ integrations/qq-bot/src/card-renderer.mjs
 integrations/qq-bot/data/
 integrations/qq-bot/state/
 scripts/*.ps1
+apps/web/app/fonts/generated/
+apps/web/app/styles/05-fonts.generated.css
 *.tsbuildinfo
