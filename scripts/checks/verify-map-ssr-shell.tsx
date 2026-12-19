@@ -24,6 +24,7 @@ import {
 import { buildMapSsrTilePlan } from '../../apps/web/lib/map-ssr-shell.ts';
 import {
   peekUnminedMapMetadata,
+  readUnminedMapMetadata,
   warmUnminedMapMetadata,
 } from '../../apps/web/lib/unmined-map-metadata.ts';
 
@@ -148,6 +149,38 @@ test('预热失败后 30 秒重试，恢复后 peek 能读到元信息', async (
   }
 });
 
+test('预热失败不写负缓存：按需读取仍会立即回源', async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  let warmShouldFail = true;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    if (warmShouldFail) {
+      throw new Error('startup timeout');
+    }
+    return new Response('imageFormat: "webp"', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const baseUrl = 'https://map.warm-timeout.test/';
+    await warmUnminedMapMetadata(baseUrl);
+    assert.equal(fetchCalls, 1);
+    assert.equal(peekUnminedMapMetadata(baseUrl).value, null, '预热失败时保持未知格式');
+
+    warmShouldFail = false;
+    const onDemand = await readUnminedMapMetadata(baseUrl);
+    assert.equal(fetchCalls, 2, '预热失败不允许写入会挡住按需探测的负缓存');
+    assert.equal(onDemand?.imageFormat, 'webp');
+    assert.equal(
+      peekUnminedMapMetadata(baseUrl).value?.imageFormat,
+      'webp',
+      '按需读取成功后应刷新同一份缓存',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('page.tsx 只用 peek，不在 SSR 路径读取会出网的元信息', () => {
   const pageSource = readSource('apps/web/app/map/page.tsx');
   assert.ok(pageSource.includes('peekUnminedMapMetadata'), 'page.tsx 应使用同步 peek');
@@ -235,7 +268,8 @@ test('默认视图与深链都输出固定 3×3 瓦片 preload', () => {
   const deepLink = readMapTileViewFromSearchParams({
     get: (name) => (name === 'x' ? '670' : name === 'z' ? '-530' : name === 'zoom' ? '1.4' : null),
   });
-  assert.deepEqual(deepLink, { centerX: 670, centerZ: -530, zoom: 1 });
+  // 客户端从不应用 `?zoom=`：单点取景固定 zoom=0，SSR 也不能按 1.4 预加载成错层视图。
+  assert.deepEqual(deepLink, { centerX: 670, centerZ: -530, zoom: 0 });
   const deepLinkUrls = buildMapTilePreloadUrls({ template, view: deepLink });
   assert.equal(deepLinkUrls.length, 9);
   assert.equal(getMapTileZoom(9), 3, '层级应夹到地图最大层级');
@@ -244,7 +278,40 @@ test('默认视图与深链都输出固定 3×3 瓦片 preload', () => {
     get: (name) =>
       name === 'hx' ? '120' : name === 'hz' ? '-340' : name === 'hzoom' ? '-2' : null,
   });
-  assert.deepEqual(historyLink, { centerX: 120, centerZ: -340, zoom: -2 });
+  assert.deepEqual(historyLink, { centerX: 120, centerZ: -340, zoom: 0 });
+
+  // 深链到历史图层时，客户端渲染的是版本代理瓦片并按版本覆盖范围收敛视图，
+  // 预加载当前静态站瓦片只会全部作废，因此只保留 preconnect。
+  const historyPlan = buildMapSsrTilePlan({
+    configuredFormat: null,
+    explicitStaticTemplate: null,
+    fallbackTileTemplate: template,
+    metadata: { imageFormat: 'webp', maxZoom: 3, minZoom: -7 },
+    preload: false,
+    unminedMapBaseUrl: baseUrl,
+    view: historyLink,
+  });
+  assert.equal(historyPlan.preloadUrls.length, 0, '历史图层深链不允许预加载当前图层瓦片');
+  assert.equal(historyPlan.preconnectOrigin, 'https://map.example.test');
+
+  // 预热超时/未完成时，格式回退不能是写死的 jpeg：跟随较新瓦片源的扩展名。
+  const hintedPlan = buildMapSsrTilePlan({
+    configuredFormat: null,
+    explicitStaticTemplate: null,
+    fallbackTileTemplate: 'http://ld.example.test:19136/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp',
+    metadata: null,
+    unminedMapBaseUrl: baseUrl,
+    view: defaultView,
+  });
+  assert.equal(hintedPlan.preloadUrls.length, 9, '有扩展名提示时，预热未完成也要输出 9 张 preload');
+  assert.ok(
+    hintedPlan.preloadUrls.every((url) => url.endsWith('.webp')),
+    '回退格式必须跟随提示的 webp，不能硬编码 jpeg',
+  );
+  assert.ok(
+    hintedPlan.preloadUrls.every((url) => url.startsWith(baseUrl)),
+    'preload 必须指向静态站自己，而不是提示来源的较新瓦片源',
+  );
 });
 
 test('首屏骨架包含 3×3 占位与可读文案，而不是只有一段加载文字', () => {

@@ -6,6 +6,7 @@ import {
 import {
   buildUnminedTileTemplate,
   normalizeUnminedTileImageFormat,
+  readTileTemplateImageFormat,
   resolveUnminedBaseUrl,
 } from './map-tile-templates';
 import { pickUnminedTileImageFormat, type UnminedMapMetadata } from './unmined-map-metadata';
@@ -13,7 +14,14 @@ import { pickUnminedTileImageFormat, type UnminedMapMetadata } from './unmined-m
 export interface MapSsrTilePlanInput {
   configuredFormat: string | null | undefined;
   explicitStaticTemplate: string | null | undefined;
+  /**
+   * 元信息尚未预热时的格式回退提示：较新瓦片源的模板。
+   * 只取扩展名，用来避免把生产静态站的 webp 回退成 jpeg。
+   */
+  fallbackTileTemplate?: string | null;
   metadata: UnminedMapMetadata | null;
+  /** 深链到历史图层（`?hv=`）时为 false：历史瓦片是另一套模板，不能预加载当前图层。 */
+  preload?: boolean;
   unminedMapBaseUrl: string | null | undefined;
   view?: MapTileView;
 }
@@ -21,7 +29,7 @@ export interface MapSsrTilePlanInput {
 export interface MapSsrTilePlan {
   /** 瓦片源 origin，用于 preconnect / dns-prefetch；模板为同源相对路径时为 null。 */
   preconnectOrigin: string | null;
-  /** 3×3 preload；只有瓦片格式已知时才生成，避免冷启动阶段制造 9 个 404。 */
+  /** 3×3 preload；只有瓦片格式可信时才生成，避免冷启动阶段制造 9 个 404。 */
   preloadUrls: string[];
   tileTemplate: string | null;
 }
@@ -30,19 +38,26 @@ export interface MapSsrTilePlan {
  * 计算 `/map` 的 SSR 瓦片计划，全部为同步纯函数：
  *
  * - 模板只来自运行时配置与内存 peek，不读取任何接口；
- * - 格式来源优先级：显式模板 > `YCT_UNMINED_TILE_FORMAT` > 预热快照 > 默认 jpeg；
- * - 格式未知（进程刚启动且未配置格式）时只输出 preconnect，等预热完成后的下一次请求再出 9 张 preload。
+ * - 格式来源优先级：显式模板 > `YCT_UNMINED_TILE_FORMAT` > 预热快照 >
+ *   同站点族较新瓦片源的扩展名 > 默认 jpeg；
+ * - 预热失败不代表瓦片不可用：只要格式有可信来源（配置或扩展名提示）就照常输出 9 张，
+ *   否则只输出 preconnect，等预热完成后下一次请求再出 preload。
  */
 export function buildMapSsrTilePlan(input: MapSsrTilePlanInput): MapSsrTilePlan {
   const view = input.view ?? mapTileDefaultView;
   const explicitTemplate = input.explicitStaticTemplate?.trim() || null;
   const unminedBaseUrl = input.unminedMapBaseUrl?.trim() || null;
+  const hintedFormat = readTileTemplateImageFormat(input.fallbackTileTemplate);
   const tileTemplate =
     explicitTemplate ??
     (unminedBaseUrl
       ? buildUnminedTileTemplate(
           unminedBaseUrl,
-          pickUnminedTileImageFormat(input.configuredFormat, input.metadata),
+          pickUnminedTileImageFormat(
+            input.configuredFormat,
+            input.metadata,
+            hintedFormat ?? undefined,
+          ),
         )
       : null);
   if (!tileTemplate) {
@@ -52,11 +67,16 @@ export function buildMapSsrTilePlan(input: MapSsrTilePlanInput): MapSsrTilePlan 
   const formatKnown = Boolean(
     explicitTemplate ||
     normalizeUnminedTileImageFormat(input.configuredFormat) ||
-    input.metadata?.imageFormat,
+    input.metadata?.imageFormat ||
+    hintedFormat,
   );
+  const preloadEnabled = input.preload ?? true;
   return {
     preconnectOrigin: resolveTileOrigin(tileTemplate, unminedBaseUrl),
-    preloadUrls: formatKnown ? buildMapTilePreloadUrls({ template: tileTemplate, view }) : [],
+    preloadUrls:
+      formatKnown && preloadEnabled
+        ? buildMapTilePreloadUrls({ template: tileTemplate, view })
+        : [],
     tileTemplate,
   };
 }

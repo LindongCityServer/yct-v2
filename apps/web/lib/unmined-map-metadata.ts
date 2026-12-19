@@ -1,7 +1,15 @@
 import type { TileZoomRange } from '@yct/contracts';
 import {
+  buildMapTileUrl,
+  getMapTileIndex,
+  getMapTileZoom,
+  mapTileDefaultView,
+} from './map-tile-coordinates';
+import {
+  buildUnminedTileTemplate,
   defaultUnminedTileImageFormat,
   normalizeUnminedTileImageFormat,
+  readTileTemplateImageFormat,
   type UnminedTileImageFormat,
 } from './map-tile-templates';
 
@@ -19,6 +27,14 @@ const metadataFailureTtlMs = 30 * 1000;
 const metadataWarmRetryDelayMs = 30 * 1000;
 /** 与区域索引一致：源站不可达时尽快失败，不拖住地图与工作台首屏。 */
 const metadataTimeoutMs = 3000;
+/**
+ * 预热专用的超时预算：预热不在请求链路上，可以用更宽的预算。
+ * 3 秒是给按需路径的上限，启动期事件循环繁忙时预热很容易撞上它，
+ * 于是把「站点其实能用」误判成失败（#169 的 jpeg 404 回归就是这么来的）。
+ */
+const metadataWarmTimeoutMs = 10_000;
+/** 元信息读不到时直接探测一张真实瓦片的扩展名，失败也不能拖住后台。 */
+const metadataFormatProbeTimeoutMs = 2000;
 
 interface UnminedMapMetadataCacheEntry {
   expiresAt: number;
@@ -26,9 +42,16 @@ interface UnminedMapMetadataCacheEntry {
   value: UnminedMapMetadata | null;
 }
 
+interface UnminedTileFormatProbeEntry {
+  expiresAt: number;
+  value: UnminedTileImageFormat | null;
+}
+
 interface UnminedMapMetadataStore {
   cache: Map<string, UnminedMapMetadataCacheEntry>;
   pending: Map<string, Promise<UnminedMapMetadata | null>>;
+  formatProbeCache: Map<string, UnminedTileFormatProbeEntry>;
+  formatProbePending: Map<string, Promise<UnminedTileImageFormat | null>>;
   warmRetryTimers: Map<string, ReturnType<typeof setTimeout>>;
 }
 
@@ -49,6 +72,8 @@ function getMetadataStore(): UnminedMapMetadataStore {
   }
   const created: UnminedMapMetadataStore = {
     cache: new Map(),
+    formatProbeCache: new Map(),
+    formatProbePending: new Map(),
     pending: new Map(),
     warmRetryTimers: new Map(),
   };
@@ -91,10 +116,11 @@ export function peekUnminedMapMetadata(baseUrl: string): UnminedMapMetadataPeek 
 }
 
 /**
- * 启动预热：复用 `readUnminedMapMetadata` 的 TTL 与并发合并，后台刷新元信息。
+ * 启动预热：后台刷新元信息，成功才写缓存。
  *
- * 返回的 Promise 只用于让 instrumentation 设定启动等待预算；失败按现有负缓存重试，
- * 调用方也可以完全不 await（fire-and-forget），不影响 SSR 读取内存 peek。
+ * 预热与按需读取完全解耦：预热有自己的超时预算，失败**不写负缓存**、也不占用按需读取的
+ * pending。否则一次启动期抖动就会让 `/api/map/tile-providers` 在 30 秒内读不到格式，
+ * 回退成错误的扩展名（生产表现为整层瓦片 404）。
  */
 export function warmUnminedMapMetadata(baseUrl: string): Promise<void> {
   const normalized = normalizeBaseUrl(baseUrl);
@@ -105,8 +131,9 @@ export function warmUnminedMapMetadata(baseUrl: string): Promise<void> {
 }
 
 async function warmMetadata(normalized: string): Promise<void> {
-  const value = await readUnminedMapMetadata(normalized);
+  const value = await fetchUnminedMapMetadata(normalized, metadataWarmTimeoutMs);
   if (value) {
+    writeMetadataCache(normalized, value);
     clearWarmRetry(normalized);
     return;
   }
@@ -121,11 +148,6 @@ function scheduleWarmRetry(normalized: string): void {
   }
   const timer = setTimeout(() => {
     store.warmRetryTimers.delete(normalized);
-    const cached = store.cache.get(normalized);
-    if (cached?.value === null) {
-      // 负缓存与重试间隔同为 30s，定时器可能早于 TTL 到期几毫秒；先清掉失败缓存再回源。
-      store.cache.delete(normalized);
-    }
     void warmMetadata(normalized);
   }, metadataWarmRetryDelayMs) as ReturnType<typeof setTimeout> & { unref?: () => void };
   timer.unref?.();
@@ -166,14 +188,9 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
     return pending;
   }
 
-  const task = fetchUnminedMapMetadata(normalized)
+  const task = fetchUnminedMapMetadata(normalized, metadataTimeoutMs)
     .then((value) => {
-      const now = Date.now();
-      store.cache.set(normalized, {
-        expiresAt: now + (value ? metadataCacheTtlMs : metadataFailureTtlMs),
-        fetchedAt: now,
-        value,
-      });
+      writeMetadataCache(normalized, value);
       return value;
     })
     .finally(() => {
@@ -184,14 +201,127 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
   return task;
 }
 
-/** 显式配置优先，其次跟随站点 `imageFormat`，最后回退历史默认 jpeg。 */
+function writeMetadataCache(normalized: string, value: UnminedMapMetadata | null): void {
+  const now = Date.now();
+  getMetadataStore().cache.set(normalized, {
+    expiresAt: now + (value ? metadataCacheTtlMs : metadataFailureTtlMs),
+    fetchedAt: now,
+    value,
+  });
+}
+
+/** 探测顺序：uNmINeD 新导出的默认格式在前；三者只会有一个存在。 */
+const tileFormatProbeOrder: UnminedTileImageFormat[] = ['webp', 'png', 'jpeg'];
+
+/**
+ * 元信息读不到时，直接探测站点真实瓦片的扩展名。
+ *
+ * 回退格式不能凭空写死：静态站重新导出成 webp 后，写死 jpeg 会让整层瓦片 404。
+ * 这里按地图默认中心取一张真实瓦片，并发的三次探测只会命中一个真实格式，
+ * 结果按站点缓存，正常路径（元信息可用）不会走到这里。
+ */
+export async function probeUnminedTileImageFormat(
+  baseUrl: string,
+): Promise<UnminedTileImageFormat | null> {
+  const normalized = normalizeBaseUrl(baseUrl);
+  if (!normalized) {
+    return null;
+  }
+
+  const store = getMetadataStore();
+  const cached = store.formatProbeCache.get(normalized);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const pending = store.formatProbePending.get(normalized);
+  if (pending) {
+    return pending;
+  }
+
+  const task = probeTileFormat(normalized)
+    .then((value) => {
+      store.formatProbeCache.set(normalized, {
+        expiresAt: Date.now() + (value ? metadataCacheTtlMs : metadataFailureTtlMs),
+        value,
+      });
+      return value;
+    })
+    .finally(() => {
+      store.formatProbePending.delete(normalized);
+    });
+
+  store.formatProbePending.set(normalized, task);
+  return task;
+}
+
+async function probeTileFormat(baseUrl: string): Promise<UnminedTileImageFormat | null> {
+  const zoom = getMapTileZoom(mapTileDefaultView.zoom);
+  const tileX = getMapTileIndex(mapTileDefaultView.centerX, zoom);
+  const tileZ = getMapTileIndex(mapTileDefaultView.centerZ, zoom);
+  const results = await Promise.all(
+    tileFormatProbeOrder.map(async (format) => {
+      const url = buildMapTileUrl(buildUnminedTileTemplate(baseUrl, format), zoom, tileX, tileZ);
+      try {
+        const response = await fetch(url, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(metadataFormatProbeTimeoutMs),
+        });
+        await response.body?.cancel();
+        return response.ok ? format : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return results.find((format): format is UnminedTileImageFormat => format !== null) ?? null;
+}
+
+/**
+ * 显式配置优先，其次跟随站点 `imageFormat`，最后用调用方给出的回退格式。
+ *
+ * 回退默认仍是 jpeg（历史行为），但服务端与 SSR 都会先尝试更可靠的来源：
+ * 真实瓦片探测结果、或较新瓦片源模板的扩展名，避免生产环境的 webp 站点回退成 jpeg。
+ */
 export function pickUnminedTileImageFormat(
   configured: string | null | undefined,
   metadata: UnminedMapMetadata | null,
+  fallback: UnminedTileImageFormat = defaultUnminedTileImageFormat,
 ): UnminedTileImageFormat {
+  return normalizeUnminedTileImageFormat(configured) ?? metadata?.imageFormat ?? fallback;
+}
+
+export interface UnminedTileFormatResolutionInput {
+  baseUrl: string | null | undefined;
+  configured: string | null | undefined;
+  /** 元信息读不到时的扩展名提示：较新瓦片源模板，默认已经是 `.webp`。 */
+  hintTemplate?: string | null;
+  metadata: UnminedMapMetadata | null;
+}
+
+/**
+ * 服务端（Provider 与瓦片代理）的格式解析：显式配置 > 站点 properties > 真实瓦片探测 >
+ * 扩展名提示 > jpeg。
+ *
+ * 预热或 properties 读取失败时不能直接回退 jpeg：生产静态站已用 webp 导出，
+ * 写死 jpeg 会让整层瓦片 404、底图约 34 秒不可用（#169）。
+ */
+export async function resolveUnminedTileImageFormat(
+  input: UnminedTileFormatResolutionInput,
+): Promise<UnminedTileImageFormat> {
+  const configured = normalizeUnminedTileImageFormat(input.configured);
+  if (configured) {
+    return configured;
+  }
+  if (input.metadata?.imageFormat) {
+    return input.metadata.imageFormat;
+  }
+
+  const probed = input.baseUrl ? await probeUnminedTileImageFormat(input.baseUrl) : null;
   return (
-    normalizeUnminedTileImageFormat(configured) ??
-    metadata?.imageFormat ??
+    probed ??
+    readTileTemplateImageFormat(input.hintTemplate) ??
     defaultUnminedTileImageFormat
   );
 }
@@ -227,11 +357,14 @@ function normalizeBaseUrl(baseUrl: string): string | null {
   }
 }
 
-async function fetchUnminedMapMetadata(baseUrl: string): Promise<UnminedMapMetadata | null> {
+async function fetchUnminedMapMetadata(
+  baseUrl: string,
+  timeoutMs: number,
+): Promise<UnminedMapMetadata | null> {
   try {
     const response = await fetch(new URL('unmined.map.properties.js', baseUrl), {
       cache: 'no-store',
-      signal: AbortSignal.timeout(metadataTimeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       return null;

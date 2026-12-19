@@ -15,29 +15,43 @@ interface MapPageProps {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
+function readFirstParam(
+  params: Record<string, string | string[] | undefined> | undefined,
+  name: string,
+): string | null {
+  const value = params?.[name];
+  return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
+}
+
 /**
  * `/map` 的 SSR 壳层。
  *
  * 硬约束：这里只能读运行时配置、同步内存 peek 与 searchParams，**不能** await 任何会出网的
- * 元信息探测。元信息由 instrumentation 启动时后台预热；peek 未命中时只输出 preconnect，
- * 预热完成后的下一次请求再出 3×3 preload，避免冷启动阶段制造 9 个 404。
+ * 元信息探测。元信息由 instrumentation 启动时后台预热；peek 未命中时用较新瓦片源的扩展名
+ * 兜底格式，避免把生产静态站回退成 jpeg。
+ *
+ * 已知取舍：登录用户的地图会在客户端加载标记后重新居中到自己的位置
+ * （`map-stage` 的 `currentAccountLocationMarker` 分支），SSR 无法同步得知账号位置，
+ * 因此这类访问的首屏 preload 大概率用不上；等账号位置接口本身支持 SSR 时再优化。
  */
 export default async function MapPage({ searchParams }: MapPageProps) {
   const params = await searchParams;
   const initialView = readMapTileViewFromSearchParams({
-    get: (name) => {
-      const value = params?.[name];
-      return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
-    },
+    get: (name) => readFirstParam(params, name),
   });
   const config = readRuntimeConfig();
   const metadata = config.unminedMapBaseUrl
     ? peekUnminedMapMetadata(config.unminedMapBaseUrl).value
     : null;
+  // 历史图层（`?hv=`）由版本清单异步决定模板，且视图会按版本覆盖范围收敛；
+  // 客户端此时渲染的不是当前静态站瓦片，SSR 预加载当前图层只会全部作废。
+  const requestingHistoryLayer = readFirstParam(params, 'hv') !== null;
   const tilePlan = buildMapSsrTilePlan({
     configuredFormat: config.unminedTileFormat,
     explicitStaticTemplate: config.tileSafeHttpsStaticTemplate,
+    fallbackTileTemplate: config.tileFreshHttpTemplate,
     metadata,
+    preload: !requestingHistoryLayer,
     unminedMapBaseUrl: config.unminedMapBaseUrl,
     view: initialView,
   });

@@ -13,6 +13,7 @@ import {
 import { resolveTileImageResponse } from '../../apps/web/lib/tile-image-response.ts';
 import {
   pickUnminedTileImageFormat,
+  probeUnminedTileImageFormat,
   readUnminedMapMetadata,
   zoomRangeFromMetadata,
 } from '../../apps/web/lib/unmined-map-metadata.ts';
@@ -44,23 +45,31 @@ const propertiesSource = (imageFormat: string | null, extra = '') =>
     '}',
   ].join('\n');
 
+/** 模拟 uNmINeD 静态站：`properties` 声明格式，瓦片只存在声明的那一种扩展名。 */
 const propertiesServer = createServer((request, response) => {
   const url = request.url ?? '';
-  if (url.startsWith('/webp/')) {
-    response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-    response.end(propertiesSource('webp'));
+  const prefix = ['webp', 'plain', 'jpeg'].find((name) => url.startsWith(`/${name}/`));
+  if (!prefix) {
+    response.writeHead(404, { 'Content-Type': 'text/plain' });
+    response.end('not found');
     return;
   }
 
-  if (url.startsWith('/plain/')) {
+  if (url.endsWith('/unmined.map.properties.js')) {
     response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-    response.end(propertiesSource(null));
+    response.end(propertiesSource(prefix === 'plain' ? null : prefix));
     return;
   }
 
-  if (url.startsWith('/jpeg/')) {
-    response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-    response.end(propertiesSource('jpeg'));
+  if (prefix === 'webp' && url.endsWith('.webp')) {
+    response.writeHead(200, { 'Content-Type': 'image/webp' });
+    response.end(Buffer.from(webpBytes));
+    return;
+  }
+
+  if (prefix === 'jpeg' && url.endsWith('.jpeg')) {
+    response.writeHead(200, { 'Content-Type': 'image/jpeg' });
+    response.end(Buffer.from(jpegBytes));
     return;
   }
 
@@ -184,6 +193,23 @@ test('properties 读取缩放范围与 webp 格式，源站不可用时返回 nu
 
   assert.equal(zoomRangeFromMetadata(null), undefined);
   assert.equal(zoomRangeFromMetadata({ minZoom: 3, maxZoom: -8, imageFormat: null }), undefined);
+});
+
+test('元信息读不到时按站点真实瓦片扩展名探测格式，不硬编码 jpeg', async () => {
+  assert.equal(await probeUnminedTileImageFormat(baseUrlOf('webp')), 'webp');
+  assert.equal(await probeUnminedTileImageFormat(baseUrlOf('jpeg')), 'jpeg');
+  assert.equal(await probeUnminedTileImageFormat(baseUrlOf('plain')), null);
+  assert.equal(await probeUnminedTileImageFormat('not-a-url'), null);
+  assert.equal(await probeUnminedTileImageFormat('ftp://map.example.com/'), null);
+
+  // 服务端回退顺序：显式配置 > 站点 properties > 真实瓦片探测 > 默认。
+  const probed = await probeUnminedTileImageFormat(baseUrlOf('webp'));
+  const format = pickUnminedTileImageFormat(undefined, null, probed ?? undefined);
+  assert.equal(format, 'webp');
+  assert.equal(
+    buildUnminedTileTemplate(baseUrlOf('webp'), format),
+    `${baseUrlOf('webp')}/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp`,
+  );
 });
 
 test('历史瓦片响应头保留 webp 类型，ETag 仍按版本隔离', () => {

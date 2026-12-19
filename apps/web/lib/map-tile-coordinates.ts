@@ -78,8 +78,13 @@ export function buildMapTilePreloadUrls(input: {
 }
 
 /**
- * 从深链解析初始视图：优先 `?x=&z=&zoom=`（分享卡片/线路详情），其次历史视图的
- * `?hx=&hz=&hzoom=`。全部为同步字符串解析，不读取任何接口。
+ * 从深链解析 SSR preload 用的视图：只读 `?x=&z=`（分享卡片/线路详情）与历史视图的
+ * `?hx=&hz=`。全部为同步字符串解析，不读取任何接口。
+ *
+ * 不读取 `?zoom=` / `?hzoom=`：客户端从来不应用这两个参数——单点取景走
+ * `fitCoordinatesToMapView`，其 `getZoomToFitCoordinates` 对单点固定返回
+ * `max(fallbackZoom, 0)`，即默认层级 0；按 `?zoom=` 预加载会和客户端实际视图错层。
+ * 历史图层（`?hv=`）由 page.tsx 直接跳过 preload，`hzoom` 同样没有意义。
  */
 export function readMapTileViewFromSearchParams(params: {
   get(name: string): string | null;
@@ -92,12 +97,7 @@ export function readMapTileViewFromSearchParams(params: {
     parseFiniteNumber(params.get('z')) ??
     parseFiniteNumber(params.get('hz')) ??
     mapTileDefaultView.centerZ;
-  const zoom = parseFiniteNumber(params.get('zoom')) ?? parseFiniteNumber(params.get('hzoom'));
-  return {
-    centerX,
-    centerZ,
-    zoom: zoom === null ? mapTileDefaultView.zoom : getMapTileZoom(zoom),
-  };
+  return { centerX, centerZ, zoom: mapTileDefaultView.zoom };
 }
 
 function parseFiniteNumber(value: string | null): number | null {

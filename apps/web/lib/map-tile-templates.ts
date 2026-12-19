@@ -89,6 +89,26 @@ export function resolveUnminedBaseUrl(tileTemplate: string): string | null {
   return index > 0 ? tileTemplate.slice(0, index) : null;
 }
 
+/**
+ * 从瓦片模板的扩展名反推图片格式，只用于「元信息还没读到」的回退提示。
+ *
+ * 较新瓦片源（`YCT_TILE_FRESH_HTTP_TEMPLATE`）的默认模板已经是 `.webp`，
+ * 与其把静态站回退成写死的 `.jpeg`，不如跟随同站点族实际在用的扩展名。
+ * 解析不出 uNmINeD 三种格式时返回 null，由调用方继续回退。
+ */
+export function readTileTemplateImageFormat(
+  tileTemplate: string | null | undefined,
+): UnminedTileImageFormat | null {
+  const trimmed = tileTemplate?.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const path = trimmed.split('?')[0] ?? '';
+  const match = /\.([A-Za-z0-9]+)$/.exec(path);
+  return normalizeUnminedTileImageFormat(match?.[1] ?? null);
+}
+
 export function buildMapTileProxyTemplate(source: MapTileProxySource): string {
   return appPath(`/api/map/tile-proxy?source=${source}&z={z}&x={x}&y={y}&xd={xd}&yd={yd}`);
 }

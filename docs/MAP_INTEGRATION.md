@@ -34,7 +34,9 @@ tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.{format}
 - `{xd}` = `Math.floor(tileX / 10)`。
 - `{yd}` = `Math.floor(tileY / 10)`。
 - `{format}` 取自站点自己的 `unmined.map.properties.js` 里的 `imageFormat`，uNmINeD 会导出
-  `jpeg`、`png` 或 `webp` 三种。当前静态站为 `jpeg`，较新的 HTTP 源 `ld.cmsy.xyz:19136` 为 `webp`。
+  `jpeg`、`png` 或 `webp` 三种。当前静态站已重新导出为 `webp`（2026-12-19 实测
+  `imageFormat: "webp"`，同目录 `tile.-4.-4.jpeg` / `.png` 均 404），较新的 HTTP 源
+  `ld.cmsy.xyz:19136` 同样是 `webp`。
 
 因此该源不能简单当成标准 `{z}/{x}/{y}.png` 瓦片源使用。后续完整地图渲染应直接接 OpenLayers/uNmINeD 规则，或在 `TileProvider` 中明确标记为 `unmined-static` 风格。
 
@@ -46,7 +48,17 @@ tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.{format}
 1. `YCT_UNMINED_TILE_FORMAT`（`jpeg` / `png` / `webp`）：只用于 properties 读不到、或站点声明与
    实际文件不一致时兜底；
 2. `unmined.map.properties.js` 的 `imageFormat`；
-3. 默认 `jpeg`（保持历史行为）。
+3. 探测站点真实瓦片扩展名：properties 读不到时按默认中心取一张瓦片（`webp` → `png` → `jpeg`，
+   并发请求、每个 2 秒超时），结果按 5 分钟缓存，正常路径不会触发；
+4. 较新瓦片源模板（`YCT_TILE_FRESH_HTTP_TEMPLATE`，默认已是 `.webp`）的扩展名；
+5. 默认 `jpeg`（保持历史行为）。
+
+启动预热（`instrumentation.ts`）与按需读取已经解耦：预热有自己的 10 秒预算，失败**不写负缓存**，
+只有成功才刷新元信息缓存；失败后 30 秒自动重试。这样一次启动期抖动不会让
+`/api/map/tile-providers` 在 30 秒内读不到格式、把整层 webp 瓦片回退成 jpeg 404。
+
+`/map` 的 SSR 预加载同样不写死格式：元信息还没预热完成时，用较新瓦片源模板的扩展名兜底；
+只有连这个提示都没有时才退化成「只输出 preconnect、不输出 preload」。
 
 `YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE` 一旦显式配置，就完全以该模板为准（含扩展名），
 服务端不会改写它，只会继续尝试从模板推导站点根地址读取缩放范围。
