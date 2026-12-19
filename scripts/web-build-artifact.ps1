@@ -1425,7 +1425,7 @@ Notes:
 - If the reverse proxy applies rate limits, access logs, or caching to $publicApiPath, configure those rules at the proxy layer without changing query strings or the JSON response envelope. Do not invent a rate limit value without checking expected traffic and the server capacity.
 - llms.txt is a navigation document, not a source of time-sensitive facts. AI clients should follow $publicOpenApiPath and inspect sourceStatus, generatedAt, asOf, timezone, and canonicalUrl before presenting data.
 - If ldpass login still jumps to localhost or 127.0.0.1, inspect $publicLdpassStartPath directly. The redirect Location should contain redirect_uri=https://yct.shangxiaoguan.top$publicCallbackPath and Set-Cookie should include both yct.ldpass_state and yct.ldpass_return_origin.
-- For the one-time /v2 to site-root cutover, follow ROOT_PATH_MIGRATION.md and install nginx/yct-root-locations.conf only after reviewing the documented old-static-site compatibility rules.
+- For the one-time /v2 to site-root cutover, follow ROOT_PATH_MIGRATION.md and copy the staged vhost\extension\yct.shangxiaoguan.top\*.conf into the BaoTa extension directory; do not add another server-level include.
 - Optional: send QQ private ops reminders around YCT, bot, or LDPASS updates with C:\wwwroot\qq-bot\notify-ops.ps1. See QQ_BOT_OPS_REMINDER.md in this bundle. Notification failure must not abort the deployment.
 - Optional admin activity: leave tokens blank for public bots. Only enable for verified, restricted recipients. Preserve bot state and the Web queue, and schedule run-yct-internal-tasks.ps1. To enable, configure YCT_QQ_BOT_ADMIN_ACTIVITY_TOKEN (same as the bot's QQ_BOT_ADMIN_ACTIVITY_TOKEN) and keep YCT_QQ_BOT_ADMIN_ACTIVITY_URL pointing at the bot event bridge /admin-activity. See QQ_BOT_ADMIN_ACTIVITY.md in this bundle.
 - For the one-time import of the old content_data.js and content/*.html files, follow LEGACY_CONTENT_MIGRATION.md. Preview first; -Apply only creates missing drafts and never overwrites an existing contentId.
@@ -1455,9 +1455,16 @@ Notes:
   Copy-Item -LiteralPath (Join-Path $root "docs\QQ_BOT_OPS_REMINDER.md") -Destination (Join-Path $stageRoot "QQ_BOT_OPS_REMINDER.md") -Force
   Copy-Item -LiteralPath (Join-Path $root "docs\QQ_BOT_ADMIN_ACTIVITY.md") -Destination (Join-Path $stageRoot "QQ_BOT_ADMIN_ACTIVITY.md") -Force
   Copy-Item -LiteralPath (Join-Path $root "docs\NGINX_HTTP2_ALPN_RUNBOOK.md") -Destination (Join-Path $stageRoot "NGINX_HTTP2_ALPN_RUNBOOK.md") -Force
-  $stageNginxRoot = Join-Path $stageRoot "nginx"
-  New-Item -ItemType Directory -Force -Path $stageNginxRoot | Out-Null
-  Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-root-locations.conf") -Destination (Join-Path $stageNginxRoot "yct-root-locations.conf") -Force
+  # 宝塔主配置会自动 include vhost\extension\<site>\*.conf。把两份 conf 直接放进
+  # 该目录结构，部署时整目录复制即可，不要再在 server 级单独加 include，否则会重复定义 location。
+  $stageNginxExtensionRoot = Join-Path $stageRoot "vhost\extension\yct.shangxiaoguan.top"
+  New-Item -ItemType Directory -Force -Path $stageNginxExtensionRoot | Out-Null
+  Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-root-locations.conf") -Destination (Join-Path $stageNginxExtensionRoot "root-migration.conf") -Force
+  Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-image-variants-cache.conf") -Destination (Join-Path $stageNginxExtensionRoot "yct-image-variants-cache.conf") -Force
+  # 部署烟雾检查需要从产物内读取变体清单，避免把带哈希的文件名硬编码进脚本。
+  $stagedVariantManifest = Join-Path $stageRoot "apps\web\lib\data\content-image-variants.json"
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $stagedVariantManifest) | Out-Null
+  Copy-Item -LiteralPath (Join-Path $root "apps\web\lib\data\content-image-variants.json") -Destination $stagedVariantManifest -Force
   Write-YctUtf8File -Path (Join-Path $stageRoot "DEPLOYMENT.txt") -Content $deploymentNotes
   Remove-YctRuntimeEnvironmentFiles -StageRoot $stageRoot
 }
@@ -1468,6 +1475,18 @@ foreach ($relative in @('.yct-data', 'apps/web/.yct-data', 'runtime-assets', 'ap
     throw "Runtime data in staging: $relative. Do not distribute this build."
   }
 }
+$stagedNginxExtensionRoot = Join-Path $stageRoot "vhost\extension\yct.shangxiaoguan.top"
+foreach ($nginxConf in @("root-migration.conf", "yct-image-variants-cache.conf")) {
+  $stagedNginxConf = Join-Path $stagedNginxExtensionRoot $nginxConf
+  if (-not (Test-Path -LiteralPath $stagedNginxConf)) {
+    throw "Staged nginx conf is missing: $stagedNginxConf"
+  }
+}
+$stagedVariantManifest = Join-Path $stageRoot "apps\web\lib\data\content-image-variants.json"
+if (-not (Test-Path -LiteralPath $stagedVariantManifest)) {
+  throw "Staged content image variant manifest is missing: $stagedVariantManifest"
+}
+
 Assert-YctNoRuntimeEnvironmentFiles -StageRoot $stageRoot
 $consistencyBuildId = if ($SkipStaging) { "" } else { $buildId }
 Assert-YctStagedWebAssetConsistency -StageRoot $stageRoot -BasePath $basePathValue -BuildId $consistencyBuildId
