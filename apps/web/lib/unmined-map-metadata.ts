@@ -15,14 +15,46 @@ export interface UnminedMapMetadata {
 const metadataCacheTtlMs = 5 * 60 * 1000;
 /** 失败只短暂缓存：站点恢复后要尽快回到正确格式，又不至于每次请求都回源。 */
 const metadataFailureTtlMs = 30 * 1000;
+/** 预热失败后的重试间隔：一次抖动不应让整个进程生命周期都没有 preload。 */
+const metadataWarmRetryDelayMs = 30 * 1000;
 /** 与区域索引一致：源站不可达时尽快失败，不拖住地图与工作台首屏。 */
 const metadataTimeoutMs = 3000;
 
-const metadataCache = new Map<
-  string,
-  { expiresAt: number; fetchedAt: number; value: UnminedMapMetadata | null }
->();
-const pendingMetadata = new Map<string, Promise<UnminedMapMetadata | null>>();
+interface UnminedMapMetadataCacheEntry {
+  expiresAt: number;
+  fetchedAt: number;
+  value: UnminedMapMetadata | null;
+}
+
+interface UnminedMapMetadataStore {
+  cache: Map<string, UnminedMapMetadataCacheEntry>;
+  pending: Map<string, Promise<UnminedMapMetadata | null>>;
+  warmRetryTimers: Map<string, ReturnType<typeof setTimeout>>;
+}
+
+/**
+ * instrumentation 与 Route/Page 在构建产物里可能被拆成不同的模块实例（standalone 尤其明显），
+ * 模块级 `Map` 不会共享，导致 `/map` 的 peek 永远读不到启动预热的结果。
+ * 用 `Symbol.for` 挂到 `globalThis`，保证同一进程内所有实例读写同一份缓存。
+ */
+const metadataStoreKey = Symbol.for('yct.unmined-map-metadata.store.v1');
+
+function getMetadataStore(): UnminedMapMetadataStore {
+  const host = globalThis as typeof globalThis & {
+    [key: symbol]: UnminedMapMetadataStore | undefined;
+  };
+  const existing = host[metadataStoreKey];
+  if (existing) {
+    return existing;
+  }
+  const created: UnminedMapMetadataStore = {
+    cache: new Map(),
+    pending: new Map(),
+    warmRetryTimers: new Map(),
+  };
+  host[metadataStoreKey] = created;
+  return created;
+}
 
 export interface UnminedMapMetadataPeek {
   /** 最近一次成功/失败缓存的值；从未预热时为 null。 */
@@ -45,7 +77,7 @@ export function peekUnminedMapMetadata(baseUrl: string): UnminedMapMetadataPeek 
     return { ageMs: null, stale: true, value: null };
   }
 
-  const cached = metadataCache.get(normalized);
+  const cached = getMetadataStore().cache.get(normalized);
   if (!cached) {
     return { ageMs: null, stale: true, value: null };
   }
@@ -65,12 +97,49 @@ export function peekUnminedMapMetadata(baseUrl: string): UnminedMapMetadataPeek 
  * 调用方也可以完全不 await（fire-and-forget），不影响 SSR 读取内存 peek。
  */
 export function warmUnminedMapMetadata(baseUrl: string): Promise<void> {
-  if (!normalizeBaseUrl(baseUrl)) {
+  const normalized = normalizeBaseUrl(baseUrl);
+  if (!normalized) {
     return Promise.resolve();
   }
-  return readUnminedMapMetadata(baseUrl)
-    .then(() => undefined)
-    .catch(() => undefined);
+  return warmMetadata(normalized);
+}
+
+async function warmMetadata(normalized: string): Promise<void> {
+  const value = await readUnminedMapMetadata(normalized);
+  if (value) {
+    clearWarmRetry(normalized);
+    return;
+  }
+  scheduleWarmRetry(normalized);
+}
+
+/** 失败后 30 秒重试；同一站点只保留一个定时器，避免请求抖动堆积。 */
+function scheduleWarmRetry(normalized: string): void {
+  const store = getMetadataStore();
+  if (store.warmRetryTimers.has(normalized)) {
+    return;
+  }
+  const timer = setTimeout(() => {
+    store.warmRetryTimers.delete(normalized);
+    const cached = store.cache.get(normalized);
+    if (cached?.value === null) {
+      // 负缓存与重试间隔同为 30s，定时器可能早于 TTL 到期几毫秒；先清掉失败缓存再回源。
+      store.cache.delete(normalized);
+    }
+    void warmMetadata(normalized);
+  }, metadataWarmRetryDelayMs) as ReturnType<typeof setTimeout> & { unref?: () => void };
+  timer.unref?.();
+  store.warmRetryTimers.set(normalized, timer);
+}
+
+function clearWarmRetry(normalized: string): void {
+  const store = getMetadataStore();
+  const timer = store.warmRetryTimers.get(normalized);
+  if (!timer) {
+    return;
+  }
+  clearTimeout(timer);
+  store.warmRetryTimers.delete(normalized);
 }
 
 /**
@@ -86,12 +155,13 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
     return null;
   }
 
-  const cached = metadataCache.get(normalized);
+  const store = getMetadataStore();
+  const cached = store.cache.get(normalized);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.value;
   }
 
-  const pending = pendingMetadata.get(normalized);
+  const pending = store.pending.get(normalized);
   if (pending) {
     return pending;
   }
@@ -99,7 +169,7 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
   const task = fetchUnminedMapMetadata(normalized)
     .then((value) => {
       const now = Date.now();
-      metadataCache.set(normalized, {
+      store.cache.set(normalized, {
         expiresAt: now + (value ? metadataCacheTtlMs : metadataFailureTtlMs),
         fetchedAt: now,
         value,
@@ -107,10 +177,10 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
       return value;
     })
     .finally(() => {
-      pendingMetadata.delete(normalized);
+      store.pending.delete(normalized);
     });
 
-  pendingMetadata.set(normalized, task);
+  store.pending.set(normalized, task);
   return task;
 }
 

@@ -12,7 +12,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import test, { mock } from 'node:test';
 import {
   buildMapTilePreloadUrls,
   buildMapTileUrl,
@@ -27,9 +28,18 @@ import {
 } from '../../apps/web/lib/unmined-map-metadata.ts';
 
 const template = 'https://map.example.test/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp';
+const metadataModulePath = resolve(
+  import.meta.dirname,
+  '../../apps/web/lib/unmined-map-metadata.ts',
+);
 
 function readSource(relativePath: string): string {
   return readFileSync(resolve(import.meta.dirname, '../../', relativePath), 'utf8');
+}
+
+async function flushAsyncWork(): Promise<void> {
+  await new Promise((resolveFlush) => setImmediate(resolveFlush));
+  await new Promise((resolveFlush) => setImmediate(resolveFlush));
 }
 
 test('SSR 使用的 peek 是同步内存读，不触发任何 fetch', () => {
@@ -73,6 +83,68 @@ test('启动预热在后台回源，之后 peek 能读到元信息', async () =>
     assert.ok(warmed.ageMs !== null && warmed.ageMs >= 0);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('元信息缓存跨模块实例共享：instrumentation 预热后页面实例可读到', async () => {
+  const moduleUrl = pathToFileURL(metadataModulePath).href;
+  const instrumentationInstance = await import(`${moduleUrl}?module-instance=instrumentation`);
+  const pageInstance = await import(`${moduleUrl}?module-instance=page`);
+  assert.notEqual(
+    instrumentationInstance,
+    pageInstance,
+    '需要两个不同的模块实例，才能复现构建产物里的缓存隔离',
+  );
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response('minZoom: -7\nmaxZoom: 3\nimageFormat: "webp"', {
+      status: 200,
+    })) as typeof fetch;
+
+  try {
+    const baseUrl = 'https://map.shared-instance.test/';
+    await instrumentationInstance.warmUnminedMapMetadata(baseUrl);
+
+    const peeked = pageInstance.peekUnminedMapMetadata(baseUrl);
+    assert.equal(peeked.value?.imageFormat, 'webp', '另一个模块实例必须读到同一份 globalThis 缓存');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('预热失败后 30 秒重试，恢复后 peek 能读到元信息', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  let shouldFail = true;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    if (shouldFail) {
+      throw new Error('network down');
+    }
+    return new Response('imageFormat: "webp"', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const baseUrl = 'https://map.retry.test/';
+    await warmUnminedMapMetadata(baseUrl);
+    assert.equal(fetchCalls, 1, '首次预热失败只回源一次');
+    assert.equal(peekUnminedMapMetadata(baseUrl).value, null, '失败时保持未知格式');
+
+    shouldFail = false;
+    mock.timers.tick(30_000);
+    await flushAsyncWork();
+
+    assert.equal(fetchCalls, 2, '30 秒后必须自动重试');
+    assert.equal(
+      peekUnminedMapMetadata(baseUrl).value?.imageFormat,
+      'webp',
+      '重试成功后 peek 应拿到格式',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    mock.timers.reset();
   }
 });
 
@@ -140,8 +212,7 @@ test('默认视图与深链都输出固定 3×3 瓦片 preload', () => {
   assert.equal(configuredPlan.preloadUrls.length, 9, '显式配置格式时无需等预热');
 
   const deepLink = readMapTileViewFromSearchParams({
-    get: (name) =>
-      name === 'x' ? '670' : name === 'z' ? '-530' : name === 'zoom' ? '1.4' : null,
+    get: (name) => (name === 'x' ? '670' : name === 'z' ? '-530' : name === 'zoom' ? '1.4' : null),
   });
   assert.deepEqual(deepLink, { centerX: 670, centerZ: -530, zoom: 1 });
   const deepLinkUrls = buildMapTilePreloadUrls({ template, view: deepLink });
@@ -149,7 +220,8 @@ test('默认视图与深链都输出固定 3×3 瓦片 preload', () => {
   assert.equal(getMapTileZoom(9), 3, '层级应夹到地图最大层级');
 
   const historyLink = readMapTileViewFromSearchParams({
-    get: (name) => (name === 'hx' ? '120' : name === 'hz' ? '-340' : name === 'hzoom' ? '-2' : null),
+    get: (name) =>
+      name === 'hx' ? '120' : name === 'hz' ? '-340' : name === 'hzoom' ? '-2' : null,
   });
   assert.deepEqual(historyLink, { centerX: 120, centerZ: -340, zoom: -2 });
 });
