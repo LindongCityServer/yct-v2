@@ -2,6 +2,10 @@
 
 import { useEffect, useRef, useState, type ImgHTMLAttributes } from 'react';
 import { appBasePath, appPath } from '../lib/app-paths';
+import {
+  resolveContentImageLqipSrc,
+  resolveContentImageVariants,
+} from '../lib/content-image-variants';
 import { buildProgressiveImageOptimizerSrc } from '../lib/progressive-image-source';
 
 type ProgressiveImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & {
@@ -10,6 +14,11 @@ type ProgressiveImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & 
    * 来源不可优化时仍回退到原始地址。
    */
   maxDisplayWidth?: number;
+  /**
+   * 首页封面的预生成响应式宽度。命中 manifest 时优先使用静态 WebP 变体并生成
+   * srcSet，此时忽略 maxDisplayWidth，避免把原图交给运行时优化器。
+   */
+  responsiveWidths?: readonly number[];
   /**
    * 可选的自定义低清占位图。不传时使用站内低清占位接口生成 32px 快照。
    */
@@ -26,6 +35,11 @@ type ProgressiveImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & 
    * 优化器内部取图不带管理员会话，会在图片路由上得到 404。
    */
   optimize?: boolean;
+  /**
+   * 非激活轮播项不加载前景大图，只保留 32px 静态占位；激活后再请求响应式变体。
+   * 轮播项都在同一视口区域内，仅靠 loading="lazy" 无法阻止全部图片提前下载。
+   */
+  deferForeground?: boolean;
   src: string;
 };
 
@@ -51,6 +65,7 @@ const firstPlaceholderWidth = 32;
 export function ProgressiveImage({
   className,
   decoding = 'async',
+  deferForeground = false,
   deferPlaceholder = false,
   loading,
   maxDisplayWidth,
@@ -58,31 +73,61 @@ export function ProgressiveImage({
   onLoad,
   optimize = true,
   placeholderSrc,
+  responsiveWidths,
   showStatus = true,
+  sizes,
   src,
+  srcSet: explicitSrcSet,
   style,
   ...props
 }: Readonly<ProgressiveImageProps>) {
   const imageRef = useRef<HTMLImageElement>(null);
   const loadedSrcRef = useRef<string | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+
+  // 首页封面命中预生成变体时，前景、srcSet 与低清占位都不再触碰原图。
+  const responsiveEntries = responsiveWidths?.length
+    ? resolveContentImageVariants(src, responsiveWidths)
+    : [];
+  const responsiveSrcSet =
+    responsiveEntries.length > 0
+      ? responsiveEntries.map((entry) => `${entry.src} ${entry.width}w`).join(', ')
+      : undefined;
+  const responsiveSrc = responsiveEntries[0]?.src;
+  // 变体请求失败时退回原始地址重试一次，避免破图。
+  const [responsiveFallbackSrc, setResponsiveFallbackSrc] = useState<string | null>(null);
+  const responsiveFailed = responsiveFallbackSrc === src;
+  const ladderBaseSrc = responsiveFailed ? src : (responsiveSrc ?? src);
+  const responsiveLqipSrc = responsiveSrc ? resolveContentImageLqipSrc(src) : undefined;
   const [placeholder, setPlaceholder] = useState<{ src: string; url?: string }>(() => ({
     src,
-    url: placeholderSrc,
+    url: deferPlaceholder ? undefined : (placeholderSrc ?? responsiveLqipSrc),
   }));
 
   // 前景图使用展示宽度的优化图；无法优化时保持原图，避免出现必然 400 的请求。
+  // optimize=false 时禁用优化器；静态变体优先于运行时优化器；非激活轮播项不加载大图。
   const optimizerSrc =
-    optimize && maxDisplayWidth
+    optimize && !responsiveSrc && maxDisplayWidth && !deferForeground
       ? buildProgressiveImageOptimizerSrc(src, maxDisplayWidth)
       : undefined;
   // 优化器运行时失败（域名未放行、上游超时等）时退回原图重试一次，避免主图直接破图。
   const [optimizerFallbackSrc, setOptimizerFallbackSrc] = useState<string | null>(null);
-  const foregroundSrc =
-    optimizerFallbackSrc === src ? src : (optimizerSrc ?? src);
+  const fallbackSrc = optimizerFallbackSrc === src ? src : (optimizerSrc ?? src);
+  const deferredForegroundSrc =
+    responsiveLqipSrc ?? buildPlaceholderSrc(src, firstPlaceholderWidth);
+  const foregroundSrc = deferForeground
+    ? (responsiveFailed ? fallbackSrc : (deferredForegroundSrc ?? fallbackSrc))
+    : responsiveSrc && !responsiveFailed
+      ? responsiveSrc
+      : fallbackSrc;
+  const foregroundSrcSet =
+    responsiveFailed || deferForeground ? undefined : responsiveSrcSet;
+  const foregroundSizes = foregroundSrcSet ? (sizes ?? '100vw') : sizes;
   const loaded = loadedSrc === foregroundSrc;
-  // SSR 阶段没有渲染尺寸，先给自定义占位或中性底色；挂载后再换成阶梯的第一档。
-  const initialPlaceholder = placeholderSrc;
+  // SSR 阶段没有渲染尺寸，先给自定义占位或静态 32px 变体；挂载后再换成阶梯的第一档。
+  const initialPlaceholder = deferPlaceholder
+    ? undefined
+    : (placeholderSrc ?? responsiveLqipSrc);
   const commitLoaded = () => {
     loadedSrcRef.current = foregroundSrc;
     setLoadedSrc(foregroundSrc);
@@ -112,7 +157,7 @@ export function ProgressiveImage({
     }
 
     // 非激活轮播项等激活后（deferPlaceholder 变为 false）再请求低清快照。
-    if (deferPlaceholder) {
+    if (deferPlaceholder || deferForeground) {
       return undefined;
     }
 
@@ -131,7 +176,7 @@ export function ProgressiveImage({
         }
 
         const width = widths[index++];
-        const nextUrl = buildProgressiveImageOptimizerSrc(src, width);
+        const nextUrl = buildProgressiveImageOptimizerSrc(ladderBaseSrc, width);
         if (!nextUrl) {
           return;
         }
@@ -155,7 +200,10 @@ export function ProgressiveImage({
     };
 
     const loadFirstPlaceholder = () => {
-      const firstUrl = placeholderSrc ?? buildPlaceholderSrc(src, firstPlaceholderWidth);
+      const firstUrl =
+        placeholderSrc ??
+        responsiveLqipSrc ??
+        buildPlaceholderSrc(ladderBaseSrc, firstPlaceholderWidth);
       if (!firstUrl) {
         startLadder();
         return;
@@ -203,7 +251,42 @@ export function ProgressiveImage({
       cancelled = true;
       observer?.disconnect();
     };
-  }, [deferPlaceholder, foregroundSrc, loading, optimize, placeholderSrc, src]);
+  }, [
+    deferForeground,
+    deferPlaceholder,
+    foregroundSrc,
+    ladderBaseSrc,
+    loading,
+    optimize,
+    placeholderSrc,
+    responsiveLqipSrc,
+    src,
+  ]);
+
+  // React 的 onError 只能覆盖 hydration 之后的失败；如果首屏变体在 hydration 前已经
+  // 404，浏览器会停在 broken image。挂载后补一次 complete && naturalWidth === 0 探测，
+  // 让 SSR 首屏失败也能切回原图。
+  useEffect(() => {
+    const image = imageRef.current;
+    if (!image || !image.complete || image.naturalWidth !== 0) {
+      return;
+    }
+
+    if (responsiveSrc && !responsiveFailed) {
+      setResponsiveFallbackSrc(src);
+      return;
+    }
+    if (optimizerSrc && foregroundSrc !== src && optimizerFallbackSrc !== src) {
+      setOptimizerFallbackSrc(src);
+    }
+  }, [
+    foregroundSrc,
+    optimizerFallbackSrc,
+    optimizerSrc,
+    responsiveFailed,
+    responsiveSrc,
+    src,
+  ]);
 
   return (
     <>
@@ -215,7 +298,9 @@ export function ProgressiveImage({
           .join(' ')}
         decoding={decoding}
         loading={loading}
+        sizes={foregroundSizes}
         src={foregroundSrc}
+        srcSet={foregroundSrcSet ?? explicitSrcSet}
         style={
           placeholderUrl
             ? {
@@ -228,6 +313,11 @@ export function ProgressiveImage({
             : style
         }
         onError={(event) => {
+          // 静态变体失败时先退回原图重试，避免 srcSet 里所有档位都失败后破图。
+          if (responsiveSrc && !responsiveFailed) {
+            setResponsiveFallbackSrc(src);
+            return;
+          }
           // 优化地址失败时先退回原图重试；原图也失败才按加载失败处理。
           if (optimizerSrc && foregroundSrc !== src && optimizerFallbackSrc !== src) {
             setOptimizerFallbackSrc(src);

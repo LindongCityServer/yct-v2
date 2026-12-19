@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @yct/web dev",
-    "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm changelog:check",
+    "build": "pnpm content:images:check && pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm changelog:check",
     "typecheck": "pnpm -r typecheck",
     "transit:check": "tsx --test scripts/checks/verify-transit-departure-editor.mjs",
     "transit-network:check": "tsx scripts/checks/verify-transit-network-profiles.ts",
@@ -82,6 +82,9 @@
     "metro:assets:inspect": "node scripts/inspect-nal-assets.mjs",
     "legacy:inspect": "tsx scripts/inspect-legacy-data.ts",
     "legacy:assets:download": "tsx scripts/download-legacy-assets.ts",
+    "content:images:variants": "node scripts/generate-content-image-variants.mjs",
+    "content:images:check": "tsx --test scripts/checks/verify-content-image-variants.mjs",
+    "content:images:cache:check": "node scripts/checks/verify-image-variant-cache.mjs",
     "map:pois:sync": "tsx scripts/sync-production-map-pois.ts",
     "map:pois:check": "tsx scripts/checks/verify-map-poi-translations.ts",
     "map:poi-categories:sync": "tsx scripts/sync-production-poi-categories.ts",

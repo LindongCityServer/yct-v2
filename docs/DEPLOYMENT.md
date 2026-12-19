@@ -104,6 +104,8 @@ pnpm web:artifact
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/web-build-artifact.ps1 -SkipBuild -SkipStaging -ValidateOnly
 ```
 
+复用旧 staging 时注意：如果 `.deploy/web` 是在引入 `vhost\extension\yct.shangxiaoguan.top\*.conf` 与 `apps\web\lib\data\content-image-variants.json` 之前生成的，`-SkipBuild -SkipStaging -ValidateOnly` 会因缺少这些文件直接失败；先重新执行一次 staging（去掉 `-SkipStaging`），再复用。
+
 该校验会检查 staged HTML/RSC 引用的 `_next/static`、图标、manifest 和 service worker 是否存在；当脚本本次重新生成 staging 时，还会检查 `apps/web/public/sw.js` 的 `YCT_SW_VERSION` 是否已经被改写为本次构建号。当 `BasePath` 为 `/v2` 时，也会拦截没有 `/v2` 前缀的同源静态资源链接。
 
 ## 云服务器运行
@@ -254,6 +256,8 @@ pnpm web:player-locations:run
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\deploy-yct-web.ps1 -TargetRoot C:\wwwroot\yct-v2
 ```
+
+`yct-image-variants-cache.conf` 默认只启用根路径那一段 `alias`（`/v2` 段已注释）；它指向 `C:\wwwroot\yct-v2\apps\web\public\legacy-assets\__variants__\`。如果 `-TargetRoot` 不是 `C:\wwwroot\yct-v2`，部署前先同步修改这段 alias；只有 `/v2` 部署并取消注释时，才需要再改第二段。否则首页变体会全部 404。
 
 如果希望部署完成后直接启动：
 
@@ -458,6 +462,22 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\check-yct-web-smoke.ps1 -Origin 
 - `/api/map/markers`
 - `/sw.js` 的首行构建号
 - `/api/auth/ldpass/start` 的 `location` 与 `yct.ldpass_return_origin` cookie（可用 `-SkipLdpass` 跳过）
+
+发布后还必须单独验收首页图片变体缓存。该命令依赖公网域名和 nginx，不在 CI 中执行，必须显式传公网 `--base-url`：
+
+```bash
+# 根路径部署
+pnpm content:images:cache:check --base-url https://yct.shangxiaoguan.top
+
+# /v2 部署
+pnpm content:images:cache:check --base-url https://yct.shangxiaoguan.top --base-path /v2
+```
+
+验收要求：变体 `200` 且带 `public, max-age=31536000, immutable`、不带 `Expires`；缺失变体 `404` 且 `Cache-Control: no-store`、无长缓存。
+
+### 首页图片变体已知限制
+
+- `deferForeground` 下非激活轮播项只请求 32px LQIP。如果该 LQIP 在 hydration 前 404，浏览器会先短暂绕过响应式变体请求原图，挂载后的 `complete && naturalWidth === 0` 探测再切回响应式变体。正常部署由构建期变体守卫保证 LQIP 存在，此路径只作为异常兜底。
 
 ### A+B 公共 AI 入口验收
 
