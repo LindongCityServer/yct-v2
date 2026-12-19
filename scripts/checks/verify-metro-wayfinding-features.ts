@@ -78,7 +78,7 @@ import {
   getBuiltinOperatorBrands,
   toMetroWayfindingOperatorBrand,
 } from '../../apps/web/lib/metro-operator-brand';
-import { readAppStyles } from './app-styles';
+import { readAppStyleFile, readAppStyles } from './app-styles';
 
 let passed = 0;
 let failed = 0;
@@ -1726,10 +1726,8 @@ check(
       !editorSource.includes('localStyleCanvasLabelKey') &&
       !editorSource.includes('examples.localStyleFallbackNote'),
   );
-  const layoutStyles = readFileSync(
-    new URL('../../apps/web/app/styles/20-layout.css', import.meta.url),
-    'utf8',
-  );
+  // 样式按路由拆入子目录后 20-layout.css 不再固定在 styles/ 根下，按文件名递归解析。
+  const layoutStyles = readAppStyleFile('20-layout.css');
   check(
     '模板库 UI：上下文三列同排（窄屏自动换行）+ 折叠按钮样式已入库',
     layoutStyles.includes('minmax(min(150px, 100%), 1fr)') &&
