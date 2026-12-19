@@ -238,11 +238,30 @@ const sampleModulePath = resolve(
   '../../apps/web/lib/material-transit-network-sample.ts',
 );
 const sampleModuleSource = readFileSync(sampleModulePath, 'utf8');
+/**
+ * 示例线网的入口调用必须指向沈阳。参数在 prettier 下会被折行成
+ * `loadOpenMapCityBundle(\n  'shenyang',\n…)`，所以断言要容忍换行，
+ * 不能要求单行字面量（否则源码本身就被迫超过 printWidth 100）。
+ */
+const shenyangCityBundleCall = /loadOpenMapCityBundle\(\s*'shenyang'/u;
+function callsShenyangCityBundle(source: string): boolean {
+  return shenyangCityBundleCall.test(source);
+}
 check(
   '示例线网改由 OpenMap 沈阳城市项目构建（不再有 RMP 示例 URL / fetch）',
-  sampleModuleSource.includes("loadOpenMapCityBundle('shenyang')") &&
+  callsShenyangCityBundle(sampleModuleSource) &&
     !sampleModuleSource.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
     !/fetch\(/u.test(sampleModuleSource),
+);
+// 反向用例：把入口城市改成非沈阳时必须失配，防止断言退化成「只要出现调用就通过」。
+const nonShenyangSampleSource = sampleModuleSource.replace(
+  shenyangCityBundleCall,
+  "loadOpenMapCityBundle('beijing'",
+);
+check(
+  '反向用例：示例线网入口不指向沈阳时断言必须失败',
+  nonShenyangSampleSource !== sampleModuleSource &&
+    !callsShenyangCityBundle(nonShenyangSampleSource),
 );
 check(
   '示例线网返回 supplement（出入口/无障碍电梯站内资料）',
