@@ -18,8 +18,60 @@ const metadataFailureTtlMs = 30 * 1000;
 /** 与区域索引一致：源站不可达时尽快失败，不拖住地图与工作台首屏。 */
 const metadataTimeoutMs = 3000;
 
-const metadataCache = new Map<string, { expiresAt: number; value: UnminedMapMetadata | null }>();
+const metadataCache = new Map<
+  string,
+  { expiresAt: number; fetchedAt: number; value: UnminedMapMetadata | null }
+>();
 const pendingMetadata = new Map<string, Promise<UnminedMapMetadata | null>>();
+
+export interface UnminedMapMetadataPeek {
+  /** 最近一次成功/失败缓存的值；从未预热时为 null。 */
+  value: UnminedMapMetadata | null;
+  /** 距最近一次回源的时间；从未预热时为 null。 */
+  ageMs: number | null;
+  /** 缓存已过期或从未预热；调用方不应据此等待网络。 */
+  stale: boolean;
+}
+
+/**
+ * 只读内存快照：同步返回，不发请求、不 await。
+ *
+ * SSR（`/map` 的 page.tsx）只允许用这个函数读取元信息，避免 properties 探测把
+ * HTML TTFB 拉长到秒级；数据由 `warmUnminedMapMetadata` 在启动阶段后台预热。
+ */
+export function peekUnminedMapMetadata(baseUrl: string): UnminedMapMetadataPeek {
+  const normalized = normalizeBaseUrl(baseUrl);
+  if (!normalized) {
+    return { ageMs: null, stale: true, value: null };
+  }
+
+  const cached = metadataCache.get(normalized);
+  if (!cached) {
+    return { ageMs: null, stale: true, value: null };
+  }
+
+  const now = Date.now();
+  return {
+    ageMs: Math.max(0, now - cached.fetchedAt),
+    stale: cached.expiresAt <= now,
+    value: cached.value,
+  };
+}
+
+/**
+ * 启动预热：复用 `readUnminedMapMetadata` 的 TTL 与并发合并，后台刷新元信息。
+ *
+ * 返回的 Promise 只用于让 instrumentation 设定启动等待预算；失败按现有负缓存重试，
+ * 调用方也可以完全不 await（fire-and-forget），不影响 SSR 读取内存 peek。
+ */
+export function warmUnminedMapMetadata(baseUrl: string): Promise<void> {
+  if (!normalizeBaseUrl(baseUrl)) {
+    return Promise.resolve();
+  }
+  return readUnminedMapMetadata(baseUrl)
+    .then(() => undefined)
+    .catch(() => undefined);
+}
 
 /**
  * 读取 uNmINeD 静态站元信息（缩放范围与瓦片图片格式）。
@@ -46,8 +98,10 @@ export async function readUnminedMapMetadata(baseUrl: string): Promise<UnminedMa
 
   const task = fetchUnminedMapMetadata(normalized)
     .then((value) => {
+      const now = Date.now();
       metadataCache.set(normalized, {
-        expiresAt: Date.now() + (value ? metadataCacheTtlMs : metadataFailureTtlMs),
+        expiresAt: now + (value ? metadataCacheTtlMs : metadataFailureTtlMs),
+        fetchedAt: now,
         value,
       });
       return value;

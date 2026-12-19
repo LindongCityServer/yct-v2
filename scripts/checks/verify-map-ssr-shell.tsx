@@ -1,0 +1,178 @@
+/**
+ * 校验 `/map` 的 SSR 壳层（#152）。
+ *
+ * 验收口径：
+ * 1. SSR 只允许同步 peek 元信息，出网请求数必须为 0；`readUnminedMapMetadata` 只出现在
+ *    启动预热/接口路径，不能出现在 page.tsx。
+ * 2. 首屏 HTML 输出地图骨架，而不是只有一段「加载中」文字。
+ * 3. 输出地图源 preconnect 与 3×3 瓦片 preload（固定 9 张）。
+ *
+ * 运行：`pnpm map:ssr-shell:check`
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import {
+  buildMapTilePreloadUrls,
+  buildMapTileUrl,
+  getMapTileIndex,
+  getMapTileZoom,
+  readMapTileViewFromSearchParams,
+} from '../../apps/web/lib/map-tile-coordinates.ts';
+import { buildMapSsrTilePlan } from '../../apps/web/lib/map-ssr-shell.ts';
+import {
+  peekUnminedMapMetadata,
+  warmUnminedMapMetadata,
+} from '../../apps/web/lib/unmined-map-metadata.ts';
+
+const template = 'https://map.example.test/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp';
+
+function readSource(relativePath: string): string {
+  return readFileSync(resolve(import.meta.dirname, '../../', relativePath), 'utf8');
+}
+
+test('SSR 使用的 peek 是同步内存读，不触发任何 fetch', () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (() => {
+    fetchCalls += 1;
+    throw new Error('SSR 不应出网');
+  }) as typeof fetch;
+
+  try {
+    const cold = peekUnminedMapMetadata('https://map.cold.test/');
+    assert.deepEqual(cold, { ageMs: null, stale: true, value: null });
+    peekUnminedMapMetadata('https://map.cold.test/');
+    peekUnminedMapMetadata('not-a-url');
+    assert.equal(fetchCalls, 0, 'peek 不允许调用 fetch');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('启动预热在后台回源，之后 peek 能读到元信息', async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response('minZoom: -7\nmaxZoom: 3\nimageFormat: "webp"', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const baseUrl = 'https://map.warm.test/';
+    assert.equal(peekUnminedMapMetadata(baseUrl).value, null);
+    await warmUnminedMapMetadata(baseUrl);
+
+    assert.equal(fetchCalls, 1, '预热应只回源一次');
+    const warmed = peekUnminedMapMetadata(baseUrl);
+    assert.equal(warmed.stale, false);
+    assert.equal(warmed.value?.imageFormat, 'webp');
+    assert.equal(warmed.value?.minZoom, -7);
+    assert.equal(warmed.value?.maxZoom, 3);
+    assert.ok(warmed.ageMs !== null && warmed.ageMs >= 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('page.tsx 只用 peek，不在 SSR 路径读取会出网的元信息', () => {
+  const pageSource = readSource('apps/web/app/map/page.tsx');
+  assert.ok(pageSource.includes('peekUnminedMapMetadata'), 'page.tsx 应使用同步 peek');
+  assert.ok(
+    !pageSource.includes('readUnminedMapMetadata'),
+    'page.tsx 不允许引用会出网的 readUnminedMapMetadata',
+  );
+  assert.ok(pageSource.includes('buildMapSsrTilePlan'), 'page.tsx 应只通过纯函数生成瓦片计划');
+
+  const instrumentationSource = readSource('apps/web/instrumentation.ts');
+  assert.ok(
+    instrumentationSource.includes('warmUnminedMapMetadata'),
+    'instrumentation.ts 应在启动阶段预热元信息',
+  );
+});
+
+test('默认视图与深链都输出固定 3×3 瓦片 preload', () => {
+  const defaultView = readMapTileViewFromSearchParams({ get: () => null });
+  assert.deepEqual(defaultView, { centerX: -945, centerZ: -876, zoom: 0 });
+
+  const baseUrl = 'https://map.example.test/';
+  const coldPlan = buildMapSsrTilePlan({
+    configuredFormat: null,
+    explicitStaticTemplate: null,
+    metadata: null,
+    unminedMapBaseUrl: baseUrl,
+    view: defaultView,
+  });
+  assert.equal(coldPlan.preconnectOrigin, 'https://map.example.test', '冷启动也要先 preconnect');
+  assert.equal(coldPlan.preloadUrls.length, 0, '格式未知时允许降级为 0 张 preload，避免 9 个 404');
+
+  const warmPlan = buildMapSsrTilePlan({
+    configuredFormat: null,
+    explicitStaticTemplate: null,
+    metadata: { imageFormat: 'webp', maxZoom: 3, minZoom: -7 },
+    unminedMapBaseUrl: baseUrl,
+    view: defaultView,
+  });
+  assert.equal(warmPlan.preloadUrls.length, 9, '格式已知时固定输出 9 张');
+  assert.equal(new Set(warmPlan.preloadUrls).size, 9, '9 张 preload 不允许重复');
+  const centerX = getMapTileIndex(-945, 0);
+  const centerZ = getMapTileIndex(-876, 0);
+  assert.ok(
+    warmPlan.preloadUrls.includes(
+      buildMapTileUrl(
+        'https://map.example.test/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp',
+        0,
+        centerX,
+        centerZ,
+      ),
+    ),
+    '默认视图中心瓦片必须在 preload 中',
+  );
+
+  const configuredPlan = buildMapSsrTilePlan({
+    configuredFormat: 'png',
+    explicitStaticTemplate: null,
+    metadata: null,
+    unminedMapBaseUrl: baseUrl,
+    view: defaultView,
+  });
+  assert.equal(configuredPlan.preloadUrls.length, 9, '显式配置格式时无需等预热');
+
+  const deepLink = readMapTileViewFromSearchParams({
+    get: (name) =>
+      name === 'x' ? '670' : name === 'z' ? '-530' : name === 'zoom' ? '1.4' : null,
+  });
+  assert.deepEqual(deepLink, { centerX: 670, centerZ: -530, zoom: 1 });
+  const deepLinkUrls = buildMapTilePreloadUrls({ template, view: deepLink });
+  assert.equal(deepLinkUrls.length, 9);
+  assert.equal(getMapTileZoom(9), 3, '层级应夹到地图最大层级');
+
+  const historyLink = readMapTileViewFromSearchParams({
+    get: (name) => (name === 'hx' ? '120' : name === 'hz' ? '-340' : name === 'hzoom' ? '-2' : null),
+  });
+  assert.deepEqual(historyLink, { centerX: 120, centerZ: -340, zoom: -2 });
+});
+
+test('首屏骨架包含 3×3 占位与可读文案，而不是只有一段加载文字', () => {
+  const skeletonSource = readSource('apps/web/components/map-stage-skeleton.tsx');
+  assert.ok(skeletonSource.includes('map-stage-skeleton'), '骨架必须带独立 class 供 SSR 断言');
+  assert.ok(skeletonSource.includes('Array.from({ length: 9 }'), '骨架应渲染 9 个瓦片占位');
+  assert.ok(skeletonSource.includes('map-skeleton-tiles'), '骨架应包含 3×3 网格容器');
+  assert.ok(skeletonSource.includes('className="map-skeleton-tile"'), '骨架应包含瓦片占位');
+  assert.ok(skeletonSource.includes('map-skeleton-toolbar'), '骨架应包含顶部工具栏占位');
+  assert.ok(skeletonSource.includes('map-skeleton-hud'), '骨架应包含底部 HUD 占位');
+  assert.ok(skeletonSource.includes('role="status"'), '骨架应保留可读的状态文案');
+  assert.ok(skeletonSource.includes('aria-busy="true"'), '骨架应标记为忙碌状态');
+  assert.ok(skeletonSource.includes('loadingLabel'), '状态文案应由调用方注入');
+
+  const loaderSource = readSource('apps/web/components/map-stage-loader.tsx');
+  assert.ok(loaderSource.includes('MapStageSkeleton'), '动态加载 fallback 必须使用骨架');
+
+  const cssSource = readSource('apps/web/app/styles/10-base.css');
+  assert.ok(cssSource.includes('.map-stage-skeleton'), '骨架样式必须落盘');
+  assert.ok(
+    cssSource.includes('prefers-reduced-motion: reduce'),
+    '骨架动效必须在 reduced-motion 下关闭',
+  );
+});

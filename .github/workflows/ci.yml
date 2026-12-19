@@ -44,6 +44,9 @@ jobs:
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 
+      - name: Map SSR shell regressions
+        run: pnpm map:ssr-shell:check
+
       - name: QQ bot regressions
         run: pnpm qqbot:test
 
