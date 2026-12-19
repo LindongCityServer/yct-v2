@@ -152,36 +152,53 @@ export function collectMapRoadConnectionProjections(
     }
   }
 
-  // 止血（可回退）：生产 MapSpatialProfile 的 junctionSnapTolerance 当前为 64，
-  // 端点吸附会跨 60 格以上落到目标道路中段，产生路线几何跳变（#147③）。
-  // 这里先把推断路口吸附上限压到 schema 默认值 30；下一提交用规则消除假连接后恢复按设置生效，
-  // 回退时只需去掉 Math.min。
-  const tolerance = Math.max(0, Math.min(30, junctionSnapTolerance));
+  const tolerance = Math.max(0, junctionSnapTolerance);
   if (tolerance <= 0) {
     return [...connections.values()];
   }
 
+  // 已经由精确交点连上的端点不再参与吸附，避免同一端点被重复接入。
   collectRoadTerminusContinuations(segments, tolerance, exactTerminusKeys, connections);
   // 数据绘制时端点常越过路口中心线 1~2 格，允许这一量级的越线吸附，避免合法 T 型路口被误判
   const terminusOvershootTolerance = Math.min(tolerance, 2);
 
   const snapCandidatesByTerminus = new Map<string, MapRoadConnectionProjection[]>();
+  // 端点在同一目标道路上被规则跳过的最近距离（目标端点或近似平行段）。
+  // 若目标道路真正的接入点只有几格，却把端点吸附到几十格外的中段，就是假连接。
+  const rejectedNearestByTerminus = new Map<string, Map<string, number>>();
   for (const source of segments) {
     for (const terminus of getRoadSegmentTermini(source)) {
       if (exactTerminusKeys.has(terminus.key)) {
         continue;
       }
+      const rejectedNearestByTargetRoad = new Map<string, number>();
+      rejectedNearestByTerminus.set(terminus.key, rejectedNearestByTargetRoad);
       for (const target of segments) {
-        if (source.roadId === target.roadId || areSegmentsNearlyParallel(source, target)) {
+        if (source.roadId === target.roadId) {
           continue;
         }
         const projection = projectPointOntoSegment(terminus.coordinate, target.start, target.end);
+        const nearlyParallel = areSegmentsNearlyParallel(source, target);
+        const nearTargetTerminus =
+          (projection.ratio <= 0.000001 && target.startIsRoadTerminus) ||
+          (projection.ratio >= 0.999999 && target.endIsRoadTerminus);
+        if (
+          projection.distance > 0.01 &&
+          projection.distance <= tolerance &&
+          (nearTargetTerminus || nearlyParallel)
+        ) {
+          const current = rejectedNearestByTargetRoad.get(target.roadId);
+          if (current === undefined || projection.distance < current) {
+            rejectedNearestByTargetRoad.set(target.roadId, projection.distance);
+          }
+          continue;
+        }
         if (
           projection.distance <= 0.01 ||
           projection.distance > tolerance ||
-          !isProjectionOutsideTerminus(terminus, projection.coordinate, terminusOvershootTolerance) ||
-          (projection.ratio <= 0.000001 && target.startIsRoadTerminus) ||
-          (projection.ratio >= 0.999999 && target.endIsRoadTerminus)
+          nearlyParallel ||
+          nearTargetTerminus ||
+          !isProjectionOutsideTerminus(terminus, projection.coordinate, terminusOvershootTolerance)
         ) {
           continue;
         }
@@ -199,7 +216,7 @@ export function collectMapRoadConnectionProjections(
     }
   }
 
-  for (const candidates of snapCandidatesByTerminus.values()) {
+  for (const [terminusKey, candidates] of snapCandidatesByTerminus) {
     const nearestByTargetRoad = new Map<string, MapRoadConnectionProjection>();
     for (const candidate of candidates) {
       const targetRoadId = roadIdBySegmentId.get(candidate.rightSegmentId);
@@ -211,8 +228,8 @@ export function collectMapRoadConnectionProjections(
         nearestByTargetRoad.set(targetRoadId, candidate);
       }
     }
-    const ranked = [...nearestByTargetRoad.values()].sort(
-      (left, right) => left.distance - right.distance,
+    const ranked = [...nearestByTargetRoad.entries()].sort(
+      (left, right) => left[1].distance - right[1].distance,
     );
     const best = ranked[0];
     const second = ranked[1];
@@ -220,10 +237,18 @@ export function collectMapRoadConnectionProjections(
       continue;
     }
     const ambiguityMargin = Math.max(2, tolerance * 0.15);
-    if (second && second.distance - best.distance < ambiguityMargin) {
+    if (second && second[1].distance - best[1].distance < ambiguityMargin) {
       continue;
     }
-    addRoadConnection(connections, best);
+    const rejectedNearest = rejectedNearestByTerminus.get(terminusKey)?.get(best[0]);
+    // 同一目标道路上存在几格内就被规则跳过的接入点（多为目标端点），不能再吸附到几十格外的中段。
+    if (
+      rejectedNearest !== undefined &&
+      best[1].distance > rejectedNearest * 2 + terminusOvershootTolerance
+    ) {
+      continue;
+    }
+    addRoadConnection(connections, best[1]);
   }
 
   return [...connections.values()].sort((left, right) => left.distance - right.distance);
