@@ -31,7 +31,6 @@ type ProgressiveImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & 
    */
   deferPlaceholder?: boolean;
   /**
-  /**
    * 是否允许走 Next 图片优化器。后台预览未发布投稿图时必须关闭：
    * 优化器内部取图不带管理员会话，会在图片路由上得到 404。
    */
