@@ -1,3 +1,4 @@
+import { preload } from 'react-dom';
 import { AppShell } from '../../components/app-shell';
 import { MapStageLoader } from '../../components/map-stage-loader';
 import { getPageMetadata } from '../../lib/site-metadata';
@@ -41,23 +42,22 @@ export default async function MapPage({ searchParams }: MapPageProps) {
     view: initialView,
   });
 
+  // 统一走 React 的 preload，避免 React 19 自动提升与手写 <link> 叠加成两份。
+  // 不设置高优先级：React 会把高优先级图片改写成 HTTP Link 头，导致 HTML 只剩 8 张。
+  tilePlan.preloadUrls.forEach((url) => {
+    preload(url, { as: 'image' });
+  });
+
   return (
     <AppShell active="map" pageTitle="地图探索" pageTitleKey="page.map" variant="map">
       {tilePlan.preconnectOrigin ? (
         <>
-          <link rel="preconnect" href={tilePlan.preconnectOrigin} crossOrigin="anonymous" />
+          {/* 瓦片由 `new Image()` 以 no-cors（默认带 credentials）加载；preconnect 不带 crossOrigin
+              才与连接池的凭据模式一致。生产环境是否实际复用连接仍待现场抓包确认。 */}
+          <link rel="preconnect" href={tilePlan.preconnectOrigin} />
           <link rel="dns-prefetch" href={tilePlan.preconnectOrigin} />
         </>
       ) : null}
-      {tilePlan.preloadUrls.map((url, index) => (
-        <link
-          key={url}
-          rel="preload"
-          as="image"
-          href={url}
-          fetchPriority={index === 4 ? 'high' : 'auto'}
-        />
-      ))}
       <MapStageLoader />
     </AppShell>
   );

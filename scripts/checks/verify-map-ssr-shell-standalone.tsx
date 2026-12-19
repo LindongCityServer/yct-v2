@@ -4,9 +4,10 @@
  * 为什么必须跑构建产物：standalone 会把 `instrumentation` 与页面拆成不同的模块实例，
  * 模块级缓存不共享，单元测试无法复现。本检查会：
  * 1. 构建 `@yct/web` 的 standalone 产物；
- * 2. 用本地假瓦片站提供 `unmined.map.properties.js`（imageFormat=webp），不配置显式格式；
- * 3. 启动 standalone，请求 `/map`，断言 SSR HTML 里有 9 张 preload，且 SSR 期间元信息回源次数不增加；
- * 4. 再用不可达的元信息站点启动一次，断言降级为 0 张 preload + preconnect。
+ * 2. 故意让元信息站点延迟 2s，验证冷进程首个 `/map` 不被预热阻塞，且预热完成后输出
+ *    9 张唯一 preload（单一出口，无重复 `<link>`）、SSR 期间零回源；
+ * 3. 显式配置 `YCT_UNMINED_TILE_FORMAT=webp` 时，断言 preload 标签数与唯一 href 数一致；
+ * 4. 元信息先返回 503，再恢复，验证 30 秒重试后 `/map` 自动恢复 9 张 preload。
  *
  * 运行：`pnpm map:ssr-shell:check`（包含本文件）
  */
@@ -21,6 +22,7 @@ import test from 'node:test';
 const repoRoot = resolve(import.meta.dirname, '../..');
 const webRoot = resolve(repoRoot, 'apps/web');
 const standaloneRoot = resolve(webRoot, '.next/standalone');
+const metadataProperties = 'minZoom: -7\nmaxZoom: 3\nimageFormat: "webp"';
 
 function log(message: string): void {
   process.stdout.write(`[map-ssr-standalone] ${message}\n`);
@@ -125,22 +127,76 @@ function startStandalone(
   return { child, baseUrl: `http://127.0.0.1:${port}` };
 }
 
-async function waitForMapPage(baseUrl: string, timeoutMs = 60_000): Promise<string> {
+interface MapHtmlProbe {
+  html: string;
+  ttfbMs: number;
+}
+
+async function fetchMapHtml(baseUrl: string): Promise<MapHtmlProbe> {
+  const startedAt = performance.now();
+  const response = await fetch(`${baseUrl}/map`, { redirect: 'manual' });
+  const ttfbMs = performance.now() - startedAt;
+  if (response.status !== 200) {
+    throw new Error(`/map 返回 ${response.status}`);
+  }
+  return { html: await response.text(), ttfbMs };
+}
+
+async function waitForMapPage(baseUrl: string, timeoutMs = 60_000): Promise<MapHtmlProbe> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown = null;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${baseUrl}/map`, { redirect: 'manual' });
-      if (response.status === 200) {
-        return await response.text();
-      }
-      lastError = new Error(`/map 返回 ${response.status}`);
+      return await fetchMapHtml(baseUrl);
     } catch (error) {
       lastError = error;
     }
     await new Promise((resolveWait) => setTimeout(resolveWait, 250));
   }
   throw new Error(`等待 ${baseUrl}/map 超时：${String(lastError)}`);
+}
+
+interface PreloadSummary {
+  tags: string[];
+  hrefs: string[];
+  uniqueHrefs: string[];
+}
+
+function parseImagePreloads(html: string): PreloadSummary {
+  const tags = [...html.matchAll(/<link\b[^>]*>/g)]
+    .map((match) => match[0])
+    .filter((tag) => tag.includes('rel="preload"') && tag.includes('as="image"'));
+  const hrefs = tags
+    .map((tag) => /href="([^"]+)"/.exec(tag)?.[1])
+    .filter((href): href is string => Boolean(href));
+  return { tags, hrefs, uniqueHrefs: [...new Set(hrefs)] };
+}
+
+function readPreconnectOrigins(html: string): string[] {
+  return [...html.matchAll(/<link\b[^>]*>/g)]
+    .map((match) => match[0])
+    .filter((tag) => tag.includes('rel="preconnect"'))
+    .map((tag) => /href="([^"]+)"/.exec(tag)?.[1])
+    .filter((href): href is string => Boolean(href));
+}
+
+async function waitForPreloadCount(
+  baseUrl: string,
+  expected: number,
+  timeoutMs: number,
+): Promise<{ probe: MapHtmlProbe; elapsedMs: number }> {
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  let lastProbe: MapHtmlProbe | null = null;
+  while (Date.now() < deadline) {
+    lastProbe = await fetchMapHtml(baseUrl);
+    if (parseImagePreloads(lastProbe.html).uniqueHrefs.length === expected) {
+      return { probe: lastProbe, elapsedMs: Date.now() - startedAt };
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1000));
+  }
+  const actual = lastProbe ? parseImagePreloads(lastProbe.html).uniqueHrefs.length : -1;
+  throw new Error(`等待 ${expected} 张 preload 超时，实际 ${actual} 张`);
 }
 
 async function stopStandalone(app: RunningApp | null): Promise<void> {
@@ -158,20 +214,8 @@ async function stopStandalone(app: RunningApp | null): Promise<void> {
   });
 }
 
-function countPreloads(html: string): string[] {
-  return [...html.matchAll(/<link[^>]+rel="preload"[^>]+as="image"[^>]+href="([^"]+)"/g)].map(
-    (match) => match[1] ?? '',
-  );
-}
-
-function readPreconnectOrigins(html: string): string[] {
-  return [...html.matchAll(/<link[^>]+rel="preconnect"[^>]+href="([^"]+)"/g)].map(
-    (match) => match[1] ?? '',
-  );
-}
-
 test(
-  'standalone /map：预热缓存跨实例共享、输出 9 张 preload 且 SSR 零出网',
+  'standalone /map：冷启动不被预热阻塞、preload 单一出口、30 秒重试恢复',
   { timeout: 600_000 },
   async () => {
     runWebBuild();
@@ -179,87 +223,152 @@ test(
     const serverEntry = findStandaloneServerEntry();
     assert.ok(readFileSync(serverEntry, 'utf8').length > 0, 'standalone 入口必须存在且非空');
 
+    let metadataHealthy = false;
+    let metadataDelayMs = 0;
     const metadataRequests: string[] = [];
     const metadataServer = createServer((request, response) => {
       metadataRequests.push(request.url ?? '');
-      if (request.url?.endsWith('unmined.map.properties.js')) {
+      // 请求到达时就固定健康状态与延迟，避免窗口内切换状态影响判定。
+      const healthyAtRequest = metadataHealthy;
+      const delayAtRequest = metadataDelayMs;
+      setTimeout(() => {
+        if (!healthyAtRequest) {
+          response.writeHead(503);
+          response.end('metadata temporarily unavailable');
+          return;
+        }
         response.writeHead(200, { 'content-type': 'application/javascript' });
-        response.end('minZoom: -7\nmaxZoom: 3\nimageFormat: "webp"');
-        return;
-      }
-      response.writeHead(404);
-      response.end();
+        response.end(metadataProperties);
+      }, delayAtRequest);
     });
     const metadataPort = await listen(metadataServer);
+    const metadataBaseUrl = `http://127.0.0.1:${metadataPort}/`;
+    metadataHealthy = true;
 
+    let controlApp: RunningApp | null = null;
     let app: RunningApp | null = null;
-    let deadApp: RunningApp | null = null;
+    let explicitApp: RunningApp | null = null;
+    let recoveringApp: RunningApp | null = null;
     try {
-      const appPort = await getFreePort();
-      app = startStandalone(serverEntry, appPort, {
-        YCT_UNMINED_MAP_BASE_URL: `http://127.0.0.1:${metadataPort}/`,
+      // 场景 1a：元信息立即返回，测同一构建下的冷启动 TTFB 基线。
+      metadataDelayMs = 0;
+      controlApp = startStandalone(serverEntry, await getFreePort(), {
+        YCT_UNMINED_MAP_BASE_URL: metadataBaseUrl,
         YCT_UNMINED_TILE_FORMAT: '',
         YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE: '',
       });
-      const html = await waitForMapPage(app.baseUrl);
+      const controlProbe = await waitForMapPage(controlApp.baseUrl);
+      log(`冷进程首个 /map TTFB 基线 ${controlProbe.ttfbMs.toFixed(0)}ms（元信息立即返回）`);
+      await stopStandalone(controlApp);
+      controlApp = null;
 
-      assert.ok(html.includes('map-stage-skeleton'), 'SSR HTML 必须包含地图骨架');
+      // 场景 1b：元信息延迟 2s，验证 register() 不被预热阻塞，且预热后输出 9 张唯一 preload。
+      metadataDelayMs = 2000;
+      app = startStandalone(serverEntry, await getFreePort(), {
+        YCT_UNMINED_MAP_BASE_URL: metadataBaseUrl,
+        YCT_UNMINED_TILE_FORMAT: '',
+        YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE: '',
+      });
+      const firstProbe = await waitForMapPage(app.baseUrl);
+      const blockingOverheadMs = firstProbe.ttfbMs - controlProbe.ttfbMs;
+      log(
+        `冷进程首个 /map TTFB ${firstProbe.ttfbMs.toFixed(0)}ms（元信息延迟 2000ms，` +
+          `相对基线 +${blockingOverheadMs.toFixed(0)}ms）`,
+      );
+      assert.ok(
+        blockingOverheadMs < 1000,
+        `首个 /map 不允许等待预热：相对基线多出 ${blockingOverheadMs.toFixed(0)}ms` +
+          '（旧实现会固定多等约 1500ms）',
+      );
+      assert.ok(firstProbe.html.includes('map-stage-skeleton'), 'SSR HTML 必须包含地图骨架');
       assert.ok(
         metadataRequests.some((url) => url.endsWith('unmined.map.properties.js')),
         '启动预热必须回源读取元信息（否则本检查无法验证缓存共享）',
       );
 
+      // 元信息延迟 2s 会撞上 3s 超时（启动期事件循环繁忙），首次预热可能失败；
+      // 这里同时验证 30 秒重试能把 9 张 preload 补回来。
+      const warmed = await waitForPreloadCount(app.baseUrl, 9, 45_000);
+      const warmPreloads = parseImagePreloads(warmed.probe.html);
+      assert.equal(
+        warmPreloads.tags.length,
+        9,
+        `preload 必须单一出口：期望 9 个 <link rel="preload" as="image">，实际 ${warmPreloads.tags.length} 个`,
+      );
+      assert.equal(warmPreloads.uniqueHrefs.length, 9, '9 张 preload 不允许重复 href');
+      assert.ok(
+        warmPreloads.hrefs.every((url) => url.endsWith('.webp')),
+        'preload 扩展名必须跟随预热得到的 webp 格式',
+      );
+      assert.ok(
+        readPreconnectOrigins(warmed.probe.html).includes(`http://127.0.0.1:${metadataPort}`),
+        'SSR 必须输出瓦片源 preconnect',
+      );
+
       const requestsBeforeMapRender = metadataRequests.length;
-      const renderedHtml = await (await fetch(`${app.baseUrl}/map`)).text();
+      await fetchMapHtml(app.baseUrl);
       assert.equal(
         metadataRequests.length,
         requestsBeforeMapRender,
         '/map 的 SSR 渲染不允许再回源元信息',
       );
-      assert.ok(renderedHtml.includes('map-stage-skeleton'));
-
-      const preloadUrls = countPreloads(renderedHtml);
-      assert.equal(
-        preloadUrls.length,
-        9,
-        `格式已由预热确定为 webp，SSR 必须输出 9 张 preload，实际 ${preloadUrls.length} 张；` +
-          '若为 0 张通常说明 instrumentation 与页面读到了不同的模块缓存',
-      );
-      assert.equal(new Set(preloadUrls).size, 9, '9 张 preload 不允许重复');
-      assert.ok(
-        preloadUrls.every((url) => url.endsWith('.webp')),
-        'preload 扩展名必须跟随预热得到的 webp 格式',
-      );
-      const preconnects = readPreconnectOrigins(renderedHtml);
-      assert.ok(
-        preconnects.includes(`http://127.0.0.1:${metadataPort}`),
-        'SSR 必须输出瓦片源 preconnect',
-      );
-
       await stopStandalone(app);
       app = null;
 
+      // 场景 2：显式格式，验证 React 自动提升后不会与手写 <link> 重复。
+      metadataDelayMs = 0;
       const deadPort = await getFreePort();
-      const deadAppPort = await getFreePort();
-      deadApp = startStandalone(serverEntry, deadAppPort, {
+      explicitApp = startStandalone(serverEntry, await getFreePort(), {
         YCT_UNMINED_MAP_BASE_URL: `http://127.0.0.1:${deadPort}/`,
+        YCT_UNMINED_TILE_FORMAT: 'webp',
+        YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE: '',
+      });
+      const explicitProbe = await waitForMapPage(explicitApp.baseUrl);
+      const explicitPreloads = parseImagePreloads(explicitProbe.html);
+      assert.equal(
+        explicitPreloads.tags.length,
+        9,
+        `显式格式下 preload 标签应为 9 个，实际 ${explicitPreloads.tags.length} 个（重复说明提升与手写叠加）`,
+      );
+      assert.equal(explicitPreloads.uniqueHrefs.length, 9, '显式格式下唯一 href 必须为 9');
+      await stopStandalone(explicitApp);
+      explicitApp = null;
+
+      // 场景 3：先 503，再恢复，验证 30 秒重试后自动回到 9 张 preload。
+      metadataHealthy = false;
+      metadataDelayMs = 0;
+      const recoveringPort = await getFreePort();
+      recoveringApp = startStandalone(serverEntry, recoveringPort, {
+        YCT_UNMINED_MAP_BASE_URL: metadataBaseUrl,
         YCT_UNMINED_TILE_FORMAT: '',
         YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE: '',
       });
-      const degradedHtml = await waitForMapPage(deadApp.baseUrl);
+      const degraded = await waitForMapPage(recoveringApp.baseUrl);
       assert.equal(
-        countPreloads(degradedHtml).length,
+        parseImagePreloads(degraded.html).uniqueHrefs.length,
         0,
         '元信息不可达时必须降级为 0 张 preload，避免 9 个 404',
       );
       assert.ok(
-        readPreconnectOrigins(degradedHtml).includes(`http://127.0.0.1:${deadPort}`),
+        readPreconnectOrigins(degraded.html).includes(`http://127.0.0.1:${metadataPort}`),
         '降级时仍必须输出 preconnect',
       );
-      assert.ok(degradedHtml.includes('map-stage-skeleton'), '降级时骨架仍要输出');
+
+      metadataHealthy = true;
+      const recoveryStartedAt = Date.now();
+      const recovered = await waitForPreloadCount(recoveringApp.baseUrl, 9, 45_000);
+      const recoveryMs = Date.now() - recoveryStartedAt;
+      log(`瓦片源恢复后 ${recoveryMs}ms 重新出现 9 张 preload`);
+      assert.ok(
+        recoveryMs >= 20_000 && recoveryMs <= 45_000,
+        `30 秒重试窗口异常：恢复耗时 ${recoveryMs}ms`,
+      );
+      assert.equal(parseImagePreloads(recovered.probe.html).uniqueHrefs.length, 9);
     } finally {
+      await stopStandalone(controlApp);
       await stopStandalone(app);
-      await stopStandalone(deadApp);
+      await stopStandalone(explicitApp);
+      await stopStandalone(recoveringApp);
       await closeServer(metadataServer);
     }
   },

@@ -156,11 +156,32 @@ test('page.tsx 只用 peek，不在 SSR 路径读取会出网的元信息', () =
     'page.tsx 不允许引用会出网的 readUnminedMapMetadata',
   );
   assert.ok(pageSource.includes('buildMapSsrTilePlan'), 'page.tsx 应只通过纯函数生成瓦片计划');
+  assert.ok(
+    pageSource.includes('preload(') && pageSource.includes('rel="preconnect"'),
+    'preload 走 react-dom 单一出口，preconnect 保留手写 <link> 便于 SSR HTML 断言',
+  );
+  assert.ok(
+    !pageSource.includes('rel="preload"'),
+    'page.tsx 不允许手写 rel="preload"；React 会自动提升并去重',
+  );
+  assert.ok(
+    !pageSource.includes('fetchPriority'),
+    'preload 不允许传 fetchPriority=high，否则 React 会改写进 HTTP Link 头，HTML 只剩 8 张',
+  );
+  assert.ok(
+    !pageSource.includes('crossOrigin="anonymous"'),
+    '瓦片 preconnect 不应带 crossOrigin，需与 no-cors 图片请求的凭据模式一致',
+  );
 
   const instrumentationSource = readSource('apps/web/instrumentation.ts');
   assert.ok(
     instrumentationSource.includes('warmUnminedMapMetadata'),
     'instrumentation.ts 应在启动阶段预热元信息',
+  );
+  assert.ok(
+    !instrumentationSource.includes('Promise.race') &&
+      !instrumentationSource.includes('await warmUnminedMapMetadata'),
+    'register() 不允许等待预热，否则冷进程首个 /map 会被拖慢',
   );
 });
 
