@@ -2,10 +2,10 @@ export * from './breakpoints';
 
 export const yctTokens = {
   color: {
-    primary: '#168F78',
-    primaryHover: '#0F725F',
+    primary: '#0F7A66',
+    primaryHover: '#0B6553',
     primarySoft: '#E9FBF6',
-    accentDefault: '#168F78',
+    accentDefault: '#0F7A66',
     accentRed: '#C93A3A',
     accentGray: '#6F7775',
     secondary: '#2584E8',
@@ -16,7 +16,7 @@ export const yctTokens = {
     surfaceSelected: 'color-mix(in srgb, var(--yct-color-primary) 16%, transparent)',
     text: '#111817',
     textSecondary: '#364240',
-    textMuted: '#7A8684',
+    textMuted: '#5F6B69',
     border: '#DFE5E4',
     interactionHover: 'color-mix(in srgb, var(--yct-color-text) 9%, transparent)',
     interactionPressed: 'color-mix(in srgb, var(--yct-color-text) 14%, transparent)',
