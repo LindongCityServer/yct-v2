@@ -6879,6 +6879,7 @@ function PoiIntroWorkspace({
                         draggable={false}
                         loading="lazy"
                         maxDisplayWidth={1024}
+                        optimize={false}
                         src={resolvePoiSubmissionImageUrl(imageUrls[safeImageIndex])}
                       />
                     </PoiIntroPreviewTarget>
