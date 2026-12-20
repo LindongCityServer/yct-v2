@@ -1462,6 +1462,12 @@ Notes:
   Remove-YctRuntimeEnvironmentFiles -StageRoot $stageRoot
 }
 
+# Reject runtime stores even when reusing a staged standalone tree.
+foreach ($relative in @('.yct-data', 'apps/web/.yct-data', 'runtime-assets', 'apps/web/runtime-assets')) {
+  if (Test-Path -LiteralPath (Join-Path $stageRoot $relative)) {
+    throw "Runtime data in staging: $relative. Do not distribute this build."
+  }
+}
 Assert-YctNoRuntimeEnvironmentFiles -StageRoot $stageRoot
 $consistencyBuildId = if ($SkipStaging) { "" } else { $buildId }
 Assert-YctStagedWebAssetConsistency -StageRoot $stageRoot -BasePath $basePathValue -BuildId $consistencyBuildId

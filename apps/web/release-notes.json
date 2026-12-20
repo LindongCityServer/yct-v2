@@ -4,8 +4,8 @@
   "releases": [
     {
       "version": "2.34.3",
-      "releasedAt": "2026-12-20T02:16:26.392Z",
-      "sourceFingerprint": "079cf75d3f6dd2adbf5a29dfeb9234b7c0df94eea9ec8fbfbe71786a9c3557ef",
+      "releasedAt": "2026-12-20T02:48:04Z",
+      "sourceFingerprint": "65aff122d3f2f8da34e388a19bb14a9a81095de2d075a97c1deb0a40b1bf09ea",
       "themes": ["map", "transit", "admin", "qq-bot"],
       "changes": [
         {

@@ -9,7 +9,7 @@
 
 <!-- changelog:unreleased:start -->
 
-区间：2026-12-20T02:16:26.392Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-20T02:48:04Z → 当前时间；已合并 PR 0 个。
 
 本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
 
@@ -19,11 +19,32 @@
 
 <!-- changelog:release:2.34.3:start -->
 
-区间：2.34.2（2026-12-18T04:56:51.831Z） → 2.34.3（2026-12-20T02:16:26.392Z）；已合并 PR 1 个。
+区间：2.34.2（2026-12-18T04:56:51.831Z） → 2.34.3（2026-12-20T02:48:04Z）；已合并 PR 10 个。
+
+### 新功能
+
+- 待审核动态私聊提醒、失败补发与可选快速绑定（[#170](https://github.com/LindongCityServer/yct-v2/pull/170)，@beepingflijo）
 
 ### 修复
 
 - 投稿图片长缓存仅对已发布公开投稿生效（[#163](https://github.com/LindongCityServer/yct-v2/pull/163)，@WangKai-878787）
+- 修复示例线网断言换行失配并改为逐条聚合执行（[#167](https://github.com/LindongCityServer/yct-v2/pull/167)，@WangKai-878787）
+- 消除端点吸附假连接并恢复按设置容差生效（[#166](https://github.com/LindongCityServer/yct-v2/pull/166)，@WangKai-878787，关闭 [#165](https://github.com/LindongCityServer/yct-v2/issues/165)）
+- 增加 uNmINeD 瓦片格式探测链（webp → jpeg → png）（[#158](https://github.com/LindongCityServer/yct-v2/pull/158)，@WangKai-878787）
+- CHANGELOG 去重、补录 #101，版本号收敛到单一真源（[#142](https://github.com/LindongCityServer/yct-v2/pull/142)，@WangKai-878787）
+- 统一 Node engines 到 >=22.5.0 并接入运行时断言（[#121](https://github.com/LindongCityServer/yct-v2/pull/121)，@WangKai-878787）
+
+### 性能
+
+- 报告级 SWR 缓存与 600 米网格索引（#151）（[#161](https://github.com/LindongCityServer/yct-v2/pull/161)，@WangKai-878787）
+
+### 文档
+
+- Nginx HTTP/2 ALPN 与 SSE 验收运行手册（[#159](https://github.com/LindongCityServer/yct-v2/pull/159)，@WangKai-878787）
+
+### 其他
+
+- release: 2.34.3 地图与线网修复、QQ 提醒和发布门禁（[#171](https://github.com/LindongCityServer/yct-v2/pull/171)，@beepingflijo，关闭 [#165](https://github.com/LindongCityServer/yct-v2/issues/165)）
 
 <!-- changelog:release:2.34.3:end -->
 
