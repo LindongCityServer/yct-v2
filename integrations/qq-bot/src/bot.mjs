@@ -18,12 +18,14 @@ import { handleModuleCommand } from './module-command.mjs';
 import { hasPendingMetroChoice } from './metro.mjs';
 import { buildHelpText, commandLabel, moduleById, moduleLabel } from './modules.mjs';
 import { loadGroupNotices, resolveGroupNotice } from './notices.mjs';
+import { AdminActivityNotifier, AdminActivityStore } from './admin-activity.mjs';
 import { OpsRecipientStore, OpsReminder, OpsReminderStore } from './ops-reminder.mjs';
 import { startEventBridge } from './event-bridge.mjs';
 import { PlayerEventMonitor } from './player-events.mjs';
 import { QqLinkClient } from './ldpass-link.mjs';
 import { GroupLinkTokenStore, extractTokenFromUrl } from './group-link.mjs';
 import { maskOpenId } from './log.mjs';
+import { QuickLinkFlow, quickLinkCommand } from './quick-link.mjs';
 import { getBotVersion } from './version.mjs';
 import { handleSignageCommand } from './signage.mjs';
 import {
@@ -80,6 +82,7 @@ export class QQBot {
         ttlMs: config.link?.groupTokenTtlMs,
         maxEntries: config.link?.groupTokenCacheMax,
       });
+    this.quickLink = new QuickLinkFlow({ config, client: this.linkClient, logger });
     this.accountContextCache = new Map();
     this.community =
       community ??
@@ -118,11 +121,23 @@ export class QQBot {
       path: config.ops?.recipientPath ?? '',
       logger,
     });
+    this.opsStore = new OpsReminderStore({
+      path: config.ops?.statePath ?? '',
+      logger,
+    });
     this.opsReminder = new OpsReminder({
-      store: new OpsReminderStore({
-        path: config.ops?.statePath ?? '',
+      store: this.opsStore,
+      recipientStore: this.opsRecipients,
+      api: this.api,
+      logger,
+    });
+    this.adminActivity = new AdminActivityNotifier({
+      store: new AdminActivityStore({
+        path: config.adminActivity?.statePath ?? '',
         logger,
       }),
+      // 发送失败的后台动态与运维提醒共用 pending，私聊 /运维 一次补发。
+      pendingStore: this.opsStore,
       recipientStore: this.opsRecipients,
       api: this.api,
       logger,
@@ -183,6 +198,7 @@ export class QQBot {
         bind: this.config.events.bind,
         token: this.config.events.token,
         opsToken: this.config.ops?.token ?? '',
+        adminActivityToken: this.config.adminActivity?.token ?? '',
         info: {
           version: getBotVersion(),
           startedAt: new Date().toISOString(),
@@ -191,12 +207,14 @@ export class QQBot {
         onOneBotEvent: (event) => this.handleOneBotEvent(event),
         onServerEvent: (event) => this.handleServerEvent(event),
         onOpsEvent: (event) => this.opsReminder.handle(event),
+        onAdminActivityEvent: (event) => this.adminActivity.handle(event),
       });
     }
   }
 
   async flush() {
     this.playerEvents.stop();
+    this.quickLink.store.clear();
     if (this.eventBridge) {
       await this.eventBridge.close();
       this.eventBridge = null;
@@ -354,7 +372,7 @@ export class QQBot {
     switch (type) {
       case 'GROUP_AT_MESSAGE_CREATE':
         this.recordGroupStats(data, 'at');
-        if (!this.answerSeen.add(data.id)) {
+        if (!this.answerSeen.add(messageDedupeKey(data))) {
           this.logger.debug(`重复推送的消息 ${data.id}，忽略。`);
           return;
         }
@@ -365,7 +383,7 @@ export class QQBot {
         if (c2cUserId) {
           this.opsRecipients.remember(c2cUserId, { source: 'message' });
         }
-        if (!this.answerSeen.add(data.id)) {
+        if (!this.answerSeen.add(messageDedupeKey(data))) {
           this.logger.debug(`重复推送的消息 ${data.id}，忽略。`);
           return;
         }
@@ -625,7 +643,7 @@ export class QQBot {
     if (this.config.qq.groupAllowlist.size > 0 && !this.config.qq.groupAllowlist.has(groupId)) {
       return;
     }
-    if (!this.statsSeen.add(data.id)) {
+    if (!this.statsSeen.add(messageDedupeKey(data))) {
       return;
     }
     this.community.recordMessage({
@@ -686,6 +704,7 @@ export class QQBot {
       maxReplies: MAX_GROUP_REPLIES,
       context: {
         kind: 'group',
+        eventType: 'GROUP_AT_MESSAGE_CREATE',
         groupId: groupOpenid,
         userId,
         memberOpenId,
@@ -715,6 +734,7 @@ export class QQBot {
       maxReplies: MAX_C2C_REPLIES,
       context: {
         kind: 'c2c',
+        eventType: 'C2C_MESSAGE_CREATE',
         userId,
         userName: userDisplayName(data),
         date: shanghaiDateKey(),
@@ -734,18 +754,27 @@ export class QQBot {
         { kind: 'c2c', openid: userId },
         messageId,
         1,
-        '当前没有待补发的运维提醒。发送 /版本 可以查看当前版本。',
+        '当前没有待补发的提醒。发送 /版本 可以查看当前版本。',
       );
       return;
     }
-    const content = ['【补发运维提醒】', ...pending.map((item) => item.content)]
-      .join('\n\n')
-      .slice(0, 1800);
+    let content = '【补发提醒】';
+    const included = [];
+    const more = '\n\n还有未补发的提醒，请再次发送 /运维。';
+    for (const item of pending) {
+      const next = `${content}\n\n${item.content}`;
+      if (next.length + more.length > 1800) {
+        content += more;
+        break;
+      }
+      content = next;
+      included.push(item.id);
+    }
     try {
       await this.safeReply({ kind: 'c2c', openid: userId }, messageId, 1, content);
-      this.opsReminder.removePending(pending.map((item) => item.id));
-    } catch (error) {
-      this.logger.warn('补发运维提醒失败：', error);
+      this.opsReminder.removePending(included);
+    } catch {
+      this.logger.warn('补发提醒失败，已保留待补发记录。');
     }
   }
 
@@ -758,6 +787,42 @@ export class QQBot {
     }
 
     const policy = this.policyFor(context);
+
+    // 快速绑定仅在开关严格开启且整条消息精确匹配时进入，不参与批量指令或问答动作。
+    const quickCommand =
+      this.config.link?.quickEnabled === true ? quickLinkCommand(context.eventType, data) : '';
+    if (quickCommand) {
+      if (!this.canUseCommand(policy, quickCommand === 'prepare' ? 'bind' : 'confirm')) {
+        await this.replyDisabledHint(
+          target,
+          messageId,
+          'command:bind',
+          '「绑定」在本群未开启。群主或管理员可以 @我 发送 /模块 开启。',
+        );
+        return;
+      }
+      const result = await this.quickLink.handle(quickCommand, context.eventType, data);
+      let reply = result.reply;
+      if (result.fallback) {
+        // 直接复用旧 /绑定，包括群网页登录后回本群 /确认 的流程。
+        const legacy = await this.runLocalCommand('/绑定', context, {
+          linkClient: {
+            enabled: this.linkClient.enabled,
+            createToken: (openId) => this.linkClient.createToken(openId, { safe: true }),
+            createGroupToken: (identity) =>
+              this.linkClient.createGroupToken({ ...identity, safe: true }),
+          },
+        });
+        reply = legacy?.reply || '请发送 /绑定 完成网页绑定。';
+      }
+      if (result.linked) this.accountContextCache.clear();
+      try {
+        await this.safeReply(target, messageId, 1, reply);
+      } catch {
+        this.logger.warn('快速绑定回复发送失败，未记录响应或身份信息。');
+      }
+      return;
+    }
 
     const bilibiliUrl = extractBilibiliUrl(incoming);
     if (bilibiliUrl && this.config.reply.bilibili) {
@@ -1682,6 +1747,15 @@ export class QQBot {
     }
     return true;
   }
+}
+
+/** 平台重投按消息 ID + 消息序号去重。网关 s 是传输序号，不能用于消息去重。 */
+function messageDedupeKey(data) {
+  if (!data.id) return '';
+  const sequence = data.msg_seq;
+  return sequence === undefined || sequence === null
+    ? data.id
+    : JSON.stringify([data.id, sequence]);
 }
 
 function userDisplayName(data) {

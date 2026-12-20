@@ -21,9 +21,10 @@ export class QqLinkClient {
     return Boolean(this.baseUrl && this.secret);
   }
 
-  async createToken(openId, { auto = false } = {}) {
+  async createToken(openId, { auto = false, safe = false } = {}) {
     const payload = await this.request('/api/internal/qq-link/token', {
       method: 'POST',
+      safe,
       body: { openId, scope: 'c2c', groupOpenId: null, ...(auto ? { autoConfirm: true } : {}) },
     });
     if (typeof payload?.url !== 'string' || !payload.url) {
@@ -43,9 +44,10 @@ export class QqLinkClient {
     return payload.link;
   }
 
-  async createGroupToken({ openId, groupOpenId, auto = false }) {
+  async createGroupToken({ openId, groupOpenId, auto = false, safe = false }) {
     const payload = await this.request('/api/internal/qq-link/token', {
       method: 'POST',
+      safe,
       body: { openId, scope: 'group', groupOpenId, ...(auto ? { autoConfirm: true } : {}) },
     });
     if (typeof payload?.url !== 'string' || !payload.url) {
@@ -97,7 +99,23 @@ export class QqLinkClient {
     return true;
   }
 
-  async request(path, { method, body }) {
+  async prepareQuick(identity) {
+    return this.request('/api/internal/qq-link/quick/prepare', {
+      method: 'POST',
+      body: identity,
+      safe: true,
+    });
+  }
+
+  async confirmQuick(identity) {
+    return this.request('/api/internal/qq-link/quick/confirm', {
+      method: 'POST',
+      body: identity,
+      safe: true,
+    });
+  }
+
+  async request(path, { method, body, safe = false }) {
     if (!this.enabled) {
       throw new QqLinkError('QQ 绑定功能还没有配置完成。', 'not_configured');
     }
@@ -114,7 +132,7 @@ export class QqLinkClient {
       });
     } catch (error) {
       // 只记录接口路由，不记录 query（resolve 的 query 里有完整 openid）。
-      this.logger?.warn(`临东通 QQ 绑定接口请求失败（${path.split('?')[0]}）：`, error);
+      this.logger?.warn(`临东通 QQ 绑定接口请求失败（${path.split('?')[0]}，网络异常）。`);
       throw new QqLinkError('临时无法连接临东通绑定服务，请稍后再试。', 'network_error');
     }
 
@@ -122,7 +140,24 @@ export class QqLinkClient {
     try {
       payload = await response.json();
     } catch {
+      if (safe) {
+        throw new QqLinkError(
+          '快速绑定服务响应无效。',
+          'invalid_response',
+          response.ok ? 0 : response.status,
+        );
+      }
       payload = null;
+    }
+    if (safe) {
+      if (!response.ok || payload?.ok !== true) {
+        throw new QqLinkError(
+          '快速绑定请求失败。',
+          'quick_link_failed',
+          response.ok ? 0 : response.status,
+        );
+      }
+      return payload;
     }
     if (!response.ok || payload?.ok === false) {
       const message =

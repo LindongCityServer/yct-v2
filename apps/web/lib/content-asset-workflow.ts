@@ -8,6 +8,7 @@ import type {
 } from '@yct/contracts';
 import { transitionContentAssetStatus } from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import {
   findContentAssetRecord,
   listContentAssetRecords,
@@ -19,6 +20,8 @@ import {
 import { storeUploadedContentAssetFile } from './content-asset-file-store';
 import { warmImagePlaceholderByPublicPath } from './image-placeholder';
 import { readLegacyContentAssetInventory } from './legacy-content-asset-inventory';
+
+ensureAdminActivityNotificationListenersRegistered();
 
 const uploadedMimeTypeByExtension: Record<string, string> = {
   '.png': 'image/png',

@@ -16,6 +16,7 @@ import {
   transitionTravelScheduleRevisionStatus,
 } from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import { clearTravelScheduleQueryCache, readTravelScheduleQuery } from './travel-schedules';
 import {
   detectTravelScheduleConflicts,
@@ -30,6 +31,8 @@ import {
   withTravelScheduleRevisionStatus,
 } from './travel-schedule-revision-store';
 import { deriveOperatingDays, deriveTravelTripKey } from './operating-calendar';
+
+ensureAdminActivityNotificationListenersRegistered();
 
 export interface TravelScheduleRevisionActionResult {
   ok: boolean;

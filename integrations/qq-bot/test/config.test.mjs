@@ -308,6 +308,26 @@ test('旧群列表配置提示已废弃', () => {
   assert.match(text, /QQ_BOT_EVENT_GROUPS 已废弃/);
 });
 
+test('管理后台动态 token 需要事件桥端口，describeConfig 反映接口状态', () => {
+  const envPath = join(tmpdir(), 'no-such-qq-bot.env');
+  const withoutPort = loadConfig({
+    env: { ...completeEnv, QQ_BOT_ADMIN_ACTIVITY_TOKEN: '1234567890123456' },
+    envPath,
+  });
+  assert.match(withoutPort.warnings.join('\n'), /QQ_BOT_EVENT_PORT=0/);
+  assert.match(describeConfig(withoutPort.config), /管理后台动态接口：配置了/);
+
+  const withPort = loadConfig({
+    env: {
+      ...completeEnv,
+      QQ_BOT_ADMIN_ACTIVITY_TOKEN: '1234567890123456',
+      QQ_BOT_EVENT_PORT: '8765',
+    },
+    envPath,
+  });
+  assert.match(describeConfig(withPort.config), /管理后台动态接口：开（\/admin-activity）/);
+});
+
 test('运维提醒 token 需要事件桥端口，describeConfig 反映接口状态', () => {
   const envPath = join(tmpdir(), 'no-such-qq-bot.env');
   const withoutPort = loadConfig({

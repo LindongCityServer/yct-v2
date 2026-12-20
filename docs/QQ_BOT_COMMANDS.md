@@ -438,6 +438,30 @@ QQ_BOT_LINK_TIMEOUT_MS=20000
 机器人需要在群里并具备群聊消息事件权限。回复里含一次性链接，若平台提示 `40054010`，
 需要在 QQ 开放平台申请 URL/链接权限。
 
+### QQ 快速绑定（默认关闭）
+
+仅在[真实联调通过并启用](../integrations/qq-bot/README.md#可选临东通-qq-快速绑定)后可用。单独发送 `/快速绑定`，收到匹配提示后，在同一会话发送 `/确认快速绑定`。群聊需要原成员在原群两次 @ 机器人。无需在消息里填写账号或身份信息。
+
+机器人用 `QQ_BOT_LINK_SECRET` 作 Bearer 认证，向 `LDPASS_API_BASE_URL` 发送 JSON。群聊请求示例（尖括号表示配置或事件来源）：
+
+```http
+POST /api/internal/qq-link/quick/prepare
+Authorization: Bearer <QQ_BOT_LINK_SECRET>
+Content-Type: application/json
+
+{
+  "connectAppId": "<QQ_BOT_CONNECT_APP_ID>",
+  "unionOpenId": "<author.union_openid>",
+  "openId": "<author.member_openid>",
+  "scope": "group",
+  "groupOpenId": "<group_openid>"
+}
+```
+
+单聊改用 `scope: "c2c"` 和 `author.user_openid`，省略 `groupOpenId`。确认时从新事件重新取值并核对身份，向 `POST /api/internal/qq-link/quick/confirm` 发送相同结构，增加 `token` 字段，值取自进程内的匹配结果。过期或重启后需重新发起。
+
+未匹配、缺少 `union_openid` 或快速服务不可用时，按原 `/绑定` 流程操作。若收到网页登录链接，群聊应使用网页显示的六位码发送 `/确认 确认码`。
+
 ### 随机地点
 
 - 调用站内已有的 `/api/map/random-poi`，只从公开、已发布且有几何的 POI 中抽取。

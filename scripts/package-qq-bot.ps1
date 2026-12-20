@@ -48,8 +48,9 @@ if (Test-Path -LiteralPath $workspaceStatePath) {
   Remove-Item -LiteralPath $workspaceStatePath -Force
 }
 
-# 机器人部署包里带一份运维提醒说明，方便服务器上直接查命令和字段。
+# 机器人部署包里带一份运维提醒和管理后台动态说明，方便服务器上直接查命令和字段。
 Copy-Item -LiteralPath (Join-Path $root 'docs\QQ_BOT_OPS_REMINDER.md') -Destination (Join-Path $staging 'QQ_BOT_OPS_REMINDER.md') -Force
+Copy-Item -LiteralPath (Join-Path $root 'docs\QQ_BOT_ADMIN_ACTIVITY.md') -Destination (Join-Path $staging 'QQ_BOT_ADMIN_ACTIVITY.md') -Force
 
 $required = @(
   (Join-Path $staging 'src\card-renderer.mjs'),
@@ -58,7 +59,8 @@ $required = @(
   (Join-Path $staging 'assets\fonts\HarmonyOS_Sans_SC_Regular.ttf'),
   (Join-Path $staging 'start-qq-bot.ps1'),
   (Join-Path $staging 'notify-ops.ps1'),
-  (Join-Path $staging 'QQ_BOT_OPS_REMINDER.md')
+  (Join-Path $staging 'QQ_BOT_OPS_REMINDER.md'),
+  (Join-Path $staging 'QQ_BOT_ADMIN_ACTIVITY.md')
 )
 foreach ($path in $required) {
   if (-not (Test-Path -LiteralPath $path)) {

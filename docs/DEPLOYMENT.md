@@ -649,6 +649,23 @@ cd C:\wwwroot\qq-bot
 如果私聊主动消息被 QQ 拒绝（`40034105`），通知会保留为 pending，管理员私聊机器人发送 `/运维` 可补发。
 完整字段、幂等和排障说明见部署包根目录的 `QQ_BOT_OPS_REMINDER.md`。
 
+## 管理员后台动态的 QQ 私聊提醒
+
+网页端新增待审核项（内容、内容素材、服务入口、交通数据、线路、班次、POI、物料）时，
+会自动调用机器人事件桥的 `POST /admin-activity`，私聊通知给机器人发过消息的管理员；
+发送失败会保留在机器人 pending，私聊机器人发送 `/运维` 可补发。它与上面的运维提醒共用接收人，
+但使用独立 token：
+
+- 机器人 `.env`：配置 `QQ_BOT_ADMIN_ACTIVITY_TOKEN`，并确保 `QQ_BOT_EVENT_PORT` 非 0；
+- 网页 `.env`：配置 `YCT_QQ_BOT_ADMIN_ACTIVITY_TOKEN`（与机器人同值）；
+  事件桥端口不是 `8765` 时再改 `YCT_QQ_BOT_ADMIN_ACTIVITY_URL`；
+- 接收人先私聊机器人发一条消息，确保 `state/ops-recipients.json` 记录到；
+- 重启机器人和网页后，`GET http://127.0.0.1:8765/health` 应返回 `adminActivity: true`。
+
+网页端会在机器人暂时不可用时把动态留在 `.yct-data/admin-activity-notifications.json`，
+由统一内部任务继续重试；提醒失败不会影响投稿或编辑请求。完整事件清单、请求格式和验证命令见
+[QQ 机器人管理后台动态提醒](./QQ_BOT_ADMIN_ACTIVITY.md)。
+
 ## Node.js 版本
 
 当前仓库根 `package.json` 要求：

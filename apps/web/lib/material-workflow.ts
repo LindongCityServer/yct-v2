@@ -17,6 +17,7 @@ import type {
   MaterialTemplateDraftInput,
 } from '@yct/schemas';
 import { publishDomainEvent } from './app-event-bus';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import {
   findMaterialDraft,
   findMaterialDraftByClientDraftId,
@@ -51,15 +52,14 @@ import {
   resolveTransitLineMaterialInput,
   resolveTransitStationMaterialInput,
 } from './material-transit-source';
-import {
-  collectMetroWayfindingTexts,
-  parseMetroWayfindingLayout,
-} from './metro-wayfinding';
+import { collectMetroWayfindingTexts, parseMetroWayfindingLayout } from './metro-wayfinding';
 import { buildMaterialTemplateTextSignature } from './material-text-signature';
 import {
   describeMaterialCanvasLockError,
   describeMaterialCanvasSizeError,
 } from './material-canvas-policy';
+
+ensureAdminActivityNotificationListenersRegistered();
 
 export type MaterialWorkflowResult = MaterialWorkflowSuccess | MaterialWorkflowFailure;
 

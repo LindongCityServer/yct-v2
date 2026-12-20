@@ -79,6 +79,10 @@ export interface RuntimeConfig {
   pushSubscriptionStorePath: string;
   pushDeliveryStorePath: string;
   internalTaskRunStorePath: string;
+  /** QQ 机器人管理后台动态提醒接口；与机器人端 QQ_BOT_ADMIN_ACTIVITY_TOKEN 共用同一个 token。 */
+  qqBotAdminActivityUrl: string;
+  qqBotAdminActivityToken?: string;
+  adminActivityNotificationStorePath: string;
   webPushSubject?: string;
   webPushPublicKey?: string;
   webPushPrivateKey?: string;
@@ -414,6 +418,14 @@ export function readRuntimeConfig(): RuntimeConfig {
       5 * 60 * 1000,
     ),
     internalTaskToken: emptyToUndefined(process.env.YCT_INTERNAL_TASK_TOKEN),
+    qqBotAdminActivityUrl:
+      emptyToUndefined(process.env.YCT_QQ_BOT_ADMIN_ACTIVITY_URL) ??
+      'http://127.0.0.1:8765/admin-activity',
+    qqBotAdminActivityToken: emptyToUndefined(process.env.YCT_QQ_BOT_ADMIN_ACTIVITY_TOKEN),
+    adminActivityNotificationStorePath: resolveRuntimePath(
+      process.env.YCT_ADMIN_ACTIVITY_NOTIFICATION_STORE_PATH,
+      '.yct-data/admin-activity-notifications.json',
+    ),
     adminApiToken: emptyToUndefined(process.env.YCT_ADMIN_API_TOKEN),
     tripReminderStorePath: resolveRuntimePath(
       process.env.YCT_TRIP_REMINDER_STORE_PATH,

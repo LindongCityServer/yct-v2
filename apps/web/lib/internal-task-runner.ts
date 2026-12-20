@@ -1,4 +1,6 @@
 import { replayPendingAppEvents } from './app-event-bus';
+import { flushAdminActivityNotifications } from './admin-activity-notification';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import { writeLatestInternalTaskRun } from './internal-task-run-store';
 import { ensureNotificationDeliveryListenersRegistered } from './notification-delivery-listeners';
 import { syncOperationsContentReminderRuleSource } from './operations-reminder-content-source-sync-workflow';
@@ -59,6 +61,7 @@ export async function runInternalTasks(
   ensureOperationsReminderRefreshListenersRegistered();
   ensureRideCodeListenersRegistered();
   ensureRoutingTopologyInvalidationListenersRegistered();
+  ensureAdminActivityNotificationListenersRegistered();
   const processedAt = new Date().toISOString();
   const actorType = input.actorType ?? 'system';
   const actorId = input.actorId?.trim() || undefined;
@@ -102,6 +105,8 @@ export async function runInternalTasks(
   });
 
   const events = await replayPendingAppEvents(input.eventLimit);
+  // 机器人暂时不可用时后台动态提醒会留在网页端队列，这里顺带重试。
+  await flushAdminActivityNotifications();
   const notifications = await processDuePushDeliveries({
     limit: input.pushLimit,
     now: input.now,

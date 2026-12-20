@@ -780,7 +780,7 @@ test('单聊 /运维 补发 pending，并记录私聊接收人', async () => {
 
   assert.deepEqual(bot.opsRecipients.list(), ['user-1']);
   assert.equal(sends.length, 1);
-  assert.match(sends[0].payload.content, /补发运维提醒/);
+  assert.match(sends[0].payload.content, /补发提醒/);
   assert.match(sends[0].payload.content, /【运维提醒·开始】雨城通/);
   assert.equal(bot.opsReminder.listPending('user-1').length, 0);
 
@@ -791,7 +791,39 @@ test('单聊 /运维 补发 pending，并记录私聊接收人', async () => {
     author: { user_openid: 'user-1' },
   });
   assert.equal(sends.length, 1);
-  assert.match(sends[0].payload.content, /当前没有待补发的运维提醒/);
+  assert.match(sends[0].payload.content, /当前没有待补发的提醒/);
+});
+
+test('后台动态主动发送被拒时，/运维 只删除已完整补发的提醒', async () => {
+  const { bot, sends } = createSetup();
+  bot.opsRecipients.remember('user-1');
+  const send = bot.api.sendC2CMessage;
+  bot.api.sendC2CMessage = async () => {
+    throw new Error('QQ 拒绝消息');
+  };
+  for (let i = 0; i < 10; i++) {
+    await bot.adminActivity.handle({
+      eventId: `event-${i}`,
+      category: 'poi',
+      title: `新地点${i}`,
+      detail: '详'.repeat(200),
+    });
+  }
+  const reply = (id) =>
+    bot.handleC2CMessage({ id, content: '/运维', author: { user_openid: 'user-1' } });
+  await reply('attempt');
+  assert.equal(bot.opsReminder.listPending('user-1').length, 10);
+  bot.api.sendC2CMessage = send;
+  await reply('first');
+  assert.match(sends[0].payload.content, /再次发送/);
+  assert.ok(bot.opsReminder.listPending('user-1').length > 0);
+  await reply('second');
+  assert.equal(bot.opsReminder.listPending('user-1').length, 0);
+  assert.deepEqual(
+    sends.flatMap(({ payload }) => payload.content.match(/新地点\d/g)),
+    Array.from({ length: 10 }, (_, i) => `新地点${i}`),
+  );
+  assert.ok(sends.every((item) => item.kind === 'c2c' && item.payload.content.length <= 1800));
 });
 
 test('单聊首次消息会记录为运维提醒接收人', async () => {

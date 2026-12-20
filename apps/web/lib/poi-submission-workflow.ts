@@ -11,6 +11,7 @@ import type {
 } from '@yct/contracts';
 import { transitionPoiSubmissionStatus } from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import { ensureMaterialSymbolAssetListenersRegistered } from './material-symbol-asset-listeners';
 import {
   createLocalPoiSubmission,
@@ -24,6 +25,7 @@ import { listPoiSubmissionImageReviews } from './poi-submission-image-review-sto
 import { listPoiConflictDecisions } from './poi-conflict-decision-store';
 import { ensureRoutingTopologyInvalidationListenersRegistered } from './routing-topology-invalidation-listeners';
 
+ensureAdminActivityNotificationListenersRegistered();
 ensureRoutingTopologyInvalidationListenersRegistered();
 ensureMaterialSymbolAssetListenersRegistered();
 
