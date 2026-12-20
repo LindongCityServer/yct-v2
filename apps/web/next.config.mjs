@@ -11,6 +11,8 @@ const releaseManifest = createReleaseManifest({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  // 玩家别名等由部署环境提供，不能把打包机的运行数据追踪进 standalone。
+  outputFileTracingExcludes: { '/*': ['.yct-data/**/*', '../../.yct-data/**/*'] },
   reactStrictMode: true,
   // Next 16 默认拦截局域网 IP 对 /_next 资源与 HMR 的跨源请求。
   // 自动收集本机网卡 IPv4，并允许用 YCT_DEV_ORIGINS（逗号分隔）追加其他主机。
