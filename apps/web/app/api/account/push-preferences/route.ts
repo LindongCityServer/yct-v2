@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
     return user.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = pushPreferenceSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

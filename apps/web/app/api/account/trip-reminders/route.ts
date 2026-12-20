@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
     return user.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = tripReminderSyncSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -81,7 +81,7 @@ export async function DELETE(request: NextRequest) {
 
 async function readJsonBody(request: NextRequest): Promise<unknown> {
   try {
-    return await request.json();
+    return await request.json().catch(() => ({}));
   } catch {
     return {};
   }

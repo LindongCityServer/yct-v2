@@ -15,7 +15,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (!admin.ok) {
     return admin.response;
   }
-  const parsed = materialReviewDecisionSchema.safeParse(await request.json());
+  const parsed = materialReviewDecisionSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

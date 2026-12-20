@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
       { status: 413 },
     );
   }
-  const parsed = materialTransitNetworkProjectCreateSchema.safeParse(await request.json());
+  const parsed = materialTransitNetworkProjectCreateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

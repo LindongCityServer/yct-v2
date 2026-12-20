@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
   if (!admin.ok) {
     return admin.response;
   }
-  const parsed = materialTemplateDraftSchema.safeParse(await request.json());
+  const parsed = materialTemplateDraftSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {
