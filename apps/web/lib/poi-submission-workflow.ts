@@ -24,10 +24,12 @@ import {
 import { listPoiSubmissionImageReviews } from './poi-submission-image-review-store';
 import { listPoiConflictDecisions } from './poi-conflict-decision-store';
 import { ensureRoutingTopologyInvalidationListenersRegistered } from './routing-topology-invalidation-listeners';
+import { ensureTransitCacheInvalidationListenersRegistered } from './transit-cache-invalidation-listeners';
 
 ensureAdminActivityNotificationListenersRegistered();
 ensureRoutingTopologyInvalidationListenersRegistered();
 ensureMaterialSymbolAssetListenersRegistered();
+ensureTransitCacheInvalidationListenersRegistered();
 
 export interface PoiSubmissionActionResult {
   ok: boolean;

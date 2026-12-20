@@ -23,6 +23,16 @@ export interface TransitNetworkPlanningData {
 }
 
 const planningDataCache = createTimedCache<TransitNetworkPlanningData>(5 * 60 * 1000);
+/** 规划地点源失败后的负缓存时长：避免每个请求都重新等待远程超时，同时不长期掩盖源站恢复。 */
+const planningDataFailureTtlMs = 60 * 1000;
+
+interface PlanningFailureEntry {
+  key: string;
+  data: TransitNetworkPlanningData;
+  expiresAt: number;
+}
+
+let planningFailure: PlanningFailureEntry | undefined;
 
 const stationCategoriesByMode: Record<TransitMode, string[]> = {
   metro: ['metro-station', 'metro-entrance'],
@@ -52,7 +62,75 @@ export async function readTransitNetworkPlanningData(): Promise<TransitNetworkPl
     config.markerBdslmTimeoutMs,
     config.poiSubmissionStorePath,
   ].join('|');
-  return planningDataCache.read(cacheKey, () => readTransitNetworkPlanningDataUncached());
+
+  if (planningFailure?.key === cacheKey && planningFailure.expiresAt > Date.now()) {
+    return planningFailure.data;
+  }
+
+  try {
+    const data = await planningDataCache.read(cacheKey, () =>
+      readTransitNetworkPlanningDataUncached(),
+    );
+    if (data.staticSourceAvailable) {
+      planningFailure = undefined;
+    } else {
+      // 静态地图不可用时按较短 TTL 记录，避免 5 分钟缓存把源站恢复也一起挡住。
+      planningDataCache.clear();
+      planningFailure = { key: cacheKey, data, expiresAt: Date.now() + planningDataFailureTtlMs };
+    }
+    return data;
+  } catch (error) {
+    planningDataCache.clear();
+    const data: TransitNetworkPlanningData = {
+      points: [],
+      sourceMessage: `规划地点源暂不可用：${error instanceof Error ? error.message : '未知错误'}`,
+      staticSourceAvailable: false,
+    };
+    planningFailure = { key: cacheKey, data, expiresAt: Date.now() + planningDataFailureTtlMs };
+    return data;
+  }
+}
+
+export function clearTransitNetworkPlanningDataCache(): void {
+  planningDataCache.clear();
+  planningFailure = undefined;
+}
+
+export interface TransitNetworkPlanningPointIndexEntry {
+  index: number;
+  point: TransitNetworkPlanningPoint;
+}
+
+export interface TransitNetworkPlanningPointIndex {
+  byId: Map<string, TransitNetworkPlanningPointIndexEntry[]>;
+  byNormalizedLabel: Map<string, TransitNetworkPlanningPointIndexEntry[]>;
+}
+
+/** 一次构建站点坐标解析所需的 ID/名称索引，避免每个停靠点都全量扫描地点数组。 */
+export function createTransitNetworkPlanningPointIndex(
+  points: TransitNetworkPlanningPoint[],
+): TransitNetworkPlanningPointIndex {
+  const byId = new Map<string, TransitNetworkPlanningPointIndexEntry[]>();
+  const byNormalizedLabel = new Map<string, TransitNetworkPlanningPointIndexEntry[]>();
+  points.forEach((point, index) => {
+    const entry = { index, point };
+    appendIndexEntry(byId, point.id, entry);
+    appendIndexEntry(byNormalizedLabel, normalizeMarkerLabel(point.label), entry);
+  });
+  return { byId, byNormalizedLabel };
+}
+
+function appendIndexEntry(
+  index: Map<string, TransitNetworkPlanningPointIndexEntry[]>,
+  key: string,
+  entry: TransitNetworkPlanningPointIndexEntry,
+): void {
+  const entries = index.get(key);
+  if (entries) {
+    entries.push(entry);
+  } else {
+    index.set(key, [entry]);
+  }
 }
 
 export function resolveTransitStationCoordinate(
@@ -61,22 +139,40 @@ export function resolveTransitStationCoordinate(
     mode: TransitMode;
     stop: TransitLineStopSummary;
   },
+  index?: TransitNetworkPlanningPointIndex,
 ): [number, number] | undefined {
   const markerIds = new Set(input.stop.stationMarkerIds ?? []);
   if (markerIds.size > 0) {
-    const boundPoint = data.points.find(
-      (point) =>
-        markerIds.has(point.id) && isTransitPoiMarkerCompatibleWithStation(point, [input.mode]),
-    );
-    if (boundPoint) {
-      return boundPoint.coordinates;
+    if (index) {
+      let boundEntry: TransitNetworkPlanningPointIndexEntry | undefined;
+      for (const markerId of markerIds) {
+        for (const entry of index.byId.get(markerId) ?? []) {
+          if (
+            isTransitPoiMarkerCompatibleWithStation(entry.point, [input.mode]) &&
+            (!boundEntry || entry.index < boundEntry.index)
+          ) {
+            boundEntry = entry;
+          }
+        }
+      }
+      if (boundEntry) {
+        return boundEntry.point.coordinates;
+      }
+    } else {
+      const boundPoint = data.points.find(
+        (point) =>
+          markerIds.has(point.id) && isTransitPoiMarkerCompatibleWithStation(point, [input.mode]),
+      );
+      if (boundPoint) {
+        return boundPoint.coordinates;
+      }
     }
   }
 
   const stationName = normalizeMarkerLabel(input.stop.stationName);
-  const candidates = data.points.filter(
-    (point) => normalizeMarkerLabel(point.label) === stationName,
-  );
+  const candidates = index
+    ? (index.byNormalizedLabel.get(stationName) ?? []).map((entry) => entry.point)
+    : data.points.filter((point) => normalizeMarkerLabel(point.label) === stationName);
   const best = candidates
     .map((point) => ({ point, score: scoreStationPoint(point, input.mode) }))
     .filter((candidate) => candidate.score > 0)
