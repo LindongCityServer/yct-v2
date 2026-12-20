@@ -69,7 +69,7 @@
   object-fit: contain;
 }
 
-.map-poi-detail-header img.map-player-list-avatar {
+.map-poi-detail-header .map-player-list-avatar {
   width: 28px;
   height: 28px;
   border-radius: 7px;

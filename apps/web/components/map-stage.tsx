@@ -41,6 +41,8 @@ import { getFontEmbedCSS, toBlob } from 'html-to-image';
 import LZString from 'lz-string';
 import QRCode from 'qrcode';
 import { appPath } from '../lib/app-paths';
+import { isLdBuildBot } from '../lib/player-identity';
+import { SmartQaGlyph } from './smart-qa-icon';
 import { MOBILE_NAV_MEDIA_QUERY, SINGLE_COLUMN_MEDIA_QUERY } from '../lib/breakpoints';
 import { buildMapShareDescription, buildShareImagePreviewSrc } from '../lib/map-share-card';
 import {
@@ -380,6 +382,7 @@ interface ProjectedMarker {
   roadKind?: RoadMarkerKind;
   playerPresence?: 'online' | 'offline';
   isPlayer?: boolean;
+  isLdBuild?: boolean;
   isCurrentAccount?: boolean;
   transitOperationStatus?: 'operating' | 'planned' | 'closed';
 }
@@ -6176,10 +6179,14 @@ export function MapStage() {
                               secondaryPoiIndex,
                             });
                         const playerPresence = marker.playerLocation?.presence;
+                        const isBot = isLdBuildBot(marker.playerLocation?.serverAccountName);
                         const content = (
                           <>
                             <MarkerListIcon marker={marker} iconBaseUrl={markerIconBaseUrl} />
-                            <span>{formatMarkerDisplayName(marker.label)}</span>
+                            <span>
+                              {formatMarkerDisplayName(marker.label)}
+                              {isBot ? ' · ' + t('map.player.ldbuild') : null}
+                            </span>
                             <span className="map-marker-list-detail">
                               {playerPresence ? (
                                 <MapPresenceChip
@@ -6363,7 +6370,11 @@ export function MapStage() {
                       {focusedMarker.playerLocation ? (
                         <div className="map-player-detail-summary">
                           <div className="map-player-detail-summary-row">
-                            <span>{t('map.player.serverAccount')}</span>
+                            <span>
+                              {t(isLdBuildBot(focusedMarker.playerLocation.serverAccountName)
+                                ? 'map.player.ldbuild'
+                                : 'map.player.serverAccount')}
+                            </span>
                             <strong>{focusedMarker.playerLocation.serverAccountName}</strong>
                           </div>
                           <p>
@@ -7567,7 +7578,7 @@ export function MapStage() {
                     !marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId)
                       ? 'has-label'
                       : '',
-                    !marker.iconUrl && !marker.hideIcon ? 'has-fallback-icon' : '',
+                    !marker.iconUrl && !marker.hideIcon && !marker.isLdBuild ? 'has-fallback-icon' : '',
                     marker.hideIcon ? 'is-icon-hidden' : '',
                     marker.id === focusedMarkerId ? 'is-selected' : '',
                     marker.roadKind ? `is-${marker.roadKind}` : '',
@@ -7621,6 +7632,8 @@ export function MapStage() {
                     <span className="map-transit-planned-station" aria-hidden="true" />
                   ) : marker.dynamicSymbol ? (
                     <DynamicMapMarkerSymbol symbol={marker.dynamicSymbol} />
+                  ) : marker.isLdBuild ? (
+                    <SmartQaGlyph className="ldbuild-avatar" filled size={32} />
                   ) : marker.iconUrl ? (
                     <img src={marker.iconUrl} alt="" draggable={false} />
                   ) : null}
@@ -12631,6 +12644,15 @@ function MarkerListIcon({
   marker: SidebarMarker;
   iconBaseUrl: string;
 }>) {
+  if (isLdBuildBot(marker.playerLocation?.serverAccountName)) {
+    return (
+      <SmartQaGlyph
+        className={`map-player-list-avatar ldbuild-avatar${marker.playerLocation?.presence === 'offline' ? ' is-offline' : ''}`}
+        size={22}
+        filled
+      />
+    );
+  }
   if (marker.playerLocation?.avatarUrl) {
     return (
       <ProgressiveImage
@@ -13360,6 +13382,7 @@ function projectPointMarkers(
           hideIcon,
           priority,
           roadKind: getRoadMarkerKind(marker),
+          isLdBuild: !hideIcon && isLdBuildBot(marker.playerLocation?.serverAccountName),
           playerPresence: marker.playerLocation?.presence,
           isPlayer: marker.categoryId === 'player' && Boolean(marker.playerLocation),
           isCurrentAccount: marker.playerLocation?.isCurrentAccount,

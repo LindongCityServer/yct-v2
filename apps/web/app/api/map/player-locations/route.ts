@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { MapMarkerSnapshot } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
 import { markResponseNoStore } from '../../../../lib/http-cache';
+import { isLdBuildBot } from '../../../../lib/player-identity';
 import { normalizePlayerKey } from '../../../../lib/player-location-store';
 import { syncPlayerLocations } from '../../../../lib/player-location-workflow';
 import { readYctServerSession } from '../../../../lib/yct-server-session-store';
@@ -34,8 +35,9 @@ export async function GET(request: NextRequest) {
     symbolIcon: location.presence === 'online' ? 'person_pin_circle' : 'person_pin',
     playerLocation: {
       serverAccountName: location.playerName,
-      avatarUrl:
-        location.playerKey === currentPlayerKey
+      avatarUrl: isLdBuildBot(location.playerName)
+        ? undefined
+        : location.playerKey === currentPlayerKey
           ? currentAccount?.avatarUrl
           : resolveYctAvatarUrl({ minotarUrl: buildMinotarAvatarUrl(location.playerName) }),
       presence: location.presence,

@@ -15,6 +15,17 @@ import { syncPlayerLocations } from '../../apps/web/lib/player-location-workflow
 import { readOperationsServerStatus } from '../../apps/web/lib/operations-server-status.ts';
 import { getAppEventBus } from '../../apps/web/lib/app-event-bus.ts';
 
+import { isLdBuildBot } from '../../apps/web/lib/player-identity.ts';
+
+test('临东营造假人只按原始账号前缀识别，不区分大小写', () => {
+  for (const name of ['ldbuild', 'ldbuild01', ' LDBuild_2 ', 'LDBUILD-worker']) {
+    assert.equal(isLdBuildBot(name), true, name);
+  }
+  for (const name of [undefined, '', 'Steve', 'xldbuild', 'ld_build', 'ldbuild'.slice(0, -1)]) {
+    assert.equal(isLdBuildBot(name), false, name);
+  }
+});
+
 const response = (online, now = Date.now(), expires = now + 60_000) =>
   Response.json({ online, retrieved_at: now, expires_at: expires });
 

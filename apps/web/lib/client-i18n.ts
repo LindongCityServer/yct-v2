@@ -521,6 +521,7 @@ export type CommonMessageKey =
   | 'map.overlay.roadTraceTitle'
   | 'map.overlay.transitTraceTitle'
   | 'map.overlay.viewMarker'
+  | 'map.player.ldbuild'
   | 'map.player.lastSeen'
   | 'map.player.observed'
   | 'map.player.serverAccount'

@@ -4,6 +4,8 @@ import Link from 'next/link';
 import type { OperationsServerStatusPlayer } from '@yct/contracts';
 import type { CommonMessageKey } from '../lib/client-i18n';
 import { useI18n } from '../lib/client-i18n';
+import { isLdBuildBot } from '../lib/player-identity';
+import { SmartQaGlyph } from './smart-qa-icon';
 import type { ServerStatusDisplayState } from '../lib/client-server-status';
 
 type Translate = (key: CommonMessageKey, values?: Record<string, string | number>) => string;
@@ -123,9 +125,20 @@ export function ServerStatusPill({
             <span className="topbar-server-status-player-list">
               {expandedPlayers.map((player) => (
                 <span className="topbar-server-status-player" key={player.name}>
-                  <span className="topbar-server-status-player-avatar" aria-hidden="true">
-                    {playerInitial(player.name)}
-                  </span>
+                  {isLdBuildBot(player.name) ? (
+                    <span
+                      className="topbar-server-status-player-avatar ldbuild-avatar"
+                      role="img"
+                      aria-label={t('map.player.ldbuild')}
+                      title={t('map.player.ldbuild')}
+                    >
+                      <SmartQaGlyph filled size={18} />
+                    </span>
+                  ) : (
+                    <span className="topbar-server-status-player-avatar" aria-hidden="true">
+                      {playerInitial(player.name)}
+                    </span>
+                  )}
                   <span className="topbar-server-status-player-name" title={player.name}>
                     {player.name}
                   </span>
