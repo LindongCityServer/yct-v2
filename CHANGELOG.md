@@ -9,13 +9,23 @@
 
 <!-- changelog:unreleased:start -->
 
-区间：2026-12-18T04:56:51.831Z → 当前时间；已合并 PR 1 个。
+区间：2026-12-20T02:16:26.392Z → 当前时间；已合并 PR 0 个。
+
+本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+
+<!-- changelog:unreleased:end -->
+
+## 2.34.3 — 2026-12-20
+
+<!-- changelog:release:2.34.3:start -->
+
+区间：2.34.2（2026-12-18T04:56:51.831Z） → 2.34.3（2026-12-20T02:16:26.392Z）；已合并 PR 1 个。
 
 ### 修复
 
 - 投稿图片长缓存仅对已发布公开投稿生效（[#163](https://github.com/LindongCityServer/yct-v2/pull/163)，@WangKai-878787）
 
-<!-- changelog:unreleased:end -->
+<!-- changelog:release:2.34.3:end -->
 
 ## 2.34.2 — 2026-12-18
 

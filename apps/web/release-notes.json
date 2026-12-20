@@ -3,6 +3,45 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.34.3",
+      "releasedAt": "2026-12-20T02:16:26.392Z",
+      "sourceFingerprint": "079cf75d3f6dd2adbf5a29dfeb9234b7c0df94eea9ec8fbfbe71786a9c3557ef",
+      "themes": ["map", "transit", "admin", "qq-bot"],
+      "changes": [
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "仅公开且已发布的地点投稿图片可被公开缓存，管理员仍可预览待审核图片"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "地图在瓦片格式信息缺失时会尝试 WebP、JPEG 和 PNG，减少底图空白"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "路线规划避免把已有近处接入点的道路端点错误连接到远处路段"
+        },
+        {
+          "category": "perf",
+          "breaking": false,
+          "summary": "线网健康报告复用近期结果，加快重复查看；地点源暂不可用时提示稍后重试"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "受控的 QQ 机器人可私聊提醒新待审核项，发送失败时可通过 /运维 补收"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "已完成联调并开启快速绑定的 QQ 机器人支持在原会话内二次确认绑定临东通账号"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.34.2",
       "releasedAt": "2026-12-18T04:56:51.831Z",
       "sourceFingerprint": "9f6f9681fe0ddf6d8da7862f5d8366cf690480c13cc41aead13c1b48f8b63e51",
