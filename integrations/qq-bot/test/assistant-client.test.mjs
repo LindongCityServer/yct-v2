@@ -72,13 +72,14 @@ test('askAssistant 消费完整 SSE 流并返回最终文本', async () => {
     assert.ok(captured.headers['x-yct-qq-account-context']);
     const signatureHeader = captured.headers['x-yct-bot-signature'];
     assert.ok(signatureHeader, '机器人请求应携带问一问 HMAC 签名');
-    const [timestampText, signatureText] = String(signatureHeader).split('.');
+    const [timestampText, nonceText, signatureText] = String(signatureHeader).split('.');
     const expectedSignature = createHmac('sha256', 'bot-shared-secret')
       .update(
-        `${timestampText}.${createHash('sha256').update(captured.rawBody, 'utf8').digest('hex')}`,
+        `${timestampText}.${nonceText}.${createHash('sha256').update(captured.rawBody, 'utf8').digest('hex')}`,
         'utf8',
       )
       .digest('hex');
+    assert.match(nonceText, /^[0-9a-f]{16,64}$/u);
     assert.equal(signatureText, expectedSignature);
     assert.equal(captured.body.channel, 'qq-group');
     assert.deepEqual(captured.body.messages, [{ role: 'user', content: '中华路有哪些公交站' }]);
@@ -277,13 +278,22 @@ test('createQqBotRequestSignature 与网页端签名格式一致', () => {
     secret: 'shared-secret',
     body: '{"a":1}',
     timestampSeconds: 1_700_000_000,
+    nonce: '0123456789abcdef0123456789abcdef',
   });
-  const [timestampText, signatureText] = header.split('.');
+  const [timestampText, nonceText, signatureText] = header.split('.');
   assert.equal(timestampText, '1700000000');
+  assert.equal(nonceText, '0123456789abcdef0123456789abcdef');
   assert.equal(
     signatureText,
     createHmac('sha256', 'shared-secret')
-      .update(`1700000000.${createHash('sha256').update('{"a":1}', 'utf8').digest('hex')}`)
+      .update(
+        `1700000000.0123456789abcdef0123456789abcdef.${createHash('sha256').update('{"a":1}', 'utf8').digest('hex')}`,
+      )
       .digest('hex'),
   );
+
+  // 不传 nonce 时每次请求都应不同，服务端才能据此拒绝重放。
+  const first = createQqBotRequestSignature({ secret: 'shared-secret', body: '{"a":1}' });
+  const second = createQqBotRequestSignature({ secret: 'shared-secret', body: '{"a":1}' });
+  assert.notEqual(first.split('.')[1], second.split('.')[1]);
 });
