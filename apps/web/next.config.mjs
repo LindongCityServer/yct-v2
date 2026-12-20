@@ -53,7 +53,35 @@ const nextConfig = {
       },
     ];
 
+    const securityHeaders = [
+      {
+        key: 'X-Content-Type-Options',
+        value: 'nosniff',
+      },
+      {
+        key: 'Referrer-Policy',
+        value: 'strict-origin-when-cross-origin',
+      },
+      {
+        // 站点会被 FluentOS / KJ OS 跨站 iframe 嵌入，不能使用 X-Frame-Options
+        // 的 DENY / SAMEORIGIN；点击劫持防护交给白名单化的 frame-ancestors。
+        key: 'Content-Security-Policy',
+        value: buildContentSecurityPolicy(),
+      },
+    ];
+    if (process.env.NODE_ENV === 'production') {
+      securityHeaders.push({
+        key: 'Strict-Transport-Security',
+        value: 'max-age=31536000; includeSubDomains',
+      });
+    }
+
     return [
+      {
+        // 全站安全响应头：HSTS 只在生产构建注入，避免本地 http 调试被升级。
+        source: '/(.*)',
+        headers: securityHeaders,
+      },
       {
         source: '/sw.js',
         headers: serviceWorkerHeaders,
@@ -67,6 +95,34 @@ const nextConfig = {
 };
 
 export default nextConfig;
+
+/**
+ * 保守 CSP：只声明不影响现有页面资源的四条指令。
+ *
+ * - `frame-ancestors`：白名单化跨站嵌入宿主，替代会破坏 iframe 的 X-Frame-Options；
+ * - `base-uri` / `object-src`：收紧 <base> 注入与插件内容；
+ * - `upgrade-insecure-requests` 仅生产启用，避免本地 http 调试被强制升级。
+ *
+ * 刻意不写 `default-src` / `script-src`：本仓大量内联样式、外部地图与图片源，
+ * 盲加 script-src 会直接打挂页面，需要单独的兼容性评估。
+ */
+function buildContentSecurityPolicy() {
+  const configuredEmbedOrigins = (process.env.NEXT_PUBLIC_YCT_EMBED_HOST_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  // 与 embedded-hosts 适配器保持一致：配置了就用配置值，否则用两个内置宿主。
+  const embedOrigins =
+    configuredEmbedOrigins.length > 0
+      ? configuredEmbedOrigins
+      : ['https://yoyopan1115.github.io', 'https://kj.sgguo.com'];
+  const frameAncestors = [...new Set(["'self'", ...embedOrigins])].join(' ');
+  const directives = [`frame-ancestors ${frameAncestors}`, "base-uri 'self'", "object-src 'none'"];
+  if (process.env.NODE_ENV === 'production') {
+    directives.push('upgrade-insecure-requests');
+  }
+  return directives.join('; ');
+}
 
 function resolveAllowedDevOrigins() {
   const configured = (process.env.YCT_DEV_ORIGINS ?? '')
