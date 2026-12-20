@@ -4,8 +4,8 @@
   "releases": [
     {
       "version": "2.34.3",
-      "releasedAt": "2026-12-20T02:48:04Z",
-      "sourceFingerprint": "65aff122d3f2f8da34e388a19bb14a9a81095de2d075a97c1deb0a40b1bf09ea",
+      "releasedAt": "2026-12-20T06:57:20.139Z",
+      "sourceFingerprint": "cf3e91bfd3535dd375aeb61191b2b2a75fd2823051ffefc2eda582b6156eb800",
       "themes": ["map", "transit", "admin", "qq-bot"],
       "changes": [
         {
@@ -37,6 +37,11 @@
           "category": "feat",
           "breaking": false,
           "summary": "已完成联调并开启快速绑定的 QQ 机器人支持在原会话内二次确认绑定临东通账号"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "在线名单和地图将 ldbuild 开头的账号标为临东营造假人，使用强调色底和白色问一问图标，保留原账号名和在线状态"
         }
       ],
       "bump": "patch"
