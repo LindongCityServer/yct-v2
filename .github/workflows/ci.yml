@@ -35,6 +35,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Contract and domain consistency
+        run: pnpm contract:consistency:check
+
       - name: POI volume regressions
         run: pnpm poi:volume:check
 

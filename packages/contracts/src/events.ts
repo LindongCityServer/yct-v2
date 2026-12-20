@@ -64,7 +64,7 @@ export interface ContentDraftUpdatedPayload {
   revisionId: string;
   title: string;
   categoryId: string;
-  previousStatus: 'draft' | 'pending_review' | 'approved' | 'rejected' | 'published';
+  previousStatus: 'draft' | 'pending_review' | 'approved' | 'scheduled' | 'rejected' | 'published';
 }
 
 export interface ContentPoiBindingsUpdatedPayload {
@@ -110,7 +110,7 @@ export interface ContentPublishedPayload {
 export interface ContentArchivedPayload {
   contentId: string;
   revisionId: string;
-  previousStatus: 'draft' | 'pending_review' | 'approved' | 'rejected' | 'published';
+  previousStatus: 'draft' | 'pending_review' | 'approved' | 'scheduled' | 'rejected' | 'published';
 }
 
 export interface ContentRestoredPayload {

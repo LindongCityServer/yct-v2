@@ -32,6 +32,8 @@ export type TransitFareRule =
   | 'rail_distance'
   | 'coach_configured'
   | 'ferry_flat'
+  | 'ferry_configured'
+  | 'rail_configured'
   | 'taxi_metered'
   | 'configured'
   | 'unconfigured';
@@ -59,7 +61,7 @@ export type ContentStatus =
   'draft' | 'pending_review' | 'approved' | 'scheduled' | 'published' | 'rejected' | 'archived';
 
 export type ContentRevisionStatus =
-  'draft' | 'pending_review' | 'approved' | 'rejected' | 'published' | 'archived';
+  'draft' | 'pending_review' | 'approved' | 'scheduled' | 'rejected' | 'published' | 'archived';
 
 export type ContentAssetStatus = 'pending_review' | 'approved' | 'rejected' | 'archived';
 export type ContentAssetKind = 'image' | 'attachment';
