@@ -40,6 +40,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Metro and material checks
+        run: pnpm metro:check
+
       - name: POI volume regressions
         run: pnpm poi:volume:check
 
