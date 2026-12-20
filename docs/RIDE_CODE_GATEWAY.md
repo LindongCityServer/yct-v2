@@ -81,7 +81,7 @@ LDPASS_RIDE_WEBHOOK_SECRET=<ldpass-webhook-secret>
 YCT_RIDE_GATEWAY_TOKEN=<long-random-device-gateway-secret>
 ```
 
-`LDPASS_RIDE_CODE_VERIFICATION_METHOD` 当前必须使用 `pin`。服务器账号验证仍承担“YCT 账号与 Minecraft 玩家绑定”的身份作用，但不再被误用为延迟扣款确认。
+`LDPASS_RIDE_CODE_VERIFICATION_METHOD` 默认使用 `pin`；只有上游明确要求账号验证时才改为 `server_account`，未设置或非法值会回退为 `pin`。服务器账号验证仍承担“YCT 账号与 Minecraft 玩家绑定”的身份作用，但不再被误用为延迟扣款确认。
 
 ## 设备与票价配置
 
