@@ -143,6 +143,11 @@ export function resolveRepoSlug() {
   }
   const remote = runGit(['remote', 'get-url', 'origin'], { allowFailure: true });
   const match = /github\.com[:/]([^/]+)\/([^/.]+?)(?:\.git)?$/u.exec(remote ?? '');
+  if (!match) {
+    console.warn(
+      `⚠ 无法从 origin（${remote ?? '未配置'}）解析 GitHub owner/repo，回退到 ${REPO_SLUG}；日志里的 PR/issue 链接可能指向错误仓库。`,
+    );
+  }
   cachedRepoSlug = match ? `${match[1]}/${match[2]}` : REPO_SLUG;
   return cachedRepoSlug;
 }
@@ -151,12 +156,27 @@ export function resolveRepoSlug() {
  * 从 git 历史解析 squash 合并提交，作为不依赖 GitHub API 的数据源。
  * 账号被封或 gh 未登录时，`gh pr list` 会返回空数组，这会让覆盖率校验恒通过并清空日志。
  */
+export function isShallowRepository() {
+  return runGit(['rev-parse', '--is-shallow-repository'], { allowFailure: true }) === 'true';
+}
+
 export function getMergedPullRequestsFromGit() {
-  const baseRef = runGit(['rev-parse', '--verify', '--quiet', 'origin/main'], {
-    allowFailure: true,
-  })
-    ? 'origin/main'
-    : 'HEAD';
+  const shallow = isShallowRepository();
+  if (shallow) {
+    console.warn(
+      '⚠ 当前是浅克隆（git rev-parse --is-shallow-repository = true），git 历史不完整，已合并 PR 会被漏算。\n' +
+        '   处理方式：git fetch --unshallow（CI 用 actions/checkout 的 fetch-depth: 0）。',
+    );
+  }
+  const hasOriginMain = Boolean(
+    runGit(['rev-parse', '--verify', '--quiet', 'origin/main'], { allowFailure: true }),
+  );
+  if (!hasOriginMain) {
+    console.warn(
+      '⚠ 本地没有 origin/main，回退到 HEAD 计算已合并 PR；未 fetch 时可能漏掉已合并的提交。',
+    );
+  }
+  const baseRef = hasOriginMain ? 'origin/main' : 'HEAD';
   const log = runGit([
     'log',
     '--first-parent',
@@ -210,52 +230,144 @@ function parseClosingIssues(body, slug) {
 }
 
 function getMergedPullRequestsFromGh() {
-  try {
-    const pullRequests = runGhJson([
-      'pr',
-      'list',
-      '--repo',
-      resolveRepoSlug(),
-      '--state',
-      'merged',
-      '--limit',
-      '1000',
-      '--json',
-      'number,title,mergedAt,author,url,mergeCommit,closingIssuesReferences',
-    ]);
-    return pullRequests
-      .filter((item) => item && item.mergedAt)
-      .sort((left, right) => new Date(left.mergedAt) - new Date(right.mergedAt));
-  } catch {
-    // gh 未登录、账号不可用或网络失败时，完全退回 git 数据源。
-    return [];
-  }
+  const pullRequests = runGhJson([
+    'pr',
+    'list',
+    '--repo',
+    resolveRepoSlug(),
+    '--state',
+    'merged',
+    '--limit',
+    '1000',
+    // `gh pr list` 不支持 closingIssuesReferences（只有 `gh pr view` 支持），
+    // 带上它会让整个请求失败并静默退回 git 提交标题（“Merge pull request #N from…”）。
+    // 关联 issue 统一由合并提交正文解析。
+    '--json',
+    'number,title,mergedAt,author,url,mergeCommit',
+  ]);
+  return pullRequests
+    .filter((item) => item && item.mergedAt)
+    .sort((left, right) => new Date(left.mergedAt) - new Date(right.mergedAt));
 }
 
-/** git 是唯一必需的数据源；gh 可用时补充标题、作者与关联 issue。 */
-export function getMergedPullRequests() {
-  const fromGit = getMergedPullRequestsFromGit();
-  const fromGh = getMergedPullRequestsFromGh();
-  if (fromGh.length === 0) {
-    return fromGit;
+/**
+ * `gh pr list` 不返回 closingIssuesReferences，用 GraphQL 批量补齐关联 issue。
+ * 失败不影响标题/作者，由调用方按「可降级」处理（--strict 下仍然会失败）。
+ */
+function fetchClosingIssuesFromGh(pullRequests) {
+  const targets = pullRequests.filter(
+    (item) => (item.closingIssuesReferences?.length ?? 0) === 0 && item.number,
+  );
+  const links = new Map();
+  if (targets.length === 0) {
+    return links;
   }
-  const ghByNumber = new Map(fromGh.map((item) => [String(item.number), item]));
-  return fromGit.map((item) => {
-    const fallback = ghByNumber.get(String(item.number));
-    if (!fallback) {
-      return item;
+  const [owner, name] = resolveRepoSlug().split('/');
+  if (!owner || !name) {
+    return links;
+  }
+  const batchSize = 20;
+  for (let start = 0; start < targets.length; start += batchSize) {
+    const batch = targets.slice(start, start + batchSize);
+    const aliases = batch
+      .map(
+        (item, index) =>
+          `p${index}: pullRequest(number: ${Number(item.number)}) { number closingIssuesReferences(first: 20) { nodes { number url } } }`,
+      )
+      .join('\n');
+    const query = `query { repository(owner: "${owner}", name: "${name}") { ${aliases} } }`;
+    const payload = runGhJson(['api', 'graphql', '-f', `query=${query}`]);
+    for (const value of Object.values(payload?.data?.repository ?? {})) {
+      const nodes = value?.closingIssuesReferences?.nodes;
+      if (Array.isArray(nodes) && nodes.length > 0) {
+        links.set(String(value.number), nodes);
+      }
     }
-    return {
-      ...item,
-      title: fallback.title || item.title,
-      url: fallback.url || item.url,
-      author: fallback.author || item.author,
-      closingIssuesReferences:
-        (fallback.closingIssuesReferences?.length ?? 0) > 0
-          ? fallback.closingIssuesReferences
-          : item.closingIssuesReferences,
-    };
-  });
+  }
+  return links;
+}
+
+/**
+ * 读取 `<!-- changelog:ignore #77 原因 -->` 声明的排除项。
+ *
+ * 「已关闭但未合并」的 PR 不再自动纳入覆盖：这类列表既包含经 release 分支合入的真实改动，
+ * 也包含被后续 PR 替代的废弃请求（例如 #65 被 #66 替代）。按 closedAt 计入会把废弃请求
+ * 误判成已交付，并让 `release:prepare` 反复把它写回 CHANGELOG。真正需要排除的编号
+ * 用本注释显式声明，覆盖率只以已合并 PR 为基准。
+ */
+export function parseIgnoredPullNumbers(text) {
+  const ignored = new Map();
+  for (const match of String(text ?? '').matchAll(/<!--\s*changelog:ignore\s+#(\d+)([^>]*)-->/gu)) {
+    ignored.set(match[1], match[2].trim() || '未注明原因');
+  }
+  return ignored;
+}
+
+/** 合并提交标题在 gh 不可用时会被直接写进日志，这里用来识别降级条目。 */
+const DEGRADED_TITLE_PATTERN = /^Merge pull request #\d+\s+from\s+/u;
+
+/**
+ * git 是唯一必需的数据源；gh 可用时补充标题、作者与关联 issue。
+ *
+ * gh 失败不再静默：`onGhFailure` 会拿到失败原因，调用方决定是显式报错还是降级继续；
+ * 返回值里的 `degraded` 列出所有仍在使用合并提交标题的 PR，便于提示「缺失项」。
+ */
+export function getMergedPullRequests({ onGhFailure } = {}) {
+  const fromGit = getMergedPullRequestsFromGit();
+  let fromGh = [];
+  let ghError = null;
+  try {
+    fromGh = getMergedPullRequestsFromGh();
+  } catch (error) {
+    ghError = error instanceof Error ? error : new Error(String(error));
+    onGhFailure?.(ghError);
+  }
+  if (fromGh.length > 0) {
+    try {
+      const issueLinks = fetchClosingIssuesFromGh(fromGh);
+      fromGh = fromGh.map((item) =>
+        issueLinks.has(String(item.number))
+          ? { ...item, closingIssuesReferences: issueLinks.get(String(item.number)) }
+          : item,
+      );
+    } catch (error) {
+      onGhFailure?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+  // release 分支合并（Merge pull request #N into release/x）不在 main 的 first-parent 历史里，
+  // 只靠 git 会漏算；有 gh 数据时把 gh 独有、且区间内的条目也纳入。
+  const gitNumbers = new Set(fromGit.map((item) => String(item.number)));
+  const releaseBranchOnly = fromGh.filter((item) => !gitNumbers.has(String(item.number)));
+  if (releaseBranchOnly.length > 0) {
+    console.warn(
+      `⚠ ${releaseBranchOnly.length} 个 PR 只出现在 gh 数据里（经 release 分支合并），已纳入覆盖校验。`,
+    );
+  }
+  const merged =
+    fromGh.length === 0
+      ? fromGit
+      : fromGit.map((item) => {
+          const fallback = fromGh.find((entry) => String(entry.number) === String(item.number));
+          if (!fallback) {
+            return item;
+          }
+          // 关联 issue 只能来自 gh（GraphQL closingIssuesReferences）：合并提交正文通常没有
+          // `Closes #N`。漏掉这一步会让 expectedIssues 恒为 0，issue 覆盖永远「全绿」。
+          const issues =
+            (fallback.closingIssuesReferences?.length ?? 0) > 0
+              ? fallback.closingIssuesReferences
+              : item.closingIssuesReferences;
+          return {
+            ...item,
+            title: fallback.title || item.title,
+            url: fallback.url || item.url,
+            author: fallback.author || item.author,
+            closingIssuesReferences: issues ?? [],
+          };
+        });
+  const all = [...merged, ...releaseBranchOnly];
+  const degraded = all.filter((item) => DEGRADED_TITLE_PATTERN.test(String(item.title ?? '')));
+  return { pullRequests: all, ghError, degraded, releaseBranchOnly };
 }
 
 export function selectPullRequests(pullRequests, from, to) {
@@ -322,7 +434,8 @@ export function renderGroups(pullRequests) {
     if (entries.length === 0) {
       continue;
     }
-    lines.push(`### ${name}`, ...entries, '');
+    // 标题与列表之间留空行：与 prettier 对 markdown 的要求一致，生成后无需再格式化。
+    lines.push(`### ${name}`, '', ...entries, '');
   }
   return lines.join('\n').trimEnd();
 }
@@ -334,12 +447,18 @@ export function parseArgs(argv) {
     out: null,
     file: null,
     section: 'Unreleased',
+    strict: true,
     help: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--help' || argument === '-h') {
       options.help = true;
+    } else if (argument === '--strict') {
+      options.strict = true;
+    } else if (argument === '--allow-degraded') {
+      // 默认 strict：只有显式选择时才允许写入降级标题 / 浅克隆结果。
+      options.strict = false;
     } else if (
       argument === '--from' ||
       argument === '--to' ||
