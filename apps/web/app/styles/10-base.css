@@ -2030,6 +2030,19 @@ body .material-symbols-outlined {
   line-height: 1;
 }
 
+.topbar-server-status-player-avatar.ldbuild-avatar,
+.smart-qa-icon.ldbuild-avatar {
+  background: var(--yct-color-accent);
+  color: #fff;
+}
+
+.smart-qa-icon.ldbuild-avatar {
+  box-sizing: border-box;
+  padding: 3px;
+  border-radius: 6px;
+  justify-self: center;
+}
+
 .topbar-server-status-player-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -3084,6 +3097,7 @@ body .material-symbols-outlined {
   opacity: 1;
 }
 
+.map-marker-dot.is-player.is-offline > .ldbuild-avatar,
 .map-marker-dot.is-player.is-offline > img {
   filter: grayscale(1) drop-shadow(0 3px 4px rgba(17, 24, 23, 0.16));
   opacity: 0.48;
@@ -3097,6 +3111,7 @@ body .material-symbols-outlined {
   box-shadow: 0 3px 8px rgba(17, 24, 23, 0.26);
 }
 
+.map-marker-dot.is-player > .ldbuild-avatar,
 .map-marker-dot.is-player > img {
   width: 32px;
   height: 32px;
@@ -3150,6 +3165,7 @@ body .material-symbols-outlined {
   text-align: center;
 }
 
+.map-marker-dot > .ldbuild-avatar,
 .map-marker-dot > img,
 .map-marker-dot > .material-symbols-outlined {
   position: relative;
@@ -5005,7 +5021,7 @@ body .material-symbols-outlined {
   object-fit: cover;
 }
 
-img.map-player-list-avatar.is-offline {
+.map-player-list-avatar.is-offline {
   filter: grayscale(1);
   opacity: 0.48;
 }

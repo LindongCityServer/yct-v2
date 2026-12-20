@@ -4,6 +4,8 @@ import type { MapMarkerSnapshot } from '@yct/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useI18n } from '../lib/client-i18n';
+import { isLdBuildBot } from '../lib/player-identity';
+import { smartQaFilledPaths } from '../lib/smart-qa-paths';
 import {
   buildMap3DShapes,
   getMap3DMarkerCenter,
@@ -495,14 +497,11 @@ function getSymbolTexture(name: string, color: string): CanvasTextureAsset | nul
 }
 
 /** 玩家头像：圆角正方形裁切 + 在线/离线/当前账号描边（区别于 POI 图标，玩家标记统一为圆角方块）。 */
-function getAvatarTexture(
-  url: string,
-  presence: 'online' | 'offline',
-  isCurrentAccount: boolean,
-): CanvasTextureAsset | null {
+function getAvatarTexture(icon: Map3DIconSpec): CanvasTextureAsset | null {
+  const { url, presence = 'online', isCurrentAccount, isLdBuild } = icon;
   const ringColor =
     presence === 'offline' ? '#9aa1a8' : isCurrentAccount ? getMapAccentColor() : '#ffffff';
-  const cacheKey = `${url}|${presence}|${isCurrentAccount}`;
+  const cacheKey = `${isLdBuild ? 'ldbuild' : url}|${presence}|${isCurrentAccount}`;
   const cached = avatarTextureCache.get(cacheKey);
   if (cached) return cached;
   const image = new Image();
@@ -531,12 +530,17 @@ function getAvatarTexture(
     context.translate(inset, inset);
     if (presence === 'offline') context.globalAlpha = 0.66;
     roundRectPath(context, box, box, radius);
-    context.fillStyle = ringColor === '#ffffff' ? getMapAccentColor() : ringColor;
+    context.fillStyle = isLdBuild || ringColor === '#ffffff' ? getMapAccentColor() : ringColor;
     context.fill();
     context.lineWidth = 6;
     context.strokeStyle = '#ffffff';
     context.stroke();
-    if (projectFontsLoaded) {
+    if (isLdBuild) {
+      context.translate(box / 8, box / 8);
+      context.scale(box / 32, box / 32);
+      context.fillStyle = '#ffffff';
+      for (const { d, fillRule } of smartQaFilledPaths) context.fill(new Path2D(d), fillRule);
+    } else if (projectFontsLoaded) {
       context.globalAlpha = presence === 'offline' ? 0.8 : 1;
       context.font = `400 ${box * 0.62}px ${symbolFontFamily}`;
       context.textAlign = 'center';
@@ -577,8 +581,8 @@ function getAvatarTexture(
   };
   image.onload = draw;
   image.onerror = drawFallback;
-  if (!url) {
-    // 没有头像的玩家：直接用兜底圆角方块 + 人形图标。
+  if (isLdBuild || !url) {
+    // 临东营造假人直接绘制问一问图标；缺头像的普通玩家仍用人形兜底。
     drawFallback();
     return avatarTextureCache.get(cacheKey) ?? null;
   }
@@ -1093,6 +1097,7 @@ interface Map3DIconSpec {
   color?: string;
   presence?: 'online' | 'offline';
   isCurrentAccount?: boolean;
+  isLdBuild?: boolean;
   /** 图标在屏幕上的高度（CSS 像素）；与 2D 图标尺寸对齐。 */
   screenSize: number;
 }
@@ -3403,12 +3408,8 @@ export function Map3DView({
         const asset = getSymbolTexture(icon.name, icon.color ?? getMapAccentColor());
         return asset ? asset.texture : null;
       }
-      if (icon.kind === 'avatar' && icon.url) {
-        const asset = getAvatarTexture(
-          icon.url,
-          icon.presence ?? 'online',
-          Boolean(icon.isCurrentAccount),
-        );
+      if (icon.kind === 'avatar' && (icon.isLdBuild || icon.url)) {
+        const asset = getAvatarTexture(icon);
         return asset ? asset.texture : null;
       }
       if (icon.kind === 'planned') {
@@ -3427,12 +3428,8 @@ export function Map3DView({
       if (icon.kind === 'symbol' && icon.name) {
         return getSymbolTexture(icon.name, icon.color ?? getMapAccentColor());
       }
-      if (icon.kind === 'avatar' && icon.url) {
-        return getAvatarTexture(
-          icon.url,
-          icon.presence ?? 'online',
-          Boolean(icon.isCurrentAccount),
-        );
+      if (icon.kind === 'avatar' && (icon.isLdBuild || icon.url)) {
+        return getAvatarTexture(icon);
       }
       if (icon.kind === 'planned') return getPlannedStationTexture();
       if ((icon.kind === 'pin' || icon.kind === 'flag') && icon.color) {
@@ -3968,9 +3965,9 @@ export function Map3DView({
         const showText = suppressText ? false : normalText || forceText || planDimText;
         const icon = resolveMarkerIcon(marker, semanticColor);
         if (!icon && !showText) continue;
-        if (icon?.kind === 'avatar' && icon.url) {
+        if (icon?.kind === 'avatar' && (icon.isLdBuild || icon.url)) {
           // 头像纹理异步加载，先占位保证位置稳定。
-          getAvatarTexture(icon.url, icon.presence ?? 'online', Boolean(icon.isCurrentAccount));
+          getAvatarTexture(icon);
         }
         entries.push({
           id: marker.id,
@@ -4002,6 +3999,7 @@ export function Map3DView({
         return {
           kind: 'avatar',
           url: marker.playerLocation.avatarUrl ?? '',
+          isLdBuild: isLdBuildBot(marker.playerLocation.serverAccountName),
           presence: marker.playerLocation.presence,
           isCurrentAccount: marker.playerLocation.isCurrentAccount,
           screenSize: 24,
