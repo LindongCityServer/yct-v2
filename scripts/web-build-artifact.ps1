@@ -1356,7 +1356,7 @@ Yuchengtong web standalone deployment
 
 Build base path: $buildMountLabel
 Build id: $buildId
-Required Node.js: >=20.9.0. This server currently uses C:\node-v24\node.exe in the examples below.
+Required Node.js: >=22.5.0. Use Node 22.13+ or 24 LTS; 22.5-22.12 require --experimental-sqlite. Read DEPLOYMENT.md before upgrading. This server currently uses C:\node-v24\node.exe in the examples below.
 
 Recommended deploy command after extracting this bundle to a separate folder:
   pwsh -NoProfile -ExecutionPolicy Bypass -File .\deploy-yct-web.ps1 -TargetRoot "C:\wwwroot\yct-v2"
@@ -1427,7 +1427,7 @@ Notes:
 - If ldpass login still jumps to localhost or 127.0.0.1, inspect $publicLdpassStartPath directly. The redirect Location should contain redirect_uri=https://yct.shangxiaoguan.top$publicCallbackPath and Set-Cookie should include both yct.ldpass_state and yct.ldpass_return_origin.
 - For the one-time /v2 to site-root cutover, follow ROOT_PATH_MIGRATION.md and install nginx/yct-root-locations.conf only after reviewing the documented old-static-site compatibility rules.
 - Optional: send QQ private ops reminders around YCT, bot, or LDPASS updates with C:\wwwroot\qq-bot\notify-ops.ps1. See QQ_BOT_OPS_REMINDER.md in this bundle. Notification failure must not abort the deployment.
-- Admin activity QQ private notifications: configure YCT_QQ_BOT_ADMIN_ACTIVITY_TOKEN (same as the bot's QQ_BOT_ADMIN_ACTIVITY_TOKEN) and keep YCT_QQ_BOT_ADMIN_ACTIVITY_URL pointing at the bot event bridge /admin-activity. See QQ_BOT_ADMIN_ACTIVITY.md in this bundle.
+- Optional admin activity: leave tokens blank for public bots. Only enable for verified, restricted recipients. Preserve bot state and the Web queue, and schedule run-yct-internal-tasks.ps1. To enable, configure YCT_QQ_BOT_ADMIN_ACTIVITY_TOKEN (same as the bot's QQ_BOT_ADMIN_ACTIVITY_TOKEN) and keep YCT_QQ_BOT_ADMIN_ACTIVITY_URL pointing at the bot event bridge /admin-activity. See QQ_BOT_ADMIN_ACTIVITY.md in this bundle.
 - For the one-time import of the old content_data.js and content/*.html files, follow LEGACY_CONTENT_MIGRATION.md. Preview first; -Apply only creates missing drafts and never overwrites an existing contentId.
 "@
 
@@ -1454,6 +1454,7 @@ Notes:
   Copy-Item -LiteralPath (Join-Path $root "docs\RIDE_CODE_GATEWAY.md") -Destination (Join-Path $stageRoot "RIDE_CODE_GATEWAY.md") -Force
   Copy-Item -LiteralPath (Join-Path $root "docs\QQ_BOT_OPS_REMINDER.md") -Destination (Join-Path $stageRoot "QQ_BOT_OPS_REMINDER.md") -Force
   Copy-Item -LiteralPath (Join-Path $root "docs\QQ_BOT_ADMIN_ACTIVITY.md") -Destination (Join-Path $stageRoot "QQ_BOT_ADMIN_ACTIVITY.md") -Force
+  Copy-Item -LiteralPath (Join-Path $root "docs\NGINX_HTTP2_ALPN_RUNBOOK.md") -Destination (Join-Path $stageRoot "NGINX_HTTP2_ALPN_RUNBOOK.md") -Force
   $stageNginxRoot = Join-Path $stageRoot "nginx"
   New-Item -ItemType Directory -Force -Path $stageNginxRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $root "deploy\nginx\yct-root-locations.conf") -Destination (Join-Path $stageNginxRoot "yct-root-locations.conf") -Force
@@ -1506,7 +1507,7 @@ if ($ValidateOnly -or $SkipArchive) {
     SmokeCheckScript = "check-yct-web-smoke.ps1"
     InternalTaskScript = "run-yct-internal-tasks.ps1"
     InitAdminScript = "init-yct-admin.ps1"
-    NodeRequirement = ">=20.9.0"
+    NodeRequirement = ">=22.5.0"
   }
 
   Write-Output ($result | ConvertTo-Json -Depth 4)
@@ -1667,7 +1668,7 @@ $result = [pscustomobject]@{
   ServerProductionConfigRunbook = "SERVER_PRODUCTION_CONFIG_RUNBOOK.md"
   AiAccessGuide = "AI_ACCESS.md"
   InitAdminScript = "init-yct-admin.ps1"
-  NodeRequirement = ">=20.9.0"
+  NodeRequirement = ">=22.5.0"
 }
 
 Write-Output ($result | ConvertTo-Json -Depth 4)

@@ -11,6 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
 $env:CI = 'true'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location -LiteralPath $root
@@ -53,6 +54,9 @@ Copy-Item -LiteralPath (Join-Path $root 'docs\QQ_BOT_OPS_REMINDER.md') -Destinat
 Copy-Item -LiteralPath (Join-Path $root 'docs\QQ_BOT_ADMIN_ACTIVITY.md') -Destination (Join-Path $staging 'QQ_BOT_ADMIN_ACTIVITY.md') -Force
 
 $required = @(
+  (Join-Path $staging 'src\admin-activity.mjs'),
+  (Join-Path $staging 'src\quick-link.mjs'),
+  (Join-Path $staging 'README.md'),
   (Join-Path $staging 'src\card-renderer.mjs'),
   (Join-Path $staging 'node_modules\@resvg\resvg-js\package.json'),
   (Join-Path $staging 'node_modules\qrcode\package.json'),
