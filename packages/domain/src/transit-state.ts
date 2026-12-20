@@ -7,7 +7,9 @@ const transitRevisionTransitions: Record<TransitDataRevisionStatus, TransitDataR
   approved: ['published', 'archived'],
   rejected: ['pending_review', 'archived'],
   published: ['superseded', 'archived'],
-  superseded: ['archived'],
+  // superseded -> published 只用于“恢复已替换版本”，恢复动作必须在 workflow 中显式校验。
+  // archived 是终态，不允许直接回到 published，避免绕过内容治理。
+  superseded: ['published', 'archived'],
   archived: [],
 };
 
@@ -15,11 +17,19 @@ export function transitionTransitDataRevisionStatus(
   current: TransitDataRevisionStatus,
   next: TransitDataRevisionStatus,
 ): { ok: true } | { ok: false; reason: string } {
+  const allowed = transitRevisionTransitions[current];
+  if (!allowed) {
+    return {
+      ok: false,
+      reason: `交通数据版本状态不合法：${String(current)}`,
+    };
+  }
+
   if (current === next) {
     return { ok: true };
   }
 
-  if (!transitRevisionTransitions[current].includes(next)) {
+  if (!allowed.includes(next)) {
     return {
       ok: false,
       reason: `交通数据版本不能从 ${current} 转换到 ${next}`,

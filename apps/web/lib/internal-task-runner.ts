@@ -5,11 +5,16 @@ import { syncOperationsContentReminderRuleSource } from './operations-reminder-c
 import { ensureOperationsReminderRefreshListenersRegistered } from './operations-reminder-refresh-listeners';
 import { processDuePushDeliveries } from './notification-delivery-workflow';
 import { syncPlayerLocations } from './player-location-workflow';
+import {
+  triggerPublicMapMarkerSnapshotRefresh,
+  type PublicMapMarkerSnapshotRefreshTrigger,
+} from './map-marker-snapshot-refresh';
 import type { OperationsReminderSourceSyncResult } from './operations-reminder-source-sync-workflow';
 import { syncTransitServiceNoticeReminderSource } from './operations-reminder-source-sync-workflow';
 import { processExpiredTicketOrders } from './ticket-order-workflow';
 import { ensureRideCodeListenersRegistered } from './ride-code-workflow';
 import { ensureRoutingTopologyInvalidationListenersRegistered } from './routing-topology-invalidation-listeners';
+import { readRuntimeConfig } from './runtime-config';
 
 export interface InternalTaskRunResult {
   processedAt: string;
@@ -41,6 +46,7 @@ export interface InternalTaskRunResult {
   events: Awaited<ReturnType<typeof replayPendingAppEvents>>;
   notifications: Awaited<ReturnType<typeof processDuePushDeliveries>>;
   playerLocations: Awaited<ReturnType<typeof syncPlayerLocations>>;
+  mapMarkerSnapshot: PublicMapMarkerSnapshotRefreshTrigger;
   ticketing: Awaited<ReturnType<typeof processExpiredTicketOrders>>;
 }
 
@@ -101,6 +107,9 @@ export async function runInternalTasks(
     actorType: 'system',
   });
 
+  // 快照刷新只调度不等待，避免地图源慢请求阻塞事件/通知/票务等关键任务。
+  const mapMarkerSnapshot = await triggerPublicMapMarkerSnapshotRefresh();
+
   const events = await replayPendingAppEvents(input.eventLimit);
   const notifications = await processDuePushDeliveries({
     limit: input.pushLimit,
@@ -114,6 +123,7 @@ export async function runInternalTasks(
     events,
     notifications,
     playerLocations,
+    mapMarkerSnapshot,
   });
 
   const result: InternalTaskRunResult = {
@@ -128,6 +138,7 @@ export async function runInternalTasks(
       events,
       notifications,
       playerLocations,
+      mapMarkerSnapshot,
       ticketing,
     }),
     operationsReminders,
@@ -135,6 +146,7 @@ export async function runInternalTasks(
     events,
     notifications,
     playerLocations,
+    mapMarkerSnapshot,
     ticketing,
   };
 
@@ -147,6 +159,7 @@ function inferInternalTaskRunStatus(input: {
   events: InternalTaskRunResult['events'];
   notifications: InternalTaskRunResult['notifications'];
   playerLocations: InternalTaskRunResult['playerLocations'];
+  mapMarkerSnapshot: InternalTaskRunResult['mapMarkerSnapshot'];
 }): InternalTaskRunResult['status'] {
   if (
     input.operationsReminders.status === 'not_configured' ||
@@ -154,7 +167,8 @@ function inferInternalTaskRunStatus(input: {
     input.events.failed > 0 ||
     input.notifications.failed > 0 ||
     input.playerLocations.status === 'not_configured' ||
-    input.playerLocations.status === 'unavailable'
+    input.playerLocations.status === 'unavailable' ||
+    input.mapMarkerSnapshot.lastRefresh?.status === 'failed'
   ) {
     return 'warning';
   }
@@ -169,6 +183,7 @@ function buildInternalTaskRunStatusSummary(input: {
   events: InternalTaskRunResult['events'];
   notifications: InternalTaskRunResult['notifications'];
   playerLocations: InternalTaskRunResult['playerLocations'];
+  mapMarkerSnapshot: InternalTaskRunResult['mapMarkerSnapshot'];
   ticketing: InternalTaskRunResult['ticketing'];
 }): string {
   const parts = [
@@ -188,6 +203,19 @@ function buildInternalTaskRunStatusSummary(input: {
     parts.push(`通知发送失败 ${input.notifications.failed} 条`);
   }
   parts.push(input.playerLocations.message);
+  parts.push(input.mapMarkerSnapshot.message);
+  const lastRefresh = input.mapMarkerSnapshot.lastRefresh;
+  if (lastRefresh) {
+    parts.push(
+      lastRefresh.status === 'failed'
+        ? `上次地图标记快照刷新失败（${lastRefresh.completedAt}）：${lastRefresh.message}`
+        : `上次地图标记快照刷新成功（${lastRefresh.completedAt}，${lastRefresh.markerCount} 个标记）`,
+    );
+  }
+  if (!readRuntimeConfig().internalTaskToken) {
+    // 没有令牌时计划任务无法调用统一入口，地图快照只能靠人工触发，必须显式提示。
+    parts.push('未配置 YCT_INTERNAL_TASK_TOKEN：计划任务无法自动触发本任务与地图快照刷新。');
+  }
   if (input.ticketing.expiredOrderCount > 0 || input.ticketing.expiredHoldCount > 0) {
     parts.push(
       `已清理过期订单 ${input.ticketing.expiredOrderCount} 条、过期占座 ${input.ticketing.expiredHoldCount} 条`,

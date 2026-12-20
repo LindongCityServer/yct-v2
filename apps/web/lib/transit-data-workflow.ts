@@ -362,12 +362,18 @@ export async function submitTransitDataRevision(input: {
   }
 
   const now = new Date().toISOString();
-  const updated = await updateTransitDataRevision(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, 'pending_review', {
-      submittedBy: input.actorId,
-      submittedAt: now,
-    }),
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) =>
+      withTransitDataRevisionStatus(current, 'pending_review', {
+        submittedBy: input.actorId,
+        submittedAt: now,
+      }),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     const counts = countTransitItems(updated.summary);
@@ -401,13 +407,19 @@ export async function reviewTransitDataRevision(input: {
   }
 
   const now = new Date().toISOString();
-  const updated = await updateTransitDataRevision(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, nextStatus, {
-      reviewedBy: input.actorId,
-      reviewedAt: now,
-      reviewReason: input.reason,
-    }),
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) =>
+      withTransitDataRevisionStatus(current, nextStatus, {
+        reviewedBy: input.actorId,
+        reviewedAt: now,
+        reviewReason: input.reason,
+      }),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionReviewed', input.actorId, {
@@ -445,11 +457,17 @@ export async function publishTransitDataRevision(input: {
   }
 
   const publishedAt = new Date().toISOString();
-  const updated = await publishTransitDataRevisionAtomically(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, 'published', {
-      publishedAt,
-    }),
+  const updated = await publishTransitDataRevisionAtomically(
+    input.revisionId,
+    (current) =>
+      withTransitDataRevisionStatus(current, 'published', {
+        publishedAt,
+      }),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionPublished', input.actorId, {
@@ -479,10 +497,21 @@ export async function restoreTransitDataRevision(input: {
     return invalidTransition(restoreCheck.reason);
   }
 
+  // 恢复也必须走显式状态迁移：archived 是终态，不能直接回到 published。
+  const transition = transitionTransitDataRevisionStatus(revision.status, 'published');
+  if (!transition.ok) {
+    return invalidTransition(transition.reason);
+  }
+
   const publishedAt = new Date().toISOString();
-  const updated = await publishTransitDataRevisionAtomically(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, 'published', { publishedAt }),
+  const updated = await publishTransitDataRevisionAtomically(
+    input.revisionId,
+    (current) => withTransitDataRevisionStatus(current, 'published', { publishedAt }),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionPublished', input.actorId, {
@@ -509,6 +538,11 @@ export async function archiveTransitDataRevision(input: {
     return invalidTransition('当前发布中的交通数据版本不能直接归档，请先恢复或发布另一个版本。');
   }
 
+  // archived → archived 会被状态机的「相同状态直接放行」接受，必须在入口显式拒绝。
+  if (revision.status === 'archived') {
+    return invalidTransition('交通数据版本已归档，不能重复归档。');
+  }
+
   const transition = transitionTransitDataRevisionStatus(revision.status, 'archived');
   if (!transition.ok) {
     return invalidTransition(transition.reason);
@@ -516,9 +550,14 @@ export async function archiveTransitDataRevision(input: {
 
   const archivedAt = new Date().toISOString();
   const previousStatus = revision.status;
-  const updated = await updateTransitDataRevision(input.revisionId, (current) =>
-    withTransitDataRevisionStatus(current, 'archived'),
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => withTransitDataRevisionStatus(current, 'archived'),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionArchived', input.actorId, {
@@ -630,17 +669,24 @@ export async function updateTransitStationCoordinate(input: {
   const updatedAt = new Date().toISOString();
   const shouldResetReviewTrail =
     revision.status === 'pending_review' || revision.status === 'approved';
-  const updated = await updateTransitDataRevision(input.revisionId, (current) => ({
-    ...current,
-    stations: nextStations,
-    status: nextStatus,
-    validation,
-    submittedAt: shouldResetReviewTrail ? undefined : current.submittedAt,
-    submittedBy: shouldResetReviewTrail ? undefined : current.submittedBy,
-    reviewedAt: shouldResetReviewTrail ? undefined : current.reviewedAt,
-    reviewedBy: shouldResetReviewTrail ? undefined : current.reviewedBy,
-    reviewReason: shouldResetReviewTrail ? undefined : current.reviewReason,
-  }));
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => ({
+      ...current,
+      stations: nextStations,
+      status: nextStatus,
+      validation,
+      submittedAt: shouldResetReviewTrail ? undefined : current.submittedAt,
+      submittedBy: shouldResetReviewTrail ? undefined : current.submittedBy,
+      reviewedAt: shouldResetReviewTrail ? undefined : current.reviewedAt,
+      reviewedBy: shouldResetReviewTrail ? undefined : current.reviewedBy,
+      reviewReason: shouldResetReviewTrail ? undefined : current.reviewReason,
+    }),
+    { expectedStatus: revision.status },
+  );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionStationUpdated', input.actorId, {
@@ -783,18 +829,25 @@ export async function updateTransitStationDetail(input: {
   const updatedAt = new Date().toISOString();
   const shouldResetReviewTrail =
     revision.status === 'pending_review' || revision.status === 'approved';
-  const updated = await updateTransitDataRevision(input.revisionId, (current) => ({
-    ...current,
-    lines: nextLines,
-    stationDetails: nextDetails,
-    status: getTransitRevisionEditableStatus(revision.status, validation.errorCount),
-    validation,
-    submittedAt: shouldResetReviewTrail ? undefined : current.submittedAt,
-    submittedBy: shouldResetReviewTrail ? undefined : current.submittedBy,
-    reviewedAt: shouldResetReviewTrail ? undefined : current.reviewedAt,
-    reviewedBy: shouldResetReviewTrail ? undefined : current.reviewedBy,
-    reviewReason: shouldResetReviewTrail ? undefined : current.reviewReason,
-  }));
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => ({
+      ...current,
+      lines: nextLines,
+      stationDetails: nextDetails,
+      status: getTransitRevisionEditableStatus(revision.status, validation.errorCount),
+      validation,
+      submittedAt: shouldResetReviewTrail ? undefined : current.submittedAt,
+      submittedBy: shouldResetReviewTrail ? undefined : current.submittedBy,
+      reviewedAt: shouldResetReviewTrail ? undefined : current.reviewedAt,
+      reviewedBy: shouldResetReviewTrail ? undefined : current.reviewedBy,
+      reviewReason: shouldResetReviewTrail ? undefined : current.reviewReason,
+    }),
+    { expectedStatus: revision.status },
+  );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionStationDetailUpdated', input.actorId, {
@@ -1016,9 +1069,14 @@ export async function saveTransitLine(input: {
   }
 
   const updatedAt = new Date().toISOString();
-  const updated = await updateTransitDataRevision(input.revisionId, (current) =>
-    applyTransitLineMutation(current, nextLines, nextStations),
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => applyTransitLineMutation(current, nextLines, nextStations),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     for (const station of createdStations) {
@@ -1115,9 +1173,14 @@ export async function deleteTransitLine(input: {
   if (publishedValidationError) {
     return invalidTransition(publishedValidationError);
   }
-  const updated = await updateTransitDataRevision(input.revisionId, (current) =>
-    applyTransitLineMutation(current, nextLines),
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => applyTransitLineMutation(current, nextLines),
+    { expectedStatus: revision.status },
   );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitDataRevisionLineDeleted', input.actorId, {
@@ -1168,10 +1231,17 @@ export async function updateTransitLineApprovalStatus(input: {
       ? withTransitItemApprovalFields(item, nextStatus, input.actorId, changedAt, input.reason)
       : item,
   );
-  const updated = await updateTransitDataRevision(input.revisionId, (current) => ({
-    ...current,
-    lines: nextLines,
-  }));
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => ({
+      ...current,
+      lines: nextLines,
+    }),
+    { expectedStatus: revision.status },
+  );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitLineApprovalChanged', input.actorId, {
@@ -1246,10 +1316,17 @@ export async function updateTransitLineApprovalStatuses(input: {
         )
       : line,
   );
-  const updated = await updateTransitDataRevision(input.revisionId, (current) => ({
-    ...current,
-    lines: nextLines,
-  }));
+  const updated = await updateTransitDataRevision(
+    input.revisionId,
+    (current) => ({
+      ...current,
+      lines: nextLines,
+    }),
+    { expectedStatus: revision.status },
+  );
+  if (!updated) {
+    return invalidTransition('交通数据版本状态已变化，请刷新后重试。');
+  }
 
   if (updated) {
     await emitEvent('TransitLinesApprovalBatchChanged', input.actorId, {
