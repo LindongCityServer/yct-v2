@@ -7,8 +7,8 @@
 ## 1. 当前数据源
 
 - HTTPS 静态地图基准：`https://map.shangxiaoguan.top/`
-- 较新 HTTP 瓦片源：`http://ld.cmsy.xyz:19136/`
-- 当前 v2 默认优先使用 HTTPS 静态地图作为安全来源；较新 HTTP 源仍通过 `YCT_TILE_FRESH_HTTP_TEMPLATE` 预留。
+- 默认只使用 HTTPS 源。旧的较新 HTTP 瓦片源 `http://ld.cmsy.xyz:19136/` 不提供 TLS，
+  已不再是默认值：必须通过 `YCT_TILE_FRESH_HTTP_TEMPLATE` 显式配置，且建议指向自己的 HTTPS 模板。
 - 实时或玩家标记源可通过 `YCT_MARKER_BDSLM_BASE_URL` 接入 BDSLM `/api/getPlayerMarkers`。
 - 未配置 BDSLM 时，v2 会读取 `https://map.shangxiaoguan.top/custom.markers.js` 作为静态标记快照。
 
@@ -51,9 +51,23 @@ tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.{format}
 `YCT_TILE_SAFE_HTTPS_STATIC_TEMPLATE` 一旦显式配置，就完全以该模板为准（含扩展名），
 服务端不会改写它，只会继续尝试从模板推导站点根地址读取缩放范围。
 
-瓦片代理 `/api/map/tile-proxy` 对上游 `Content-Type` 为 `image/*` 的响应直接透传；
-当静态站没给 `.webp` 配 MIME、返回 `application/octet-stream` 时，会按文件头
-（PNG / JPEG / GIF / WebP / AVIF）重新判定并写回正确类型，历史瓦片代理同样适用。
+瓦片代理 `/api/map/tile-proxy` 只接受 `image/png`、`image/jpeg`、`image/webp` 三种类型：
+上游 `Content-Type` 在允许列表内时直接透传（忽略 `charset` 等参数）；不在允许列表内
+（静态站没给 `.webp` 配 MIME 时会返回 `application/octet-stream`）按文件头
+（PNG / JPEG / WebP）重新判定。`image/svg+xml`、`image/gif`、`image/avif` 等一律判为无效，
+回退 1×1 透明 PNG 占位；所有瓦片响应都带 `X-Content-Type-Options: nosniff`。
+历史瓦片代理同样适用。
+
+缓存策略：
+
+- 正常瓦片：`Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400`，
+  浏览器可复用 5 分钟，CDN 可复用 1 小时，过期后先返回旧瓦片再后台刷新；
+- 缺图占位与错误体（400/404）：`Cache-Control: no-store`，避免源站恢复后仍显示空白；
+- 历史瓦片：`public, max-age=31536000, immutable`（快照不可变）。
+
+坐标边界：uNmINeD 的 world zoom 与瓦片坐标允许负数（当前静态站 zoom 范围为 -8..3），
+因此不能套用 Web Mercator 的 `0..2^z-1` 规则；代理只拒绝超出合理量级的构造请求
+（`|z| ≤ 19`，`|x|/|y|/|xd|/|yd| ≤ 10^7`）。
 
 ## 3. 当前 v2 已实现
 
