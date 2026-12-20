@@ -112,7 +112,9 @@
     "format:check": "prettier --check .",
     "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs",
     "poi:volume:check": "tsx --test scripts/checks/verify-poi-volume.ts",
-    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts"
+    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts",
+    "app:boundaries:check": "tsx --test scripts/checks/verify-app-boundaries.mjs",
+    "app:status:check": "node --test scripts/checks/verify-route-status.mjs"
   },
   "devDependencies": {
     "@yct/legacy-import": "workspace:*",

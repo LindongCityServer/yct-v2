@@ -34,7 +34,7 @@ import './styles/80-controls-board.css';
 import './styles/90-compat-standard.css';
 
 // 站点地址来自部署环境，确保 JSON-LD 和 metadataBase 不会在构建机上固化为 localhost。
-export const dynamic = 'force-dynamic';
+// 具体路由按需使用动态 API；根布局已经读取语言 Cookie，无需再强制整站 force-dynamic。
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await resolveRequestLocale();
