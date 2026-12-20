@@ -37,6 +37,10 @@
   发过消息的好友；主动私聊失败时保留 pending，好友私聊机器人发送 `/运维` 补发。手动入口是
   `notify-ops.ps1`。流程见 [运维提醒](../../docs/QQ_BOT_OPS_REMINDER.md)；机器人部署包根目录也会带一份
   `QQ_BOT_OPS_REMINDER.md`。
+- **管理后台动态提醒**：网页端新增待审核项（内容、素材、服务入口、交通数据、班次、POI、物料）时
+  调用 `POST /admin-activity`（`QQ_BOT_ADMIN_ACTIVITY_TOKEN` 鉴权），按同一批私聊好友发送；
+  失败 pending 也由 `/运维` 补发。流程见 [管理后台动态提醒](../../docs/QQ_BOT_ADMIN_ACTIVITY.md)，
+  机器人部署包根目录也会带一份 `QQ_BOT_ADMIN_ACTIVITY.md`。
 - **指令卡片**：除签到、帮助、关于、新对话外，本地指令会附一张 720px PNG；
   机器人在本地渲染后直接上传，不需要 `YCT_PUBLIC_BASE_URL`。
 - **回答配图**：运营内容引用带封面时，可在文字后补一张图片（需 `YCT_PUBLIC_BASE_URL` 和
@@ -51,6 +55,12 @@
 
 完整接入步骤、平台配置和排障见 [docs/QQ_BOT.md](../../docs/QQ_BOT.md)。
 
+## 2.34.3 自包含包升级
+
+使用 Node.js 22.13+ 或 24 LTS。停进程、备份旧程序并解压到空目录，迁回生产 .env 和完整 state/（自定义路径也须保留），无需重新安装依赖。先启动机器人，验证后再启动 Web 提醒。回滚时停新进程，恢复旧程序和配置，保留最新状态。
+
+后台动态默认关闭。公众机器人保持 QQ_BOT_ADMIN_ACTIVITY_TOKEN 为空，好友列表不代表管理员权限。受控实例先检查名单，再按同目录 QQ_BOT_ADMIN_ACTIVITY.md 配置独立令牌、回环监听、Web 定时任务与补发。快速绑定保持 QQ_BOT_QUICK_LINK_ENABLED=false，直到完成下文两种真实会话验证。
+
 ## 1. 填密钥
 
 编辑本目录的 `.env`（已被 `.gitignore` 忽略，不会提交）：
@@ -62,6 +72,19 @@ YCT_ASSISTANT_KEY=模型服务商的 API Key
 ```
 
 `YCT_BASE_URL` 默认是 `http://127.0.0.1:3300`，即网页服务在本机的监听地址。
+
+## 可选：临东通 QQ 快速绑定
+
+```dotenv
+QQ_BOT_QUICK_LINK_ENABLED=false
+QQ_BOT_CONNECT_APP_ID=
+```
+
+沿用 `LDPASS_API_BASE_URL` 和 `QQ_BOT_LINK_SECRET`。`QQ_BOT_CONNECT_APP_ID` 填临东通 QQ 登录使用的 QQ 互联 AppID，不能填机器人 `QQ_BOT_APP_ID`。
+
+上线前保持开关关闭。用测试账号完成临东通 QQ 登录，再用同一 QQ 分别私聊和群内 @ 机器人。在受控联调环境中，核对两类真实事件的 `author.union_openid` 是否与该互联应用下的 `QqConnectBinding.openId` 一致，只记录比对结果。字段缺失或不一致时保持关闭。核对通过后才将开关显式设为 `true` 并重启机器人。
+
+用户单独发送 `/快速绑定`，匹配后在原会话发送 `/确认快速绑定`，群内两次都要 @ 机器人。确认凭据仅在当前进程内有效，最长 5 分钟，重启或过期后需重新发起。多实例部署需将同一会话路由到同一进程。缺少互联身份、未匹配或服务不可用时，沿用 `/绑定` 的网页登录和群内确认码流程。
 
 ## 1.1 安装本地生图依赖
 

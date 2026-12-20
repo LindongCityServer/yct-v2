@@ -238,11 +238,203 @@ const sampleModulePath = resolve(
   '../../apps/web/lib/material-transit-network-sample.ts',
 );
 const sampleModuleSource = readFileSync(sampleModulePath, 'utf8');
+interface SourceTokens {
+  /** 去掉注释、字符串与正则内容后的代码骨架。 */
+  skeleton: string;
+  /** 按出现顺序记录的字符串值，骨架里以 `‹str:N›` 占位。 */
+  values: string[];
+}
+/** 这些关键字之后的 `/` 一定开启正则字面量，而不是除号。 */
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'new',
+  'delete',
+  'void',
+  'throw',
+  'case',
+  'do',
+  'else',
+  'yield',
+  'await',
+]);
+/**
+ * 把源码切成断言用的代码骨架：
+ * - `//` 与块注释整体丢弃（块注释留一个空格，避免标识符粘连）；
+ * - 字符串 / 模板串替换成 `‹str:N›`，原值记录到 `values[N]`；
+ * - 正则字面量替换成 `‹regex›`，避免 `/["']/u` 这类字符类里的引号把后续代码吞掉；
+ * - 其余代码原样保留。
+ *
+ * 这样注释、字符串里出现 `loadOpenMapCityBundle('shenyang')` 都不会让断言假通过，
+ * 真实实参则可以通过 `values[N]` 取回再比对。
+ */
+function tokenizeSource(source: string): SourceTokens {
+  const values: string[] = [];
+  let skeleton = '';
+  let index = 0;
+  /** 上一个有效记号是「值」还是「运算符」：用于区分除号与正则字面量起始。 */
+  let previous: 'value' | 'operator' = 'operator';
+
+  while (index < source.length) {
+    const char = source[index]!;
+    const next = source[index + 1];
+
+    if (char === '/' && next === '/') {
+      const lineEnd = source.indexOf('\n', index);
+      index = lineEnd === -1 ? source.length : lineEnd;
+      continue;
+    }
+    if (char === '/' && next === '*') {
+      const blockEnd = source.indexOf('*/', index + 2);
+      index = blockEnd === -1 ? source.length : blockEnd + 2;
+      skeleton += ' ';
+      continue;
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      let cursor = index + 1;
+      while (cursor < source.length) {
+        if (source[cursor] === '\\') {
+          cursor += 2;
+          continue;
+        }
+        if (source[cursor] === char) {
+          cursor += 1;
+          break;
+        }
+        cursor += 1;
+      }
+      const end = source[cursor - 1] === char ? cursor - 1 : cursor;
+      values.push(source.slice(index + 1, end));
+      skeleton += `‹str:${values.length - 1}›`;
+      index = cursor;
+      previous = 'value';
+      continue;
+    }
+    if (char === '/' && previous === 'operator') {
+      let cursor = index + 1;
+      let inCharacterClass = false;
+      while (cursor < source.length) {
+        const inner = source[cursor]!;
+        if (inner === '\\') {
+          cursor += 2;
+          continue;
+        }
+        if (inner === '[') inCharacterClass = true;
+        else if (inner === ']') inCharacterClass = false;
+        else if (inner === '/' && !inCharacterClass) {
+          cursor += 1;
+          break;
+        }
+        cursor += 1;
+      }
+      while (cursor < source.length && /[a-z]/iu.test(source[cursor]!)) cursor += 1;
+      skeleton += '‹regex›';
+      index = cursor;
+      previous = 'value';
+      continue;
+    }
+    if (/[A-Za-z_$]/u.test(char)) {
+      let cursor = index + 1;
+      while (cursor < source.length && /[\w$]/u.test(source[cursor]!)) cursor += 1;
+      const word = source.slice(index, cursor);
+      skeleton += word;
+      previous = REGEX_PRECEDING_KEYWORDS.has(word) ? 'operator' : 'value';
+      index = cursor;
+      continue;
+    }
+    if (/[0-9]/u.test(char)) {
+      let cursor = index + 1;
+      while (cursor < source.length && /[\w.]/u.test(source[cursor]!)) cursor += 1;
+      skeleton += source.slice(index, cursor);
+      previous = 'value';
+      index = cursor;
+      continue;
+    }
+    skeleton += char;
+    if (!/\s/u.test(char)) {
+      previous = char === ')' || char === ']' || char === '}' ? 'value' : 'operator';
+    }
+    index += 1;
+  }
+  return { skeleton, values };
+}
+const sampleModuleTokens = tokenizeSource(sampleModuleSource);
+/**
+ * 示例线网的入口调用必须指向沈阳。参数在 prettier 下会被折行成
+ * `loadOpenMapCityBundle(\n  'shenyang',\n…)`，所以要在骨架上容忍换行；
+ * 实参已被替换成 `‹str:N›`，必须再用 `values[N]` 比对回来。
+ */
+const shenyangCityBundleCall = /loadOpenMapCityBundle\(\s*‹str:(\d+)›/u;
+function callsShenyangCityBundle(tokens: SourceTokens): boolean {
+  const matched = shenyangCityBundleCall.exec(tokens.skeleton);
+  return matched !== null && tokens.values[Number(matched[1])] === 'shenyang';
+}
 check(
   '示例线网改由 OpenMap 沈阳城市项目构建（不再有 RMP 示例 URL / fetch）',
-  sampleModuleSource.includes("loadOpenMapCityBundle('shenyang')") &&
-    !sampleModuleSource.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
-    !/fetch\(/u.test(sampleModuleSource),
+  callsShenyangCityBundle(sampleModuleTokens) &&
+    !sampleModuleTokens.skeleton.includes('DEFAULT_MATERIAL_TRANSIT_NETWORK_SAMPLE_URL') &&
+    !/fetch\(/u.test(sampleModuleTokens.skeleton),
+);
+// 反向用例 1：把真实实参改成非沈阳时必须失配，防止断言退化成「只要出现调用就通过」。
+const nonShenyangSampleSource = sampleModuleSource.replace(
+  /loadOpenMapCityBundle\(\s*'shenyang'/u,
+  "loadOpenMapCityBundle('beijing'",
+);
+check(
+  '反向用例：示例线网入口不指向沈阳时断言必须失败',
+  nonShenyangSampleSource !== sampleModuleSource &&
+    !callsShenyangCityBundle(tokenizeSource(nonShenyangSampleSource)),
+);
+// 反向用例 2：沈阳调用只留在注释里时必须失配。
+const commentOnlySampleSource = [
+  "// 历史示例：await loadOpenMapCityBundle('shenyang');",
+  "/* await loadOpenMapCityBundle('shenyang') */",
+  "const bundle = await loadOpenMapCityBundle('beijing');",
+].join('\n');
+check(
+  '回归用例：沈阳调用只出现在注释里时断言必须失败',
+  commentOnlySampleSource.includes("loadOpenMapCityBundle('shenyang')") &&
+    !callsShenyangCityBundle(tokenizeSource(commentOnlySampleSource)),
+);
+// 反向用例 3：双引号字符串里的同名文本不算实参；正例守住分词没有把后续代码吞掉。
+function doubleQuotedFixture(argument: string, decoy: string): string {
+  return [
+    `const bundle = await loadOpenMapCityBundle('${argument}');`,
+    `console.log("fallback loadOpenMapCityBundle('${decoy}')");`,
+  ].join('\n');
+}
+check(
+  '反向用例：双引号字符串里的沈阳文本不算实参',
+  callsShenyangCityBundle(tokenizeSource(doubleQuotedFixture('shenyang', 'beijing'))) &&
+    !callsShenyangCityBundle(tokenizeSource(doubleQuotedFixture('beijing', 'shenyang'))),
+);
+// 反向用例 4：模板串里的同名文本不算实参。
+function templateLiteralFixture(argument: string, decoy: string): string {
+  return [
+    `const bundle = await loadOpenMapCityBundle('${argument}');`,
+    `const fallbackHint = \`fallback loadOpenMapCityBundle('${decoy}')\`;`,
+  ].join('\n');
+}
+check(
+  '反向用例：模板串里的沈阳文本不算实参',
+  callsShenyangCityBundle(tokenizeSource(templateLiteralFixture('shenyang', 'beijing'))) &&
+    !callsShenyangCityBundle(tokenizeSource(templateLiteralFixture('beijing', 'shenyang'))),
+);
+// 反向用例 5：正则字面量里的引号不能把后续代码吞掉，注释里的沈阳同样不算实参。
+function regexAndCommentFixture(argument: string): string {
+  return [
+    'const QUOTE_PATTERN = /["\']/u;',
+    "// 历史示例：await loadOpenMapCityBundle('shenyang');",
+    `const bundle = await loadOpenMapCityBundle('${argument}');`,
+  ].join('\n');
+}
+check(
+  '反向用例：正则字面量含引号时不吃掉后续代码（注释里的沈阳不算实参）',
+  callsShenyangCityBundle(tokenizeSource(regexAndCommentFixture('shenyang'))) &&
+    !callsShenyangCityBundle(tokenizeSource(regexAndCommentFixture('beijing'))),
 );
 check(
   '示例线网返回 supplement（出入口/无障碍电梯站内资料）',

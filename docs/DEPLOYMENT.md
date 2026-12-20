@@ -6,6 +6,14 @@
 
 如果 WordPress 和旧 `content_data.js` 已经迁移完成，后续普通发版请直接按 [POST_MIGRATION_DEPLOYMENT.md](./POST_MIGRATION_DEPLOYMENT.md) 执行。该流程会保留上次部署后产生的数据，并明确禁止重跑一次性迁移。
 
+## 2.34.3 普通升级
+
+1. Web 和机器人均使用 Node.js 22.13+ 或 24 LTS（最低 22.5.0；22.5–22.12 需开启 --experimental-sqlite）。停写后备份原部署、环境文件、Web 的 .yct-data、runtime-assets、上传目录和机器人 state。按 POST_MIGRATION_DEPLOYMENT.md 替换 Web；无需重跑迁移。回滚时停止新进程，恢复上一版程序及配置，保留最新业务数据和队列。
+2. 清理反向代理或 CDN 中旧的 POI 投稿原图与低清占位响应；已下发的浏览器长缓存不能由服务端撤回。抽查未发布图片匿名请求为 404，管理员预览为 private, no-store，公开已发布图正常显示。
+3. 地图默认按 WebP、JPEG、PNG 尝试识别瓦片；若已确认静态站仅提供 WebP，可在 Web 环境设置 YCT_UNMINED_TILE_FORMAT=webp 并重启。不要在未知格式时强制指定。检查 /api/map/tile-providers 返回的模板、实际瓦片和导航路线；保留现有路口吸附容差。所有探测均失败时仍可能回退 JPEG。
+4. 线网健康报告使用单进程缓存。若 /api/transit/network-health 返回 503 且 Retry-After 为 60，检查规划地点源，60 秒后复查，勿把空结果作为正常报告。HTTP/2 属于独立运维变更，另见 NGINX_HTTP2_ALPN_RUNBOOK.md，应用包不会替换生产站点配置。
+5. QQ 提醒与快速绑定均可保持关闭。若需提醒，先更新机器人，再更新 Web，按下文验证。快速绑定须先按机器人 README 的要求完成真实私聊和群聊映射核验。
+
 ## 构建产物在哪里
 
 直接运行：
@@ -648,6 +656,25 @@ cd C:\wwwroot\qq-bot
 不希望通知失败影响部署脚本时给每条命令加 `-BestEffort`。
 如果私聊主动消息被 QQ 拒绝（`40034105`），通知会保留为 pending，管理员私聊机器人发送 `/运维` 可补发。
 完整字段、幂等和排障说明见部署包根目录的 `QQ_BOT_OPS_REMINDER.md`。
+
+## 管理员后台动态的 QQ 私聊提醒
+
+**默认关闭。** 接收人为私聊或添加过机器人的好友，不校验后台权限。若公众能加好友或私聊，请保持两端提醒令牌为空。仅限受控实例，启用前核对 state/ops-recipients.json。使用独立的至少 16 位随机令牌，事件桥只绑定回环地址。单 Web 进程运行，定时执行包内 run-yct-internal-tasks.ps1 并配置 YCT_INTERNAL_TASK_TOKEN。
+
+启用后，网页端新增待审核项（内容、内容素材、服务入口、交通数据、线路、班次、POI、物料）时，
+会自动调用机器人事件桥的 `POST /admin-activity`，向已登记好友发送私聊；
+发送失败会保留在机器人 pending，私聊机器人发送 `/运维` 可补发。它与上面的运维提醒共用接收人，
+但使用独立 token：
+
+- 机器人 `.env`：配置 `QQ_BOT_ADMIN_ACTIVITY_TOKEN`，并确保 `QQ_BOT_EVENT_PORT` 非 0；
+- 网页 `.env`：配置 `YCT_QQ_BOT_ADMIN_ACTIVITY_TOKEN`（与机器人同值）；
+  事件桥端口不是 `8765` 时再改 `YCT_QQ_BOT_ADMIN_ACTIVITY_URL`；
+- 接收人先私聊机器人发一条消息，确保 `state/ops-recipients.json` 记录到；
+- 重启机器人和网页后，`GET http://127.0.0.1:8765/health` 应返回 `adminActivity: true`。
+
+网页端会在机器人暂时不可用时把动态留在 `.yct-data/admin-activity-notifications.json`，
+由统一内部任务继续重试；提醒失败不会影响投稿或编辑请求。完整事件清单、请求格式和验证命令见
+[QQ 机器人管理后台动态提醒](./QQ_BOT_ADMIN_ACTIVITY.md)。
 
 ## Node.js 版本
 

@@ -21,9 +21,11 @@ import {
   withRevisionStatus,
 } from './content-store';
 import { readLegacyOperationsDetails } from './legacy-content';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import { ensureContentPoiReadModelListenersRegistered } from './content-poi-read-model';
 import { ensureOperationsReminderRefreshListenersRegistered } from './operations-reminder-refresh-listeners';
 
+ensureAdminActivityNotificationListenersRegistered();
 ensureOperationsReminderRefreshListenersRegistered();
 ensureContentPoiReadModelListenersRegistered();
 

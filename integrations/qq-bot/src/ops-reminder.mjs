@@ -4,7 +4,7 @@ import { maskOpenId } from './log.mjs';
 
 /**
  * 运维提醒：雨城通、临东通、QQ 机器人更新开始/结束时，
- * 向开启了 opsReminder 模块的群发一条纯文本通知。
+ * 向已记录的机器人好友发送纯文本私聊通知。
  *
  * 这里不直接连 QQ 网关，只负责校验、生成文案、幂等和按私聊好友发送；
  * 入口是事件桥的 POST /ops，由部署脚本或 notify-ops.ps1 调用。
@@ -230,7 +230,13 @@ export class OpsReminderStore {
     };
     this.data.pending = this.data.pending.filter((item) => item.id !== id);
     this.data.pending.push(entry);
-    this.data.pending = this.data.pending.slice(-50);
+    // 分开计算容量，批量导入待审素材不能挤掉部署提醒。
+    const activity = phase === 'activity';
+    const limit = activity ? 500 : 50;
+    const sameKind = this.data.pending.filter((item) => (item.phase === 'activity') === activity);
+    if (sameKind.length > limit) {
+      this.removePending(sameKind.slice(0, -limit).map((item) => item.id));
+    }
     this.persist();
     return entry;
   }
@@ -436,51 +442,69 @@ export class OpsReminder {
       startedAt: existing?.startedAt || event.startedAt || '',
     });
 
-    let sent = 0;
-    const failed = [];
-    const failureCodes = new Set();
-    for (const userOpenId of recipients) {
-      try {
-        await this.api.sendC2CMessage(userOpenId, { content, msg_type: 0 });
-        sent += 1;
-        this.logger?.info(
-          `运维提醒已发送到私聊 ${maskOpenId(userOpenId)}（${event.system}/${event.phase}）。`,
-        );
-      } catch (error) {
-        const code = Number(error?.code) || 0;
-        failed.push(maskOpenId(userOpenId));
-        if (code) {
-          failureCodes.add(code);
-        }
-        this.store.addPending({
-          userOpenId,
-          content,
-          updateId: event.updateId,
-          phase: event.phase,
-        });
-        // QQApiError 的 message 里可能带完整 openid；这里只记错误码/状态。
-        const reason = code ? `code ${code}` : error?.status ? `HTTP ${error.status}` : '发送失败';
-        this.logger?.warn(`运维提醒发送失败（私聊 ${maskOpenId(userOpenId)}）：${reason}`);
-      }
-    }
-
-    if (sent > 0) {
-      this.store.record(event, { sent, at: this.now() });
+    const result = await sendPrivateReminder({
+      api: this.api,
+      logger: this.logger,
+      pendingStore: this.store,
+      recipients,
+      content,
+      updateId: event.updateId,
+      phase: event.phase,
+      label: `运维提醒（${event.system}/${event.phase}）`,
+    });
+    if (result.sent > 0) {
+      this.store.record(event, { sent: result.sent, at: this.now() });
     }
     return {
       duplicate: false,
       system: event.system,
       phase: event.phase,
       updateId: event.updateId,
-      sent,
-      failed,
-      failureCodes: [...failureCodes],
-      pending: failed.length,
-      recipients: recipients.length,
-      hint: buildFailureHint([...failureCodes]),
+      ...result,
     };
   }
 }
+
+/** 部署运维与后台待办共用私聊通道，主动发送失败时按接收人保留补发记录。 */
+export async function sendPrivateReminder({
+  api,
+  logger,
+  pendingStore,
+  recipients,
+  content,
+  updateId,
+  phase,
+  label,
+}) {
+  let sent = 0;
+  const failed = [];
+  const failureCodes = new Set();
+  for (const userOpenId of recipients) {
+    try {
+      await api.sendC2CMessage(userOpenId, { content, msg_type: 0 });
+      sent += 1;
+      logger?.info(`${label}已发送到私聊 ${maskOpenId(userOpenId)}。`);
+    } catch (error) {
+      const code = Number(error?.code) || 0;
+      failed.push(maskOpenId(userOpenId));
+      if (code) failureCodes.add(code);
+      pendingStore.addPending({ userOpenId, content, updateId, phase });
+      // QQApiError 的 message 里可能带完整 openid；这里只记错误码/状态。
+      const reason = code ? `code ${code}` : error?.status ? `HTTP ${error.status}` : '发送失败';
+      logger?.warn(`${label}发送失败（私聊 ${maskOpenId(userOpenId)}）：${reason}`);
+    }
+  }
+  return {
+    sent,
+    failed,
+    failureCodes: [...failureCodes],
+    pending: failed.length,
+    recipients: recipients.length,
+    hint: buildFailureHint([...failureCodes]),
+  };
+}
+
+export { formatTime as formatReminderTime, optionalIso as normalizeReminderTime };
 
 function optionalText(value, maxLength) {
   const text = String(value ?? '').trim();

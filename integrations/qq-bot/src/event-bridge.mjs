@@ -6,24 +6,32 @@ const maximumBodyBytes = 64 * 1024;
  * 本机事件桥：
  * - POST /onebot：接 OneBot v11 的群消息、进退群通知；
  * - POST /server：接游戏服务器插件的进服/退服/聊天事件；
- * - POST /ops：接部署脚本的运维提醒（开始/完成/异常/回滚/取消）。
- * 只监听回环地址，写一个随机 token 后由外部插件带上；/ops 另有独立 token。
+ * - POST /ops：接部署脚本的运维提醒（开始/完成/异常/回滚/取消）；
+ * - POST /admin-activity：接雨城通管理后台的新动态提醒。
+ * 只监听回环地址，写一个随机 token 后由外部插件带上；/ops 和 /admin-activity 各有独立 token。
  */
 export function startEventBridge({
   port,
   bind = '127.0.0.1',
   token = '',
   opsToken = '',
+  adminActivityToken = '',
   info = {},
   onOneBotEvent,
   onServerEvent,
   onOpsEvent,
+  onAdminActivityEvent,
   logger,
 } = {}) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`);
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json(response, 200, { ok: true, ...info, ops: Boolean(opsToken) });
+      return json(response, 200, {
+        ok: true,
+        ...info,
+        ops: Boolean(opsToken),
+        adminActivity: Boolean(adminActivityToken),
+      });
     }
     if (request.method !== 'POST') {
       return json(response, 405, { error: 'method_not_allowed' });
@@ -35,6 +43,13 @@ export function startEventBridge({
         return json(response, 503, { error: 'ops_not_configured' });
       }
       if (!authorize(request, opsToken)) {
+        return json(response, 401, { error: 'unauthorized' });
+      }
+    } else if (url.pathname === '/admin-activity') {
+      if (!adminActivityToken) {
+        return json(response, 503, { error: 'admin_activity_not_configured' });
+      }
+      if (!authorize(request, adminActivityToken)) {
         return json(response, 401, { error: 'unauthorized' });
       }
     } else if (!authorize(request, token)) {
@@ -52,6 +67,10 @@ export function startEventBridge({
         const result = (await onOpsEvent?.(body)) ?? {};
         return json(response, 202, { ok: true, ...result });
       }
+      if (url.pathname === '/admin-activity') {
+        const result = (await onAdminActivityEvent?.(body)) ?? {};
+        return json(response, 202, { ok: true, ...result });
+      }
       if (url.pathname === '/onebot') {
         await onOneBotEvent?.(body);
       } else if (url.pathname === '/server') {
@@ -63,6 +82,12 @@ export function startEventBridge({
     } catch (error) {
       if (error?.name === 'OpsReminderError' || error?.code === 'invalid_ops_event') {
         return json(response, 400, { error: 'invalid_ops_event', message: error.message });
+      }
+      if (error?.name === 'AdminActivityError' || error?.code === 'invalid_admin_activity') {
+        return json(response, 400, {
+          error: 'invalid_admin_activity',
+          message: error.message,
+        });
       }
       logger?.warn(`事件桥处理 ${url.pathname} 失败：`, error);
       return json(response, 500, { error: 'handler_failed' });

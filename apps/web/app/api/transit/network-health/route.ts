@@ -1,8 +1,30 @@
 import { NextResponse } from 'next/server';
-import { readTransitNetworkHealthReport } from '../../../../lib/transit-network-health';
+import {
+  readTransitNetworkHealthReport,
+  TransitNetworkHealthPlanningUnavailableError,
+} from '../../../../lib/transit-network-health';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  return NextResponse.json(await readTransitNetworkHealthReport());
+  try {
+    return NextResponse.json(await readTransitNetworkHealthReport());
+  } catch (error) {
+    if (error instanceof TransitNetworkHealthPlanningUnavailableError) {
+      return NextResponse.json(
+        {
+          error: error.code,
+          message: error.message,
+          retryable: error.retryable,
+        },
+        {
+          status: 503,
+          headers: {
+            'Retry-After': '60',
+          },
+        },
+      );
+    }
+    throw error;
+  }
 }

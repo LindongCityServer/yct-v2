@@ -19,6 +19,7 @@ import {
   transitionTransitDataRevisionStatus,
 } from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import { readLegacyTransitSnapshot, type LegacyTransitSnapshot } from './legacy-transit';
 import {
   getTransitPoiMarkerModes,
@@ -41,6 +42,7 @@ import {
   mergeTransitStationDetails,
 } from './transit-station-detail-match';
 
+ensureAdminActivityNotificationListenersRegistered();
 ensureTransitCacheInvalidationListenersRegistered();
 ensureRoutingTopologyInvalidationListenersRegistered();
 

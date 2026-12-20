@@ -384,7 +384,7 @@
 - 与 `ldpass` 的 monorepo、Next.js、Prisma、事件总线方向一致，方便复用接入经验。
 - 前台需要 SEO/分享友好的内容页，同时地图和工具又需要大量客户端交互，Next.js 的服务端页面与客户端组件混合模式适合。
 - 当前公开文档不记录具体云服务器配置；生产环境细节放在私有运维文档中，不进入 GitHub 仓库。
-- 部署前必须确认 Node.js 运行时满足所选 Next.js 版本的官方最低要求。当前 Next.js 官方安装文档要求 Node.js `20.9` 或更高版本；Node.js 官方已将 Node 18 标记为 End-of-Life，因此现有运行时需要升级或锁定到兼容的旧技术栈，但后者不建议作为长期方案。
+- 部署前必须确认 Node.js 运行时满足仓库 `package.json` 的 `engines.node`（当前 `>=22.5.0`）。Next.js 官方安装文档只要求 Node.js `20.9` 或更高版本，但本项目还在 `apps/web/lib/analytics/store.ts` 直接使用 Node 内置 `node:sqlite`（Node 22.5 起提供），因此实际下限是 22.5；22.5–22.12 需要 `--experimental-sqlite`，建议使用 22.13+ 或 24 LTS。Node.js 官方已将 Node 18 标记为 End-of-Life，旧运行时不建议作为长期方案。
 
 ### 5.2 兼容性目标
 

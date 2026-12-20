@@ -6,6 +6,7 @@ import type {
   YctEventType,
 } from '@yct/contracts';
 import { publishDomainEvent } from './app-event-bus';
+import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import {
   createLocalServiceEntry,
   deleteLocalServiceEntry,
@@ -16,6 +17,7 @@ import {
 } from './service-entry-store';
 import { ensureMaterialSymbolAssetListenersRegistered } from './material-symbol-asset-listeners';
 
+ensureAdminActivityNotificationListenersRegistered();
 ensureMaterialSymbolAssetListenersRegistered();
 
 const serviceEntryTransitions: Record<ServiceEntryStatus, ServiceEntryStatus[]> = {

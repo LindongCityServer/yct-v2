@@ -1,6 +1,6 @@
 {
   "name": "yct-qq-bot",
-  "version": "2.31.4",
+  "version": "2.34.3",
   "private": true,
   "type": "module",
   "description": "雨城通「问一问」的 QQ 官方机器人接入层（本地生图，独立进程）",
@@ -14,9 +14,7 @@
     "README.md",
     ".env.example"
   ],
-  "engines": {
-    "node": ">=22"
-  },
+  "engines": { "node": ">=22.5.0" },
   "dependencies": {
     "@yct/railway-query": "workspace:*",
     "@yct/weather-query": "workspace:*",

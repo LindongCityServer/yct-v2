@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { flushAdminActivityNotifications } from '../../../../../lib/admin-activity-notification';
+import { ensureAdminActivityNotificationListenersRegistered } from '../../../../../lib/admin-activity-notification-listeners';
 import { replayPendingAppEvents } from '../../../../../lib/app-event-bus';
 import {
   authorizeInternalTaskRequest,
@@ -20,7 +22,9 @@ export async function POST(request: NextRequest) {
   ensureRideCodeListenersRegistered();
   ensureRoutingTopologyInvalidationListenersRegistered();
   ensureTransitCacheInvalidationListenersRegistered();
+  ensureAdminActivityNotificationListenersRegistered();
   const body = await readInternalTaskJsonBody(request);
   const result = await replayPendingAppEvents(readInternalTaskLimit(body));
+  await flushAdminActivityNotifications();
   return NextResponse.json(result);
 }

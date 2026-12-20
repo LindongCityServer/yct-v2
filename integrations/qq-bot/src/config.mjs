@@ -68,6 +68,8 @@ const defaults = {
   QQ_BOT_OPS_TOKEN: '',
   QQ_BOT_OPS_STATE_PATH: 'state/ops-reminders.json',
   QQ_BOT_OPS_RECIPIENT_PATH: 'state/ops-recipients.json',
+  QQ_BOT_ADMIN_ACTIVITY_TOKEN: '',
+  QQ_BOT_ADMIN_ACTIVITY_STATE_PATH: 'state/admin-activity.json',
   QQ_BOT_MODULE_EDITORS: 'owner,admin',
   QQ_BOT_MODULE_ADMINS: '',
   QQ_BOT_MODULE_HINTS: '1',
@@ -85,6 +87,7 @@ const defaults = {
   QQ_BOT_GROUP_LINK_TTL_MS: '300000',
   QQ_BOT_GROUP_LINK_CACHE_MAX: '10000',
   QQ_BOT_LINK_TIMEOUT_MS: '20000',
+  QQ_BOT_QUICK_LINK_ENABLED: 'false',
   YCT_BASE_URL: 'http://127.0.0.1:3300',
   YCT_PUBLIC_BASE_URL: '',
   YCT_ASSISTANT_PROVIDER: 'deepseek',
@@ -351,6 +354,8 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
       secret: linkSecret,
       contextSecret,
       groupEnabled: toBoolean(read, 'QQ_GROUP_LINK_ENABLED', true),
+      quickEnabled: read('QQ_BOT_QUICK_LINK_ENABLED') === 'true',
+      connectAppId: read('QQ_BOT_CONNECT_APP_ID'),
       groupTokenTtlMs: toInteger(read, 'QQ_BOT_GROUP_LINK_TTL_MS', 300_000, problems, {
         min: 60_000,
         max: 600_000,
@@ -383,6 +388,13 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
       recipientPath: resolve(
         botRoot,
         read('QQ_BOT_OPS_RECIPIENT_PATH') || 'state/ops-recipients.json',
+      ),
+    },
+    adminActivity: {
+      token: read('QQ_BOT_ADMIN_ACTIVITY_TOKEN'),
+      statePath: resolve(
+        botRoot,
+        read('QQ_BOT_ADMIN_ACTIVITY_STATE_PATH') || 'state/admin-activity.json',
       ),
     },
     materials: {
@@ -537,6 +549,17 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
       'LDPASS_API_BASE_URL 和 QQ_BOT_LINK_SECRET 需要同时配置，否则 /绑定（含群聊）会提示功能未配置。',
     );
   }
+  if (config.link.quickEnabled) {
+    if (!config.link.connectAppId || config.link.connectAppId === config.qq.appId) {
+      warnings.push('快速绑定缺少独立 QQ_BOT_CONNECT_APP_ID，或误用了机器人 AppID，将沿用 /绑定。');
+    }
+    if (!config.link.baseUrl || !config.link.secret) {
+      warnings.push('快速绑定缺少临东通地址或绑定密钥，将沿用 /绑定。');
+    }
+    warnings.push(
+      '快速绑定上线前必须真实联调，核实 author.union_openid 对应互联应用 QqConnectBinding.openId。',
+    );
+  }
   if (!config.materials.secret) {
     warnings.push(
       'QQ_BOT_MATERIAL_SECRET 未配置：物料盲盒会提示未配置；网页端启用问一问登录门禁后，机器人问一问请求也会因缺少签名被拒绝。',
@@ -567,6 +590,14 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
   }
   if (config.ops.token && config.ops.token.length < 16) {
     warnings.push('QQ_BOT_OPS_TOKEN 太短，建议使用至少 16 位随机串。');
+  }
+  if (config.adminActivity.token && config.events.port === 0) {
+    warnings.push(
+      'QQ_BOT_ADMIN_ACTIVITY_TOKEN 已配置，但 QQ_BOT_EVENT_PORT=0，/admin-activity 接口不会启动，网页端后台动态提醒会连不上。',
+    );
+  }
+  if (config.adminActivity.token && config.adminActivity.token.length < 16) {
+    warnings.push('QQ_BOT_ADMIN_ACTIVITY_TOKEN 太短，建议使用至少 16 位随机串。');
   }
   if (config.railway.enabled && (!stationSnapshotPath || !existsSync(stationSnapshotPath))) {
     warnings.push(
@@ -628,6 +659,7 @@ export function describeConfig(config) {
     `公开站点：${config.yct.publicBaseUrl || '（未配置，回答里的图片不会发送）'}`,
     `QQ 绑定：${config.link.baseUrl && config.link.secret ? '开' : '关'}`,
     `绑定请求超时：${config.link.timeoutMs} ms`,
+    `快速绑定：${config.link.quickEnabled === true ? '开（需已完成真实 QQ 事件身份映射联调）' : '关'}`,
     `群聊绑定：${config.link.groupEnabled ? `开（缓存 ${Math.round(config.link.groupTokenTtlMs / 60_000)} 分钟，最多 ${config.link.groupTokenCacheMax} 条）` : '关'}`,
     `账号上下文：${config.link.contextSecret ? '开' : '关'}`,
     `回答配图：${config.reply.images && config.yct.publicBaseUrl ? '开' : '关'}`,
@@ -668,6 +700,13 @@ export function describeConfig(config) {
           : '配置了 QQ_BOT_OPS_TOKEN，但 QQ_BOT_EVENT_PORT=0'
     }`,
     `运维提醒接收：私聊机器人且发过消息的好友（${config.ops.recipientPath}）`,
+    `管理后台动态接口：${
+      !config.adminActivity.token
+        ? '关（未配置 QQ_BOT_ADMIN_ACTIVITY_TOKEN）'
+        : config.events.port > 0
+          ? '开（/admin-activity）'
+          : '配置了 QQ_BOT_ADMIN_ACTIVITY_TOKEN，但 QQ_BOT_EVENT_PORT=0'
+    }`,
     `回答风格：${config.reply.style}（聊天模式上限 ${config.reply.chatMaxChars} 字）`,
     `二次精炼：${config.reply.condense ? `开，目标 ${config.reply.condenseChars} 字` : '关'}`,
     `单段字数：${config.reply.segmentChars}，回答超时：${config.reply.answerTimeoutMs} ms`,

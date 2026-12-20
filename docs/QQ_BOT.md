@@ -167,6 +167,11 @@ QQ 是聊天窗口，长回答会刷屏、Markdown 符号会原样显示、引�
 `QQ_BOT_API_BASE`、`QQ_BOT_INTENTS`、`QQ_BOT_MAX_QUESTION_CHARS` 一般不用改。
 `QQ_BOT_API_BASE` 默认 `https://api.bot.qq.com`，只有平台域名调整时才需要改。
 
+管理后台动态提醒相关配置：
+
+- `QQ_BOT_ADMIN_ACTIVITY_TOKEN`（默认空）：`/admin-activity` 后台动态提醒接口的 Bearer Token；为空时接口关闭，至少 16 位随机串。
+- `QQ_BOT_ADMIN_ACTIVITY_STATE_PATH`（默认 `state/admin-activity.json`）：后台动态提醒的幂等状态；更新机器人时保留。
+
 ### 铁路查询（可选）
 
 `铁路介绍`、`车站`、`电报码`、`同城`、`随机车站`、`车次号`、`车次`、`大屏`、`车组` 是铁路查询指令，
@@ -441,6 +446,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\install-qq-bot-task.ps1 -Uninsta
   游戏服务器可以把 `join`、`leave`、`chat` 事件 POST 到 `/server`，由机器人按
   `playerEvents` / `serverMessages` 模块过滤后广播。事件桥默认只绑定 `127.0.0.1`，
   非本机访问请设置 `QQ_BOT_EVENT_TOKEN`；旧版 `QQ_BOT_EVENT_GROUPS` 已废弃，配置后只提示、不生效。
+- **管理后台动态提醒**：配置 `QQ_BOT_ADMIN_ACTIVITY_TOKEN` 后，网页端新增待审核项时会调用
+  `/admin-activity`，私聊发给曾给机器人发过消息的好友；失败 pending 与运维提醒共用 `/运维` 补发。
+  完整流程见 [QQ 机器人管理后台动态提醒](./QQ_BOT_ADMIN_ACTIVITY.md)。
 - **运维提醒**：配置 `QQ_BOT_OPS_TOKEN` 后，`/ops` 接受部署脚本的更新开始/完成/异常/回滚/取消通知，
   并私聊发给机器人发过消息的好友（个人认证下就是核心管理员）。私聊主动消息被 `40034105`
   拒绝时，通知保留为 pending，好友私聊机器人发送 `/运维` 可补发。完整流程见
@@ -665,6 +673,8 @@ node --import tsx --test scripts/checks/verify-qq-bot-material-cache.test.mjs
 - [ ] 单聊能收到「输入中」状态和答案
 - [ ] 计划任务或进程守护已配置，重启服务器后机器人自动上线
 - [ ] 需要运维提醒时，`QQ_BOT_OPS_TOKEN` 和 `QQ_BOT_EVENT_PORT` 已配置，`/health` 返回 `ops: true`
+- [ ] 需要管理后台动态提醒时，`QQ_BOT_ADMIN_ACTIVITY_TOKEN` 已配置，`/health` 返回 `adminActivity: true`，
+      网页端 `YCT_QQ_BOT_ADMIN_ACTIVITY_TOKEN` 与机器人端同值
 - [ ] 先私聊机器人发一条消息（记录接收人），再运行 `notify-ops.ps1` 能收到开始/完成消息
 - [ ] `logs` 目录有当天日志，磁盘空间足够
 - [ ] 按需配置群白名单和限流

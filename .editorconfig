@@ -2,7 +2,8 @@ root = true
 
 [*]
 charset = utf-8
-end_of_line = crlf
+# 统一 LF：CRLF 会让 prettier 判整份文件未格式化，也会让源码指纹在不同检出间漂移。
+end_of_line = lf
 insert_final_newline = true
 indent_style = space
 indent_size = 2
@@ -10,3 +11,5 @@ trim_trailing_whitespace = true
 
 [*.md]
 trim_trailing_whitespace = false
+# 仓库现有 Markdown 均为 LF；此覆盖避免全局 crlf 让 Prettier 重写或报错。
+end_of_line = lf
