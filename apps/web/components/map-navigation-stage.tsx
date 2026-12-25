@@ -77,6 +77,9 @@ import { buildNavigationSpeechNameIndex } from '../lib/map-navigation/speech-nam
 import {
   createLiveVisualVelocity,
   resolveLiveVisualHeading,
+  hasLiveLocationHeading,
+  interpolateHeading,
+  resolveLiveLocationHeading,
   sampleLiveVisualMotion,
   updateLiveVisualMotion,
   type LiveVisualMotion,
@@ -170,6 +173,7 @@ const OFF_ROUTE_CUE_LEAD_MS = 420;
  * 超过时才按句分块（仍受服务端 1024 字符上限约束）。
  */
 const DEEPSEEK_CANTONESE_SINGLE_CHUNK_MAX_CHARS = 900;
+const LIVE_PLAYER_HEADING_BLEND_MS = 240;
 
 /**
  * 为转弯箭头采集动作点前后的真实路线中心线，供 3D 场景生成多段箭柄；
@@ -280,6 +284,9 @@ interface LiveFixSnapshot {
   receivedAt: number;
   x: number;
   z: number;
+  /** 上游真实朝向，仅用于光标展示；外推仍沿路线切线。 */
+  heading?: number;
+  rotationRadians?: number;
 }
 
 type LiveReplanStatus = 'idle' | 'replanning' | 'replanned' | 'failed';
@@ -689,9 +696,38 @@ function NavigationSimulationStage({
     z: number;
   } | null>(null);
   const liveDistanceRef = useRef(0);
+  /** 真实玩家朝向只用于光标。外推、走反判断和相机仍使用路线/位移朝向。 */
+  const livePlayerHeadingRef = useRef<number | undefined>(undefined);
+  const livePlayerHeadingTargetRef = useRef<number | undefined>(undefined);
+  const livePlayerHeadingTransitionRef = useRef<{
+    from: number;
+    to: number;
+    startedAt: number;
+  } | null>(null);
   const liveHeadingRef = useRef(0);
   const liveEvalRef = useRef<LiveProgressState | undefined>(undefined);
-  /** 光标/相机的视觉外推模型；逻辑进度仍用 liveDistanceRef / liveFixRef。 */
+  const setLivePlayerHeading = useCallback((next: number | undefined) => {
+    if (!Number.isFinite(next)) {
+      livePlayerHeadingRef.current = undefined;
+      livePlayerHeadingTargetRef.current = undefined;
+      livePlayerHeadingTransitionRef.current = null;
+      return;
+    }
+    const normalized = next as number;
+    const current = livePlayerHeadingRef.current;
+    livePlayerHeadingTargetRef.current = normalized;
+    if (!Number.isFinite(current)) {
+      livePlayerHeadingRef.current = normalized;
+      livePlayerHeadingTransitionRef.current = null;
+      return;
+    }
+    livePlayerHeadingTransitionRef.current = {
+      from: current as number,
+      to: normalized,
+      startedAt: typeof performance === 'undefined' ? 0 : performance.now(),
+    };
+  }, []);
+  /** 光标/相机的视觉外推模型；逻辑进度仍由 liveDistanceRef / liveFixRef。 */
   const liveVisualRef = useRef<LiveVisualMotion | null>(null);
   /** 本次定位中断是否已语音提醒；位置恢复后重置，避免每次轮询重复播报。 */
   const liveSignalAnnouncedRef = useRef(false);
@@ -1637,6 +1673,11 @@ function NavigationSimulationStage({
       liveEvalRef.current = evalResult.state;
       liveHeadingRef.current = evalResult.heading;
       liveDistanceRef.current = evalResult.distance;
+      setLivePlayerHeading(
+        hasLiveLocationHeading(fix)
+          ? resolveLiveLocationHeading(fix, evalResult.heading)
+          : undefined,
+      );
       const elapsed = getNavigationElapsedAtDistance(nextIndex, evalResult.distance);
       elapsedRef.current = elapsed;
       setDisplayElapsed(elapsed);
@@ -1688,7 +1729,7 @@ function NavigationSimulationStage({
         finishLiveArrival(nextIndex);
       }
     },
-    [finishLiveArrival, t, updateLiveVisualTarget],
+    [finishLiveArrival, setLivePlayerHeading, t, updateLiveVisualTarget],
   );
 
   /** 启动实时导航：位置驱动播放头，复用现有模拟导航的 HUD/相机/语音/步骤。 */
@@ -1731,10 +1772,17 @@ function NavigationSimulationStage({
         receivedAt: nowMs,
         x: live.x,
         z: live.z,
+        ...(Number.isFinite(live.heading) ? { heading: live.heading } : {}),
+        ...(Number.isFinite(live.rotationRadians) ? { rotationRadians: live.rotationRadians } : {}),
       };
       liveFixRef.current = fix;
       liveEvalRef.current = evalResult.state;
       liveHeadingRef.current = evalResult.heading;
+      setLivePlayerHeading(
+        hasLiveLocationHeading(fix)
+          ? resolveLiveLocationHeading(fix, evalResult.heading)
+          : undefined,
+      );
       liveDistanceRef.current = evalResult.distance;
       liveSignalAnnouncedRef.current = false;
       const elapsed = getNavigationElapsedAtDistance(startIndex, evalResult.distance);
@@ -1900,6 +1948,8 @@ function NavigationSimulationStage({
         receivedAt: result.receivedAt,
         x: live.x,
         z: live.z,
+        ...(Number.isFinite(live.heading) ? { heading: live.heading } : {}),
+        ...(Number.isFinite(live.rotationRadians) ? { rotationRadians: live.rotationRadians } : {}),
       };
       let planForStart = planRef.current;
       let indexForStart = indexRef.current;
@@ -1962,6 +2012,7 @@ function NavigationSimulationStage({
     liveEvalRef.current = undefined;
     liveDistanceRef.current = 0;
     liveVisualRef.current = null;
+    setLivePlayerHeading(undefined);
     liveSignalAnnouncedRef.current = false;
     pendingSpeechRef.current = null;
     setLiveReplanStatus('idle');
@@ -2139,10 +2190,7 @@ function NavigationSimulationStage({
         ) {
           announceSignalWeak();
         }
-        const backoff = Math.min(
-          LIVE_NAVIGATION_CONFIG.pollMs * 2 ** Math.min(failureCount, 2),
-          12_000,
-        );
+        const backoff = LIVE_NAVIGATION_CONFIG.pollMs;
         schedule(backoff);
         return;
       }
@@ -2200,6 +2248,8 @@ function NavigationSimulationStage({
         receivedAt: result.receivedAt,
         x,
         z,
+        ...(Number.isFinite(live.heading) ? { heading: live.heading } : {}),
+        ...(Number.isFinite(live.rotationRadians) ? { rotationRadians: live.rotationRadians } : {}),
       };
       if (liveAvailabilityRef.current.status === 'blocked') {
         setLiveAvailability({ status: 'ready', live, receivedAt: result.receivedAt });
@@ -2233,6 +2283,11 @@ function NavigationSimulationStage({
       );
       liveEvalRef.current = evalResult.state;
       liveHeadingRef.current = evalResult.heading;
+      setLivePlayerHeading(
+        hasLiveLocationHeading(live)
+          ? resolveLiveLocationHeading(live, evalResult.heading)
+          : undefined,
+      );
       setLiveClock(nowMs);
 
       if (evalResult.arrived) {
@@ -2352,6 +2407,10 @@ function NavigationSimulationStage({
             receivedAt: result.receivedAt,
             x,
             z,
+            ...(Number.isFinite(live.heading) ? { heading: live.heading } : {}),
+            ...(Number.isFinite(live.rotationRadians)
+              ? { rotationRadians: live.rotationRadians }
+              : {}),
           };
           void requestLiveReplan({
             auto: true,
@@ -2377,9 +2436,11 @@ function NavigationSimulationStage({
       // 退回 15s，避免“BDSLM 只返回旧坐标”时高频率空轮询，也避免单次相位撞上
       // 重复坐标就误判静止。
       schedule(
-        unchangedFreshPolls >= 2
-          ? LIVE_NAVIGATION_CONFIG.pollMs
-          : LIVE_NAVIGATION_CONFIG.movingPollMs,
+        hasLiveLocationHeading(live)
+          ? LIVE_NAVIGATION_CONFIG.headingPollMs
+          : unchangedFreshPolls >= 2
+            ? LIVE_NAVIGATION_CONFIG.pollMs
+            : LIVE_NAVIGATION_CONFIG.movingPollMs,
       );
     };
 
@@ -2999,12 +3060,27 @@ function NavigationSimulationStage({
         const cursorX = liveVisual?.x ?? liveFix?.x;
         const cursorZ = liveVisual?.z ?? liveFix?.z;
         const liveHeading = liveVisual?.heading ?? liveHeadingRef.current;
+        let liveCursorHeading = livePlayerHeadingRef.current ?? liveHeading;
+        const headingTransition = livePlayerHeadingTransitionRef.current;
+        if (headingTransition) {
+          const progress = Math.min(
+            1,
+            Math.max(0, (now - headingTransition.startedAt) / LIVE_PLAYER_HEADING_BLEND_MS),
+          );
+          liveCursorHeading = interpolateHeading(
+            headingTransition.from,
+            headingTransition.to,
+            progress,
+          );
+          livePlayerHeadingRef.current = liveCursorHeading;
+          if (progress >= 1) livePlayerHeadingTransitionRef.current = null;
+        }
         controller.setNavigationCursor({
           label: '',
           x: cursorX ?? point.x,
           y: 8 + (visualPoint.y - (plan.navigation.referenceY ?? 64)),
           z: cursorZ ?? point.z,
-          heading: liveMode ? liveHeading : getNavigationHeadingAtDistance(index, distance),
+          heading: liveMode ? liveCursorHeading : getNavigationHeadingAtDistance(index, distance),
         });
         if (followingRef.current && !askCameraFrozenRef.current) {
           const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -3023,7 +3099,7 @@ function NavigationSimulationStage({
             );
             controller.setNavigationView({
               ...baseCamera,
-              heading: liveHeading || baseCamera.heading,
+              heading: baseCamera.heading,
               x: cursorX,
               z: cursorZ,
             });

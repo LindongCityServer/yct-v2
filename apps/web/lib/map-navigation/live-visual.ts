@@ -65,6 +65,28 @@ export function resolveLiveVisualHeading(
 }
 
 /**
+ * 读取上游玩家朝向。heading 已是导航约定的角度（0 北、东 -90），
+ * 老版本只提供 OpenLayers imageRotation 时按弧度换算，缺失时回退位移/路线估计。
+ */
+export function hasLiveLocationHeading(input: {
+  heading?: number;
+  rotationRadians?: number;
+}): boolean {
+  return Number.isFinite(input.heading) || Number.isFinite(input.rotationRadians);
+}
+
+export function resolveLiveLocationHeading(
+  input: { heading?: number; rotationRadians?: number },
+  fallbackHeading: number,
+): number {
+  if (Number.isFinite(input.heading)) return normalizeHeading(input.heading as number);
+  if (Number.isFinite(input.rotationRadians)) {
+    return normalizeHeading(-((input.rotationRadians as number) * 180) / Math.PI);
+  }
+  return Number.isFinite(fallbackHeading) ? normalizeHeading(fallbackHeading) : 0;
+}
+
+/**
  * 由当前估算速度（km/h）与朝向生成视觉速度（格/秒）。
  * 朝向约定与 live-progress 一致：0 指向 -Z，-90 指向 +X。
  * distanceRateSign 用于路线距离外推方向：沿路线前进 1、后退 -1、偏航/未知 0。

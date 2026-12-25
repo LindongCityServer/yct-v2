@@ -30,6 +30,9 @@ export interface LiveLocation {
   playerName?: string;
   x?: number;
   z?: number;
+  /** Independent player-facing heading. 0 is north, east is -90 degrees. */
+  heading?: number;
+  rotationRadians?: number;
   presence?: LiveLocationPresence;
   observedAt?: string;
   lastSeenAt?: string;
@@ -54,6 +57,8 @@ export interface LiveLocationRecordInput {
   playerName: string;
   x: number;
   z: number;
+  heading?: number;
+  rotationRadians?: number;
   presence: LiveLocationPresence;
   observedAt: string;
   lastSeenAt: string;
@@ -164,6 +169,10 @@ export function buildLiveLocation(input: BuildLiveLocationInput): LiveLocation {
     ...describeRecord(record, input.nowMs, freshness),
     ageMs,
     stale,
+    ...(!stale && Number.isFinite(record.heading) ? { heading: record.heading } : {}),
+    ...(!stale && Number.isFinite(record.rotationRadians)
+      ? { rotationRadians: record.rotationRadians }
+      : {}),
     ...(stale ? { message: '位置已过期，请等待新的位置更新。' } : {}),
   };
 }

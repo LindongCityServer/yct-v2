@@ -224,8 +224,48 @@ interface BdslmPlayerMarker {
   x: number;
   z: number;
   image?: string;
+  imageRotation?: number;
   text?: string;
   textColor?: string;
+}
+
+interface BdslmPlayerMarkerResponse {
+  playerMarkers?: BdslmPlayerMarker[];
+}
+
+function readBdslmPlayerMarkers(payload: unknown): BdslmPlayerMarker[] {
+  if (Array.isArray(payload)) {
+    return payload as BdslmPlayerMarker[];
+  }
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    Array.isArray((payload as BdslmPlayerMarkerResponse).playerMarkers)
+  ) {
+    return (payload as BdslmPlayerMarkerResponse).playerMarkers ?? [];
+  }
+  throw new Error('BDSLM marker response has an unsupported format');
+}
+
+/**
+ * BDSLM's OpenLayers marker rotation is an image rotation in radians. The
+ * navigation scene uses Minecraft-style headings where 0 is north (-Z).
+ * The conversion keeps the source value optional and leaves older markers
+ * untouched when no rotation is present.
+ */
+function normalizeBdslmHeading(rotationRadians: unknown): {
+  rotationRadians?: number;
+  heading?: number;
+} {
+  if (typeof rotationRadians !== 'number' || !Number.isFinite(rotationRadians)) {
+    return {};
+  }
+  const rotationDegrees = ((rotationRadians % (2 * Math.PI)) * 180) / Math.PI;
+  const heading = ((((-rotationDegrees + 180) % 360) + 360) % 360) - 180;
+  return {
+    rotationRadians,
+    heading: heading === 0 ? 0 : heading,
+  };
 }
 
 interface UnminedCustomMarkerRecord {
@@ -240,13 +280,20 @@ interface UnminedCustomMarkerPayload {
   markers?: UnminedCustomMarkerRecord[];
 }
 
-function buildMarkerUrl(baseUrl: string): URL {
-  return new URL('/api/getPlayerMarkers', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
+function buildMarkerUrl(baseUrl: string, legacy = false): URL {
+  return new URL(
+    legacy ? '/api/getPlayerMarkers' : '/api/map/getPlayerMarkers',
+    baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`,
+  );
 }
 
 function buildUnminedCustomMarkerUrl(baseUrl: string): URL {
   return new URL('custom.markers.js', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
 }
+
+// Remember a successful endpoint per source so legacy deployments do not pay a
+// failed capability request on every poll. Recheck after five minutes.
+const bdslmEndpointCache = new Map<string, { legacy: boolean; expiresAt: number }>();
 
 export class BdslmMarkerProvider implements MarkerProvider {
   readonly id: string;
@@ -262,25 +309,48 @@ export class BdslmMarkerProvider implements MarkerProvider {
     const timeout = setTimeout(() => controller.abort(), this.config.fetchTimeoutMs ?? 6000);
 
     try {
-      const response = await fetch(buildMarkerUrl(this.config.baseUrl), {
+      const requestOptions = {
         signal: controller.signal,
-        headers: {
-          accept: 'application/json',
-        },
-      });
+        cache: 'no-store' as const,
+        headers: { accept: 'application/json' },
+      };
+      const endpointKey = new URL(this.config.baseUrl).origin;
+      const cachedEndpoint = bdslmEndpointCache.get(endpointKey);
+      let legacy =
+        cachedEndpoint && cachedEndpoint.expiresAt > Date.now() ? cachedEndpoint.legacy : false;
+      let response = await fetch(buildMarkerUrl(this.config.baseUrl, legacy), requestOptions);
+      if (response.status === 404 || response.status === 405) {
+        legacy = !legacy;
+        response = await fetch(buildMarkerUrl(this.config.baseUrl, legacy), requestOptions);
+      }
 
       if (!response.ok) {
         throw new Error(`BDSLM marker request failed: ${response.status}`);
       }
 
-      const rawMarkers = (await response.json()) as BdslmPlayerMarker[];
+      const rawMarkers = readBdslmPlayerMarkers(await response.json());
+      if (bdslmEndpointCache.size >= 64 && !bdslmEndpointCache.has(endpointKey)) {
+        const firstKey = bdslmEndpointCache.keys().next().value;
+        if (firstKey) bdslmEndpointCache.delete(firstKey);
+      }
+      if (
+        !cachedEndpoint ||
+        cachedEndpoint.legacy !== legacy ||
+        cachedEndpoint.expiresAt <= Date.now()
+      ) {
+        bdslmEndpointCache.set(endpointKey, { legacy, expiresAt: Date.now() + 5 * 60_000 });
+      }
       const observedAt = new Date().toISOString();
       return {
         fetchedAt: observedAt,
         markers: rawMarkers
-          .filter((marker) => Number.isFinite(marker.x) && Number.isFinite(marker.z))
+          .filter((marker) => marker && Number.isFinite(marker.x) && Number.isFinite(marker.z))
           .map((marker, index) => {
-            const serverAccountName = marker.text?.trim() || `在线玩家 ${index + 1}`;
+            const serverAccountName =
+              typeof marker.text === 'string' && marker.text.trim()
+                ? marker.text.trim()
+                : `在线玩家 ${index + 1}`;
+            const heading = normalizeBdslmHeading(marker.imageRotation);
             return {
               id: buildStablePlayerMarkerId(serverAccountName),
               label: serverAccountName,
@@ -296,6 +366,7 @@ export class BdslmMarkerProvider implements MarkerProvider {
                 isCurrentAccount: false,
                 observedAt,
                 lastSeenAt: observedAt,
+                ...heading,
               },
             };
           }),

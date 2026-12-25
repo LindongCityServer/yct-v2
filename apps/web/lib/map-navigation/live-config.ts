@@ -6,14 +6,9 @@
  * 大跳/走反/速度/朝向、语音倍率、自动重规划策略。
  * 不依赖 React、DOM、网络或服务端模块；BDSLM 实测/实机调优后改本文件即可。
  *
- * BDSLM 的 `getPlayerMarkers` 返回的是插件内存里最近一次 `updateMarkers()` 的快照：
- * 源码 `BDSLM/markers.cpp` 用 `Schedule::repeat(updateMarkers, 20)`（20 tick，正常 20 TPS 下约 1s；
- * 没有配置项可调，实际间隔受服务端 TPS/构建影响）。2026-12-16 单人在线走位实测移动时约
- * 4.8–8.4s 才看到坐标变化（中位 4.85s），单次步长中位约 53 格、最大 115.5 格，HTTP 平均约 184ms。
- * 因此用户反馈后调整：客户端自适应轮询（移动中 5s，连续两次没看到坐标变化或不可用/失败时 15s；
- * BDSLM 响应不代表坐标刚更新）、惯性/视觉减速 20s、视觉位置沿规划路径切线外推（不再跟随当前实际朝向）；
- * warn 20s / stale 30s 容忍慢响应/失败。偏航确认保持 1 个新鲜 fix 即进入并立即自动重算。
- * 多人/部分名单、打车/载具实机仍待后续验证。
+ * BDSLM_JS 按请求读取玩家 direction.yaw，有朝向时每秒刷新，包括原地转身。
+ * 旧版无朝向时保留移动 5 秒、静止/不可用 15 秒轮询。光标显示玩家朝向，
+ * 位置外推、速度与走反判定仍使用路线切线及实际位移，相机保持沿路线取景。
  */
 
 export type LiveNavigationMode = 'walk' | 'taxi';
@@ -28,6 +23,8 @@ export interface LiveOffRouteThresholds {
 export interface LiveNavigationConfig {
   /** 客户端实时位置轮询间隔（ms）；页面隐藏时暂停，恢复可见立即刷新。 */
   readonly pollMs: number;
+  /** 已就绪且上游提供 heading 时的快速朝向轮询间隔（ms）。 */
+  readonly headingPollMs: number;
   /**
    * 移动中的下一轮间隔（ms）；连续两次新鲜坐标都没变化时才退回 pollMs。
    * BDSLM 约 20 tick 刷新一次（实测移动时中位约 4.85s），移动中按 5s 轮询可把
@@ -130,6 +127,8 @@ export const LIVE_NAVIGATION_CONFIG: LiveNavigationConfig = {
   // BDSLM 响应可能只是返回同一份旧坐标；移动中 5s（贴近约 4.85s 的刷新中位数），
   // 连续两次没看到坐标变化或不可用时退回 15s + 20s 惯性/视觉减速。
   pollMs: 15_000,
+  // 上游有真实玩家朝向时，快速读取 yaw。位置外推仍使用路线切线，避免扭头改变预测轨迹。
+  headingPollMs: 1_000,
   movingPollMs: 5_000,
   freshness: {
     // 15s 轮询下，正常周期结束前年龄约 15s；20s 才警告（一次失败/慢响应），30s 过期（约两次失败）。

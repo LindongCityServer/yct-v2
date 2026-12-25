@@ -47,11 +47,11 @@ export interface LivePlayerLocationSyncResult {
 }
 
 /**
- * 导航页本人位置窄接口的短缓存同步（默认 2.5s，single-flight）。
+ * 导航本人位置与地图实时图层共用短缓存同步（默认 750ms，single-flight）。
  *
  * - 只走 BDSLM 玩家位置请求，不等待外部 Bedrock/MCBE 可达性探测；
  * - 仍会把成功结果合并进玩家位置存储，保留离线最后已知位置；
- * - 与 `syncPlayerLocations` 的 8s 缓存、缓存键完全分离，地图页与采集器行为不变；
+ * - 与 `syncPlayerLocations` 的 8s 缓存完全分离，普通查询与后台采集器保留原行为；
  * - 其他同步路径已确认的“外网离线”确认窗仍生效：确认窗内不把玩家重新标为在线。
  */
 export async function syncLivePlayerLocations(): Promise<LivePlayerLocationSyncResult> {
@@ -153,6 +153,7 @@ async function performLivePlayerLocationSync(
     observedAt,
     latencyMs,
     locations: collectPlayerLocationObservations(providerSnapshot),
+    metadataWriteIntervalMs: 5_000,
   });
   const actor = { type: 'adapter' as const, id: provider.id };
   await publishLocationChanges(mergeResult, observedAt, actor);
@@ -394,6 +395,8 @@ function collectPlayerLocationObservations(
         playerName: marker.playerLocation.serverAccountName,
         x: marker.geometry.coordinates[0],
         z: marker.geometry.coordinates[1],
+        rotationRadians: marker.playerLocation.rotationRadians,
+        heading: marker.playerLocation.heading,
       },
     ];
   });

@@ -381,6 +381,7 @@ interface ProjectedMarker {
   priority: number;
   roadKind?: RoadMarkerKind;
   playerPresence?: 'online' | 'offline';
+  playerRotationRadians?: number;
   isPlayer?: boolean;
   isLdBuild?: boolean;
   isCurrentAccount?: boolean;
@@ -1508,29 +1509,79 @@ export function MapStage() {
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
+    let fetching = false;
+    const controller = new AbortController();
 
     async function loadPlayerLocations() {
+      if (cancelled || fetching || document.hidden) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      fetching = true;
+      let nextPollMs = 10_000;
       try {
-        const response = await fetch(appPath('/api/map/player-locations'), { cache: 'no-store' });
+        const response = await fetch(appPath('/api/map/player-locations?live=1'), {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Player location request failed');
         const data = (await response.json()) as PlayerLocationResponse;
         if (!cancelled && data.snapshot) {
           setPlayerLocationResponse(data);
+          // 新版 BDSLM 提供独立朝向。即使坐标没变也继续取样，以显示原地转身。
+          if (
+            data.meta.sourceStatus === 'ready' &&
+            data.snapshot.markers.some(
+              (marker) =>
+                marker.playerLocation?.presence === 'online' &&
+                Number.isFinite(marker.playerLocation.rotationRadians),
+            )
+          )
+            nextPollMs = 1_000;
         }
       } catch {
-        // 短暂请求失败时保留上一帧位置，下一轮继续刷新。
+        // 保留最后坐标，方向不继续作为实时观测显示。
+        if (!cancelled)
+          setPlayerLocationResponse((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  snapshot: {
+                    ...previous.snapshot,
+                    markers: previous.snapshot.markers.map((marker) =>
+                      marker.playerLocation
+                        ? {
+                            ...marker,
+                            playerLocation: {
+                              ...marker.playerLocation,
+                              heading: undefined,
+                              rotationRadians: undefined,
+                            },
+                          }
+                        : marker,
+                    ),
+                  },
+                }
+              : previous,
+          );
       } finally {
-        if (!cancelled) {
-          timer = window.setTimeout(loadPlayerLocations, 10_000);
+        fetching = false;
+        if (!cancelled && !document.hidden) {
+          timer = window.setTimeout(loadPlayerLocations, nextPollMs);
         }
       }
     }
-
+    const resume = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (!document.hidden) void loadPlayerLocations();
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
     void loadPlayerLocations();
     return () => {
       cancelled = true;
-      if (timer !== undefined) {
-        window.clearTimeout(timer);
-      }
+      controller.abort();
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
@@ -2225,7 +2276,7 @@ export function MapStage() {
     () => markerSnapshot.filter(isEndpointGroupMarker),
     [markerSnapshot],
   );
-  const shapeMarkers = useMemo(() => markerSnapshot.filter(isShapeMarker), [markerSnapshot]);
+  const shapeMarkers = staticShapeMarkers;
   const transitLineMarkers = useMemo(
     () => markerSnapshot.filter(isTransitLineMarker),
     [markerSnapshot],
@@ -6371,9 +6422,11 @@ export function MapStage() {
                         <div className="map-player-detail-summary">
                           <div className="map-player-detail-summary-row">
                             <span>
-                              {t(isLdBuildBot(focusedMarker.playerLocation.serverAccountName)
-                                ? 'map.player.ldbuild'
-                                : 'map.player.serverAccount')}
+                              {t(
+                                isLdBuildBot(focusedMarker.playerLocation.serverAccountName)
+                                  ? 'map.player.ldbuild'
+                                  : 'map.player.serverAccount',
+                              )}
                             </span>
                             <strong>{focusedMarker.playerLocation.serverAccountName}</strong>
                           </div>
@@ -7578,7 +7631,9 @@ export function MapStage() {
                     !marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId)
                       ? 'has-label'
                       : '',
-                    !marker.iconUrl && !marker.hideIcon && !marker.isLdBuild ? 'has-fallback-icon' : '',
+                    !marker.iconUrl && !marker.hideIcon && !marker.isLdBuild
+                      ? 'has-fallback-icon'
+                      : '',
                     marker.hideIcon ? 'is-icon-hidden' : '',
                     marker.id === focusedMarkerId ? 'is-selected' : '',
                     marker.roadKind ? `is-${marker.roadKind}` : '',
@@ -7628,6 +7683,13 @@ export function MapStage() {
                     z: marker.z,
                   })}
                 >
+                  {marker.isPlayer && Number.isFinite(marker.playerRotationRadians) ? (
+                    <span
+                      className="map-player-direction"
+                      aria-hidden="true"
+                      style={{ transform: `rotate(${marker.playerRotationRadians}rad)` }}
+                    />
+                  ) : null}
                   {marker.transitOperationStatus === 'planned' ? (
                     <span className="map-transit-planned-station" aria-hidden="true" />
                   ) : marker.dynamicSymbol ? (
@@ -13384,6 +13446,12 @@ function projectPointMarkers(
           roadKind: getRoadMarkerKind(marker),
           isLdBuild: !hideIcon && isLdBuildBot(marker.playerLocation?.serverAccountName),
           playerPresence: marker.playerLocation?.presence,
+          playerRotationRadians:
+            marker.playerLocation?.presence === 'online' &&
+            Number.isFinite(marker.playerLocation.rotationRadians) &&
+            Date.now() - Date.parse(marker.playerLocation.observedAt) <= 30_000
+              ? marker.playerLocation.rotationRadians
+              : undefined,
           isPlayer: marker.categoryId === 'player' && Boolean(marker.playerLocation),
           isCurrentAccount: marker.playerLocation?.isCurrentAccount,
           transitOperationStatus:

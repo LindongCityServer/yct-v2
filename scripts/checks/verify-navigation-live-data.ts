@@ -505,10 +505,12 @@ test('live sync: short single-flight cache skips Bedrock, preserves last positio
       if (mode === 'empty') {
         return Response.json([]);
       }
-      return Response.json([
-        { text: 'Alice', x: 100, z: 200 },
-        { text: 'Bob', x: -10, z: -20 },
-      ]);
+      return Response.json({
+        playerMarkers: [
+          { text: 'Alice', x: 100, z: 200, imageRotation: Math.PI / 2 },
+          { text: 'Bob', x: -10, z: -20 },
+        ],
+      });
     }
     // 实时路径不应触发外部 MCBE 探测；保留一个慢响应让回归更明显。
     if (url.hostname === 'api.mcstatus.io' || url.hostname === 'api.mcsrvstat.us') {
@@ -531,8 +533,12 @@ test('live sync: short single-flight cache skips Bedrock, preserves last positio
     const first = await syncLivePlayerLocations();
     assert.equal(first.status, 'ready');
     assert.equal(first.onlineCount, 2);
-    assert.deepEqual(calls, ['map.example/api/getPlayerMarkers']);
+    assert.deepEqual(calls, ['map.example/api/map/getPlayerMarkers']);
     assert.equal(first.snapshot.locations.length, 2);
+    assert.equal(
+      first.snapshot.locations.find((item) => item.playerName === 'Alice')?.heading,
+      -90,
+    );
 
     // 短缓存命中：2500ms 内不重复请求 BDSLM。
     const cached = await syncLivePlayerLocations();
@@ -664,7 +670,7 @@ test('runtime config: live navigation defaults and env overrides', () => {
   });
   try {
     const defaults = readRuntimeConfig();
-    assert.equal(defaults.liveNavigationCacheMs, 2_500);
+    assert.equal(defaults.liveNavigationCacheMs, 750);
     assert.equal(defaults.liveNavigationStaleWarnMs, 20_000);
     assert.equal(defaults.liveNavigationStaleMs, 30_000);
   } finally {
@@ -693,7 +699,7 @@ test('runtime config: live navigation defaults and env overrides', () => {
   });
   try {
     const invalid = readRuntimeConfig();
-    assert.equal(invalid.liveNavigationCacheMs, 2_500);
+    assert.equal(invalid.liveNavigationCacheMs, 750);
     assert.equal(invalid.liveNavigationStaleWarnMs, 20_000);
     assert.equal(invalid.liveNavigationStaleMs, 30_000);
   } finally {
@@ -835,10 +841,12 @@ test('GET live-location: 401/403/200 auth, own-only payload, no-store and offlin
       if (mode === 'only-bob') {
         return Response.json([{ text: 'Bob', x: -10, z: -20 }]);
       }
-      return Response.json([
-        { text: 'Alice', x: 100, z: 200 },
-        { text: 'Bob', x: -10, z: -20 },
-      ]);
+      return Response.json({
+        playerMarkers: [
+          { text: 'Alice', x: 100, z: 200, imageRotation: Math.PI / 2 },
+          { text: 'Bob', x: -10, z: -20 },
+        ],
+      });
     }
     throw new Error(`unexpected fetch in live route: ${url.href}`);
   }) as typeof fetch;
@@ -902,7 +910,7 @@ test('GET live-location: 401/403/200 auth, own-only payload, no-store and offlin
       staleAfterMs: 22_000,
     });
     assert.equal('message' in readyPayload.live, false);
-    assert.deepEqual(calls, ['route-map.example/api/getPlayerMarkers']);
+    assert.deepEqual(calls, ['route-map.example/api/map/getPlayerMarkers']);
 
     // 5) BDSLM 失败 → 200 unavailable，保留最后已知位置，不把玩家标成离线。
     mode = 'error';

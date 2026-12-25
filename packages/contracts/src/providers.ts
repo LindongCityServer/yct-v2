@@ -73,6 +73,10 @@ export interface MapPlayerLocationMetadata {
   isCurrentAccount: boolean;
   observedAt: string;
   lastSeenAt: string;
+  /** BDSLM-compatible marker rotation in radians, when the source exposes it. */
+  rotationRadians?: number;
+  /** Player-facing heading in degrees. 0 is north (-Z), negative values turn east. */
+  heading?: number;
 }
 
 export interface MarkerProvider {

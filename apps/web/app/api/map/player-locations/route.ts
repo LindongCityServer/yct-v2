@@ -4,7 +4,10 @@ import { createApiMeta } from '../../../../lib/api-meta';
 import { markResponseNoStore } from '../../../../lib/http-cache';
 import { isLdBuildBot } from '../../../../lib/player-identity';
 import { normalizePlayerKey } from '../../../../lib/player-location-store';
-import { syncPlayerLocations } from '../../../../lib/player-location-workflow';
+import {
+  syncLivePlayerLocations,
+  syncPlayerLocations,
+} from '../../../../lib/player-location-workflow';
 import { readYctServerSession } from '../../../../lib/yct-server-session-store';
 import {
   buildMinotarAvatarUrl,
@@ -18,7 +21,9 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const [syncResult, currentAccount] = await Promise.all([
-    syncPlayerLocations(),
+    request.nextUrl.searchParams.get('live') === '1'
+      ? syncLivePlayerLocations()
+      : syncPlayerLocations(),
     resolveCurrentAccount(request),
   ]);
   const currentPlayerKey = currentAccount?.serverAccountName
@@ -44,6 +49,14 @@ export async function GET(request: NextRequest) {
       isCurrentAccount: location.playerKey === currentPlayerKey,
       observedAt: location.observedAt,
       lastSeenAt: location.lastSeenAt,
+      rotationRadians:
+        syncResult.status === 'ready' && location.presence === 'online'
+          ? location.rotationRadians
+          : undefined,
+      heading:
+        syncResult.status === 'ready' && location.presence === 'online'
+          ? location.heading
+          : undefined,
     },
   }));
 

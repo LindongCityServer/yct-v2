@@ -37,7 +37,9 @@ import {
 import { buildLiveNavigationStartPrompt } from '../../apps/web/lib/map-navigation/voice';
 import {
   createLiveVisualVelocity,
+  hasLiveLocationHeading,
   interpolateHeading,
+  resolveLiveLocationHeading,
   resolveLiveVisualHeading,
   sampleLiveVisualMotion,
   updateLiveVisualMotion,
@@ -203,6 +205,7 @@ function evalLive(
 test('live 配置常量：轮询/新鲜度/偏航滞回/到达/大跳/走反/语音/自动重算', () => {
   const config = LIVE_NAVIGATION_CONFIG;
   assert.equal(config.pollMs, 15_000);
+  assert.equal(config.headingPollMs, 1_000);
   assert.equal(config.movingPollMs, 5_000);
   assert.equal(config.freshness.warnAfterMs, 20_000);
   assert.equal(config.freshness.staleAfterMs, 30_000);
@@ -1934,6 +1937,14 @@ test('实时视觉外推：20 秒上限与线性减速、沿路径方向、新�
   assert.ok(Math.abs(east.z) < 1e-9);
   assert.equal(east.distance, 10);
   assert.equal(createLiveVisualVelocity(undefined, 0, 1).x, 0);
+
+  // 上游 heading 优先，旧 rotationRadians 仍按导航约定换算，缺失则回退路线/位移朝向。
+  assert.equal(hasLiveLocationHeading({ heading: -90 }), true);
+  assert.equal(hasLiveLocationHeading({ rotationRadians: Math.PI / 2 }), true);
+  assert.equal(hasLiveLocationHeading({}), false);
+  assert.equal(resolveLiveLocationHeading({ heading: -90 }, 12), -90);
+  assert.equal(resolveLiveLocationHeading({ rotationRadians: Math.PI / 2 }, 12), -90);
+  assert.equal(resolveLiveLocationHeading({}, 12), 12);
 });
 
 // ---------------------------------------------------------------------------

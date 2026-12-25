@@ -372,9 +372,9 @@ export function readRuntimeConfig(): RuntimeConfig {
       process.env.YCT_PLAYER_LOCATION_STORE_PATH,
       '.yct-data/player-location-store.json',
     ),
-    // 短缓存只给导航本人位置接口；地图/采集器仍使用 player-location-workflow 的 8s 缓存。
-    // 0 表示不缓存同步结果（仍做 single-flight）；上限 10s，避免把实时位置缓存过久。
-    liveNavigationCacheMs: parseIntegerInRange(process.env.YCT_NAV_LIVE_CACHE_MS, 2_500, 0, 10_000),
+    // 导航与地图实时图层共享短缓存和 single-flight，避免按浏览器数量放大 BDSLM 请求。
+    // 默认 750ms 支持新版 1s 朝向采样；0 表示只合并在途请求，上限 10s。
+    liveNavigationCacheMs: parseIntegerInRange(process.env.YCT_NAV_LIVE_CACHE_MS, 750, 0, 10_000),
     // 建议 warn < stale；若配反则不会出现“警告但仍可用”的区间（ready 直到 stale 直接过期）。
     liveNavigationStaleWarnMs: parseIntegerInRange(
       process.env.YCT_NAV_LIVE_STALE_WARN_MS,

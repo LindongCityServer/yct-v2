@@ -22,7 +22,7 @@
     "map:route-access:check": "tsx scripts/checks/verify-map-route-road-access.ts",
     "map:navigation:check": "tsx --test scripts/checks/verify-map-navigation.ts",
     "map:navigation:live:check": "tsx --test scripts/checks/verify-map-navigation-live.ts",
-    "navigation:live-data:check": "tsx --test scripts/checks/verify-navigation-live-data.ts",
+    "navigation:live-data:check": "tsx --test scripts/checks/verify-navigation-live-data.ts scripts/checks/verify-bdslm-player-direction.ts",
     "navigation:ask:check": "tsx --test scripts/checks/verify-navigation-ask.ts",
     "navigation:check": "pnpm map:navigation:check && pnpm map:navigation:live:check && pnpm navigation:live-data:check && pnpm navigation:ask:check",
     "material:bus-detail:check": "tsx scripts/checks/verify-bus-detail-text-fit.ts",

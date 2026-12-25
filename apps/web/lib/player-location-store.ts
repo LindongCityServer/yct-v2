@@ -11,6 +11,10 @@ export interface PlayerLocationRecord {
   playerName: string;
   x: number;
   z: number;
+  /** Optional BDSLM marker rotation, preserved when the source provides it. */
+  rotationRadians?: number;
+  /** Optional player-facing heading in degrees, derived from the source rotation. */
+  heading?: number;
   presence: PlayerPresence;
   firstSeenAt: string;
   observedAt: string;
@@ -36,6 +40,8 @@ export interface PlayerLocationObservation {
   playerName: string;
   x: number;
   z: number;
+  rotationRadians?: number;
+  heading?: number;
 }
 
 export interface PlayerPresenceChange {
@@ -127,6 +133,8 @@ export async function mergePlayerLocationObservation(input: {
   observedAt: string;
   latencyMs: number;
   locations: PlayerLocationObservation[];
+  /** Coalesce metadata-only writes while still returning the newest observation. */
+  metadataWriteIntervalMs?: number;
 }): Promise<PlayerLocationMergeResult> {
   let result: PlayerLocationMergeResult | undefined;
 
@@ -150,6 +158,10 @@ export async function mergePlayerLocationObservation(input: {
           playerName: observed.playerName.trim(),
           x: observed.x,
           z: observed.z,
+          ...(Number.isFinite(observed.rotationRadians)
+            ? { rotationRadians: observed.rotationRadians }
+            : {}),
+          ...(Number.isFinite(observed.heading) ? { heading: observed.heading } : {}),
           presence: 'online',
           firstSeenAt: previous?.firstSeenAt ?? input.observedAt,
           observedAt: input.observedAt,
@@ -193,9 +205,18 @@ export async function mergePlayerLocationObservation(input: {
         nextLocations.push(current);
       }
 
+      const metadataAgeMs =
+        Date.parse(input.observedAt) - Date.parse(snapshot.lastSuccessfulSyncAt ?? '');
+      const metadataWriteIntervalMs = Math.max(0, input.metadataWriteIntervalMs ?? 0);
+      const persist =
+        changed ||
+        snapshot.sourceStatus !== 'ready' ||
+        !Number.isFinite(metadataAgeMs) ||
+        metadataAgeMs < 0 ||
+        metadataAgeMs >= metadataWriteIntervalMs;
       const nextSnapshot: PlayerLocationSnapshot = {
         version: 1,
-        revision: snapshot.revision + 1,
+        revision: snapshot.revision + (persist ? 1 : 0),
         sourceId,
         lastAttemptAt: input.observedAt,
         lastSuccessfulSyncAt: input.observedAt,
@@ -205,7 +226,7 @@ export async function mergePlayerLocationObservation(input: {
           left.playerKey.localeCompare(right.playerKey),
         ),
       };
-      await writeSnapshot(nextSnapshot);
+      if (persist) await writeSnapshot(nextSnapshot);
       result = {
         snapshot: nextSnapshot,
         changed,
@@ -363,6 +384,8 @@ function isPlayerLocationRecord(value: PlayerLocationRecord): boolean {
     typeof value.playerName === 'string' &&
     Number.isFinite(value.x) &&
     Number.isFinite(value.z) &&
+    (value.rotationRadians === undefined || Number.isFinite(value.rotationRadians)) &&
+    (value.heading === undefined || Number.isFinite(value.heading)) &&
     (value.presence === 'online' || value.presence === 'offline') &&
     typeof value.firstSeenAt === 'string' &&
     typeof value.observedAt === 'string' &&

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useI18n } from '../lib/client-i18n';
 import { isLdBuildBot } from '../lib/player-identity';
+import { createMapPlayerDirectionLayer } from '../lib/map-player-direction-layer';
 import { smartQaFilledPaths } from '../lib/smart-qa-paths';
 import {
   buildMap3DShapes,
@@ -1556,26 +1557,35 @@ export function Map3DView({
     [markers],
   );
 
+  // 玩家每秒刷新时保留静态对象引用，避免重建所有楼体、道路和交通线路。
+  const staticMarkersRef = useRef<MapMarker[]>([]);
+  const nextStaticMarkers = markers.filter((marker) => !marker.playerLocation);
+  if (
+    nextStaticMarkers.length !== staticMarkersRef.current.length ||
+    nextStaticMarkers.some((marker, index) => marker !== staticMarkersRef.current[index])
+  )
+    staticMarkersRef.current = nextStaticMarkers;
+  const staticMarkers = staticMarkersRef.current;
+
   const shapes = useMemo(() => {
-    const areas = markers.filter((marker) => isMap3DAreaGeometry(marker.geometry));
+    const areas = staticMarkers.filter((marker) => isMap3DAreaGeometry(marker.geometry));
     return buildMap3DShapes(areas, {
       areaColorByCategory,
       courtyardAreaIds,
       focusedMarkerId,
     });
-  }, [areaColorByCategory, courtyardAreaIds, focusedMarkerId, markers]);
+  }, [areaColorByCategory, courtyardAreaIds, focusedMarkerId, staticMarkers]);
 
   // 与 2D `shouldRenderAsPointPoi` 对齐：道路类点位由线要素层负责，玩家单独一层。
   const pointMarkers = useMemo(
     () =>
-      markers.filter(
+      staticMarkers.filter(
         (marker) =>
           marker.geometry.type === 'Point' &&
-          !marker.playerLocation &&
           marker.transitOperationStatus !== 'closed' &&
           (marker.categoryId !== 'road' || Boolean(marker.spatial?.hideMarkerIcon)),
       ),
-    [markers],
+    [staticMarkers],
   );
   const playerMarkers = useMemo(
     () =>
@@ -1588,16 +1598,16 @@ export function Map3DView({
   );
   const roadMarkers = useMemo(
     () =>
-      markers.filter(
+      staticMarkers.filter(
         (marker) => isMapRoadGeometryMarker(marker) && marker.geometry.type !== 'Point',
       ),
-    [markers],
+    [staticMarkers],
   );
   // 全部交通线路（地铁/有轨/公交/轮渡/地方铁路/客运）。具体是否绘制由 mode 与聚焦状态决定：
   // 常显方式见 `alwaysVisibleTransitLineModes`，其余在「交通」模式或聚焦时展示。
   const transitLineMarkers = useMemo(
-    () => markers.filter((marker) => marker.categoryId === 'transit-line'),
-    [markers],
+    () => staticMarkers.filter((marker) => marker.categoryId === 'transit-line'),
+    [staticMarkers],
   );
 
   const markerRef = useRef(markers);
@@ -2016,6 +2026,7 @@ export function Map3DView({
     // 蓝色白边燕尾箭头（模拟位置），并随路线/相机朝向旋转。
     const guideGroup = new THREE.Group();
     scene.add(guideGroup);
+    const playerDirectionLayer = createMapPlayerDirectionLayer(scene);
     const locationDot = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: getCurrentLocationDotTexture().texture,
@@ -6615,6 +6626,7 @@ export function Map3DView({
       (window as unknown as { __yctMap3d?: unknown }).__yctMap3d = {
         getLabelEntries: () => labelEntries,
         getSpriteCount: () => labelSprites.size,
+        getPlayerDirections: () => playerDirectionLayer.getDebugState(),
         getMode: () => browseModeRef.current,
         /** 当前地面实际使用的瓦片模板（历史模式应为 tile-proxy?version=...）。 */
         getTileTemplate: () => tileTemplateRef.current,
@@ -6634,6 +6646,9 @@ export function Map3DView({
           const screenY = (-projected.y * 0.5 + 0.5) * height;
           return {
             arrowVisible: navigationArrow.visible,
+            arrowRotation: (navigationArrow.material as THREE.SpriteMaterial).rotation,
+            arrowPosition: navigationArrow.position.toArray(),
+            cameraHeading: currentView.heading,
             screenX,
             screenY,
             viewportWidth: width,
@@ -6959,6 +6974,17 @@ export function Map3DView({
       advanceView(dt);
       updateCamera();
       updateGuideMarker();
+      playerDirectionLayer.update({
+        markers: playerMarkersRef.current,
+        camera,
+        width,
+        height,
+        dt,
+        nowMs: Date.now(),
+        reducedMotion:
+          document.documentElement.dataset.motion === 'reduced' ||
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      });
       applyRouteTurnArrowScale();
       applyFog();
       // 2D/3D 切换：体块从地面生长/收缩；动画完成后切换地面形态（拍平轮廓 ↔ 3D 地面）。
@@ -7024,6 +7050,7 @@ export function Map3DView({
 
     return () => {
       cancelAnimationFrame(frame);
+      playerDirectionLayer.dispose();
       observer.disconnect();
       themeObserver.disconnect();
       container.removeEventListener('yct:map3d-focus-fit', focusFitHandler);
