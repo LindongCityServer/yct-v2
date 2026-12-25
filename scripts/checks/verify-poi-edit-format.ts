@@ -54,11 +54,13 @@ test('MultiLineString preserves line order, Y order, metadata and implicit loop 
   );
   assert.equal(draft.lines[1]?.shapeMeta.isLoop, true);
   const rebuilt = buildMapGeometryFromDraft(draft).geometry;
-  assert.deepEqual(rebuilt, {
-    type: 'MultiLineString',
-    coordinates: [geometry.coordinates[0], geometry.coordinates[1].slice(0, 3)],
-    shapeMeta: [{ direction: 'forward', roadRole: 'auxiliary' }, { isLoop: true }],
-  });
+  assert.equal(rebuilt?.type, 'MultiLineString');
+  if (rebuilt?.type !== 'MultiLineString') return;
+  assert.deepEqual(rebuilt.coordinates, [geometry.coordinates[0], geometry.coordinates[1].slice(0, 3)]);
+  assert.equal(rebuilt.shapeMeta?.[0]?.direction, 'forward');
+  assert.equal(rebuilt.shapeMeta?.[0]?.roadRole, 'auxiliary');
+  assert.equal(rebuilt.shapeMeta?.[1]?.isLoop, true);
+  assert.ok(rebuilt.shapeMeta?.every((meta) => Boolean(meta.id)), '编辑保存应为每条线生成稳定 ID');
 });
 
 test('closing a line does not duplicate the closing coordinate when re-opened', () => {
@@ -76,15 +78,12 @@ test('closing a line does not duplicate the closing coordinate when re-opened', 
   if (draft.type !== 'LineString') return;
   assert.equal(draft.coordinates.length, 3);
   assert.equal(draft.shapeMeta.isLoop, true);
-  assert.deepEqual(buildMapGeometryFromDraft(draft).geometry, {
-    type: 'LineString',
-    coordinates: [
-      [0, 0],
-      [5, 0],
-      [5, 5],
-    ],
-    shapeMeta: { isLoop: true },
-  });
+  const rebuilt = buildMapGeometryFromDraft(draft).geometry;
+  assert.equal(rebuilt?.type, 'LineString');
+  if (rebuilt?.type !== 'LineString') return;
+  assert.deepEqual(rebuilt.coordinates, [[0, 0], [5, 0], [5, 5]]);
+  assert.equal(rebuilt.shapeMeta?.isLoop, true);
+  assert.ok(rebuilt.shapeMeta?.id);
 });
 
 test('single geometry writes upgrade to Multi* while preserving spatial Y metadata', () => {
@@ -99,15 +98,10 @@ test('single geometry writes upgrade to Multi* while preserving spatial Y metada
     },
     spatial,
   );
-  assert.deepEqual(upgraded.geometry, {
-    type: 'MultiLineString',
-    coordinates: [
-      [
-        [0, 0],
-        [1, 1],
-      ],
-    ],
-  });
+  assert.equal(upgraded.geometry.type, 'MultiLineString');
+  if (upgraded.geometry.type !== 'MultiLineString') return;
+  assert.deepEqual(upgraded.geometry.coordinates, [[[0, 0], [1, 1]]]);
+  assert.ok(upgraded.geometry.shapeMeta?.[0]?.id);
   assert.deepEqual(upgraded.spatial, spatial);
   assert.deepEqual(upgradePoiGeometryToMultiShapes({ type: 'Point', coordinates: [1, 2] }), {
     type: 'MultiPoint',

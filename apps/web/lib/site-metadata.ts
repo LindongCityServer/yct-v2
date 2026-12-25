@@ -320,6 +320,15 @@ export const pageMetadata = {
     ),
     noIndex: true,
   },
+  adminMapSignage: {
+    title: localized('方向标志与路口', '方向標誌與路口', 'Direction Signs and Junctions'),
+    description: localized(
+      '管理游戏内已有的地点方向标志、出口方向标志和路口进口车道分布。',
+      '管理遊戲內已有的地點方向標誌、出口方向標誌和路口進口車道分布。',
+      'Manage existing place and exit direction signs and junction approach lanes.',
+    ),
+    noIndex: true,
+  },
   adminMaterials: {
     title: localized('物料后台', '物料後台', 'Materials Admin'),
     description: localized(
