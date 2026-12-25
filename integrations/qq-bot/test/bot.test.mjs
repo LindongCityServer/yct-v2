@@ -186,6 +186,37 @@ test('群消息先发提示，再按被动回复序号发送答案', async () =>
   assert.equal(sends[1].payload.msg_seq, 2);
 });
 
+test('群聊只引用回复、没有 @ 机器人时不触发回答', async () => {
+  const { bot, sends, queue, getCalls } = createSetup();
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-reply-only',
+    content: '继续',
+    message_reference: { message: { content: '被引用的消息' } },
+  });
+  await queue.settle();
+
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 0);
+});
+
+test('群聊引用回复并 @ 机器人时照常回答，并把引用内容带入提问', async () => {
+  const { bot, queue, getLastOptions } = createSetup();
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'msg-reply-at',
+    content: '<@!bot1> 继续说',
+    message_reference: {
+      message: { content: '被引用的原文', author: { username: '张三' } },
+    },
+  });
+  await queue.settle();
+
+  const userMessage = getLastOptions().messages.at(-1);
+  assert.match(userMessage.content, /\[引用 张三\] 被引用的原文/);
+  assert.match(userMessage.content, /继续说/);
+});
+
 test('并发上限读取配置，未配置时回退到 3', () => {
   const logger = { debug() {}, info() {}, warn() {}, error() {} };
   const custom = new QQBot({

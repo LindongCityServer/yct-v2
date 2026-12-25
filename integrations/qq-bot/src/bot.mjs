@@ -371,7 +371,11 @@ export class QQBot {
     this.traceEvent(type, data);
     switch (type) {
       case 'GROUP_AT_MESSAGE_CREATE':
-        this.recordGroupStats(data, 'at');
+        this.recordGroupStats(data, hasMessageReference(data) ? 'reply' : 'at');
+        if (isGroupReplyWithoutAt(data)) {
+          this.logger.debug(`群消息仅引用回复、未 @ 机器人，忽略（msg=${data.id ?? '-'}）。`);
+          return;
+        }
         if (!this.answerSeen.add(messageDedupeKey(data))) {
           this.logger.debug(`重复推送的消息 ${data.id}，忽略。`);
           return;
@@ -705,6 +709,7 @@ export class QQBot {
       context: {
         kind: 'group',
         eventType: 'GROUP_AT_MESSAGE_CREATE',
+        trigger: hasMessageReference(data) ? 'reply' : 'at',
         groupId: groupOpenid,
         userId,
         memberOpenId,
@@ -1847,13 +1852,61 @@ function normalizeQuestion(data) {
     .replace(/<@[!&]?\w+>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  const reference = formatReferenceContext(data);
+  if (content && reference) {
+    return `${reference}\n${content}`;
+  }
   if (content) {
     return content;
+  }
+  if (reference) {
+    return reference;
   }
   if (Array.isArray(data.attachments) && data.attachments.length > 0) {
     return '';
   }
   return '';
+}
+
+function hasMessageReference(data) {
+  return Boolean(formatReferenceContext(data));
+}
+
+/** 群聊消息是否显式 @ 了机器人：正文带 mention 标记或 mentions 里标记了当前机器人。 */
+function hasExplicitAtMention(data) {
+  const content = typeof data?.content === 'string' ? data.content : '';
+  if (/<@[!&]?\w+>/.test(content)) return true;
+  const mentions = Array.isArray(data?.mentions) ? data.mentions : [];
+  return mentions.some((item) => item && (item.is_you === true || item.bot === true));
+}
+
+/** 群聊里只引用了消息、没有 @ 机器人的消息不应触发回答。 */
+function isGroupReplyWithoutAt(data) {
+  return hasMessageReference(data) && !hasExplicitAtMention(data);
+}
+
+function formatReferenceContext(data) {
+  const reference = data?.message_reference ?? data?.reference ?? data?.quote;
+  if (!reference || typeof reference !== 'object') {
+    return '';
+  }
+  const message = reference.message ?? reference.data ?? reference;
+  const text = message.content ?? message.text ?? message.message?.content ?? message.message?.text;
+  if (typeof text !== 'string' || !text.trim()) {
+    return '';
+  }
+  const author =
+    message.author?.username ??
+    message.author?.nickname ??
+    message.sender?.username ??
+    reference.author?.username ??
+    reference.author?.nickname ??
+    '';
+  const label = author ? `引用 ${author}` : '引用消息';
+  return `[${label}] ${text
+    .replace(/<@[!&]?\w+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()}`;
 }
 
 /**
