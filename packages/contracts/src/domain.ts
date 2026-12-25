@@ -168,12 +168,16 @@ export type MapRoadRole = 'main' | 'auxiliary' | 'ramp';
  * MultiLineString 用与 coordinates 一一对应的数组。
  */
 export interface MapLineShapeMeta {
+  /** 稳定子线 ID，供长期关系绑定使用；旧数据缺省时读取端不得依赖数组下标跨编辑保存。 */
+  id?: string;
   /** 未填写时沿用 POI 级 spatial.direction（旧数据兼容）。 */
   direction?: MapNetworkDirection;
   /** true 表示隐式补上“末点 → 首点”的闭合段；不重复保存首点。 */
   isLoop?: boolean;
   /** 未填写时按 main（主路）处理。 */
   roadRole?: MapRoadRole;
+  /** 可选法定限速值（km/h），仅用于道路管理和出租车估时，不决定道路连通。 */
+  speedLimitKmh?: number;
 }
 
 export type MapGeometry =
@@ -344,6 +348,92 @@ export interface RoadTimingProfile {
   junctionSnapTolerance: number;
   taxiJunctionDelaySeconds: number;
   busJunctionDelaySeconds: number;
+}
+
+export type MapDirectionSignKind = 'place_direction' | 'exit_direction';
+export type MapSignageRecordStatus = 'draft' | 'published' | 'archived';
+export type MapSignageMountKind = 'wall' | 'pole' | 'cantilever' | 'gantry' | 'unknown';
+export type MapRoadLaneMovement =
+  'left' | 'straight' | 'right' | 'uturn' | 'merge_left' | 'merge_right';
+
+export interface MapDirectionSignAsset {
+  id: string;
+  title: string;
+  kind: MapDirectionSignKind;
+  imageUrl: string;
+  pixelWidth: number;
+  pixelHeight: number;
+  sha256: string;
+  status: MapSignageRecordStatus;
+  createdAt: ISODateTimeString;
+  createdBy: string;
+  updatedAt: ISODateTimeString;
+  updatedBy: string;
+}
+
+export interface MapDirectionSignPlacement {
+  id: string;
+  title: string;
+  assetId: string;
+  worldId: string;
+  x: number;
+  z: number;
+  /** Minecraft absolute Y for the plate center. */
+  y: number;
+  /** Local ground Y used to convert Minecraft altitude into map-scene elevation. */
+  groundY: number;
+  /** Bearing of the plate's outward normal, clockwise from north (-Z). */
+  yawDegrees: number;
+  widthBlocks: number;
+  heightBlocks: number;
+  mountKind: MapSignageMountKind;
+  markerId?: string;
+  junctionId?: string;
+  approachId?: string;
+  status: MapSignageRecordStatus;
+  createdAt: ISODateTimeString;
+  createdBy: string;
+  updatedAt: ISODateTimeString;
+  updatedBy: string;
+}
+
+export interface MapRoadLaneDefinition {
+  id: string;
+  /** Movement options painted on one lane, ordered from the driver's left to right. */
+  movements: MapRoadLaneMovement[];
+  destinationLabels?: string[];
+}
+
+export interface MapJunctionApproach {
+  id: string;
+  roadMarkerId: string;
+  roadShapeId?: string;
+  /** Heading of incoming traffic toward the junction, in degrees clockwise from north. */
+  headingDegrees: number;
+  lanes: MapRoadLaneDefinition[];
+}
+
+export interface MapRoadJunction {
+  id: string;
+  title: string;
+  worldId: string;
+  x: number;
+  z: number;
+  approaches: MapJunctionApproach[];
+  status: MapSignageRecordStatus;
+  createdAt: ISODateTimeString;
+  createdBy: string;
+  updatedAt: ISODateTimeString;
+  updatedBy: string;
+}
+
+export interface MapSignageSnapshot {
+  revision: number;
+  updatedAt?: ISODateTimeString;
+  updatedBy?: string;
+  assets: MapDirectionSignAsset[];
+  placements: MapDirectionSignPlacement[];
+  junctions: MapRoadJunction[];
 }
 
 export interface MapSpatialProfile {

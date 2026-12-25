@@ -45,6 +45,7 @@ export interface VisualRoadSegment {
   id: string;
   roadId: string;
   roadRole: MapRoadRole;
+  speedLimitKmh?: number;
   start: [number, number];
   startIsRoadTerminus: boolean;
   startNodeId: string;

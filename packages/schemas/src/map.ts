@@ -73,9 +73,11 @@ const mapShapeRolesSchema = z.array(mapShapeRoleSchema).max(256).optional();
 const mapNetworkDirectionSchema = z.enum(['both', 'forward', 'reverse']);
 const mapRoadRoleSchema = z.enum(['main', 'auxiliary', 'ramp']);
 const mapLineShapeMetaSchema = z.object({
+  id: idSchema.optional(),
   direction: mapNetworkDirectionSchema.optional(),
   isLoop: z.boolean().optional(),
   roadRole: mapRoadRoleSchema.optional(),
+  speedLimitKmh: z.number().finite().positive().max(500).optional(),
 });
 
 export const mapGeometrySchema = z

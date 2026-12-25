@@ -249,9 +249,11 @@ export interface RectangleBoundsDraft {
 }
 
 export interface PoiLineShapeMetaDraft {
+  id: string;
   direction?: MapNetworkDirection;
   isLoop: boolean;
   roadRole: MapRoadRole;
+  speedLimitKmh: string;
 }
 
 export interface PoiLineShapeDraft {
@@ -7332,6 +7334,15 @@ function PoiLineShapePropertiesFields({
     <div className="admin-poi-line-shape-properties">
       <div className="admin-poi-edit-coordinate-fields">
         {roadRoleSupported ? (
+          <Field label={<>稳定线 ID</>}>
+            <Input
+              value={value.id}
+              disabled
+              title="用于关联路口进口；此 ID 在坐标或显示顺序变化后保持不变"
+            />
+          </Field>
+        ) : null}
+        {roadRoleSupported ? (
           <Field label={<>道路角色</>}>
             <Select
               value={value.roadRole}
@@ -7343,6 +7354,19 @@ function PoiLineShapePropertiesFields({
               <option value="auxiliary">辅路</option>
               <option value="ramp">匝道</option>
             </Select>
+          </Field>
+        ) : null}
+        {roadRoleSupported ? (
+          <Field label={<>限速（km/h，可选）</>}>
+            <Input
+              type="number"
+              min="1"
+              max="500"
+              step="1"
+              value={value.speedLimitKmh}
+              placeholder="留空使用地图默认估时速度"
+              onChange={(event) => onChange({ ...value, speedLimitKmh: event.currentTarget.value })}
+            />
           </Field>
         ) : null}
         <Field label={<>方向</>}>
@@ -13609,14 +13633,23 @@ function createPoiLineShapeMetaDraft(
   legacyClosed: boolean,
 ): PoiLineShapeMetaDraft {
   return {
+    id: meta?.id ?? createStablePoiLineShapeId(),
     direction: meta?.direction,
     isLoop: Boolean(meta?.isLoop || legacyClosed),
     roadRole: meta?.roadRole ?? 'main',
+    speedLimitKmh: meta?.speedLimitKmh === undefined ? '' : String(meta.speedLimitKmh),
   };
 }
 
+function createStablePoiLineShapeId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return `roadshape_${crypto.randomUUID()}`;
+  }
+  return `roadshape_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+}
+
 function getDefaultPoiLineShapeMetaDraft(): PoiLineShapeMetaDraft {
-  return { isLoop: false, roadRole: 'main' };
+  return { id: createStablePoiLineShapeId(), isLoop: false, roadRole: 'main', speedLimitKmh: '' };
 }
 
 export function createPoiGeometryDraft(
@@ -14369,9 +14402,11 @@ function compactPoiShapeRoles(
 
 function compactPoiLineShapeMeta(meta: PoiLineShapeMetaDraft): MapLineShapeMeta | undefined {
   const compacted: MapLineShapeMeta = {
+    ...(meta.id ? { id: meta.id } : {}),
     ...(meta.direction ? { direction: meta.direction } : {}),
     ...(meta.isLoop ? { isLoop: true } : {}),
     ...(meta.roadRole !== 'main' ? { roadRole: meta.roadRole } : {}),
+    ...(meta.speedLimitKmh.trim() ? { speedLimitKmh: Number(meta.speedLimitKmh) } : {}),
   };
   return Object.keys(compacted).length > 0 ? compacted : undefined;
 }

@@ -25,6 +25,7 @@ export interface PoiSubmissionImageUploadResult {
 
 export async function uploadPoiSubmissionImage(input: {
   actorId: string;
+  actorType?: 'user' | 'admin';
   fileName: string;
   mimeType: string;
   bytes: Uint8Array;
@@ -54,7 +55,7 @@ export async function uploadPoiSubmissionImage(input: {
   await emitEvent(
     'PoiSubmissionImageUploaded',
     {
-      type: 'user',
+      type: input.actorType ?? 'user',
       id: input.actorId,
     },
     image,

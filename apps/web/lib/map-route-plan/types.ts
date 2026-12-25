@@ -308,6 +308,8 @@ export interface RoadRouteEdge {
   label: string;
   allowedModes: MapTravelMode[];
   roadId?: string;
+  roadShapeId?: string;
+  speedLimitKmh?: number;
   to: string;
 }
 
@@ -324,6 +326,7 @@ export interface RoadRouteSegment {
   shapeId: string;
   roadLabel: string;
   roadRole: MapRoadRole;
+  speedLimitKmh?: number;
   /** 开放双向单线保留旧步行接近/离开候选；复杂拓扑和车辆使用精确接入点。 */
   allowsWalkingAccess: boolean;
   start: [number, number];
@@ -358,6 +361,9 @@ export interface RoadRouteInstructionSegment {
   kind: 'approach' | 'connection' | 'depart' | 'road';
   label: string;
   roadId?: string;
+  roadShapeId?: string;
+  /** Full declared limit for route logic; narration and speed modelling apply their own factors. */
+  speedLimitKmh?: number;
 }
 
 export interface RoadAccessCandidate {

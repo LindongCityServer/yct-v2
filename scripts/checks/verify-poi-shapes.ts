@@ -206,26 +206,17 @@ test('new POI saves upgrade single geometry types to Multi* and synchronize volu
     type: 'MultiPoint',
     coordinates: [[1, 2]],
   });
-  assert.deepEqual(
-    upgradePoiGeometryToMultiShapes({
-      type: 'LineString',
-      coordinates: [
-        [0, 0],
-        [1, 1],
-      ],
-      shapeMeta: { direction: 'forward' },
-    }),
-    {
-      type: 'MultiLineString',
-      coordinates: [
-        [
-          [0, 0],
-          [1, 1],
-        ],
-      ],
-      shapeMeta: [{ direction: 'forward' }],
-    },
-  );
+  const upgradedLine = upgradePoiGeometryToMultiShapes({
+    type: 'LineString',
+    coordinates: [[0, 0], [1, 1]],
+    shapeMeta: { direction: 'forward', id: 'roadshape-stable-1', speedLimitKmh: 40 },
+  });
+  assert.equal(upgradedLine.type, 'MultiLineString');
+  if (upgradedLine.type !== 'MultiLineString') return;
+  assert.deepEqual(upgradedLine.coordinates, [[[0, 0], [1, 1]]]);
+  assert.equal(upgradedLine.shapeMeta?.[0]?.direction, 'forward');
+  assert.equal(upgradedLine.shapeMeta?.[0]?.id, 'roadshape-stable-1');
+  assert.equal(upgradedLine.shapeMeta?.[0]?.speedLimitKmh, 40);
   assert.deepEqual(upgradePoiGeometryToMultiShapes({ type: 'Rectangle', bounds: first }), {
     type: 'MultiRectangle',
     rectangles: [first],
@@ -490,21 +481,17 @@ test('saving implicit loops strips repeated endpoints, keeps roles and preserves
     shapeMeta: [{ roadRole: 'ramp', direction: 'reverse' }, { direction: 'forward' }],
   };
   const saved = upgradePoiGeometryAndSpatial(input, { coordinateY: [10, 20, 30, 10, 40, 50] });
-  assert.deepEqual(saved.geometry, {
-    type: 'MultiLineString',
-    coordinates: [
-      [
-        [0, 0],
-        [5, 0],
-        [5, 5],
-      ],
-      [
-        [9, 8],
-        [10, 8],
-      ],
-    ],
-    shapeMeta: [{ roadRole: 'ramp', direction: 'reverse', isLoop: true }, { direction: 'forward' }],
-  });
+  assert.equal(saved.geometry?.type, 'MultiLineString');
+  if (saved.geometry?.type !== 'MultiLineString') return;
+  assert.deepEqual(saved.geometry.coordinates, [
+    [[0, 0], [5, 0], [5, 5]],
+    [[9, 8], [10, 8]],
+  ]);
+  assert.equal(saved.geometry.shapeMeta?.[0]?.roadRole, 'ramp');
+  assert.equal(saved.geometry.shapeMeta?.[0]?.direction, 'reverse');
+  assert.equal(saved.geometry.shapeMeta?.[0]?.isLoop, true);
+  assert.equal(saved.geometry.shapeMeta?.[1]?.direction, 'forward');
+  assert.ok(saved.geometry.shapeMeta?.every((meta) => Boolean(meta.id)));
   assert.deepEqual(saved.spatial?.coordinateY, [10, 20, 30, 40, 50]);
   assert.deepEqual(upgradePoiGeometryAndSpatial(saved.geometry, saved.spatial), saved);
   assert.equal(
