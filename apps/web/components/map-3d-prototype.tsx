@@ -3,6 +3,7 @@
 import type { MapMarkerSnapshot, PoiCategory } from '@yct/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildCourtyardAreaIndex } from '../lib/map-area-poi-kind';
+import { createPoiSemanticColorOverrides } from '../lib/map-poi-semantic-colors';
 import { Map3DView, type Map3DRoutePlanOverlay, type Map3DViewController } from './map-3d-scene';
 
 interface TileProviderDescriptor {
@@ -102,13 +103,10 @@ export function Map3DPrototype() {
     };
   }, []);
 
-  const areaColorByCategory = useMemo(() => {
-    const colors = new Map<string, string>();
-    for (const category of categories) {
-      if (category.color) colors.set(category.id, category.color);
-    }
-    return colors;
-  }, [categories]);
+  const areaColorByCategory = useMemo(
+    () => createPoiSemanticColorOverrides(categories),
+    [categories],
+  );
 
   const courtyardAreaIds = useMemo(
     () => (markers ? buildCourtyardAreaIndex(markers) : new Set<string>()),

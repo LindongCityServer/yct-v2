@@ -7,6 +7,10 @@ import type {
   PoiFacilitySnapshot,
 } from '@yct/contracts';
 import { readRuntimeConfig } from './runtime-config';
+import {
+  collectLegacyRoadEndpointGroups,
+  getLegacyRoadEndpointGroupId,
+} from './map-marker-compatibility';
 
 export interface LegacyMapMarkerPatch {
   label: string;
@@ -24,6 +28,7 @@ export interface LegacyMapMarkerPatch {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
 }
 
@@ -105,7 +110,19 @@ export async function applyLegacyMapMarkerOverrides(
   snapshot: MapMarkerSnapshot,
   options: Readonly<{ hideRoadPointGroupSources?: boolean }> = {},
 ): Promise<MapMarkerSnapshot> {
-  const overrides = await listLegacyMapMarkerOverrides();
+  return applyLegacyMapMarkerOverrideRecords(
+    snapshot,
+    await listLegacyMapMarkerOverrides(),
+    options,
+  );
+}
+
+/** 纯覆盖实现，与持久化读取分离，便于验证真实的两轮聚合/覆盖流程。 */
+export function applyLegacyMapMarkerOverrideRecords(
+  snapshot: MapMarkerSnapshot,
+  overrides: readonly LegacyMapMarkerOverride[],
+  options: Readonly<{ hideRoadPointGroupSources?: boolean }> = {},
+): MapMarkerSnapshot {
   if (overrides.length === 0) {
     return snapshot;
   }
@@ -118,27 +135,13 @@ export async function applyLegacyMapMarkerOverrides(
   // 根据生成规则反推点组 ID，覆盖点组时同时隐藏它最初包含的源点；
   // 这样点组改名或调整几何后，旧源点不会重新作为独立 POI 出现。
   if (hideRoadPointGroupSources) {
-    const roadPointGroups = new Map<string, MapMarkerSnapshot['markers'][number][]>();
-    for (const marker of snapshot.markers) {
-      if (marker.geometry.type !== 'Point' || !isRoadMarker(marker)) {
-        continue;
-      }
-
-      const label = normalizeMarkerLabelText(marker.label);
-      if (!label) {
-        continue;
-      }
-
-      const group = roadPointGroups.get(label) ?? [];
-      group.push(marker);
-      roadPointGroups.set(label, group);
-    }
+    const roadPointGroups = collectLegacyRoadEndpointGroups(snapshot.markers);
     for (const [label, markers] of roadPointGroups) {
       if (markers.length < 2) {
         continue;
       }
 
-      const groupId = `road-endpoints-${stableMarkerId(label)}`;
+      const groupId = getLegacyRoadEndpointGroupId(label);
       if (!overrideByMarkerId.has(groupId)) {
         continue;
       }
@@ -152,11 +155,7 @@ export async function applyLegacyMapMarkerOverrides(
   return {
     ...snapshot,
     markers: snapshot.markers.flatMap((marker) => {
-      if (
-        marker.geometry.type === 'Point' &&
-        isRoadMarker(marker) &&
-        overriddenRoadSourceMarkerIds.has(marker.id)
-      ) {
+      if (overriddenRoadSourceMarkerIds.has(marker.id)) {
         return [];
       }
 
@@ -176,39 +175,9 @@ export async function applyLegacyMapMarkerOverrides(
 }
 
 function isRoadGroupMarker(marker: MapMarkerSnapshot['markers'][number]): boolean {
-  return marker.id.startsWith('road-endpoints-') && marker.geometry.type === 'MultiPoint';
-}
-
-function isRoadMarker(marker: MapMarkerSnapshot['markers'][number]): boolean {
-  const iconBaseName =
-    marker.iconFileName
-      ?.trim()
-      .split(/[\\/]/)
-      .pop()
-      ?.replace(/\.[^.]+$/u, '')
-      .toLowerCase() ?? '';
   return (
-    marker.categoryId === 'road' ||
-    marker.categoryId === 'roadpoint' ||
-    marker.categoryId === 'highway-s1' ||
-    marker.categoryId === 'toll-gate' ||
-    iconBaseName === 'road' ||
-    iconBaseName === 'roadpoint' ||
-    iconBaseName === 'highway-s1' ||
-    iconBaseName === 'toll-gate'
-  );
-}
-
-function normalizeMarkerLabelText(value: string): string {
-  return value
-    .replace(/[\s\u3000]+/g, '')
-    .replace(/[|｜]+/g, '')
-    .trim();
-}
-
-function stableMarkerId(value: string): string {
-  return (
-    encodeURIComponent(value.trim().toLowerCase()).replace(/%/g, '-').slice(0, 120) || 'unnamed'
+    marker.id.startsWith('road-endpoints-') &&
+    (marker.geometry.type === 'MultiPoint' || marker.geometry.type === 'MultiLineString')
   );
 }
 
@@ -227,6 +196,7 @@ function normalizePatch(patch: LegacyMapMarkerPatch): LegacyMapMarkerPatch {
     openingHours: normalizeOptionalText(patch.openingHours),
     address: normalizeOptionalText(patch.address),
     addressRoadMarkerId: normalizeOptionalText(patch.addressRoadMarkerId),
+    accessPathMarkerId: normalizeOptionalText(patch.accessPathMarkerId),
     facilities: normalizeFacilities(patch.facilities),
     spatial: patch.spatial,
   };

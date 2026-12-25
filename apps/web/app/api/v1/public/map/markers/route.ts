@@ -6,6 +6,7 @@ import {
   createPublicJsonResponse,
 } from '../../../../../../lib/public-api';
 import { readPublicMapMarkerSnapshot } from '../../../../../../lib/map-marker-public-snapshot-store';
+import { projectMapMarkerSnapshotForV1 } from '../../../../../../lib/map-marker-compatibility';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
   if (persisted) {
     return createPublicJsonResponse({
       data: {
-        ...persisted.snapshot,
+        ...projectMapMarkerSnapshotForV1(persisted.snapshot),
         iconBaseUrl: persisted.iconBaseUrl,
       },
       meta: createPublicApiMeta(
@@ -58,7 +59,7 @@ export async function GET(request: Request) {
   return createPublicJsonResponse(
     {
       data: {
-        ...body.snapshot,
+        ...projectMapMarkerSnapshotForV1(body.snapshot),
         iconBaseUrl: body.iconBaseUrl,
       },
       meta,

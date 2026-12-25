@@ -1,11 +1,12 @@
 import type {
-  MapGeometry,
+  MapMarkerSnapshot,
   TransitLineSpecialTripSnapshot,
   TransitOperationStatus,
   TransitServiceNotice,
 } from '@yct/contracts';
 import { readActiveOperationsForPoi } from '../content-poi-read-model';
 import { getGeometryCenter } from '../map-spatial';
+import { getRepresentativePointMarkers } from '../map-point-markers';
 import { readTransitNetworkHealthReport } from '../transit-network-health';
 import { readTransitServiceNotices } from '../transit-service-notices';
 import { readTravelScheduleQuery } from '../travel-schedules';
@@ -228,7 +229,7 @@ const routePlanPatternWithLeadingAction =
  */
 export function buildMapRoutePlanReferences(
   query: string,
-  markers: Array<{ id: string; label: string; geometry: MapGeometry }>,
+  markers: MapMarkerSnapshot['markers'],
 ): ExtraReference[] {
   const match =
     query.match(routePlanPattern) ??
@@ -238,8 +239,8 @@ export function buildMapRoutePlanReferences(
     return [];
   }
 
-  const points = markers.filter(
-    (marker) => marker.geometry.type === 'Point' && !marker.id.startsWith('transit-line-'),
+  const points = getRepresentativePointMarkers(markers).filter(
+    (marker) => !marker.id.startsWith('transit-line-'),
   );
   const originText = cleanPlaceText(match[1] ?? '');
   const destinationText = cleanPlaceText(match[2] ?? '');
@@ -312,7 +313,7 @@ const currentLocationDestinationPatterns = [
 /** 起点省略时，用当前登录账号最后记录的位置作为起点，生成地图路线规划入口。 */
 export function buildCurrentLocationRouteReferences(
   query: string,
-  markers: Array<{ id: string; label: string; geometry: MapGeometry }>,
+  markers: MapMarkerSnapshot['markers'],
   currentLocation: { playerName: string; x: number; z: number },
 ): ExtraReference[] {
   const destination = resolveQueryDestination(query, markers);
@@ -342,7 +343,7 @@ export function buildCurrentLocationRouteReferences(
 /** 没有当前位置时，至少把目的地定位到地图上，让用户自己补起点。 */
 export function buildDestinationRouteReference(
   query: string,
-  markers: Array<{ id: string; label: string; geometry: MapGeometry }>,
+  markers: MapMarkerSnapshot['markers'],
 ): ExtraReference[] {
   const destination = resolveQueryDestination(query, markers);
   if (!destination) {
@@ -368,7 +369,7 @@ export function buildDestinationRouteReference(
 
 function resolveQueryDestination(
   query: string,
-  markers: Array<{ id: string; label: string; geometry: MapGeometry }>,
+  markers: MapMarkerSnapshot['markers'],
 ): { label: string; x: number; z: number } | undefined {
   // 问题里已经写清起终点时交给 buildMapRoutePlanReferences，避免重复给入口。
   if (
@@ -391,8 +392,8 @@ function resolveQueryDestination(
     return undefined;
   }
 
-  const points = markers.filter(
-    (marker) => marker.geometry.type === 'Point' && !marker.id.startsWith('transit-line-'),
+  const points = getRepresentativePointMarkers(markers).filter(
+    (marker) => !marker.id.startsWith('transit-line-'),
   );
   const destination = resolveRoutePlace(destinationText, points);
   const coordinate = destination ? getGeometryCenter(destination.geometry) : undefined;

@@ -163,6 +163,7 @@ export interface PoiSubmittedPayload {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
 }
 
@@ -195,6 +196,7 @@ export interface PoiSubmissionUpdatedPayload {
     | 'openingHours'
     | 'address'
     | 'addressRoadMarkerId'
+    | 'accessPathMarkerId'
     | 'facilities'
   >;
 }
@@ -222,6 +224,7 @@ export interface PoiPublishedPayload {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
   publishedAt: ISODateTimeString;
 }
@@ -450,6 +453,21 @@ export interface TileProviderSelectedPayload {
   providerId: string;
   sourceKind: TileProviderSourceKind;
   reason: 'default' | 'mixed-content-risk' | 'admin-override' | 'profile-config';
+}
+
+export interface MapSignageUpdatedPayload {
+  revision: number;
+  assetCount: number;
+  placementCount: number;
+  junctionCount: number;
+  updatedBy: string;
+  updatedAt: ISODateTimeString;
+}
+
+export interface MapSignageAssetCreatedPayload {
+  assetId: string;
+  kind: 'place_direction' | 'exit_direction';
+  imageUrl: string;
 }
 
 export interface MapSpatialProfileUpdatedPayload {
@@ -1070,6 +1088,7 @@ export interface LegacyMapMarkerUpdatedPayload {
     | 'openingHours'
     | 'address'
     | 'addressRoadMarkerId'
+    | 'accessPathMarkerId'
     | 'facilities'
   >;
 }
@@ -1482,6 +1501,8 @@ export type YctEventPayloadMap = {
   TransitModeProfileUpdated: TransitModeProfileUpdatedPayload;
   TileProviderSelected: TileProviderSelectedPayload;
   MapSpatialProfileUpdated: MapSpatialProfileUpdatedPayload;
+  MapSignageUpdated: MapSignageUpdatedPayload;
+  MapSignageAssetCreated: MapSignageAssetCreatedPayload;
   RoutingTopologyInvalidated: RoutingTopologyInvalidatedPayload;
   MapShareLinkCreated: MapShareLinkCreatedPayload;
   AdministrativeAreaCreated: AdministrativeAreaCreatedPayload;

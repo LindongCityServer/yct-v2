@@ -25,6 +25,7 @@ import './styles/10-base.css';
 import './styles/20-layout.css';
 import './styles/30-components.css';
 import './styles/40-admin.css';
+import './styles/admin-signage-extra.css';
 import './styles/50-materials.css';
 import './styles/60-pages.css';
 import './styles/65-map-navigation.css';

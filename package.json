@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.7.0",
-  "engines": { "node": ">=22.5.0" },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "dev": "pnpm --filter @yct/web dev",
     "build": "pnpm -r build && pnpm ui:plan:check && pnpm portal:tokens:check && pnpm ui:breakpoints:check && pnpm map:measure:check && pnpm release:version:check && pnpm changelog:check",
@@ -112,7 +114,9 @@
     "format:check": "prettier --check .",
     "poi:share:check": "tsx --test scripts/checks/verify-poi-share-description.mjs",
     "poi:volume:check": "tsx --test scripts/checks/verify-poi-volume.ts",
-    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts"
+    "poi:area-kind:check": "tsx --test scripts/checks/verify-poi-area-kind.ts",
+    "poi:shapes:check": "tsx --test scripts/checks/verify-poi-shapes.ts scripts/checks/verify-poi-edit-format.ts scripts/checks/verify-poi-road-graph.ts scripts/checks/verify-poi-consumers.ts scripts/checks/verify-poi-marker-compatibility.ts scripts/checks/verify-poi-transit-editor.ts",
+    "map:signage:check": "tsx --test scripts/checks/verify-map-signage-api.ts scripts/checks/verify-map-signage-store.ts scripts/checks/verify-map-3d-signs.ts"
   },
   "devDependencies": {
     "@yct/legacy-import": "workspace:*",

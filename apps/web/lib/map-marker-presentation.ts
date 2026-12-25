@@ -34,6 +34,14 @@ export function isTransparentRoadIcon(fileName: string): boolean {
   return ['road', 'roadpoint', 'highway-s1', 'toll-gate'].includes(baseName);
 }
 
+/** 编号徽标仍由 resolveMarkerDynamicSymbol 优先决定；这里仅选择可见的图片。 */
+export function resolvePoiIconFileName(file?: string, fallback?: string): string | undefined {
+  const explicit = file?.trim();
+  if (explicit && !isTransparentRoadIcon(explicit)) return explicit;
+  const defaultFile = fallback?.trim();
+  return defaultFile && !isTransparentRoadIcon(defaultFile) ? defaultFile : undefined;
+}
+
 export function isHighwayIconFileName(fileName: string): boolean {
   const baseName = getMarkerIconBaseName(fileName);
 

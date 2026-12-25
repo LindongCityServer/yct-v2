@@ -19,6 +19,7 @@ import {
 } from '../lib/client-map-settings';
 import { publishToastRequested } from '../lib/client-toast-events';
 import { buildCourtyardAreaIndex } from '../lib/map-area-poi-kind';
+import { createPoiSemanticColorOverrides } from '../lib/map-poi-semantic-colors';
 import {
   getNavigationArrivalCamera,
   getNavigationFollowCamera,
@@ -4580,12 +4581,7 @@ function prepareNavigationMarkers(
   addEndpointMarker('origin', plan.origin);
   addEndpointMarker('destination', plan.destination);
 
-  const areaColorByCategory = new Map<string, string>();
-  for (const category of data.categories) {
-    if (category.color) {
-      areaColorByCategory.set(category.id, category.color);
-    }
-  }
+  const areaColorByCategory = createPoiSemanticColorOverrides(data.categories);
 
   return {
     areaColorByCategory,

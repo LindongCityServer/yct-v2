@@ -1,5 +1,4 @@
 import type {
-  MapGeometry,
   MapNetworkDirection,
   MapSpatialProfile,
   MapTravelMode,
@@ -9,7 +8,6 @@ import type {
   TransitLineSegmentPathSnapshot,
 } from '@yct/contracts';
 import { quoteTaxiFare, quoteTransitRouteFare } from '@yct/domain';
-import { collectMapRoadConnectionProjections } from '../map-road-geometry';
 import { getCoordinateChainDistance, getCoordinateDistance, squaredDistance } from '../map-spatial';
 import {
   isTransitLineDirectionIncluded,
@@ -19,12 +17,12 @@ import { getTransitStationNameMatchKeys } from '../transit-station-detail-match'
 import { resolveLegacySegmentMinutes } from '../transit-segment-minutes';
 import { isTransitPoiMarkerCompatibleWithStation } from '../transit-station-mode';
 import {
+  buildRoadGraphBase,
   dedupeValues,
   formatMarkerDisplayName,
   getDirectionalLineStops,
   getMarkerCenter,
   getMarkerStationNameMatchKeys,
-  getRoadTraceCoordinates,
   interpolateCoordinate,
   isCoordinateInsideRegion,
   isCoordinateOnSegment,
@@ -33,6 +31,7 @@ import {
   isTransitStationPoi,
   isWayAccessMarkerIcon,
   normalizeMarkerSearchText,
+  preferExactRoadAccess,
   rectangleBoundsToMapCoordinates,
 } from './helpers';
 import {
@@ -46,13 +45,11 @@ import type {
   CenterableMarker,
   EnabledRouteTransportModes,
   EndpointGroupMarker,
-  LinearMarkerGeometry,
   PointMarker,
   RegionGeometry,
   ResolvedRoadRoute,
   ResolvedWalkRoute,
   RoadAccessCandidate,
-  RoadConnectionCandidate,
   RoadRouteAccessOptions,
   RoadRouteEdge,
   RoadRouteGraph,
@@ -485,16 +482,20 @@ export function buildRoutePlanOptions(input: {
       taxiOptionKeys.add(taxiOptionKey);
       acceptedTaxiSegments.push(taxiRoute.taxiSegments);
 
-      // 车辆巡航速度为最高限速的 90%，规划用时按这个速度计算移动时间。
       const taxiCruiseSpeedKmh = input.defaultDrivingSpeedKmh * 0.9;
-      const drivingSpeedBlocksPerMinute = Math.max(1, (taxiCruiseSpeedKmh * 1000) / 60);
-      const taxiMinutes = estimateVehicleRouteMinutes(
-        taxiRoute.taxiDistance,
-        taxiCruiseSpeedKmh,
+      const taxiMinutes = estimateTaxiSegmentsMinutes(
+        taxiRoute.taxiSegments,
+        input.defaultDrivingSpeedKmh,
         drivingRoute.junctionCount,
         input.roadTiming?.taxiJunctionDelaySeconds ?? 8,
         estimateTaxiTurnSlowdownSeconds(taxiRoute.taxiSegments),
       );
+      const distanceWeightedLimitKmh = getDistanceWeightedSpeedLimitKmh(
+        taxiRoute.taxiSegments,
+        input.defaultDrivingSpeedKmh,
+      );
+      const distanceWeightedCruiseSpeedKmh = distanceWeightedLimitKmh * 0.9;
+      const navigationBlocksPerMinute = Math.max(1, (distanceWeightedCruiseSpeedKmh * 1000) / 60);
       const taxiAccessMinutes = estimateRouteMinutes(taxiRoute.walkingDistance, 72);
       options.push({
         id:
@@ -539,7 +540,7 @@ export function buildRoutePlanOptions(input: {
               taxiRoute.taxiSegments,
               input.t,
               'taxi',
-              drivingSpeedBlocksPerMinute,
+              navigationBlocksPerMinute,
             ),
           ),
           ...createTaxiRoadAccessSteps(taxiRoute.destinationWalkDistance, 'destination', input.t),
@@ -549,10 +550,10 @@ export function buildRoutePlanOptions(input: {
           ),
         ],
         note: input.t('map.route.taxiNote', {
-          speed: Math.round(input.defaultDrivingSpeedKmh),
+          speed: Math.round(distanceWeightedLimitKmh),
         }),
         navigation: buildTaxiNavigationPlan({
-          defaultDrivingSpeedKmh: input.defaultDrivingSpeedKmh,
+          defaultDrivingSpeedKmh: distanceWeightedLimitKmh,
           destinationWalkDistance: taxiRoute.destinationWalkDistance,
           destinationWalkSegments: taxiRoute.destinationWalkSegments,
           draft,
@@ -1454,79 +1455,18 @@ export function buildRoadRouteGraph(
   verticalTolerance: number,
   worldId: string,
 ): RoadRouteGraph | undefined {
-  const nodes: RoadRouteNode[] = [];
-  const adjacency = new Map<string, RoadRouteEdge[]>();
-  const baseRoadSegments: RoadRouteSegment[] = [];
-  const markerById = new Map(roadMarkers.map((marker) => [marker.id, marker]));
-
-  for (const marker of roadMarkers) {
-    if (marker.spatial?.worldId && marker.spatial.worldId !== worldId) {
-      continue;
-    }
-    if (marker.geometry.coordinates.length < 2) {
-      continue;
-    }
-
-    const roadLabel = formatMarkerDisplayName(marker.label);
-    const coordinates = getRoadTraceCoordinates(marker);
-    const coordinateYs = resolveRoadCoordinateYs(marker, coordinates, mapDefaultY);
-    coordinates.forEach((coordinate, index) => {
-      const node: RoadRouteNode = {
-        id: `${marker.id}:${index}`,
-        coordinate,
-        y: coordinateYs[index] ?? mapDefaultY,
-        roadId: marker.id,
-        roadLabel,
-      };
-      nodes.push(node);
-      adjacency.set(node.id, []);
-    });
-  }
-
-  if (nodes.length < 2 || nodes.length > 1200) {
-    return undefined;
-  }
-
-  const nodesById = new Map(nodes.map((node) => [node.id, node]));
-  const nodesByRoadId = new Map<string, RoadRouteNode[]>();
-  for (const node of nodes) {
-    const roadNodes = nodesByRoadId.get(node.roadId) ?? [];
-    roadNodes.push(node);
-    nodesByRoadId.set(node.roadId, roadNodes);
-  }
-
-  for (const roadNodes of nodesByRoadId.values()) {
-    for (let index = 1; index < roadNodes.length; index += 1) {
-      const previous = roadNodes[index - 1];
-      const current = roadNodes[index];
-      if (previous && current) {
-        baseRoadSegments.push({
-          end: current.coordinate,
-          endY: current.y,
-          endIsRoadTerminus: index === roadNodes.length - 1,
-          endNodeId: current.id,
-          id: `${previous.id}->${current.id}`,
-          allowedModes: resolveRoadAllowedModes(markerById.get(previous.roadId)),
-          direction: markerById.get(previous.roadId)?.spatial?.direction ?? 'both',
-          roadId: previous.roadId,
-          roadLabel: previous.roadLabel,
-          start: previous.coordinate,
-          startY: previous.y,
-          startIsRoadTerminus: index === 1,
-          startNodeId: previous.id,
-          verticalConnector: Boolean(
-            markerById.get(previous.roadId)?.spatial?.verticalConnectorKind,
-          ),
-        });
-      }
-    }
-  }
-
-  const baseRoadSegmentsById = new Map(baseRoadSegments.map((segment) => [segment.id, segment]));
-  const connectionCandidates = collectRoadConnectionCandidates(
-    baseRoadSegments,
+  const base = buildRoadGraphBase(
+    roadMarkers,
+    mapDefaultY,
+    verticalTolerance,
     junctionSnapTolerance,
+    worldId,
   );
+  if (!base) return undefined;
+  const { nodes, segments: baseRoadSegments, connections: connectionCandidates } = base;
+  const adjacency = new Map<string, RoadRouteEdge[]>(nodes.map((node) => [node.id, []]));
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const baseRoadSegmentsById = new Map(baseRoadSegments.map((segment) => [segment.id, segment]));
   const segmentPointsById = new Map<
     string,
     Array<{ coordinate: [number, number]; nodeId: string; ratio: number }>
@@ -1627,10 +1567,10 @@ export function buildRoadRouteGraph(
       distance: candidate.distance,
       leftCoordinate: leftPoint.coordinate,
       leftNodeId: leftPoint.nodeId,
-      leftRoadLabel: candidate.leftRoadLabel,
+      leftRoadLabel: leftSegment.roadLabel,
       rightCoordinate: rightPoint.coordinate,
       rightNodeId: rightPoint.nodeId,
-      rightRoadLabel: candidate.rightRoadLabel,
+      rightRoadLabel: rightSegment.roadLabel,
     });
   }
 
@@ -1660,27 +1600,17 @@ export function buildRoadRouteGraph(
         continue;
       }
 
-      if (
-        Math.abs(previousNode.y - currentNode.y) > verticalTolerance &&
-        !segment.verticalConnector
-      ) {
-        continue;
-      }
       roadSegments.push({
-        allowedModes: segment.allowedModes,
-        direction: segment.direction,
+        ...segment,
         end: current.coordinate,
         endY: currentNode.y,
         endIsRoadTerminus: segment.endIsRoadTerminus && current.ratio === 1,
         endNodeId: current.nodeId,
         id: `${segment.id}:${index - 1}`,
-        roadId: segment.roadId,
-        roadLabel: segment.roadLabel,
         start: previous.coordinate,
         startY: previousNode.y,
         startIsRoadTerminus: segment.startIsRoadTerminus && previous.ratio === 0,
         startNodeId: previous.nodeId,
-        verticalConnector: segment.verticalConnector,
       });
       addRoadRouteGraphEdge(adjacency, previousNode, currentNode, {
         allowedModes: segment.allowedModes,
@@ -1690,6 +1620,8 @@ export function buildRoadRouteGraph(
         kind: 'road',
         label: segment.roadLabel,
         roadId: segment.roadId,
+        roadShapeId: segment.shapeId,
+        speedLimitKmh: segment.speedLimitKmh,
         reverseLabel: segment.roadLabel,
       });
     }
@@ -1725,32 +1657,6 @@ export function buildRoadRouteGraph(
   };
 }
 
-function resolveRoadCoordinateYs(
-  marker: EndpointGroupMarker,
-  orderedCoordinates: Array<[number, number]>,
-  mapDefaultY: number,
-): number[] {
-  const defaultY = marker.spatial?.defaultY ?? mapDefaultY;
-  const yByCoordinate = new Map(
-    marker.geometry.coordinates.map((coordinate, index) => [
-      `${coordinate[0]}:${coordinate[1]}`,
-      marker.spatial?.coordinateY?.[index] ?? defaultY,
-    ]),
-  );
-  return orderedCoordinates.map(
-    (coordinate) => yByCoordinate.get(`${coordinate[0]}:${coordinate[1]}`) ?? defaultY,
-  );
-}
-
-function resolveRoadAllowedModes(marker: EndpointGroupMarker | undefined): MapTravelMode[] {
-  if (marker?.spatial?.allowedModes?.length) {
-    return marker.spatial.allowedModes;
-  }
-  return marker?.spatial?.networkKind === 'pedestrian'
-    ? ['walk']
-    : ['walk', 'taxi', 'bus', 'coach'];
-}
-
 function intersectRoadAllowedModes(
   left: readonly MapTravelMode[],
   right: readonly MapTravelMode[],
@@ -1761,32 +1667,6 @@ function intersectRoadAllowedModes(
 
 function interpolateNumber(start: number, end: number, ratio: number): number {
   return start + (end - start) * ratio;
-}
-
-function collectRoadConnectionCandidates(
-  roadSegments: RoadRouteSegment[],
-  junctionSnapTolerance: number,
-): RoadConnectionCandidate[] {
-  const segmentsById = new Map(roadSegments.map((segment) => [segment.id, segment]));
-  return collectMapRoadConnectionProjections(roadSegments, junctionSnapTolerance).flatMap(
-    (candidate) => {
-      const left = segmentsById.get(candidate.leftSegmentId);
-      const right = segmentsById.get(candidate.rightSegmentId);
-      return left && right
-        ? [
-            {
-              distance: candidate.distance,
-              leftCoordinate: candidate.leftCoordinate,
-              leftRoadLabel: left.roadLabel,
-              leftSegmentId: left.id,
-              rightCoordinate: candidate.rightCoordinate,
-              rightRoadLabel: right.roadLabel,
-              rightSegmentId: right.id,
-            },
-          ]
-        : [];
-    },
-  );
 }
 
 function createRouteTaxiStep(label: string, details?: RoutePlanStepDetail[]): RoutePlanStep {
@@ -1842,6 +1722,8 @@ function addRoadRouteGraphEdge(
     kind: 'connection' | 'road';
     label: string;
     roadId?: string;
+    roadShapeId?: string;
+    speedLimitKmh?: number;
     reverseLabel?: string;
   },
 ) {
@@ -1853,6 +1735,8 @@ function addRoadRouteGraphEdge(
       kind: input.kind,
       label: input.label,
       roadId: input.roadId,
+      roadShapeId: input.roadShapeId,
+      speedLimitKmh: input.speedLimitKmh,
       to: to.id,
     });
   }
@@ -1864,6 +1748,8 @@ function addRoadRouteGraphEdge(
       kind: input.kind,
       label: input.reverseLabel ?? input.label,
       roadId: input.roadId,
+      roadShapeId: input.roadShapeId,
+      speedLimitKmh: input.speedLimitKmh,
       to: from.id,
     });
   }
@@ -1984,6 +1870,8 @@ function findRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
 
@@ -2116,6 +2004,8 @@ function findPenalizedRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
 
@@ -2254,6 +2144,8 @@ function findFewestSegmentRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
   return { coordinates, distance, nodes, segments };
@@ -2387,6 +2279,8 @@ function findFewerTurnRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
 
@@ -2453,6 +2347,7 @@ function buildRoadRouteStepDetails(
     kind: RoadRouteInstructionSegment['kind'];
     start: [number, number];
     vector: [number, number];
+    speedLimitKmh: number;
   }> = [];
 
   for (const segment of segments) {
@@ -2472,10 +2367,12 @@ function buildRoadRouteStepDetails(
     }
 
     const vector: [number, number] = [end[0] - start[0], end[1] - start[1]];
+    const segmentSpeedLimitKmh = segment.speedLimitKmh ?? (blocksPerMinute * 60) / 1000;
     const lastGroup = groups.at(-1);
     if (
       lastGroup &&
       lastGroup.label === segment.label &&
+      lastGroup.speedLimitKmh === segmentSpeedLimitKmh &&
       ((lastGroup.kind === 'road' && segment.kind === 'road') ||
         (lastGroup.kind === 'connection' && segment.kind === 'road'))
     ) {
@@ -2490,6 +2387,7 @@ function buildRoadRouteStepDetails(
         kind: segment.kind,
         label: segment.label,
         start,
+        speedLimitKmh: segmentSpeedLimitKmh,
         vector,
       });
     }
@@ -2507,7 +2405,7 @@ function buildRoadRouteStepDetails(
         estimateRouteMinutes(
           group.distance,
           travelMode === 'taxi'
-            ? blocksPerMinute
+            ? Math.max(1, (group.speedLimitKmh * 1000) / 60)
             : group.kind === 'road' || group.kind === 'connection'
               ? 64
               : 72,
@@ -3626,10 +3524,18 @@ function buildTaxiNavigationPlan(input: {
     coordinates: segment.coordinates,
     roadId: segment.roadId,
   }));
-  const speedBlocksPerMinute = Math.max(1, (input.defaultDrivingSpeedKmh * 1000) / 60);
   const taxiDurationSeconds =
-    (Math.max(0, input.taxiDistance) / speedBlocksPerMinute) * 60 +
-    Math.max(0, input.junctionCount) * Math.max(0, input.taxiJunctionDelaySeconds);
+    estimateTaxiSegmentsMinutes(
+      input.taxiSegments,
+      input.defaultDrivingSpeedKmh,
+      input.junctionCount,
+      input.taxiJunctionDelaySeconds,
+      0,
+    ) * 60;
+  const taxiLegCruiseSpeedKmh = getDistanceWeightedSpeedLimitKmh(
+    input.taxiSegments,
+    input.defaultDrivingSpeedKmh,
+  );
   const taxiLeg = buildNavigationLeg({
     durationSeconds: taxiDurationSeconds,
     endLabel: hasDestinationWalk ? dropoffLabel : input.draft.destinationLabel,
@@ -3640,7 +3546,7 @@ function buildTaxiNavigationPlan(input: {
     quality: 'road',
     roadGraph: input.roadGraph,
     segments: input.taxiSegments,
-    speedLimitKmh: input.defaultDrivingSpeedKmh,
+    speedLimitKmh: taxiLegCruiseSpeedKmh,
     startLabel: hasOriginWalk ? pickupLabel : input.draft.originLabel,
     t: input.t,
     terminalKind: hasDestinationWalk ? 'dropoff' : 'arrive',
@@ -6353,14 +6259,32 @@ export function findRoadRouteBetweenCoordinates(
     return cachedRoute ?? undefined;
   }
 
-  const originAccessCandidates =
-    accessOptions?.originAccessCandidates !== undefined
-      ? accessOptions.originAccessCandidates
-      : findRoadAccessCandidates(origin, destination, graph, routeCache, 12, travelMode);
-  const destinationAccessCandidates =
-    accessOptions?.destinationAccessCandidates !== undefined
-      ? accessOptions.destinationAccessCandidates
-      : findRoadAccessCandidates(destination, origin, graph, routeCache, 12, travelMode);
+  const getAccess = (
+    candidates: RoadAccessCandidate[] | undefined,
+    point: [number, number],
+    target: [number, number],
+  ) => {
+    const available =
+      candidates?.filter((candidate) => candidate.allowedModes.includes(travelMode)) ??
+      findRoadAccessCandidates(point, target, graph, routeCache, 12, travelMode);
+    // 开放双向单线的步行沿用接近/离开候选。单行、闭环、多子线和车辆仍只能从原处接入，
+    // 避免直线接近段绕过方向限制，或把不相连的子线拼成一条路。
+    const exact = preferExactRoadAccess(available);
+    if (travelMode === 'walk' && exact.every((candidate) => candidate.allowsWalkingAccess)) {
+      return available.filter((candidate) => candidate.allowsWalkingAccess);
+    }
+    return exact;
+  };
+  const originAccessCandidates = getAccess(
+    accessOptions?.originAccessCandidates,
+    origin,
+    destination,
+  );
+  const destinationAccessCandidates = getAccess(
+    accessOptions?.destinationAccessCandidates,
+    destination,
+    origin,
+  );
   if (originAccessCandidates.length === 0 || destinationAccessCandidates.length === 0) {
     routeCache?.roadRouteByPair.set(routeCacheKey, null);
     return undefined;
@@ -6641,7 +6565,7 @@ function formatRoadAccessCandidatesCacheKey(candidates: RoadAccessCandidate[] | 
   return candidates
     .map(
       (candidate) =>
-        `${candidate.roadId}:${candidate.coordinate[0].toFixed(2)},${candidate.coordinate[1].toFixed(2)}`,
+        `${candidate.startNodeId}->${candidate.endNodeId}:${formatCoordinateCacheKey(candidate.coordinate)}`,
     )
     .join(';');
 }
@@ -6671,6 +6595,7 @@ function projectPointToRoadSegment(
   const startDistance = totalDistance * ratio;
   return {
     allowedModes: segment.allowedModes,
+    allowsWalkingAccess: segment.allowsWalkingAccess,
     coordinate,
     direction: segment.direction,
     distanceToPoint: getCoordinateDistance(point, coordinate),
@@ -6779,7 +6704,7 @@ function collectMarkerRoadAccessCandidates(
   pointY: number,
   yTolerance: number | undefined,
 ): RoadAccessCandidate[] {
-  const nearestByRoad = new Map<string, RoadAccessCandidate>();
+  const nearestByShape = new Map<string, RoadAccessCandidate>();
   for (const segment of graph.roadSegments) {
     if (requiredRoadId && segment.roadId !== requiredRoadId) {
       continue;
@@ -6788,13 +6713,13 @@ function collectMarkerRoadAccessCandidates(
     if (yTolerance !== undefined && Math.abs(projection.y - pointY) > yTolerance) {
       continue;
     }
-    const existing = nearestByRoad.get(segment.roadId);
+    const existing = nearestByShape.get(segment.shapeId);
     if (!existing || projection.distanceToPoint < existing.distanceToPoint) {
-      nearestByRoad.set(segment.roadId, projection);
+      nearestByShape.set(segment.shapeId, projection);
     }
   }
 
-  const sorted = Array.from(nearestByRoad.values()).sort(
+  const sorted = Array.from(nearestByShape.values()).sort(
     (left, right) => left.distanceToPoint - right.distanceToPoint,
   );
 
@@ -6923,6 +6848,7 @@ function canEnterRoadNodeFromAccess(
     return false;
   }
   return (
+    (nodeId === access.startNodeId ? access.startDistance : access.endDistance) <= 0.01 ||
     access.direction === 'both' ||
     (access.direction === 'forward' && nodeId === access.endNodeId) ||
     (access.direction === 'reverse' && nodeId === access.startNodeId)
@@ -6938,6 +6864,7 @@ function canLeaveRoadNodeToAccess(
     return false;
   }
   return (
+    (nodeId === access.startNodeId ? access.startDistance : access.endDistance) <= 0.01 ||
     access.direction === 'both' ||
     (access.direction === 'forward' && nodeId === access.startNodeId) ||
     (access.direction === 'reverse' && nodeId === access.endNodeId)
@@ -7216,6 +7143,44 @@ export function estimateVehicleRouteMinutes(
   const junctionMinutes = (Math.max(0, junctionCount) * Math.max(0, junctionDelaySeconds)) / 60;
   const slowdownMinutes = Math.max(0, extraSlowdownSeconds) / 60;
   return Math.max(1, Math.round(movingMinutes + junctionMinutes + slowdownMinutes));
+}
+
+function estimateTaxiSegmentsMinutes(
+  segments: readonly RoadRouteInstructionSegment[],
+  defaultSpeedKmh: number,
+  junctionCount: number,
+  junctionDelaySeconds: number,
+  extraSlowdownSeconds: number,
+): number {
+  const movingMinutes = segments.reduce((total, segment) => {
+    if (segment.kind !== 'road') return total;
+    const distance = getCoordinateChainDistance(segment.coordinates);
+    const speedKmh = (segment.speedLimitKmh ?? defaultSpeedKmh) * 0.9;
+    return total + distance / Math.max(1, (speedKmh * 1000) / 60);
+  }, 0);
+  const junctionMinutes = (Math.max(0, junctionCount) * Math.max(0, junctionDelaySeconds)) / 60;
+  return Math.max(
+    1,
+    Math.round(movingMinutes + junctionMinutes + Math.max(0, extraSlowdownSeconds) / 60),
+  );
+}
+
+function getDistanceWeightedSpeedLimitKmh(
+  segments: readonly RoadRouteInstructionSegment[],
+  defaultSpeedKmh: number,
+): number {
+  let totalDistance = 0;
+  let weightedDistance = 0;
+  for (const segment of segments) {
+    if (segment.kind !== 'road') continue;
+    const distance = getCoordinateChainDistance(segment.coordinates);
+    const speed = segment.speedLimitKmh ?? defaultSpeedKmh;
+    totalDistance += distance;
+    weightedDistance += distance / Math.max(1, speed);
+  }
+  return totalDistance > 0 && weightedDistance > 0
+    ? totalDistance / weightedDistance
+    : defaultSpeedKmh;
 }
 
 function estimateResolvedWalkRouteMinutes(route: ResolvedWalkRoute): number {
