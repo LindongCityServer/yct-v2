@@ -8,6 +8,10 @@ import {
 } from '../../../../lib/entity-translation-keys';
 import { isMapRoadGeometryMarker } from '../../../../lib/map-road-geometry';
 import {
+  groupRoadEndpointMarkers,
+  normalizeMapMarkerLabel,
+} from '../../../../lib/map-marker-compatibility';
+import {
   buildEntityTranslationMap,
   entityTranslationKey,
   listEntityTranslations,
@@ -520,98 +524,11 @@ function describeTransitLineCoordinates(
   return `${description} · ${coordinateText}`;
 }
 
-function groupRoadEndpointMarkers(snapshot: MapMarkerSnapshot): MapMarkerSnapshot {
-  const roadGroups = new Map<string, Marker[]>();
-
-  for (const marker of snapshot.markers) {
-    if (!isRoadEndpointSourceMarker(marker)) {
-      continue;
-    }
-
-    const key = normalizeMarkerLabelText(marker.label);
-    if (!key) {
-      continue;
-    }
-
-    const group = roadGroups.get(key) ?? [];
-    group.push(marker);
-    roadGroups.set(key, group);
-  }
-
-  const endpointMarkers: Marker[] = Array.from(roadGroups.entries())
-    .filter(([, markers]) => markers.length > 1)
-    .map(([label, markers]): Marker => {
-      const pointMarkers = markers.filter(
-        (
-          marker,
-        ): marker is Marker & {
-          geometry: Extract<Marker['geometry'], { type: 'Point' }>;
-        } => marker.geometry.type === 'Point',
-      );
-      const coordinates = orderRoadCoordinates(
-        dedupeCoordinates(pointMarkers.map((marker) => marker.geometry.coordinates)),
-      );
-      const markerByCoordinate = new Map(
-        pointMarkers.map((marker) => [
-          `${marker.geometry.coordinates[0]}:${marker.geometry.coordinates[1]}`,
-          marker,
-        ]),
-      );
-      // 道路聚合前会丢弃源点位详情；这里把首个非空值继承到聚合 marker，
-      // 让道路详情页能像普通 POI 一样展示简介、地址、营业时间与图片。
-      const imageUrls = Array.from(
-        new Set(
-          markers.flatMap((marker) => [
-            ...(marker.imageUrls ?? []),
-            ...(marker.imageUrl ? [marker.imageUrl] : []),
-          ]),
-        ),
-      ).filter(Boolean);
-      return {
-        id: `road-endpoints-${stableMarkerId(label)}`,
-        label,
-        categoryId: 'road',
-        geometry: { type: 'MultiPoint', coordinates },
-        spatial: {
-          networkKind: 'road',
-          direction: 'both',
-          coordinateY: coordinates.map((coordinate) => {
-            const marker = markerByCoordinate.get(`${coordinate[0]}:${coordinate[1]}`);
-            return marker?.spatial?.coordinateY?.[0] ?? marker?.spatial?.defaultY ?? null;
-          }),
-        },
-        iconFileName: markers.find((marker) => marker.iconFileName)?.iconFileName,
-        accentColor: markers.find((marker) => marker.accentColor)?.accentColor,
-        description: markers.find((marker) => marker.description)?.description,
-        imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
-        imageUrl: imageUrls[0],
-        address: markers.find((marker) => marker.address)?.address,
-        openingHours: markers.find((marker) => marker.openingHours)?.openingHours,
-        floorLabel: markers.find((marker) => marker.floorLabel)?.floorLabel,
-        href: markers.find((marker) => marker.href)?.href,
-        facilities: markers.find((marker) => marker.facilities?.length)?.facilities,
-      };
-    })
-    .filter(
-      (marker) => marker.geometry.type === 'MultiPoint' && marker.geometry.coordinates.length > 1,
-    );
-
-  return {
-    ...snapshot,
-    markers: [
-      ...snapshot.markers,
-      ...endpointMarkers.filter(
-        (marker) => !snapshot.markers.some((item) => item.id === marker.id),
-      ),
-    ],
-  };
-}
-
 function normalizeMarkerSnapshotText(snapshot: MapMarkerSnapshot): MapMarkerSnapshot {
   return {
     ...snapshot,
     markers: snapshot.markers.map((marker) => {
-      const label = normalizeMarkerLabelText(marker.label);
+      const label = normalizeMapMarkerLabel(marker.label);
       const secondary = parseSecondaryMarkerLabel(label);
       return {
         ...marker,
@@ -624,13 +541,6 @@ function normalizeMarkerSnapshotText(snapshot: MapMarkerSnapshot): MapMarkerSnap
       };
     }),
   };
-}
-
-function normalizeMarkerLabelText(value: string): string {
-  return value
-    .replace(/[\s\u3000]+/g, '')
-    .replace(/[|｜]+/g, '')
-    .trim();
 }
 
 function normalizeMarkerDescriptionText(value: string): string {
@@ -651,54 +561,6 @@ function parseSecondaryMarkerLabel(
   };
 }
 
-function isRoadEndpointSourceMarker(
-  marker: Marker,
-): marker is Marker & { geometry: Extract<Marker['geometry'], { type: 'Point' }> } {
-  if (marker.geometry.type !== 'Point') {
-    return false;
-  }
-
-  const iconBaseName = getMarkerIconBaseName(marker.iconFileName);
-  return (
-    marker.categoryId === 'road' ||
-    marker.categoryId === 'roadpoint' ||
-    marker.categoryId === 'highway-s1' ||
-    marker.categoryId === 'toll-gate' ||
-    iconBaseName === 'road' ||
-    iconBaseName === 'roadpoint' ||
-    iconBaseName === 'highway-s1' ||
-    iconBaseName === 'toll-gate'
-  );
-}
-
-function getMarkerIconBaseName(fileName: string | undefined): string {
-  return (
-    fileName
-      ?.trim()
-      .split(/[\\/]/)
-      .pop()
-      ?.replace(/\.[^.]+$/, '')
-      .toLowerCase() ?? ''
-  );
-}
-
-function dedupeCoordinates(coordinates: Array<[number, number]>): Array<[number, number]> {
-  const seen = new Set<string>();
-  const deduped: Array<[number, number]> = [];
-
-  for (const coordinate of coordinates) {
-    const key = `${coordinate[0]}:${coordinate[1]}`;
-    if (seen.has(key)) {
-      continue;
-    }
-
-    seen.add(key);
-    deduped.push(coordinate);
-  }
-
-  return deduped;
-}
-
 function dedupeConsecutiveCoordinates(
   coordinates: Array<[number, number]>,
 ): Array<[number, number]> {
@@ -706,55 +568,6 @@ function dedupeConsecutiveCoordinates(
     const previous = coordinates[index - 1];
     return !previous || previous[0] !== coordinate[0] || previous[1] !== coordinate[1];
   });
-}
-
-function orderRoadCoordinates(coordinates: Array<[number, number]>): Array<[number, number]> {
-  if (coordinates.length < 3) {
-    return coordinates;
-  }
-
-  const remaining = [...coordinates];
-  const xValues = remaining.map(([x]) => x);
-  const zValues = remaining.map(([, z]) => z);
-  const preferX =
-    Math.max(...xValues) - Math.min(...xValues) >= Math.max(...zValues) - Math.min(...zValues);
-  const firstIndex = remaining.reduce((bestIndex, coordinate, index) => {
-    const best = remaining[bestIndex];
-    if (!best) {
-      return index;
-    }
-    const coordinateAxis = preferX ? coordinate[0] : coordinate[1];
-    const bestAxis = preferX ? best[0] : best[1];
-    return coordinateAxis < bestAxis ? index : bestIndex;
-  }, 0);
-  const first = remaining.splice(firstIndex, 1)[0];
-  const ordered = first ? [first] : [];
-
-  while (remaining.length > 0) {
-    const previous = ordered.at(-1);
-    if (!previous) {
-      break;
-    }
-    const nearestIndex = remaining.reduce((bestIndex, coordinate, index) => {
-      const best = remaining[bestIndex];
-      return !best ||
-        squaredCoordinateDistance(previous, coordinate) < squaredCoordinateDistance(previous, best)
-        ? index
-        : bestIndex;
-    }, 0);
-    const next = remaining.splice(nearestIndex, 1)[0];
-    if (next) {
-      ordered.push(next);
-    }
-  }
-
-  return ordered;
-}
-
-function squaredCoordinateDistance(left: [number, number], right: [number, number]): number {
-  const deltaX = left[0] - right[0];
-  const deltaZ = left[1] - right[1];
-  return deltaX * deltaX + deltaZ * deltaZ;
 }
 
 function stableMarkerId(value: string): string {
@@ -779,11 +592,7 @@ function mergeLocalMapMarkers(
       href: submission.href,
       imageUrls: submission.imageUrls,
       imageUrl: submission.imageUrl,
-      geometry:
-        (submission.categoryId === 'road' || submission.spatial?.networkKind) &&
-        submission.geometry.type === 'LineString'
-          ? { type: 'MultiPoint', coordinates: submission.geometry.coordinates }
-          : submission.geometry,
+      geometry: submission.geometry,
       spatial: submission.spatial,
       iconFileName: submission.iconFileName ?? category?.iconMapping.defaultIconFileName,
       parentMarkerId: submission.parentMarkerId,
@@ -792,6 +601,7 @@ function mergeLocalMapMarkers(
       openingHours: submission.openingHours,
       address: submission.address,
       addressRoadMarkerId: submission.addressRoadMarkerId,
+      accessPathMarkerId: submission.accessPathMarkerId,
       facilities: submission.facilities,
     };
   });

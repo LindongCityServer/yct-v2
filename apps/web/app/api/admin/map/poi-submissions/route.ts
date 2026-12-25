@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
     openingHours: parsed.data.openingHours || undefined,
     address: parsed.data.address || undefined,
     addressRoadMarkerId: parsed.data.addressRoadMarkerId || undefined,
+    accessPathMarkerId: parsed.data.accessPathMarkerId || undefined,
     facilities: parsed.data.facilities,
   });
   if (!result.ok) {

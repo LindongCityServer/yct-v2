@@ -18,7 +18,9 @@ export async function listPoiCategoryProfiles(): Promise<PoiCategory[]> {
   return [...snapshot.categories].sort(comparePoiCategories);
 }
 
-export async function replacePoiCategoryProfiles(categories: PoiCategory[]): Promise<PoiCategory[]> {
+export async function replacePoiCategoryProfiles(
+  categories: PoiCategory[],
+): Promise<PoiCategory[]> {
   const normalized = normalizeCategories(categories);
   await writeSnapshot({
     version: 1,
@@ -30,12 +32,19 @@ export async function replacePoiCategoryProfiles(categories: PoiCategory[]): Pro
 function normalizeCategories(categories: PoiCategory[]): PoiCategory[] {
   const byId = new Map<string, PoiCategory>();
   for (const category of categories) {
+    const iconFileNames = Array.from(new Set(category.iconMapping.iconFileNames));
+    const iconColorEntries = Object.entries(category.iconMapping.iconColors ?? {}).filter(
+      ([iconFileName, color]) => iconFileNames.includes(iconFileName) && Boolean(color),
+    );
     byId.set(category.id, {
       ...category,
       iconMapping: {
         categoryId: category.id,
         defaultIconFileName: category.iconMapping.defaultIconFileName,
-        iconFileNames: Array.from(new Set(category.iconMapping.iconFileNames)),
+        iconFileNames,
+        ...(iconColorEntries.length > 0
+          ? { iconColors: Object.fromEntries(iconColorEntries) }
+          : {}),
       },
     });
   }

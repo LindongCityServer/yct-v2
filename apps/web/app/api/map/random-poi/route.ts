@@ -147,6 +147,8 @@ function getMarkerCenter(geometry: MapGeometry): [number, number] | undefined {
     coordinates = [geometry.coordinates];
   } else if (geometry.type === 'MultiPoint' || geometry.type === 'LineString') {
     coordinates = geometry.coordinates;
+  } else if (geometry.type === 'MultiLineString') {
+    coordinates = geometry.coordinates.flat();
   } else if (geometry.type === 'Polygon') {
     coordinates = geometry.coordinates.flat();
   } else if (geometry.type === 'MultiPolygon') {

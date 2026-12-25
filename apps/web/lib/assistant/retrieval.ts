@@ -1,4 +1,10 @@
-import type { DataSourceStatus, LocaleCode, TransitStationDetailSnapshot } from '@yct/contracts';
+import type {
+  DataSourceStatus,
+  LocaleCode,
+  MapMarkerSnapshot,
+  TransitStationDetailSnapshot,
+} from '@yct/contracts';
+import { getRepresentativePointMarkers } from '../map-point-markers';
 import { createApiMeta } from '../api-meta';
 import { buildPageGuide } from './page-guide';
 import { faqAnswerText } from '../faq-content';
@@ -1755,7 +1761,7 @@ function findRoadLabel(query: string, markers: SpatialMarker[]): string | undefi
 /** 道路数据是多个同名采样点，按主方向排序后当作一条近似折线。 */
 function buildRoadAlongMarker(markers: SpatialMarker[], label: string): SpatialMarker | undefined {
   const points: Array<[number, number]> = [];
-  for (const marker of markers) {
+  for (const marker of getRepresentativePointMarkers(markers)) {
     if (marker.categoryId !== 'road' || marker.label !== label) {
       continue;
     }
@@ -2238,21 +2244,14 @@ function buildFeedbackIssueUrl(query: string, locale: LocaleCode): string {
 }
 
 /** 群聊位置模糊化：只取最近的地名，不回传坐标；超过一定距离就不说具体地点。 */
-function findNearestPlaceLabel(
+export function findNearestPlaceLabel(
   location: { x: number; z: number },
-  markers: Array<{
-    label: string;
-    categoryId?: string;
-    geometry: { type: string; coordinates?: unknown };
-  }>,
+  markers: MapMarkerSnapshot['markers'],
 ): string | undefined {
   let nearestLabel: string | undefined;
   let nearestDistance = Number.POSITIVE_INFINITY;
-  for (const marker of markers) {
-    if (marker.geometry.type !== 'Point' || !Array.isArray(marker.geometry.coordinates)) {
-      continue;
-    }
-    const [x, z] = marker.geometry.coordinates as [number, number];
+  for (const marker of getRepresentativePointMarkers(markers)) {
+    const [x, z] = marker.geometry.coordinates;
     const category = marker.categoryId?.trim().toLowerCase();
     if (
       !Number.isFinite(x) ||

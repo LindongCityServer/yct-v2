@@ -3,6 +3,7 @@ import type {
   MapGeometry,
   MapMarkerSnapshot,
   MapNetworkDirection,
+  MapRoadRole,
   MapTravelMode,
   TransitFareQuote,
   TransitLineRouteMode,
@@ -317,8 +318,14 @@ export interface RoadRouteSegment {
   id: string;
   allowedModes: MapTravelMode[];
   direction: MapNetworkDirection;
+  /** 原始道路 POI，供地址绑定、导航和展示使用。 */
   roadId: string;
+  /** 图内独立子线，供路口投影和候选去重使用。 */
+  shapeId: string;
   roadLabel: string;
+  roadRole: MapRoadRole;
+  /** 开放双向单线保留旧步行接近/离开候选；复杂拓扑和车辆使用精确接入点。 */
+  allowsWalkingAccess: boolean;
   start: [number, number];
   startY: number;
   startIsRoadTerminus: boolean;
@@ -353,18 +360,10 @@ export interface RoadRouteInstructionSegment {
   roadId?: string;
 }
 
-export interface RoadConnectionCandidate {
-  distance: number;
-  leftCoordinate: [number, number];
-  leftRoadLabel: string;
-  leftSegmentId: string;
-  rightCoordinate: [number, number];
-  rightRoadLabel: string;
-  rightSegmentId: string;
-}
-
 export interface RoadAccessCandidate {
   allowedModes: MapTravelMode[];
+  /** 继承道路的开放双向单线步行接近/离开兼容行为。 */
+  allowsWalkingAccess?: boolean;
   coordinate: [number, number];
   direction: MapNetworkDirection;
   distanceToPoint: number;
@@ -440,7 +439,10 @@ export type PointMarker = LocalizedMapMarker & {
   geometry: Extract<MapMarkerSnapshot['markers'][number]['geometry'], { type: 'Point' }>;
 };
 
-export type LinearMarkerGeometry = Extract<MapGeometry, { type: 'MultiPoint' | 'LineString' }>;
+export type LinearMarkerGeometry = Extract<
+  MapGeometry,
+  { type: 'MultiPoint' | 'LineString' | 'MultiLineString' }
+>;
 
 export type EndpointGroupMarker = LocalizedMapMarker & {
   geometry: LinearMarkerGeometry;
