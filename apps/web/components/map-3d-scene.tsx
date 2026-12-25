@@ -1,6 +1,6 @@
 'use client';
 
-import type { MapMarkerSnapshot } from '@yct/contracts';
+import type { MapMarkerSnapshot, MapSignageSnapshot } from '@yct/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useI18n } from '../lib/client-i18n';
@@ -39,6 +39,15 @@ import {
 } from '../lib/map-poi-semantic-colors';
 import { getPoiLineShapeClosedCoordinates, getPoiLineShapes } from '../lib/map-poi-geometry-shapes';
 import { getFocusedPoiAccessPaths } from '../lib/poi-access-path';
+import {
+  getMapSignOpacity,
+  isMapSignWithinCullDistance,
+  shouldRenderMapSign,
+  getMapSignPlaneYawRadians,
+  getMapSignSceneY,
+  MAP_SIGN_CULL_DISTANCE,
+  MAP_SIGN_NEAR_DISTANCE,
+} from '../lib/map-signage-renderer';
 import {
   expandPointFamilyMarkers,
   getPointMarkerSourceId,
@@ -1273,6 +1282,7 @@ export interface Map3DViewController {
 
 interface Map3DViewProps {
   markers: MapMarkerSnapshot['markers'];
+  signage?: MapSignageSnapshot | null;
   areaColorByCategory: ReadonlyMap<string, string>;
   courtyardAreaIds: ReadonlySet<string>;
   focusedMarkerId: string | null;
@@ -1525,6 +1535,7 @@ function buildVolumeMesh(shape: Map3DShape): THREE.Mesh | null {
 
 export function Map3DView({
   markers,
+  signage = null,
   areaColorByCategory,
   courtyardAreaIds,
   focusedMarkerId,
@@ -1597,6 +1608,8 @@ export function Map3DView({
     () => new Map(markers.map((marker) => [marker.id, marker])),
     [markers],
   );
+  const signageRef = useRef(signage);
+  signageRef.current = signage;
 
   const shapes = useMemo(() => {
     const areas = markers.filter((marker) => isMap3DAreaGeometry(marker.geometry));
@@ -1747,6 +1760,8 @@ export function Map3DView({
     const routeTurnArrowNodes: THREE.Group[] = [];
     const volumeGroup = new THREE.Group();
     const labelGroup = new THREE.Group();
+    /** Published direction-sign planes, intentionally separate from POI labels and routes. */
+    const directionSignGroup = new THREE.Group();
     /** 悬停线性要素（道路/地铁线）时的路径高亮层，与常规线层分离便于整体重建。 */
     const hoverLineGroup = new THREE.Group();
     scene.add(
@@ -1756,6 +1771,7 @@ export function Map3DView({
       routeTurnGroup,
       volumeGroup,
       labelGroup,
+      directionSignGroup,
       hoverLineGroup,
     );
 
@@ -1840,12 +1856,116 @@ export function Map3DView({
     const textureLoader = new THREE.TextureLoader();
     textureLoader.setCrossOrigin('anonymous');
     const tileTextureCache = new Map<string, THREE.Texture | null>();
+    const signTextureCache = new Map<string, THREE.Texture | null>();
+    let renderedSignageRevision = -1;
 
     /**
      * 瓦片贴图烘焙：部分瓦片源（如「较新瓦片」）是带透明通道的图，2D 地图里透明区域会露出
      * 地图底色；3D 渲染器里地面材质走不透明通道，透明像素会被当成黑色不透明像素渲染，
      * 表现为黑块、边缘发黑。这里先把瓦片合成到「地面底色」上再上传，3D 里就能看到正确效果。
      */
+    const loadSignTexture = (url: string): THREE.Texture | null => {
+      const cached = signTextureCache.get(url);
+      if (cached !== undefined) return cached;
+      const texture = textureLoader.load(url, undefined, undefined, () => undefined);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.minFilter = THREE.LinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      signTextureCache.set(url, texture);
+      return texture;
+    };
+
+    const rebuildDirectionSigns = () => {
+      disposeGroup(directionSignGroup);
+      if (flatMode || !signageRef.current) return;
+      renderedSignageRevision = signageRef.current.revision;
+      const snapshot = signageRef.current;
+      const assetsById = new Map(snapshot.assets.map((asset) => [asset.id, asset]));
+      for (const placement of snapshot.placements) {
+        const asset = assetsById.get(placement.assetId);
+        if (!asset || placement.status !== 'published') continue;
+        const plane = new THREE.Mesh(
+          new THREE.PlaneGeometry(placement.widthBlocks, placement.heightBlocks),
+          new THREE.MeshBasicMaterial({
+            map: null,
+            transparent: true,
+            depthWrite: true,
+            side: THREE.DoubleSide,
+          }),
+        );
+        const sceneY = getMapSignSceneY(placement);
+        const yaw = getMapSignPlaneYawRadians(placement.yawDegrees);
+        plane.position.set(placement.x, sceneY, placement.z);
+        plane.rotation.y = yaw;
+        plane.userData.markerId = placement.markerId;
+        plane.userData.signageImageUrl = asset.imageUrl;
+        plane.userData.signagePlacementId = placement.id;
+        plane.renderOrder = 4;
+        directionSignGroup.add(plane);
+
+        const supportMaterial = new THREE.MeshStandardMaterial({
+          color: 0x68737b,
+          roughness: 0.78,
+        });
+        const supportHeight = Math.max(
+          placement.heightBlocks * 1.8,
+          sceneY + placement.heightBlocks * 0.5,
+        );
+        const pole = (x: number, z: number, height: number, radius = 0.13) => {
+          const mesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(radius, radius, Math.max(0.1, height), 6),
+            supportMaterial.clone(),
+          );
+          mesh.position.set(x, height / 2, z);
+          mesh.userData.signagePlacementId = placement.id;
+          mesh.userData.signageSupport = true;
+          directionSignGroup.add(mesh);
+        };
+        if (placement.mountKind === 'pole') {
+          pole(placement.x, placement.z, supportHeight);
+        } else if (placement.mountKind === 'wall') {
+          const wallStub = new THREE.Mesh(
+            new THREE.BoxGeometry(0.25, 0.25, 0.6),
+            supportMaterial.clone(),
+          );
+          wallStub.position.set(placement.x, sceneY, placement.z);
+          wallStub.userData.signagePlacementId = placement.id;
+          wallStub.userData.signageSupport = true;
+          wallStub.rotation.y = yaw;
+          directionSignGroup.add(wallStub);
+        } else if (placement.mountKind === 'cantilever') {
+          pole(
+            placement.x - Math.sin(yaw) * placement.widthBlocks * 0.42,
+            placement.z - Math.cos(yaw) * placement.widthBlocks * 0.42,
+            supportHeight,
+          );
+          const arm = new THREE.Mesh(
+            new THREE.BoxGeometry(placement.widthBlocks * 0.9, 0.16, 0.16),
+            supportMaterial.clone(),
+          );
+          arm.position.set(placement.x, sceneY + placement.heightBlocks * 0.55, placement.z);
+          arm.userData.signagePlacementId = placement.id;
+          arm.userData.signageSupport = true;
+          arm.rotation.y = yaw;
+          directionSignGroup.add(arm);
+        } else if (placement.mountKind === 'gantry') {
+          const offsetX = Math.cos(yaw) * placement.widthBlocks * 0.42;
+          const offsetZ = -Math.sin(yaw) * placement.widthBlocks * 0.42;
+          pole(placement.x - offsetX, placement.z - offsetZ, supportHeight);
+          pole(placement.x + offsetX, placement.z + offsetZ, supportHeight);
+          const beam = new THREE.Mesh(
+            new THREE.BoxGeometry(placement.widthBlocks * 1.05, 0.22, 0.22),
+            supportMaterial.clone(),
+          );
+          beam.position.set(placement.x, sceneY + placement.heightBlocks * 0.6, placement.z);
+          beam.userData.signagePlacementId = placement.id;
+          beam.userData.signageSupport = true;
+          beam.rotation.y = yaw;
+          directionSignGroup.add(beam);
+        }
+      }
+    };
+
     const bakeTileTexture = (image: CanvasImageSource): THREE.CanvasTexture | null => {
       const sourceWidth =
         (image as HTMLImageElement).naturalWidth || (image as HTMLImageElement).width || tileSize;
@@ -5889,6 +6009,24 @@ export function Map3DView({
         }
         return;
       }
+      const signHit = raycaster
+        .intersectObjects(directionSignGroup.children, false)
+        .find((hit) => Boolean(hit.object.userData.signageImageUrl));
+      const signPlacementId = signHit?.object.userData.signagePlacementId as string | undefined;
+      const signMarkerId = signPlacementId
+        ? signageRef.current?.placements.find((placement) => placement.id === signPlacementId)
+            ?.markerId
+        : undefined;
+      if (signMarkerId) {
+        const signMarker = markerByIdRef.current.get(signMarkerId);
+        if (signMarker) {
+          lastPickId = signMarker.id;
+          const [x, z] = getMap3DMarkerCenter(signMarker);
+          targetRef.current = { x, z };
+          onSelectMarkerRef.current(signMarker);
+          return;
+        }
+      }
       const hits = raycaster.intersectObjects(volumeGroup.children, false);
       let markerId = hits[0]?.object.userData.markerId as string | undefined;
       if (!markerId) {
@@ -7037,6 +7175,36 @@ export function Map3DView({
       // 可见跨度超过 5km 时：隐藏体块与院落色块（标签按高度 0 加载）。
       const viewSpan = 2 * currentView.distance * Math.tan((cameraFov * Math.PI) / 360);
       applyFarOutMode(viewSpan >= 5000);
+      directionSignGroup.visible = !flatMode && currentView.distance <= MAP_SIGN_NEAR_DISTANCE;
+      if (signageRef.current && signageRef.current.revision !== renderedSignageRevision)
+        rebuildDirectionSigns();
+      for (const child of directionSignGroup.children) {
+        const placementId = child.userData.signagePlacementId as string | undefined;
+        const placement = placementId
+          ? signageRef.current?.placements.find((item) => item.id === placementId)
+          : undefined;
+        child.visible = Boolean(
+          directionSignGroup.visible &&
+          placement &&
+          shouldRenderMapSign(placement, { flat: flatMode, distance: currentView.distance }) &&
+          isMapSignWithinCullDistance(placement, { x: currentView.x, z: currentView.z }),
+        );
+        if (child.visible && child instanceof THREE.Mesh) {
+          const opacity = getMapSignOpacity(currentView.distance);
+          const materials = Array.isArray(child.material) ? child.material : [child.material];
+          const imageUrl = child.userData.signageImageUrl as string | undefined;
+          if (imageUrl && child.userData.loadedSignageImageUrl !== imageUrl) {
+            const material = child.material as THREE.MeshBasicMaterial;
+            material.map = loadSignTexture(imageUrl);
+            material.needsUpdate = true;
+            child.userData.loadedSignageImageUrl = imageUrl;
+          }
+          for (const material of materials) {
+            material.transparent = opacity < 1 || material.transparent;
+            material.opacity = opacity;
+          }
+        }
+      }
       // 线条宽度按屏幕像素换算，缩放变化后需要重建几何；节流避免拖动时频繁重建。
       const now = performance.now();
       if (now - lastLineBuildAt > 240) {
@@ -7093,11 +7261,14 @@ export function Map3DView({
       canvas.removeEventListener('contextmenu', onContextMenu);
       for (const texture of tileTextureCache.values()) texture?.dispose();
       tileTextureCache.clear();
+      for (const texture of signTextureCache.values()) texture?.dispose();
+      signTextureCache.clear();
       disposeGroup(groundGroup);
       disposeGroup(lineGroup);
       disposeGroup(routeGroup);
       disposeGroup(routeTurnGroup);
       disposeGroup(volumeGroup);
+      disposeGroup(directionSignGroup);
       disposeGroup(hoverLineGroup);
       for (const set of labelSprites.values()) disposeLabelSet(set);
       labelSprites.clear();

@@ -455,6 +455,21 @@ export interface TileProviderSelectedPayload {
   reason: 'default' | 'mixed-content-risk' | 'admin-override' | 'profile-config';
 }
 
+export interface MapSignageUpdatedPayload {
+  revision: number;
+  assetCount: number;
+  placementCount: number;
+  junctionCount: number;
+  updatedBy: string;
+  updatedAt: ISODateTimeString;
+}
+
+export interface MapSignageAssetCreatedPayload {
+  assetId: string;
+  kind: 'place_direction' | 'exit_direction';
+  imageUrl: string;
+}
+
 export interface MapSpatialProfileUpdatedPayload {
   profile: MapSpatialProfile;
   changedFields: Array<
@@ -1486,6 +1501,8 @@ export type YctEventPayloadMap = {
   TransitModeProfileUpdated: TransitModeProfileUpdatedPayload;
   TileProviderSelected: TileProviderSelectedPayload;
   MapSpatialProfileUpdated: MapSpatialProfileUpdatedPayload;
+  MapSignageUpdated: MapSignageUpdatedPayload;
+  MapSignageAssetCreated: MapSignageAssetCreatedPayload;
   RoutingTopologyInvalidated: RoutingTopologyInvalidatedPayload;
   MapShareLinkCreated: MapShareLinkCreatedPayload;
   AdministrativeAreaCreated: AdministrativeAreaCreatedPayload;

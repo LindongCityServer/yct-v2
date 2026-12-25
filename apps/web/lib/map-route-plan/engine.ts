@@ -482,16 +482,20 @@ export function buildRoutePlanOptions(input: {
       taxiOptionKeys.add(taxiOptionKey);
       acceptedTaxiSegments.push(taxiRoute.taxiSegments);
 
-      // 车辆巡航速度为最高限速的 90%，规划用时按这个速度计算移动时间。
       const taxiCruiseSpeedKmh = input.defaultDrivingSpeedKmh * 0.9;
-      const drivingSpeedBlocksPerMinute = Math.max(1, (taxiCruiseSpeedKmh * 1000) / 60);
-      const taxiMinutes = estimateVehicleRouteMinutes(
-        taxiRoute.taxiDistance,
-        taxiCruiseSpeedKmh,
+      const taxiMinutes = estimateTaxiSegmentsMinutes(
+        taxiRoute.taxiSegments,
+        input.defaultDrivingSpeedKmh,
         drivingRoute.junctionCount,
         input.roadTiming?.taxiJunctionDelaySeconds ?? 8,
         estimateTaxiTurnSlowdownSeconds(taxiRoute.taxiSegments),
       );
+      const distanceWeightedLimitKmh = getDistanceWeightedSpeedLimitKmh(
+        taxiRoute.taxiSegments,
+        input.defaultDrivingSpeedKmh,
+      );
+      const distanceWeightedCruiseSpeedKmh = distanceWeightedLimitKmh * 0.9;
+      const navigationBlocksPerMinute = Math.max(1, (distanceWeightedCruiseSpeedKmh * 1000) / 60);
       const taxiAccessMinutes = estimateRouteMinutes(taxiRoute.walkingDistance, 72);
       options.push({
         id:
@@ -536,7 +540,7 @@ export function buildRoutePlanOptions(input: {
               taxiRoute.taxiSegments,
               input.t,
               'taxi',
-              drivingSpeedBlocksPerMinute,
+              navigationBlocksPerMinute,
             ),
           ),
           ...createTaxiRoadAccessSteps(taxiRoute.destinationWalkDistance, 'destination', input.t),
@@ -546,10 +550,10 @@ export function buildRoutePlanOptions(input: {
           ),
         ],
         note: input.t('map.route.taxiNote', {
-          speed: Math.round(input.defaultDrivingSpeedKmh),
+          speed: Math.round(distanceWeightedLimitKmh),
         }),
         navigation: buildTaxiNavigationPlan({
-          defaultDrivingSpeedKmh: input.defaultDrivingSpeedKmh,
+          defaultDrivingSpeedKmh: distanceWeightedLimitKmh,
           destinationWalkDistance: taxiRoute.destinationWalkDistance,
           destinationWalkSegments: taxiRoute.destinationWalkSegments,
           draft,
@@ -1616,6 +1620,8 @@ export function buildRoadRouteGraph(
         kind: 'road',
         label: segment.roadLabel,
         roadId: segment.roadId,
+        roadShapeId: segment.shapeId,
+        speedLimitKmh: segment.speedLimitKmh,
         reverseLabel: segment.roadLabel,
       });
     }
@@ -1716,6 +1722,8 @@ function addRoadRouteGraphEdge(
     kind: 'connection' | 'road';
     label: string;
     roadId?: string;
+    roadShapeId?: string;
+    speedLimitKmh?: number;
     reverseLabel?: string;
   },
 ) {
@@ -1727,6 +1735,8 @@ function addRoadRouteGraphEdge(
       kind: input.kind,
       label: input.label,
       roadId: input.roadId,
+      roadShapeId: input.roadShapeId,
+      speedLimitKmh: input.speedLimitKmh,
       to: to.id,
     });
   }
@@ -1738,6 +1748,8 @@ function addRoadRouteGraphEdge(
       kind: input.kind,
       label: input.reverseLabel ?? input.label,
       roadId: input.roadId,
+      roadShapeId: input.roadShapeId,
+      speedLimitKmh: input.speedLimitKmh,
       to: from.id,
     });
   }
@@ -1858,6 +1870,8 @@ function findRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
 
@@ -1990,6 +2004,8 @@ function findPenalizedRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
 
@@ -2128,6 +2144,8 @@ function findFewestSegmentRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
   return { coordinates, distance, nodes, segments };
@@ -2261,6 +2279,8 @@ function findFewerTurnRoadRoutePath(
       kind: edge.kind,
       label: edge.label,
       roadId: edge.roadId,
+      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
+      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
     });
   }
 
@@ -2327,6 +2347,7 @@ function buildRoadRouteStepDetails(
     kind: RoadRouteInstructionSegment['kind'];
     start: [number, number];
     vector: [number, number];
+    speedLimitKmh: number;
   }> = [];
 
   for (const segment of segments) {
@@ -2346,10 +2367,12 @@ function buildRoadRouteStepDetails(
     }
 
     const vector: [number, number] = [end[0] - start[0], end[1] - start[1]];
+    const segmentSpeedLimitKmh = segment.speedLimitKmh ?? (blocksPerMinute * 60) / 1000;
     const lastGroup = groups.at(-1);
     if (
       lastGroup &&
       lastGroup.label === segment.label &&
+      lastGroup.speedLimitKmh === segmentSpeedLimitKmh &&
       ((lastGroup.kind === 'road' && segment.kind === 'road') ||
         (lastGroup.kind === 'connection' && segment.kind === 'road'))
     ) {
@@ -2364,6 +2387,7 @@ function buildRoadRouteStepDetails(
         kind: segment.kind,
         label: segment.label,
         start,
+        speedLimitKmh: segmentSpeedLimitKmh,
         vector,
       });
     }
@@ -2381,7 +2405,7 @@ function buildRoadRouteStepDetails(
         estimateRouteMinutes(
           group.distance,
           travelMode === 'taxi'
-            ? blocksPerMinute
+            ? Math.max(1, (group.speedLimitKmh * 1000) / 60)
             : group.kind === 'road' || group.kind === 'connection'
               ? 64
               : 72,
@@ -3500,10 +3524,18 @@ function buildTaxiNavigationPlan(input: {
     coordinates: segment.coordinates,
     roadId: segment.roadId,
   }));
-  const speedBlocksPerMinute = Math.max(1, (input.defaultDrivingSpeedKmh * 1000) / 60);
   const taxiDurationSeconds =
-    (Math.max(0, input.taxiDistance) / speedBlocksPerMinute) * 60 +
-    Math.max(0, input.junctionCount) * Math.max(0, input.taxiJunctionDelaySeconds);
+    estimateTaxiSegmentsMinutes(
+      input.taxiSegments,
+      input.defaultDrivingSpeedKmh,
+      input.junctionCount,
+      input.taxiJunctionDelaySeconds,
+      0,
+    ) * 60;
+  const taxiLegCruiseSpeedKmh = getDistanceWeightedSpeedLimitKmh(
+    input.taxiSegments,
+    input.defaultDrivingSpeedKmh,
+  );
   const taxiLeg = buildNavigationLeg({
     durationSeconds: taxiDurationSeconds,
     endLabel: hasDestinationWalk ? dropoffLabel : input.draft.destinationLabel,
@@ -3514,7 +3546,7 @@ function buildTaxiNavigationPlan(input: {
     quality: 'road',
     roadGraph: input.roadGraph,
     segments: input.taxiSegments,
-    speedLimitKmh: input.defaultDrivingSpeedKmh,
+    speedLimitKmh: taxiLegCruiseSpeedKmh,
     startLabel: hasOriginWalk ? pickupLabel : input.draft.originLabel,
     t: input.t,
     terminalKind: hasDestinationWalk ? 'dropoff' : 'arrive',
@@ -7111,6 +7143,44 @@ export function estimateVehicleRouteMinutes(
   const junctionMinutes = (Math.max(0, junctionCount) * Math.max(0, junctionDelaySeconds)) / 60;
   const slowdownMinutes = Math.max(0, extraSlowdownSeconds) / 60;
   return Math.max(1, Math.round(movingMinutes + junctionMinutes + slowdownMinutes));
+}
+
+function estimateTaxiSegmentsMinutes(
+  segments: readonly RoadRouteInstructionSegment[],
+  defaultSpeedKmh: number,
+  junctionCount: number,
+  junctionDelaySeconds: number,
+  extraSlowdownSeconds: number,
+): number {
+  const movingMinutes = segments.reduce((total, segment) => {
+    if (segment.kind !== 'road') return total;
+    const distance = getCoordinateChainDistance(segment.coordinates);
+    const speedKmh = (segment.speedLimitKmh ?? defaultSpeedKmh) * 0.9;
+    return total + distance / Math.max(1, (speedKmh * 1000) / 60);
+  }, 0);
+  const junctionMinutes = (Math.max(0, junctionCount) * Math.max(0, junctionDelaySeconds)) / 60;
+  return Math.max(
+    1,
+    Math.round(movingMinutes + junctionMinutes + Math.max(0, extraSlowdownSeconds) / 60),
+  );
+}
+
+function getDistanceWeightedSpeedLimitKmh(
+  segments: readonly RoadRouteInstructionSegment[],
+  defaultSpeedKmh: number,
+): number {
+  let totalDistance = 0;
+  let weightedDistance = 0;
+  for (const segment of segments) {
+    if (segment.kind !== 'road') continue;
+    const distance = getCoordinateChainDistance(segment.coordinates);
+    const speed = segment.speedLimitKmh ?? defaultSpeedKmh;
+    totalDistance += distance;
+    weightedDistance += distance / Math.max(1, speed);
+  }
+  return totalDistance > 0 && weightedDistance > 0
+    ? totalDistance / weightedDistance
+    : defaultSpeedKmh;
 }
 
 function estimateResolvedWalkRouteMinutes(route: ResolvedWalkRoute): number {

@@ -21,11 +21,13 @@ export type PoiLineGeometry = Extract<MapGeometry, { type: 'LineString' | 'Multi
 
 export interface PoiLineShapeView {
   index: number;
+  id: string;
   coordinates: PoiLineCoordinate[];
   meta: MapLineShapeMeta;
   direction: MapNetworkDirection;
   isLoop: boolean;
   roadRole: MapRoadRole;
+  speedLimitKmh?: number;
   /** 与该线坐标一一对应的 Y；整体缺省时为 undefined。 */
   coordinateYs?: Array<number | null>;
 }
@@ -125,11 +127,13 @@ export function getPoiLineShapes(
     coordinateOffset += coordinates.length;
     return {
       index,
+      id: meta.id ?? `legacy-line-${index}`,
       coordinates,
       meta,
       direction: meta.direction ?? fallbackDirection,
       isLoop: isPoiLineShapeLoop(coordinates, meta),
       roadRole: meta.roadRole ?? 'main',
+      speedLimitKmh: meta.speedLimitKmh,
       coordinateYs,
     };
   });

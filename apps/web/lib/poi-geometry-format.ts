@@ -64,11 +64,20 @@ function normalizeLine(coordinates: Array<[number, number]>, meta?: MapLineShape
   const isLoop = end < coordinates.length || meta?.isLoop;
   return {
     coordinates: coordinates.slice(0, end),
-    meta: { ...meta, ...(isLoop ? { isLoop: true } : {}) },
+    meta: {
+      id: meta?.id ?? createStableLineShapeId(),
+      ...meta,
+      ...(isLoop ? { isLoop: true } : {}),
+    },
   };
 }
 
 /** 新保存/编辑的 POI 统一写入 Multi*，旧单形状仍在读取侧兼容。 */
+function createStableLineShapeId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return `roadshape_${crypto.randomUUID()}`;
+  return `roadshape_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+}
+
 export function upgradePoiGeometryToMultiShapes(geometry: MapGeometry): MapGeometry {
   switch (geometry.type) {
     case 'Point':

@@ -67,6 +67,8 @@ export interface RuntimeConfig {
   mapMarkerPublicSnapshotStorePath: string;
   mapShareLinkStorePath: string;
   mapSpatialProfileStorePath: string;
+  mapSignageStorePath: string;
+  mapSignageImageDir: string;
   administrativeAreaStorePath: string;
   playerLocationStorePath: string;
   /** 导航实时位置窄接口的短 single-flight 缓存（毫秒）；0 表示不缓存同步结果，仍合并并发请求。 */
@@ -363,6 +365,14 @@ export function readRuntimeConfig(): RuntimeConfig {
     mapSpatialProfileStorePath: resolveRuntimePath(
       process.env.YCT_MAP_SPATIAL_PROFILE_STORE_PATH,
       '.yct-data/map-spatial-profile-store.json',
+    ),
+    mapSignageStorePath: resolveRuntimePath(
+      process.env.YCT_MAP_SIGNAGE_STORE_PATH,
+      '.yct-data/map-signage-store.json',
+    ),
+    mapSignageImageDir: resolveRuntimePath(
+      process.env.YCT_MAP_SIGNAGE_IMAGE_DIR,
+      '.yct-data/map-signage-images',
     ),
     administrativeAreaStorePath: resolveRuntimePath(
       process.env.YCT_ADMINISTRATIVE_AREA_STORE_PATH,

@@ -266,6 +266,7 @@ import type {
   Map3DViewController,
   Map3DRoutePlanOverlay,
 } from './map-3d-scene';
+import type { MapSignageSnapshot } from '@yct/contracts';
 import { Button, ButtonLink, IconButton } from './ui/button';
 import { EmptyState } from './ui/status';
 import { SearchField } from './ui/field';
@@ -275,6 +276,11 @@ interface MarkerResponse {
   meta: ApiMeta;
   snapshot: MapMarkerSnapshot;
   iconBaseUrl?: string;
+}
+
+interface MapSignageResponse {
+  meta?: ApiMeta;
+  snapshot?: MapSignageSnapshot;
 }
 
 interface PlayerLocationResponse {
@@ -985,6 +991,7 @@ export function MapStage() {
     linearFeaturesVisible: boolean;
   } | null>(null);
   const [markerResponse, setMarkerResponse] = useState<MarkerResponse | null>(null);
+  const [signageResponse, setSignageResponse] = useState<MapSignageResponse | null>(null);
   const [playerLocationResponse, setPlayerLocationResponse] =
     useState<PlayerLocationResponse | null>(null);
   const [transitOverview, setTransitOverview] = useState<TransitOverviewResponse | null>(null);
@@ -1411,26 +1418,36 @@ export function MapStage() {
       setLoadStatus('loading');
 
       try {
-        const [tileResult, markerResult, categoryResult, spatialProfileResult, areaResult] =
-          await Promise.all([
-            fetch(appPath('/api/map/tile-providers'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }),
-            fetch(appPath('/api/map/markers'), { cache: 'no-store', signal: controller.signal }),
-            fetch(appPath('/api/map/poi-categories'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }),
-            fetch(appPath('/api/map/spatial-profile'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }).catch(() => null),
-            fetch(appPath('/api/map/administrative-areas'), {
-              cache: 'no-store',
-              signal: controller.signal,
-            }).catch(() => null),
-          ]);
+        const [
+          tileResult,
+          markerResult,
+          categoryResult,
+          spatialProfileResult,
+          areaResult,
+          signageResult,
+        ] = await Promise.all([
+          fetch(appPath('/api/map/tile-providers'), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }),
+          fetch(appPath('/api/map/markers'), { cache: 'no-store', signal: controller.signal }),
+          fetch(appPath('/api/map/poi-categories'), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }),
+          fetch(appPath('/api/map/spatial-profile'), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }).catch(() => null),
+          fetch(appPath('/api/map/administrative-areas'), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }).catch(() => null),
+          fetch(appPath('/api/map/signage'), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }).catch(() => null),
+        ]);
 
         const tileData = (await tileResult.json()) as ApiListResponse<TileProviderDescriptor>;
         const markerData = (await markerResult.json()) as MarkerResponse;
@@ -1441,12 +1458,16 @@ export function MapStage() {
         const areaData = areaResult
           ? ((await areaResult.json().catch(() => ({}))) as AdministrativeAreaResponse)
           : {};
+        const signageData = signageResult
+          ? ((await signageResult.json().catch(() => ({}))) as MapSignageResponse)
+          : {};
 
         if (!cancelled) {
           setTileResponse(tileData);
           setMarkerResponse(
             markerResult.ok && Array.isArray(markerData.snapshot?.markers) ? markerData : null,
           );
+          setSignageResponse(signageData.snapshot ? signageData : null);
           setCategoryResponse(categoryData);
           setMapSpatialProfile(spatialProfileData.profile ?? null);
           setAdministrativeAreas(areaData.items ?? []);
@@ -6972,6 +6993,11 @@ export function MapStage() {
             // 除非用户显式勾选「叠加当前数据」。否则 3D 平视层会盖住历史瓦片，
             // 看起来像历史地图没有加载。
             markers={activeHistoryVersion && !historyOverlaysFromCurrentData ? [] : markerSnapshot}
+            signage={
+              activeHistoryVersion && !historyOverlaysFromCurrentData
+                ? null
+                : (signageResponse?.snapshot ?? null)
+            }
             onClose={() => {
               setMap3dEnabled(false);
               setMap3dSuppressed(true);

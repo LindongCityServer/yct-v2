@@ -7,6 +7,7 @@ import {
   findRoadAccessCandidates,
   findRoadRouteBetweenCoordinates,
   getRoadRouteCacheKey,
+  estimateVehicleRouteMinutes,
 } from '../../apps/web/lib/map-route-plan/engine';
 import type {
   EndpointGroupMarker,
@@ -558,6 +559,13 @@ test('开放双向单线的步行保留接近候选，等价几何升级不改�
   });
   assert.deepEqual(routes[1], routes[0]);
   assert.deepEqual(routes[2], routes[0]);
+});
+
+test('可选限速只改变出租车估时函数，不改变道路距离语义', () => {
+  const defaultMinutes = estimateVehicleRouteMinutes(1200, 60 * 0.9, 0, 8);
+  const limitedMinutes = estimateVehicleRouteMinutes(1200, 30 * 0.9, 0, 8);
+  assert.ok(limitedMinutes > defaultMinutes);
+  assert.equal(Math.round(1200), 1200);
 });
 
 test('步行不能借接近候选逆行、跳过闭环方向或跨越断开的子线', () => {

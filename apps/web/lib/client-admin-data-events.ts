@@ -10,6 +10,7 @@ export type AdminDataResource =
   | 'audit'
   | 'administrative-areas'
   | 'map-settings'
+  | 'map-signage'
   | 'admin-api-tokens';
 
 export type AdminDataChangedReason =

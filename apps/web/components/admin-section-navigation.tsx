@@ -57,6 +57,12 @@ const adminEntries = [
     description: '维护主世界、默认高度和道路规划基础参数。',
   },
   {
+    path: '/admin/map-signage',
+    icon: 'signpost',
+    title: '方向标志与路口',
+    description: '管理地点方向标志、出口方向标志和路口进口车道。',
+  },
+  {
     path: '/admin/map-areas',
     icon: 'account_tree',
     title: '行政区划',

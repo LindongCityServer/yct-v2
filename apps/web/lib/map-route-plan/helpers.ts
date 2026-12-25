@@ -139,11 +139,14 @@ export function buildRoadGraphBase(
       geometry.type === 'MultiPoint'
         ? [
             {
+              id: `legacy-line-0`,
+              meta: {},
               coordinates: getRoadTraceCoordinates(marker),
               coordinateYs: spatial?.coordinateY,
               direction: spatial?.direction ?? 'both',
               isLoop: false,
               roadRole: 'main' as const,
+              speedLimitKmh: undefined,
               index: 0,
             },
           ]
@@ -153,7 +156,7 @@ export function buildRoadGraphBase(
         ? new Map(geometry.coordinates.map((point, index) => [point, spatial.coordinateY?.[index]]))
         : undefined;
     for (const shape of shapes) {
-      const shapeId = JSON.stringify([marker.id, shape.index]);
+      const shapeId = JSON.stringify([marker.id, shape.id]);
       const points: RoadRouteNode[] = [];
       shape.coordinates.forEach((coordinate, index) => {
         const previous = points.at(-1)?.coordinate;
@@ -190,6 +193,7 @@ export function buildRoadGraphBase(
           allowedModes,
           direction: shape.direction,
           roadRole: shape.roadRole,
+          speedLimitKmh: shape.meta.speedLimitKmh,
           allowsWalkingAccess: shapes.length === 1 && !loop && shape.direction === 'both',
           verticalConnector,
           start: start.coordinate,
