@@ -10,6 +10,7 @@
  * `getGeometryRepresentativeCoordinate` 的列表/标签语义保持一致。
  */
 import type { MapGeometry, MapMarkerSnapshot } from '@yct/contracts';
+import { isPointFamilyMarker } from './map-point-markers';
 import { getGeometryRepresentativeCoordinate } from './map-geometry-coordinate';
 import type { TransitLineStopSummary, TransitLineSummary } from './legacy-transit';
 import {
@@ -76,8 +77,13 @@ function isTransitStationGeometry(geometry: MapGeometry): boolean {
 
 /** 读取站点标记的代表坐标；非点标记用包围盒中心，语义同 `getMap3DMarkerCenter`。 */
 export function getTransitStationMarkerCoordinate(
-  marker: Pick<TransitStationMarker, 'geometry'>,
+  marker: Pick<TransitStationMarker, 'geometry'> & Partial<TransitStationMarker>,
 ): [number, number] | undefined {
+  if (marker.geometry.type === 'MultiPoint') {
+    return isPointFamilyMarker({ id: '', label: '', ...marker })
+      ? marker.geometry.coordinates[0]
+      : undefined;
+  }
   if (!isTransitStationGeometry(marker.geometry)) {
     return undefined;
   }
@@ -178,8 +184,8 @@ function compareStationMarkerPreference(
   left: TransitStationMarker,
   right: TransitStationMarker,
 ): number {
-  const leftIsPoint = left.geometry.type === 'Point';
-  const rightIsPoint = right.geometry.type === 'Point';
+  const leftIsPoint = isPointFamilyMarker(left);
+  const rightIsPoint = isPointFamilyMarker(right);
   if (leftIsPoint !== rightIsPoint) {
     return leftIsPoint ? -1 : 1;
   }

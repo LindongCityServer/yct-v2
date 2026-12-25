@@ -4,7 +4,8 @@ import {
   getCoordinateChainDistance,
   getGeometryCoordinates,
 } from '../map-spatial';
-import { orderMapRoadCoordinates } from '../map-road-geometry';
+import { collectMapRoadConnectionProjections, orderMapRoadCoordinates } from '../map-road-geometry';
+import { getPoiLineShapeClosedCoordinates, getPoiLineShapes } from '../map-poi-geometry-shapes';
 import { getTransitStopLocationMarkerIdsForDirection } from '../transit-stop-location';
 import {
   isTransitLineDirectionIncluded,
@@ -14,6 +15,8 @@ import { getTransitStationNameMatchKeys } from '../transit-station-detail-match'
 import type {
   CenterableMarker,
   RegionGeometry,
+  RoadRouteNode,
+  RoadRouteSegment,
   TransitLineStopForMap,
   TransitOverviewLine,
 } from './types';
@@ -91,8 +94,14 @@ export function getMarkerCenter(marker: CenterableMarker): [number, number] | un
 export function getRoadTraceCoordinates(marker: {
   geometry: MapGeometry;
 }): Array<[number, number]> {
-  if (marker.geometry.type === 'LineString') {
-    return marker.geometry.coordinates;
+  if (marker.geometry.type === 'LineString' || marker.geometry.type === 'MultiLineString') {
+    return (
+      getPoiLineShapes(marker.geometry)
+        .map((shape) => getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta))
+        .sort(
+          (left, right) => getCoordinateChainDistance(right) - getCoordinateChainDistance(left),
+        )[0] ?? []
+    );
   }
   const coordinates = getGeometryCoordinates(marker.geometry);
   if (coordinates.length < 3) {
@@ -101,6 +110,137 @@ export function getRoadTraceCoordinates(marker: {
   const ordered = orderMapRoadCoordinates(coordinates);
   const orderedDistance = getCoordinateChainDistance(ordered);
   return orderedDistance < getCoordinateChainDistance(coordinates) * 0.98 ? ordered : coordinates;
+}
+
+/** 两种路由共用的原始路段。只有检测路口时按子线分组，不能把子线 ID 当成 POI ID。 */
+export function buildRoadGraphBase(
+  markers: MapMarkerSnapshot['markers'],
+  defaultY: number,
+  verticalTolerance: number,
+  junctionSnapTolerance: number,
+  worldId?: string,
+) {
+  const nodes: RoadRouteNode[] = [];
+  const segments: RoadRouteSegment[] = [];
+  for (const marker of markers) {
+    if (worldId && marker.spatial?.worldId && marker.spatial.worldId !== worldId) continue;
+    const { geometry, spatial } = marker;
+    const allowedModes: RoadRouteSegment['allowedModes'] = spatial?.allowedModes
+      ? [...new Set(spatial.allowedModes)]
+      : spatial?.networkKind === 'pedestrian' || marker.categoryId === 'pedestrian-path'
+        ? ['walk']
+        : ['walk', 'taxi', 'bus', 'coach'];
+    if (!allowedModes.length) continue;
+    const verticalConnector = Boolean(spatial?.verticalConnectorKind);
+    const roadLabel = formatMarkerDisplayName(marker.label);
+    const fallbackY = spatial?.defaultY ?? defaultY;
+    // 旧道路点组沿用原先的走向推断；重排时高度跟随原坐标，不能按重排后的下标取值。
+    const shapes =
+      geometry.type === 'MultiPoint'
+        ? [
+            {
+              coordinates: getRoadTraceCoordinates(marker),
+              coordinateYs: spatial?.coordinateY,
+              direction: spatial?.direction ?? 'both',
+              isLoop: false,
+              roadRole: 'main' as const,
+              index: 0,
+            },
+          ]
+        : getPoiLineShapes(geometry, spatial);
+    const legacyYs =
+      geometry.type === 'MultiPoint' && spatial?.coordinateY
+        ? new Map(geometry.coordinates.map((point, index) => [point, spatial.coordinateY?.[index]]))
+        : undefined;
+    for (const shape of shapes) {
+      const shapeId = JSON.stringify([marker.id, shape.index]);
+      const points: RoadRouteNode[] = [];
+      shape.coordinates.forEach((coordinate, index) => {
+        const previous = points.at(-1)?.coordinate;
+        if (previous && previous[0] === coordinate[0] && previous[1] === coordinate[1]) return;
+        const y = legacyYs ? legacyYs.get(coordinate) : shape.coordinateYs?.[index];
+        points.push({
+          id: `${shapeId}:${index}`,
+          roadId: marker.id,
+          roadLabel,
+          coordinate,
+          y: y ?? fallbackY,
+        });
+      });
+      const first = points[0];
+      const last = points.at(-1);
+      if (!first || !last || points.length < 2) continue;
+      // 旧线可能显式重复首点。闭合边必须回到原节点（包括其高度），而非同坐标的新节点。
+      const repeated =
+        first.coordinate[0] === last.coordinate[0] && first.coordinate[1] === last.coordinate[1];
+      const loop = shape.isLoop || repeated;
+      if (repeated) points.pop();
+      if (loop && new Set(points.map((point) => point.coordinate.join(','))).size < 3) continue;
+      nodes.push(...points);
+      if (loop) points.push(first);
+      for (let index = 1; index < points.length; index += 1) {
+        const start = points[index - 1]!;
+        const end = points[index]!;
+        if (!verticalConnector && Math.abs(start.y - end.y) > verticalTolerance) continue;
+        segments.push({
+          id: `${shapeId}:${index - 1}`,
+          shapeId,
+          roadId: marker.id,
+          roadLabel,
+          allowedModes,
+          direction: shape.direction,
+          roadRole: shape.roadRole,
+          allowsWalkingAccess: shapes.length === 1 && !loop && shape.direction === 'both',
+          verticalConnector,
+          start: start.coordinate,
+          startY: start.y,
+          startNodeId: start.id,
+          startIsRoadTerminus: !loop && index === 1,
+          end: end.coordinate,
+          endY: end.y,
+          endNodeId: end.id,
+          endIsRoadTerminus: !loop && index === points.length - 1,
+        });
+      }
+    }
+  }
+  if (nodes.length < 2 || nodes.length > 1200) return undefined;
+  const connections = collectMapRoadConnectionProjections(
+    segments.map((segment) => ({ ...segment, roadId: segment.shapeId })),
+    junctionSnapTolerance,
+  );
+  // 同一子线也可能自交或再次经过已有节点。只补真实交点，不在相邻折线段之间推断吸附。
+  const segmentsByShape = new Map<string, RoadRouteSegment[]>();
+  for (const segment of segments) {
+    const group = segmentsByShape.get(segment.shapeId) ?? [];
+    group.push(segment);
+    segmentsByShape.set(segment.shapeId, group);
+  }
+  for (const group of segmentsByShape.values()) {
+    const byId = new Map(group.map((segment) => [segment.id, segment]));
+    connections.push(
+      ...collectMapRoadConnectionProjections(
+        group.map((segment) => ({ ...segment, roadId: segment.id })),
+        0,
+      ).filter((candidate) => {
+        const left = byId.get(candidate.leftSegmentId)!;
+        const right = byId.get(candidate.rightSegmentId)!;
+        return (
+          left.startNodeId !== right.startNodeId &&
+          left.startNodeId !== right.endNodeId &&
+          left.endNodeId !== right.startNodeId &&
+          left.endNodeId !== right.endNodeId
+        );
+      }),
+    );
+  }
+  return { nodes, segments, connections };
+}
+
+/** 控制点已经落在道路上时，不允许从另一处接入来绕过单行限制或跨越断路。 */
+export function preferExactRoadAccess<T extends { distanceToPoint: number }>(candidates: T[]): T[] {
+  const exact = candidates.filter((candidate) => candidate.distanceToPoint <= 0.01);
+  return exact.length ? exact : candidates;
 }
 
 export function getDirectionalLineStops(

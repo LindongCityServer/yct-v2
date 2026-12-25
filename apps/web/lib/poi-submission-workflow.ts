@@ -25,6 +25,8 @@ import { listPoiSubmissionImageReviews } from './poi-submission-image-review-sto
 import { listPoiConflictDecisions } from './poi-conflict-decision-store';
 import { ensureRoutingTopologyInvalidationListenersRegistered } from './routing-topology-invalidation-listeners';
 import { ensureTransitCacheInvalidationListenersRegistered } from './transit-cache-invalidation-listeners';
+import { validatePoiAccessPath } from './poi-access-path-validation';
+import { upgradePoiGeometryAndSpatial } from './poi-geometry-format';
 
 ensureAdminActivityNotificationListenersRegistered();
 ensureRoutingTopologyInvalidationListenersRegistered();
@@ -58,6 +60,7 @@ export async function submitPublicPoi(input: {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
   actorId: string;
 }): Promise<PoiSubmissionActionResult> {
@@ -80,6 +83,7 @@ export async function createPoiSubmissionByAdmin(input: {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
   actorId: string;
   asDraft?: boolean;
@@ -103,11 +107,15 @@ async function createSubmittedPoi(input: {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
   actorId: string;
   actorType: 'admin' | 'user';
   asDraft?: boolean;
 }): Promise<PoiSubmissionActionResult> {
+  const { geometry, spatial } = upgradePoiGeometryAndSpatial(input.geometry, input.spatial);
+  const invalidPath = await validatePoiAccessPath({ ...input, geometry });
+  if (invalidPath) return invalidPath;
   const draft = await createLocalPoiSubmission({
     title: input.title,
     categoryId: input.categoryId,
@@ -116,14 +124,15 @@ async function createSubmittedPoi(input: {
     href: input.href,
     imageUrls: normalizePoiImageUrls(input.imageUrls, input.imageUrl),
     imageUrl: normalizePoiImageUrls(input.imageUrls, input.imageUrl)?.[0],
-    geometry: input.geometry,
-    spatial: input.spatial,
+    geometry,
+    spatial,
     parentMarkerId: normalizeOptionalText(input.parentMarkerId),
     floorLabel: normalizeOptionalText(input.floorLabel),
     boundRegionMarkerIds: normalizeIdList(input.boundRegionMarkerIds),
     openingHours: normalizeOptionalText(input.openingHours),
     address: normalizeOptionalText(input.address),
     addressRoadMarkerId: normalizeOptionalText(input.addressRoadMarkerId),
+    accessPathMarkerId: normalizeOptionalText(input.accessPathMarkerId),
     facilities: normalizePoiFacilities(input.facilities),
     visibility: input.asDraft ? 'private' : 'public_pending_review',
     actorId: input.actorId,
@@ -169,6 +178,7 @@ async function createSubmittedPoi(input: {
         openingHours: submitted.openingHours,
         address: submitted.address,
         addressRoadMarkerId: submitted.addressRoadMarkerId,
+        accessPathMarkerId: submitted.accessPathMarkerId,
         facilities: submitted.facilities,
       },
     );
@@ -240,6 +250,7 @@ export async function updatePoiSubmissionByAdmin(input: {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
 }): Promise<PoiSubmissionActionResult> {
   const submission = await findLocalPoiSubmission(input.poiId);
@@ -265,6 +276,10 @@ export async function updatePoiSubmissionByAdmin(input: {
     input.imageUrls === undefined && input.imageUrl === undefined
       ? normalizePoiImageUrls(submission.imageUrls, submission.imageUrl)
       : normalizePoiImageUrls(input.imageUrls, input.imageUrl);
+  const upgraded = upgradePoiGeometryAndSpatial(
+    input.geometry ?? submission.geometry,
+    input.spatial ?? (input.geometry ? undefined : submission.spatial),
+  );
   const patch = {
     title: input.title.trim(),
     categoryId: input.categoryId.trim(),
@@ -273,17 +288,20 @@ export async function updatePoiSubmissionByAdmin(input: {
     href: normalizeOptionalText(input.href),
     imageUrls,
     imageUrl: imageUrls?.[0],
-    geometry: input.geometry ?? submission.geometry,
-    spatial: input.spatial,
+    geometry: upgraded.geometry,
+    spatial: upgraded.spatial,
     parentMarkerId: normalizeOptionalText(input.parentMarkerId),
     floorLabel: normalizeOptionalText(input.floorLabel),
     boundRegionMarkerIds: normalizeIdList(input.boundRegionMarkerIds),
     openingHours: normalizeOptionalText(input.openingHours),
     address: normalizeOptionalText(input.address),
     addressRoadMarkerId: normalizeOptionalText(input.addressRoadMarkerId),
+    accessPathMarkerId: normalizeOptionalText(input.accessPathMarkerId),
     facilities: normalizePoiFacilities(input.facilities),
   };
 
+  const invalidPath = await validatePoiAccessPath({ ...patch, id: 'poi-' + submission.id });
+  if (invalidPath) return invalidPath;
   const changedFields = getChangedPoiSubmissionFields(submission, patch);
   if (changedFields.length === 0) {
     return { ok: true, submission };
@@ -368,6 +386,7 @@ export async function submitPoiSubmissionByAdmin(input: {
         openingHours: updated.openingHours,
         address: updated.address,
         addressRoadMarkerId: updated.addressRoadMarkerId,
+        accessPathMarkerId: updated.accessPathMarkerId,
         facilities: updated.facilities,
       },
     );
@@ -462,6 +481,8 @@ export async function publishPoiSubmission(input: {
     return invalidConflictDecision();
   }
 
+  const invalidPath = await validatePoiAccessPath({ ...submission, id: 'poi-' + submission.id });
+  if (invalidPath) return invalidPath;
   const publishedAt = new Date().toISOString();
   const updated = await updateLocalPoiSubmission(input.poiId, (current) =>
     withPoiSubmissionStatus(current, 'published', {
@@ -492,6 +513,7 @@ export async function publishPoiSubmission(input: {
         openingHours: updated.openingHours,
         address: updated.address,
         addressRoadMarkerId: updated.addressRoadMarkerId,
+        accessPathMarkerId: updated.accessPathMarkerId,
         facilities: updated.facilities,
         publishedAt,
       },
@@ -578,6 +600,7 @@ function getChangedPoiSubmissionFields(
     | 'openingHours'
     | 'address'
     | 'addressRoadMarkerId'
+    | 'accessPathMarkerId'
   > & {
     geometry: MapGeometry;
     spatial?: MapMarkerSpatialMetadata;
@@ -600,6 +623,7 @@ function getChangedPoiSubmissionFields(
   | 'openingHours'
   | 'address'
   | 'addressRoadMarkerId'
+  | 'accessPathMarkerId'
   | 'facilities'
 > {
   const textFields = (
@@ -614,6 +638,7 @@ function getChangedPoiSubmissionFields(
       'openingHours',
       'address',
       'addressRoadMarkerId',
+      'accessPathMarkerId',
     ] as const
   ).filter((field) => (submission[field] ?? '') !== (patch[field] ?? ''));
   const geometryChanged = JSON.stringify(submission.geometry) !== JSON.stringify(patch.geometry);

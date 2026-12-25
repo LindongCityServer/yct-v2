@@ -11,6 +11,8 @@ import {
   orderMapRoadCoordinates,
   projectPointOntoMapRoad,
 } from './map-road-geometry';
+import { getPoiLineShapeClosedCoordinates, getPoiLineShapes } from './map-poi-geometry-shapes';
+import { getRepresentativePointMarkers } from './map-point-markers';
 
 export type TransitStationExitMarker = MapMarkerSnapshot['markers'][number];
 
@@ -140,7 +142,7 @@ export function getTransitStationExitMarkerCoordinate(
   if (!marker) {
     return undefined;
   }
-  return getMarkerRepresentativeCoordinate(marker.geometry);
+  return getExitMarkerRepresentativeCoordinate(marker);
 }
 
 export function resolveTransitStationExitRoadSide(
@@ -150,12 +152,26 @@ export function resolveTransitStationExitRoadSide(
   if (!marker || !exitCoordinate || !isMapRoadGeometryMarker(marker)) {
     return undefined;
   }
-  const roadCoordinates =
-    marker.geometry.type === 'LineString'
-      ? marker.geometry.coordinates
-      : orderMapRoadCoordinates(getGeometryCoordinates(marker.geometry));
-  const projection = projectPointOntoMapRoad(exitCoordinate, roadCoordinates);
+  const projection = projectPointOntoNearestRoadShape(exitCoordinate, marker);
   return projection ? resolveRoadSideLabel(exitCoordinate, projection) : undefined;
+}
+
+function projectPointOntoNearestRoadShape(
+  coordinate: [number, number],
+  marker: TransitStationExitMarker,
+): ReturnType<typeof projectPointOntoMapRoad> {
+  const coordinateSets =
+    marker.geometry.type === 'MultiPoint'
+      ? [orderMapRoadCoordinates(marker.geometry.coordinates)]
+      : getPoiLineShapes(marker.geometry, marker.spatial).map((shape) =>
+          getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta),
+        );
+  let nearest: ReturnType<typeof projectPointOntoMapRoad>;
+  for (const coordinates of coordinateSets) {
+    const projection = projectPointOntoMapRoad(coordinate, coordinates);
+    if (projection && (!nearest || projection.distance < nearest.distance)) nearest = projection;
+  }
+  return nearest;
 }
 
 function getExitMarkerCandidate(
@@ -163,11 +179,7 @@ function getExitMarkerCandidate(
   stationCoordinate: [number, number],
 ): TransitStationExitLocationCandidate | undefined {
   if (isMapRoadGeometryMarker(marker)) {
-    const coordinates =
-      marker.geometry.type === 'LineString'
-        ? marker.geometry.coordinates
-        : orderMapRoadCoordinates(getGeometryCoordinates(marker.geometry));
-    const projection = projectPointOntoMapRoad(stationCoordinate, coordinates);
+    const projection = projectPointOntoNearestRoadShape(stationCoordinate, marker);
     if (!projection) {
       return undefined;
     }
@@ -186,7 +198,7 @@ function getExitMarkerCandidate(
     marker.spatial?.dynamicSymbol?.kind === 'metro_exit' ||
     /出入口|出口|站口|[a-z]\d?口/i.test(marker.label);
   if (
-    !getMarkerRepresentativeCoordinate(marker.geometry) ||
+    !getExitMarkerRepresentativeCoordinate(marker) ||
     normalizedCategory === 'player' ||
     normalizedCategory.includes('transit-line') ||
     getMapRoadMarkerKind(marker) !== undefined ||
@@ -195,7 +207,7 @@ function getExitMarkerCandidate(
     return undefined;
   }
 
-  const coordinate = getMarkerRepresentativeCoordinate(marker.geometry);
+  const coordinate = getExitMarkerRepresentativeCoordinate(marker);
   if (!coordinate) {
     return undefined;
   }
@@ -243,15 +255,25 @@ function resolveRoadSideLabel(
   const deltaX = Math.abs(projection.segmentEnd[0] - projection.segmentStart[0]);
   const deltaZ = Math.abs(projection.segmentEnd[1] - projection.segmentStart[1]);
   if (deltaX >= deltaZ) {
-    return stationCoordinate[0] < projection.coordinate[0] ? '路西' : '路东';
+    return stationCoordinate[1] < projection.coordinate[1] ? '路北' : '路南';
   }
-  return stationCoordinate[1] < projection.coordinate[1] ? '路北' : '路南';
+  return stationCoordinate[0] < projection.coordinate[0] ? '路西' : '路东';
 }
 
 function getStationCoordinate(
   station: TransitStationSnapshot | undefined,
 ): [number, number] | undefined {
   return station?.x !== undefined && station.z !== undefined ? [station.x, station.z] : undefined;
+}
+
+function getExitMarkerRepresentativeCoordinate(
+  marker: TransitStationExitMarker,
+): [number, number] | undefined {
+  if (marker.geometry.type === 'MultiPoint') {
+    const representative = getRepresentativePointMarkers([marker])[0];
+    if (representative) return representative.geometry.coordinates;
+  }
+  return getMarkerRepresentativeCoordinate(marker.geometry);
 }
 
 function getMarkerRepresentativeCoordinate(geometry: MapGeometry): [number, number] | undefined {
@@ -288,6 +310,9 @@ function getMarkerRepresentativeCoordinate(geometry: MapGeometry): [number, numb
 function getGeometryCoordinates(geometry: MapGeometry): Array<[number, number]> {
   if (geometry.type === 'MultiPoint' || geometry.type === 'LineString') {
     return geometry.coordinates;
+  }
+  if (geometry.type === 'MultiLineString') {
+    return geometry.coordinates.flat();
   }
   if (geometry.type === 'Polygon') {
     return geometry.coordinates.flat();

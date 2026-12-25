@@ -13,7 +13,7 @@ import {
   type Map3DShape,
 } from '../lib/map-3d';
 import {
-  isMapRoadGeometryMarker,
+  isMapNetworkLineGeometryMarker,
   orderMapRoadCoordinates,
   projectPointOntoMapRoad,
 } from '../lib/map-road-geometry';
@@ -33,7 +33,17 @@ import {
   isNavigationAskGesturePending,
   navigationAskGestureStartEventName,
 } from '../lib/navigation-ask/gesture';
-import { resolvePoiSemanticColor } from '../lib/map-poi-semantic-colors';
+import {
+  resolvePoiLinearStrokeColor,
+  resolvePoiSemanticColor,
+} from '../lib/map-poi-semantic-colors';
+import { getPoiLineShapeClosedCoordinates, getPoiLineShapes } from '../lib/map-poi-geometry-shapes';
+import { getFocusedPoiAccessPaths } from '../lib/poi-access-path';
+import {
+  expandPointFamilyMarkers,
+  getPointMarkerSourceId,
+  isPointFamilyMarker,
+} from '../lib/map-point-markers';
 import { formatTransitLineShortLabel } from '../lib/transit-line-label';
 import { getTransitPoiMarkerModes } from '../lib/transit-station-mode';
 import { getTransitStationNameMatchKeys } from '../lib/transit-station-detail-match';
@@ -58,8 +68,6 @@ const cameraFov = 50;
 const minPitch = 12;
 const maxPitch = 88;
 const maxTileCountPerAxis = 15;
-/** 3D 视图里的高度夸张系数；真实 1 格高度在俯视城市尺度下太薄。 */
-const volumeHeightScale = 1.9;
 /** 道路最小世界宽度（1 单位≈1 米）：近景按真实路宽绘制，远景再退回最小屏幕像素宽度。 */
 const minRoadWorldWidth = 10;
 
@@ -851,13 +859,46 @@ function buildTileUrl(template: string, zoom: number, tileX: number, tileZ: numb
     .replaceAll('{y}', String(tileZ));
 }
 
-/** 兼容旧数据：道路既可能是 LineString，也可能是散点 MultiPoint（需按最近邻排序）。 */
-function getRoadPathCoordinates(marker: MapMarker): Array<[number, number]> | null {
-  if (marker.geometry.type === 'LineString') return marker.geometry.coordinates;
+/**
+ * 道路渲染用的坐标序列。
+ * 兼容旧数据：道路可能是散点 MultiPoint（需按最近邻排序）；线性几何逐个子形状输出并补齐闭合。
+ */
+function getRoadPathCoordinateSets(marker: MapMarker): Array<Array<[number, number]>> {
   if (marker.geometry.type === 'MultiPoint') {
-    return orderMapRoadCoordinates(marker.geometry.coordinates);
+    return [
+      marker.spatial?.coordinateY === undefined
+        ? orderMapRoadCoordinates(marker.geometry.coordinates)
+        : marker.geometry.coordinates,
+    ];
   }
-  return null;
+  if (marker.geometry.type === 'LineString' || marker.geometry.type === 'MultiLineString') {
+    return getPoiLineShapes(marker.geometry, marker.spatial).map((shape) =>
+      getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta),
+    );
+  }
+  return [];
+}
+
+/** 标签/聚焦等只取一条主线的场景使用最长线。 */
+function getRoadPathCoordinates(marker: MapMarker): Array<[number, number]> | null {
+  const coordinateSets = getRoadPathCoordinateSets(marker);
+  if (coordinateSets.length === 0) return null;
+  return (
+    [...coordinateSets].sort(
+      (left, right) => getCoordinateChainLength(right) - getCoordinateChainLength(left),
+    )[0] ?? null
+  );
+}
+
+function getCoordinateChainLength(coordinates: Array<[number, number]>): number {
+  let total = 0;
+  for (let index = 1; index < coordinates.length; index += 1) {
+    const previous = coordinates[index - 1];
+    const current = coordinates[index];
+    if (!previous || !current) continue;
+    total += Math.hypot(current[0] - previous[0], current[1] - previous[1]);
+  }
+  return total;
 }
 
 interface RoadPath {
@@ -1368,7 +1409,8 @@ function buildVolumeMesh(shape: Map3DShape): THREE.Mesh | null {
   if (!outer || outer.length < 3) return null;
   const positions: number[] = [];
   const colors: number[] = [];
-  const height = shape.height * volumeHeightScale;
+  // 楼高与 X/Z 共用方块单位，直接使用体块高度。
+  const height = shape.height;
   const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
 
   if (height <= 0.01) {
@@ -1568,12 +1610,14 @@ export function Map3DView({
   // 与 2D `shouldRenderAsPointPoi` 对齐：道路类点位由线要素层负责，玩家单独一层。
   const pointMarkers = useMemo(
     () =>
-      markers.filter(
-        (marker) =>
-          marker.geometry.type === 'Point' &&
-          !marker.playerLocation &&
-          marker.transitOperationStatus !== 'closed' &&
-          (marker.categoryId !== 'road' || Boolean(marker.spatial?.hideMarkerIcon)),
+      expandPointFamilyMarkers(
+        markers.filter(
+          (marker) =>
+            isPointFamilyMarker(marker) &&
+            !marker.playerLocation &&
+            marker.transitOperationStatus !== 'closed' &&
+            (marker.categoryId !== 'road' || Boolean(marker.spatial?.hideMarkerIcon)),
+        ),
       ),
     [markers],
   );
@@ -1587,10 +1631,7 @@ export function Map3DView({
     [markers, showPlayers],
   );
   const roadMarkers = useMemo(
-    () =>
-      markers.filter(
-        (marker) => isMapRoadGeometryMarker(marker) && marker.geometry.type !== 'Point',
-      ),
+    () => markers.filter((marker) => isMapNetworkLineGeometryMarker(marker)),
     [markers],
   );
   // 全部交通线路（地铁/有轨/公交/轮渡/地方铁路/客运）。具体是否绘制由 mode 与聚焦状态决定：
@@ -1606,6 +1647,12 @@ export function Map3DView({
   const roadMarkersRef = useRef(roadMarkers);
   const transitLineMarkersRef = useRef(transitLineMarkers);
   const shapesRef = useRef(shapes);
+  const accessPaths = useMemo(
+    () => getFocusedPoiAccessPaths(markers, focusedMarkerId),
+    [markers, focusedMarkerId],
+  );
+  const accessPathsRef = useRef(accessPaths);
+  accessPathsRef.current = accessPaths;
   const markerByIdRef = useRef(markerById);
   const areaColorRef = useRef(areaColorByCategory);
   const courtyardAreaIdsRef = useRef(courtyardAreaIds);
@@ -2407,16 +2454,24 @@ export function Map3DView({
         const roadPositions: number[] = [];
         const roadColors: number[] = [];
         for (const marker of roadMarkersRef.current) {
-          const coordinates = getRoadPathCoordinates(marker);
-          if (!coordinates) continue;
+          const coordinateSets = getRoadPathCoordinateSets(marker);
+          if (coordinateSets.length === 0) continue;
+          if (
+            marker.spatial?.networkKind === 'pedestrian' &&
+            !showLinearFeaturesRef.current &&
+            marker.id !== focusedId
+          )
+            continue;
           const label = marker.label;
           const isHighway =
             marker.spatial?.networkKind !== 'pedestrian' &&
             (label.includes('高速') ||
               label.includes('快速') ||
               isHighwayIconFileName(marker.iconFileName ?? ''));
-          // 与 2D `projectRoadTraceMarkers` 一致：优先用标记自带色，其次高速/普通道路兜底色。
-          const color = new THREE.Color(marker.accentColor ?? (isHighway ? '#c2552d' : '#65706d'));
+          // 与 2D 道路描边一致：accentColor > 逐图标色 > 高速/普通道路兜底色。
+          const color = new THREE.Color(
+            resolvePoiLinearStrokeColor(marker, areaColorRef.current).slice(0, 7),
+          );
           const screenPixels = isHighway
             ? Math.max(lineStyle.roadWidth + 2, 6.5)
             : Math.max(lineStyle.roadWidth, 4.5);
@@ -2425,10 +2480,12 @@ export function Map3DView({
           // 道路按真实世界宽度绘制：至少 10m（1 单位≈1 米）；地图缩小到远景时再退回
           // 按屏幕像素换算，保证总览视角下路网不会细到看不见（比纯世界宽度缩小得更慢）。
           const roadWorldWidth = Math.max(
-            minRoadWorldWidth,
+            marker.spatial?.networkKind === 'pedestrian' ? 2 : minRoadWorldWidth,
             roadScreenPixels * worldPerPixelAtDepth(currentView.distance),
           );
-          pushRibbon(roadPositions, roadColors, coordinates, roadWorldWidth, color, 0.1);
+          for (const coordinates of coordinateSets) {
+            pushRibbon(roadPositions, roadColors, coordinates, roadWorldWidth, color, 0.1);
+          }
         }
         const roads = buildLineMesh(roadPositions, roadColors, lineStyle.roadOpacity, 1);
         if (roads) lineGroup.add(roads);
@@ -2436,7 +2493,7 @@ export function Map3DView({
 
       const linearVisible =
         showLinearFeaturesRef.current || Boolean(focusedTransitLine) || Boolean(focusedRoad);
-      if (!linearVisible) return;
+      if (!linearVisible && !accessPathsRef.current.length) return;
 
       // 线路走向：常显方式（地铁/有轨/轮渡/地方铁路）用线路色绘制；公交/客运线路数量多，
       // 只在「交通」模式或聚焦单条线路时绘制，并降低线宽与不透明度，避免一次铺满全图。
@@ -2573,11 +2630,13 @@ export function Map3DView({
       const planned = buildLineMesh(plannedPositions, plannedColors, 0.72, 2);
       if (planned) lineGroup.add(planned);
 
-      // 选中道路：加粗并用强调色覆盖（与 2D 选中道路描边同色）。
-      if (focusedRoad) {
-        const coordinates = getRoadPathCoordinates(focusedRoad);
-        if (coordinates && coordinates.length >= 2) {
-          const accent = new THREE.Color(readThemeColor('--yct-color-accent', '#168F78'));
+      // 所有子线分别加粗，保留道路和接驳线自身配色。
+      for (const line of focusedRoad ? [focusedRoad] : accessPathsRef.current) {
+        for (const coordinates of getRoadPathCoordinateSets(line)) {
+          if (coordinates.length < 2) continue;
+          const accent = new THREE.Color(
+            resolvePoiLinearStrokeColor(line, areaColorRef.current).slice(0, 7),
+          );
           const casing = new THREE.Color(isDarkTheme() ? 0xf8fafc : 0xffffff);
           const positions: number[] = [];
           const colors: number[] = [];
@@ -2714,7 +2773,7 @@ export function Map3DView({
           if (z < minZ) minZ = z;
           if (z > maxZ) maxZ = z;
         }
-        const topY = Math.max(4, shape.height * volumeHeightScale + 4);
+        const topY = Math.max(4, shape.height + 4);
         framingProbes.push(
           [minX, topY, minZ],
           [maxX, topY, minZ],
@@ -3765,17 +3824,21 @@ export function Map3DView({
         const stopIds = new Set(plan.stopMarkerIds ?? []);
         for (const marker of pointMarkersRef.current) {
           if (marker.geometry.type !== 'Point') continue;
-          if (stopIds.has(marker.id)) routeAdjacentIds.add(marker.id);
+          const sourceMarkerId = getPointMarkerSourceId(marker);
+          if (stopIds.has(sourceMarkerId)) routeAdjacentIds.add(sourceMarkerId);
         }
         const boardingCoordinates: Array<[number, number]> = [];
         for (const id of plan.forceLabelMarkerIds ?? []) {
           const marker = markerByIdRef.current.get(id);
           if (marker?.geometry.type === 'Point')
             boardingCoordinates.push(marker.geometry.coordinates);
+          else if (marker?.geometry.type === 'MultiPoint' && isPointFamilyMarker(marker))
+            boardingCoordinates.push(...marker.geometry.coordinates);
         }
         if (boardingCoordinates.length > 0) {
           for (const marker of pointMarkersRef.current) {
-            if (routeAdjacentIds.has(marker.id)) continue;
+            const sourceMarkerId = getPointMarkerSourceId(marker);
+            if (routeAdjacentIds.has(sourceMarkerId)) continue;
             if (marker.geometry.type !== 'Point' || !isNumberedEntranceMarker(marker)) continue;
             const [x, z] = marker.geometry.coordinates;
             if (
@@ -3783,7 +3846,7 @@ export function Map3DView({
                 ([boardingX, boardingZ]) => Math.hypot(boardingX - x, boardingZ - z) <= 45,
               )
             ) {
-              routeAdjacentIds.add(marker.id);
+              routeAdjacentIds.add(sourceMarkerId);
             }
           }
         }
@@ -3903,16 +3966,17 @@ export function Map3DView({
       for (const marker of source) {
         if (marker.geometry.type !== 'Point') continue;
         const isPlayer = Boolean(marker.playerLocation);
-        const isFocused = marker.id === focusedId;
+        const sourceMarkerId = getPointMarkerSourceId(marker);
+        const isFocused = sourceMarkerId === focusedId;
         // 2D：标记点开关控制普通 POI；玩家由玩家图层单独控制。
         if (!isPlayer && !showMarkersRef.current && !isFocused) continue;
         const [x, z] = marker.geometry.coordinates;
-        const isRouteForced = Boolean(emphasis.plan && emphasis.forcedIds.has(marker.id));
-        const isLineStation = emphasis.lineStationIds.has(marker.id);
+        const isRouteForced = Boolean(emphasis.plan && emphasis.forcedIds.has(sourceMarkerId));
+        const isLineStation = emphasis.lineStationIds.has(sourceMarkerId);
         const forceInclude = isFocused || isRouteForced || isLineStation || isPlayer;
         if (!forceInclude && Math.hypot(x - centerX, z - centerZ) > radius) continue;
         // 路线规划/线状要素聚焦时：无关 POI 隐藏文字并淡化图标。
-        const isRouteAdjacent = emphasis.routeAdjacentIds.has(marker.id);
+        const isRouteAdjacent = emphasis.routeAdjacentIds.has(sourceMarkerId);
         const routeFocus = emphasis.routeFocus;
         // /map 规划结果：①起终/上下车点、②沿途站点/出入口之外的 POI 直接隐藏，避免干扰视觉。
         // 导航页则允许沿途无关 POI 插空显示（仍排在路线强制标签之后）。
@@ -3928,7 +3992,11 @@ export function Map3DView({
         const planDimText = routeFocus && !isRouteForced && !isRouteAdjacent;
         const suppressText = dimmed || (routeFocus && !isRouteForced);
         const forceText = isRouteForced || isLineStation || isFocused;
-        const semanticColor = resolvePoiSemanticColor(marker.categoryId, areaColorRef.current);
+        const semanticColor = resolvePoiSemanticColor(
+          marker.categoryId,
+          areaColorRef.current,
+          marker.iconFileName,
+        );
         const basePriority = getMarkerPriorityForBrowseMode(marker, mode);
         const localizedBoost =
           (marker as MapMarker & { hasCurrentLanguageLabel?: boolean }).hasCurrentLanguageLabel ===
@@ -3971,7 +4039,7 @@ export function Map3DView({
         }
         entries.push({
           id: marker.id,
-          markerId: marker.id,
+          markerId: sourceMarkerId,
           marker,
           text: showText ? formatMarkerDisplayName(marker.label) : null,
           textColor: semanticColor,
@@ -4058,7 +4126,11 @@ export function Map3DView({
         if (routeFocus && !isForced) continue;
         const areaDimText = routeFocus && !isForced;
         const suppressText = !isForced && emphasis.linearFocus;
-        const semanticColor = resolvePoiSemanticColor(marker.categoryId, areaColorRef.current);
+        const semanticColor = resolvePoiSemanticColor(
+          marker.categoryId,
+          areaColorRef.current,
+          marker.iconFileName,
+        );
         const label = formatMarkerDisplayName(marker.label);
         if (!label) continue;
         const letterSpacing = 0;
@@ -4073,12 +4145,12 @@ export function Map3DView({
         // 拍平模式/远视图：标签直接贴地，不再按体块高度抬升。
         const labelFlat = flatMode || farOutMode;
         const areaCourtyard = shape.height <= 0.01;
-        const labelY = labelFlat ? 3 : Math.max(8, shape.height * volumeHeightScale + 8);
+        const labelY = labelFlat ? 3 : Math.max(8, shape.height + 8);
         const textFits =
           !icon ||
           isAreaLabelTextFits(
             rings,
-            labelFlat ? 0.1 : Math.max(0.1, shape.height * volumeHeightScale),
+            labelFlat ? 0.1 : Math.max(0.1, shape.height),
             labelWidthPx,
             labelHeightPx,
             shape.center[0],
@@ -4322,7 +4394,11 @@ export function Map3DView({
         placements: ReturnType<typeof collectRoadLabelPlacements>,
       ) => {
         const latin = isLatinTrajectoryLabel(displayLabel);
-        const semanticColor = resolvePoiSemanticColor(marker.categoryId, areaColorRef.current);
+        const semanticColor = resolvePoiSemanticColor(
+          marker.categoryId,
+          areaColorRef.current,
+          marker.iconFileName,
+        );
         const focusBoost = (isFocusedRoad ? 2200 : 0) + (marker.id === focusedId ? 1000 : 0);
         for (const placement of placements) {
           const groupKey = `${marker.id}::anchor${placement.index}`;
@@ -4383,12 +4459,18 @@ export function Map3DView({
         const path = buildRoadPath(coordinates);
         // 短路段（如正阳街 150 格）也要保留按字摆放的路名标签。
         if (!path || path.totalLength < 90) continue;
-        const semanticColor = resolvePoiSemanticColor(marker.categoryId, areaColorRef.current);
+        const semanticColor = resolvePoiSemanticColor(
+          marker.categoryId,
+          areaColorRef.current,
+          marker.iconFileName,
+        );
         const symbol = resolveMarkerDynamicSymbol(marker);
-        const isHighway = isHighwayIconFileName(marker.iconFileName ?? '');
-        if (symbol || isHighway) {
-          // 编号道路（省道/高速）：编号徽标与路名在「空间上」交替出现——沿道路隔一段放编号、
-          // 隔一段放路名，而不是按时间切换；编号最多放两个，其余位置留给路名。
+        const image =
+          marker.iconFileName && !isTransparentRoadIcon(marker.iconFileName)
+            ? resolveMapMarkerIconUrl(marker.iconFileName, markerIconBaseUrlRef.current)
+            : undefined;
+        if (!marker.spatial?.hideMarkerIcon && (symbol || image)) {
+          // 同一 POI 的所有道路角色共用一个徽标或图标。
           const badgeScreenPoints: Array<[number, number]> = [];
           const badgeCandidates = collectRoadLabelCandidates(
             path,
@@ -4417,35 +4499,7 @@ export function Map3DView({
             })
             .filter((item) => item.onScreen)
             .sort((left, right) => left.centerDistance - right.centerDistance);
-          // 同一条路的编号最多两个，且尽量远：先取离画面中心最近的，再取离它最远的那个。
-          if (badgeCandidates.length > 2) {
-            const first = badgeCandidates[0]!;
-            let farthest: (typeof badgeCandidates)[number] | null = null;
-            let farthestDistance = -1;
-            for (const item of badgeCandidates.slice(1)) {
-              const distance = Math.hypot(
-                item.screen.x - first.screen.x,
-                item.screen.y - first.screen.y,
-              );
-              if (distance > farthestDistance) {
-                farthestDistance = distance;
-                farthest = item;
-              }
-            }
-            badgeCandidates.length = 0;
-            badgeCandidates.push(first);
-            if (farthest && farthestDistance >= 240) badgeCandidates.push(farthest);
-          }
-          for (const item of badgeCandidates) {
-            if (badgeScreenPoints.length >= 2) break;
-            if (
-              badgeScreenPoints.some(
-                ([screenX, screenY]) =>
-                  Math.hypot(screenX - item.screen.x, screenY - item.screen.y) < 240,
-              )
-            ) {
-              continue;
-            }
+          for (const item of badgeCandidates.slice(0, 1)) {
             badgeScreenPoints.push([item.screen.x, item.screen.y]);
             entries.push({
               id: `road-badge:${marker.id}:${badgeScreenPoints.length}`,
@@ -4454,17 +4508,9 @@ export function Map3DView({
               text: null,
               textColor: semanticColor,
               letterSpacing: 0,
-              icon: {
-                kind: 'badge',
-                symbol: symbol ?? {
-                  kind: 'highway_ref',
-                  ref: (marker.iconFileName ?? '')
-                    .replace(/^.*highway-/i, '')
-                    .replace(/\.[^.]+$/, '')
-                    .toUpperCase(),
-                },
-                screenSize: 22,
-              },
+              icon: symbol
+                ? { kind: 'badge', symbol, screenSize: 22 }
+                : { kind: 'image', url: image!, screenSize: 21 },
               world: [item.candidate.point[0], 4, item.candidate.point[1]],
               priority:
                 (isHighwayRef(symbol) ? 40 : 30) +
@@ -5124,6 +5170,7 @@ export function Map3DView({
           const semanticColor = resolvePoiSemanticColor(
             focusedMarker.categoryId,
             areaColorRef.current,
+            focusedMarker.iconFileName,
           );
           entries.unshift({
             id: `focus:${focusedId}`,
@@ -5727,11 +5774,13 @@ export function Map3DView({
       };
       const hoveredRoad = roadMarkersRef.current.find((marker) => marker.id === markerId);
       if (hoveredRoad) {
-        const coordinates = getRoadPathCoordinates(hoveredRoad);
-        if (coordinates) {
+        const coordinates = getRoadPathCoordinateSets(hoveredRoad);
+        if (coordinates.length) {
           addHighlight(
-            [coordinates],
-            new THREE.Color(readThemeColor('--yct-color-accent', '#168F78')),
+            coordinates,
+            new THREE.Color(
+              resolvePoiLinearStrokeColor(hoveredRoad, areaColorRef.current).slice(0, 7),
+            ),
             Math.max(minRoadWorldWidth, 6 * worldPerPixel) + 6,
           );
         }
@@ -6425,6 +6474,8 @@ export function Map3DView({
         points.push(geometry.coordinates);
       } else if (geometry.type === 'MultiPoint' || geometry.type === 'LineString') {
         points.push(...geometry.coordinates);
+      } else if (geometry.type === 'MultiLineString') {
+        for (const line of geometry.coordinates) points.push(...line);
       } else if (geometry.type === 'Rectangle') {
         points.push(
           [geometry.bounds.minX, geometry.bounds.minZ],
@@ -6493,7 +6544,7 @@ export function Map3DView({
       // 道路 POI：按整条道路范围取景，保证路名有足够空间完整显示。
       const focusedRoad = roadMarkersRef.current.find((item) => item.id === marker.id);
       if (focusedRoad) {
-        const coordinates = getRoadPathCoordinates(focusedRoad);
+        const coordinates = getRoadPathCoordinateSets(focusedRoad).flat();
         if (coordinates && coordinates.length > 1) {
           const bounds = getMarkerGroundBounds({
             ...focusedRoad,
@@ -6526,7 +6577,7 @@ export function Map3DView({
         // 体块/院落：把体块高度也算进取景范围，避免高层体块顶面超出安全区。
         const markerHeight = shapesRef.current
           .filter((shape) => shape.markerId === marker.id)
-          .reduce((max, shape) => Math.max(max, shape.height * volumeHeightScale), 0);
+          .reduce((max, shape) => Math.max(max, shape.height), 0);
         if (flatMode) {
           const distance = fitDistanceForGroundBounds(
             bounds.minX,
@@ -6723,7 +6774,9 @@ export function Map3DView({
             stopIds,
             resolved: stopIds.map((id) => {
               const marker = markerByIdRef.current.get(id);
-              const point = pointMarkersRef.current.find((item) => item.id === id);
+              const point = pointMarkersRef.current.find(
+                (item) => getPointMarkerSourceId(item) === id,
+              );
               return {
                 id,
                 inMarkers: Boolean(marker),

@@ -5199,6 +5199,22 @@ body .material-symbols-outlined {
   border-block: 1px solid var(--yct-color-border);
 }
 
+.admin-poi-access-path-binding {
+  display: grid;
+  gap: var(--yct-space-2);
+  padding-block: var(--yct-space-2);
+}
+
+.admin-poi-access-path-binding > span {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-13);
+}
+
+.admin-poi-access-path-binding small {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+}
+
 .admin-poi-address-suggestions {
   display: flex;
   align-items: center;

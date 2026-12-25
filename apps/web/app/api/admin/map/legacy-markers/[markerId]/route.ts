@@ -5,6 +5,8 @@ import {
   archiveLegacyMapMarkerByAdmin,
   updateLegacyMapMarkerByAdmin,
 } from '../../../../../../lib/legacy-map-marker-workflow';
+import { readPoiBindingMarkers } from '../../../../../../lib/poi-access-path-validation';
+import { getPoiAccessPathError } from '../../../../../../lib/poi-access-path';
 import { formatValidationErrorMessage } from '../../../../../../lib/validation-error-message';
 
 export const dynamic = 'force-dynamic';
@@ -32,8 +34,25 @@ export async function PATCH(
   }
 
   const { markerId } = await params;
+  const id = decodeSegment(markerId);
+  const markers =
+    !parsed.data.geometry || parsed.data.accessPathMarkerId ? await readPoiBindingMarkers() : [];
+  const previous = markers.find((marker) => marker.id === id);
+  if (!parsed.data.geometry && !previous) {
+    return NextResponse.json(
+      { error: 'missing_marker_geometry', message: '无法读取原几何，请刷新地图后重试。' },
+      { status: 400 },
+    );
+  }
+  const message = getPoiAccessPathError(
+    { ...parsed.data, id, geometry: parsed.data.geometry ?? previous?.geometry },
+    markers,
+  );
+  if (message)
+    return NextResponse.json({ error: 'invalid_poi_access_path', message }, { status: 400 });
   const result = await updateLegacyMapMarkerByAdmin({
-    markerId: decodeSegment(markerId),
+    markerId: id,
+    previous,
     actorId: admin.ldpassUserId,
     patch: {
       label: parsed.data.label,
@@ -51,6 +70,7 @@ export async function PATCH(
       openingHours: parsed.data.openingHours,
       address: parsed.data.address,
       addressRoadMarkerId: parsed.data.addressRoadMarkerId,
+      accessPathMarkerId: parsed.data.accessPathMarkerId || undefined,
       facilities: parsed.data.facilities,
     },
   });

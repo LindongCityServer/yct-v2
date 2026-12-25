@@ -15,6 +15,8 @@ import {
   type MapRoadProjection,
 } from './map-road-geometry';
 import { toUppercaseRoadPinyin } from './chinese-pinyin';
+import { getPoiLineShapeClosedCoordinates, getPoiLineShapes } from './map-poi-geometry-shapes';
+import { getRepresentativePointMarkers } from './map-point-markers';
 import { applyLegacyMapMarkerOverrides } from './legacy-map-marker-override-store';
 import { findRoadSignPinyin } from './entity-translation-store';
 import { parseMaterialAddress } from './material-address';
@@ -102,7 +104,7 @@ export async function listMaterialAddressPoiLocations(): Promise<MaterialLocatio
 export async function findMaterialRoadAtCoordinate(
   coordinate: [number, number],
 ): Promise<MaterialRoadMatch | undefined> {
-  const road = findNearestRoad(coordinate, await readMaterialLocations());
+  const road = findNearestMaterialRoad(coordinate, await readMaterialLocations());
   if (!road) {
     return undefined;
   }
@@ -130,7 +132,7 @@ export interface MaterialRoadSideHint {
 export async function resolveMaterialRoadSideHint(
   coordinate: [number, number],
 ): Promise<MaterialRoadSideHint | undefined> {
-  const road = findNearestRoad(coordinate, await readMaterialLocations());
+  const road = findNearestMaterialRoad(coordinate, await readMaterialLocations());
   if (!road) {
     return undefined;
   }
@@ -208,7 +210,7 @@ export async function resolveRoadCoordinateMaterialInput(input: {
   coordinate: [number, number];
   fields: MaterialTemplateField[];
 }): Promise<{ values: Record<string, string>; sourceRef: string }> {
-  const road = findNearestRoad(input.coordinate, await readMaterialLocations());
+  const road = findNearestMaterialRoad(input.coordinate, await readMaterialLocations());
   if (!road) {
     throw new Error('当前服务器数据中没有可用于匹配的道路几何。');
   }
@@ -338,10 +340,13 @@ async function readStaticLocationMarkers(): Promise<MapMarkerSnapshot['markers']
   );
 }
 
-function createRoadEndpointEntries(entries: MaterialLocationEntry[]): MaterialLocationEntry[] {
+/** 同名道路源点聚合，兼容编辑后升级为单点 MultiPoint 的旧源点。 */
+export function createRoadEndpointEntries(
+  entries: MaterialLocationEntry[],
+): MaterialLocationEntry[] {
   const groups = new Map<string, Array<[number, number]>>();
-  for (const entry of entries) {
-    if (entry.geometry.type !== 'Point' || !getMapRoadMarkerKind(entry) || !entry.label.trim()) {
+  for (const entry of getRepresentativePointMarkers(entries)) {
+    if (!getMapRoadMarkerKind(entry) || !entry.label.trim()) {
       continue;
     }
     const coordinates = groups.get(entry.label) ?? [];
@@ -364,38 +369,33 @@ function createRoadEndpointEntries(entries: MaterialLocationEntry[]): MaterialLo
   return roads;
 }
 
-function findNearestRoad(
+export function findNearestMaterialRoad(
   coordinate: [number, number],
   entries: MaterialLocationEntry[],
 ): MatchedRoad | undefined {
   let nearest: MatchedRoad | undefined;
   for (const entry of entries) {
-    const coordinates = getRoadCoordinates(entry);
-    if (!coordinates) {
-      continue;
+    for (const coordinates of getRoadCoordinateSets(entry)) {
+      const projection = projectPointOntoMapRoad(coordinate, coordinates);
+      if (!projection || (nearest && projection.distance >= nearest.projection.distance)) {
+        continue;
+      }
+      nearest = { entry, coordinates, projection };
     }
-    const projection = projectPointOntoMapRoad(coordinate, coordinates);
-    if (!projection || (nearest && projection.distance >= nearest.projection.distance)) {
-      continue;
-    }
-    nearest = { entry, coordinates, projection };
   }
   return nearest;
 }
 
-function getRoadCoordinates(entry: MaterialLocationEntry): Array<[number, number]> | undefined {
-  if (
-    !getMapRoadMarkerKind(entry) ||
-    (entry.geometry.type !== 'LineString' && entry.geometry.type !== 'MultiPoint')
-  ) {
-    return undefined;
-  }
-  // 新建道路按录入顺序保存为 LineString，不能再做最近邻重排，否则走向会被打乱。
-  const coordinates =
-    entry.geometry.type === 'LineString'
-      ? entry.geometry.coordinates
-      : orderMapRoadCoordinates(entry.geometry.coordinates);
-  return coordinates.length >= 2 ? coordinates : undefined;
+function getRoadCoordinateSets(entry: MaterialLocationEntry): Array<Array<[number, number]>> {
+  if (!getMapRoadMarkerKind(entry)) return [];
+  // 旧道路点组保留原走向推断，每条显式子线独立投影，避免跨子线生成虚构路段。
+  const coordinateSets =
+    entry.geometry.type === 'MultiPoint'
+      ? [orderMapRoadCoordinates(entry.geometry.coordinates)]
+      : getPoiLineShapes(entry.geometry, entry.spatial).map((shape) =>
+          getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta),
+        );
+  return coordinateSets.filter((coordinates) => coordinates.length >= 2);
 }
 
 function resolveAddressInformation(
@@ -452,6 +452,10 @@ function getRepresentativeCoordinate(geometry: MapGeometry): [number, number] | 
   }
   if (geometry.type === 'LineString' || geometry.type === 'MultiPoint') {
     return geometry.coordinates[Math.floor(geometry.coordinates.length / 2)];
+  }
+  if (geometry.type === 'MultiLineString') {
+    const coordinates = geometry.coordinates.flat();
+    return coordinates[Math.floor(coordinates.length / 2)];
   }
   if (geometry.type === 'Rectangle') {
     return [

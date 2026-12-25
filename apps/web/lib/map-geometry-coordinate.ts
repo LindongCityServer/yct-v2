@@ -7,18 +7,31 @@ import type { MapGeometry } from '@yct/contracts';
 export function getGeometryRepresentativeCoordinate(
   geometry: MapGeometry,
 ): [number, number] | undefined {
-  const coordinates =
-    geometry.type === 'Point'
-      ? [geometry.coordinates]
-      : geometry.type === 'MultiPoint' || geometry.type === 'LineString'
-        ? geometry.coordinates
-        : geometry.type === 'Rectangle'
-          ? rectangleCoordinates(geometry.bounds)
-          : geometry.type === 'MultiRectangle'
-            ? geometry.rectangles.flatMap(rectangleCoordinates)
-            : geometry.type === 'Polygon'
-              ? geometry.coordinates.flat()
-              : geometry.coordinates.flat(2);
+  let coordinates: Array<[number, number]> = [];
+  switch (geometry.type) {
+    case 'Point':
+      coordinates = [geometry.coordinates];
+      break;
+    case 'MultiPoint':
+    case 'LineString':
+      coordinates = geometry.coordinates;
+      break;
+    case 'MultiLineString':
+      coordinates = geometry.coordinates.flat();
+      break;
+    case 'Rectangle':
+      coordinates = rectangleCoordinates(geometry.bounds);
+      break;
+    case 'MultiRectangle':
+      coordinates = geometry.rectangles.flatMap(rectangleCoordinates);
+      break;
+    case 'Polygon':
+      coordinates = geometry.coordinates.flat();
+      break;
+    case 'MultiPolygon':
+      coordinates = geometry.coordinates.flat(2);
+      break;
+  }
   if (coordinates.length === 0) return undefined;
   const bounds = coordinates.reduce(
     (current, [x, z]) => ({

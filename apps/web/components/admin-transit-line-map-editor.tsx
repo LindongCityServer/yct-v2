@@ -20,6 +20,8 @@ import dynamic from 'next/dynamic';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
 import { selectMapTileTemplates } from '../lib/map-tile-templates';
+import { getRepresentativePointMarkers } from '../lib/map-point-markers';
+import { getPoiLineShapeClosedCoordinates, getPoiLineShapes } from '../lib/map-poi-geometry-shapes';
 import { defineShortcut } from '../lib/editor/shortcut-builders';
 import { EDITOR_SHORTCUT_CATALOG } from '../lib/editor/shortcuts';
 import { useEditorInspectorFocus } from '../lib/editor/use-editor-inspector-focus';
@@ -435,9 +437,14 @@ export function AdminTransitLineMapEditor({
     };
   }, []);
 
-  const pointMarkers = useMemo(
-    () => data?.markers.filter(hasPointGeometry).slice(0, 800) ?? [],
+  // 单坐标消费者保留原 POI ID，路网继续读取 data.markers 的完整原始几何。
+  const representativePointMarkers = useMemo(
+    () => getRepresentativePointMarkers(data?.markers ?? []),
     [data],
+  );
+  const pointMarkers = useMemo(
+    () => representativePointMarkers.filter((marker) => !isVisualRoadMarker(marker)).slice(0, 800),
+    [representativePointMarkers],
   );
   const modeMatchedMarkerIds = useMemo(() => {
     if (!data) {
@@ -609,16 +616,11 @@ export function AdminTransitLineMapEditor({
   }, [data, selectedNode]);
   const markerCoordinateById = useMemo(() => {
     const coordinates = new Map<string, string>();
-    if (!data) {
-      return coordinates;
-    }
-    for (const marker of data.markers) {
-      if (marker.geometry.type === 'Point') {
-        coordinates.set(marker.id, formatCoordinate(marker.geometry.coordinates));
-      }
+    for (const marker of representativePointMarkers) {
+      coordinates.set(marker.id, formatCoordinate(marker.geometry.coordinates));
     }
     return coordinates;
-  }, [data]);
+  }, [representativePointMarkers]);
   const selectedPlatformFacilities = useMemo(() => {
     if (!selectedStationDetail) {
       return [];
@@ -1228,17 +1230,13 @@ export function AdminTransitLineMapEditor({
 
   const focusNode = (node: EditorNode) => {
     selectNode(node.id);
-    const boundMarker = data?.markers.find(
+    const boundMarker = representativePointMarkers.find(
       (marker) =>
-        marker.geometry.type === 'Point' &&
-        (marker.id === node.boundPoiMarkerId ||
-          (node.boundPoiLabel &&
-            normalizeText(marker.label) === normalizeText(node.boundPoiLabel)) ||
-          (node.kind === 'station' && normalizeText(marker.label) === normalizeText(node.name))),
+        marker.id === node.boundPoiMarkerId ||
+        (node.boundPoiLabel && normalizeText(marker.label) === normalizeText(node.boundPoiLabel)) ||
+        (node.kind === 'station' && normalizeText(marker.label) === normalizeText(node.name)),
     );
-    const focusCoordinate =
-      node.coordinate ??
-      (boundMarker?.geometry.type === 'Point' ? boundMarker.geometry.coordinates : null);
+    const focusCoordinate = node.coordinate ?? boundMarker?.geometry.coordinates;
     if (!focusCoordinate) {
       setStatus(`请在地图上点击，为“${node.kind === 'station' ? node.name : '途径点'}”设置坐标。`);
       return;
@@ -1715,13 +1713,18 @@ export function AdminTransitLineMapEditor({
             ))}
           </div>
           <svg className="transit-visual-map-overlay" aria-label="线路地图预览">
-            {data.markers.filter(isRoadLinearMarker).map((marker) => {
-              const coordinates = getLinearMarkerCoordinates(marker);
-              const points = projectCoordinateChain(coordinates, mapView, viewportSize);
-              return points ? (
-                <polyline className="transit-visual-road" points={points} key={marker.id} />
-              ) : null;
-            })}
+            {data.markers.filter(isRoadLinearMarker).flatMap((marker) =>
+              getLinearMarkerCoordinateSets(marker).map((coordinates, shapeIndex) => {
+                const points = projectCoordinateChain(coordinates, mapView, viewportSize);
+                return points ? (
+                  <polyline
+                    className="transit-visual-road"
+                    points={points}
+                    key={`${marker.id}:${shapeIndex}`}
+                  />
+                ) : null;
+              }),
+            )}
             {resolvedRouteCoordinates.length >= 2 ? (
               <polyline
                 className="transit-visual-route"
@@ -2897,9 +2900,7 @@ function fitEditorView(nodes: EditorNode[], markers: MapMarkerSnapshot['markers'
   const coordinates =
     nodeCoordinates.length > 0
       ? nodeCoordinates
-      : markers.flatMap((marker) =>
-          marker.geometry.type === 'Point' ? [marker.geometry.coordinates] : [],
-        );
+      : getRepresentativePointMarkers(markers).map((marker) => marker.geometry.coordinates);
   if (coordinates.length === 0) {
     return defaultView;
   }
@@ -3039,18 +3040,12 @@ function findStationBoundToMarker(
   );
 }
 
-function hasPointGeometry(
-  marker: MapMarkerSnapshot['markers'][number],
-): marker is MapMarkerSnapshot['markers'][number] & {
-  geometry: { type: 'Point'; coordinates: [number, number] };
-} {
-  return marker.geometry.type === 'Point' && !isVisualRoadMarker(marker);
-}
-
 function isRoadLinearMarker(marker: MapMarkerSnapshot['markers'][number]): boolean {
   return (
     isVisualRoadMarker(marker) &&
-    (marker.geometry.type === 'MultiPoint' || marker.geometry.type === 'LineString')
+    (marker.geometry.type === 'MultiPoint' ||
+      marker.geometry.type === 'LineString' ||
+      marker.geometry.type === 'MultiLineString')
   );
 }
 
@@ -3089,14 +3084,16 @@ function formatVisualMarkerLabel(label: string): string {
   return normalized.length > 12 ? `${normalized.slice(0, 12)}…` : normalized;
 }
 
-function getLinearMarkerCoordinates(
+function getLinearMarkerCoordinateSets(
   marker: MapMarkerSnapshot['markers'][number],
-): Array<[number, number]> {
-  if (marker.geometry.type === 'LineString') {
-    return marker.geometry.coordinates;
+): Array<Array<[number, number]>> {
+  if (marker.geometry.type === 'LineString' || marker.geometry.type === 'MultiLineString') {
+    return getPoiLineShapes(marker.geometry, marker.spatial).map((shape) =>
+      getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta),
+    );
   }
   if (marker.geometry.type === 'MultiPoint') {
-    return orderRoadPoints(marker.geometry.coordinates);
+    return [orderRoadPoints(marker.geometry.coordinates)];
   }
   return [];
 }

@@ -8,6 +8,7 @@ import { readPublicMapMarkerSnapshot } from './map-marker-public-snapshot-store'
 import { readMapSpatialProfile } from './map-spatial-profile-store';
 import { readPublishedTransitEntitySnapshot } from './published-transit-read-model';
 import { buildVisualRoadGraph, resolveVisualRoute } from './transit-line-visual-routing';
+import { getRepresentativePointMarkers } from './map-point-markers';
 
 const stationTransferBufferMinutes = 5;
 const walkSpeedBlocksPerMinute = 80;
@@ -41,12 +42,16 @@ export async function readTravelJourneyTransferOptions(
   }
 
   const graph = mapSnapshot?.snapshot
-    ? buildVisualRoadGraph(mapSnapshot.snapshot.markers, spatialProfile.roadTiming.junctionSnapTolerance, {
-        defaultY: spatialProfile.defaultY,
-        defaultTravelMode: 'walk',
-        verticalTolerance: spatialProfile.verticalTolerance,
-        worldId: spatialProfile.worldId,
-      })
+    ? buildVisualRoadGraph(
+        mapSnapshot.snapshot.markers,
+        spatialProfile.roadTiming.junctionSnapTolerance,
+        {
+          defaultY: spatialProfile.defaultY,
+          defaultTravelMode: 'walk',
+          verticalTolerance: spatialProfile.verticalTolerance,
+          worldId: spatialProfile.worldId,
+        },
+      )
     : undefined;
   if (!graph) {
     return [];
@@ -128,12 +133,10 @@ function buildMapTransferOption(input: {
   };
 }
 
-function buildStationLocations(
+export function buildStationLocations(
   names: string[],
   mapSnapshot: MapMarkerSnapshot | undefined,
-  publishedTransit:
-    | Awaited<ReturnType<typeof readPublishedTransitEntitySnapshot>>
-    | undefined,
+  publishedTransit: Awaited<ReturnType<typeof readPublishedTransitEntitySnapshot>> | undefined,
 ): Map<string, StationLocation> {
   const coordinatesByName = new Map<string, StationLocation>();
   for (const station of publishedTransit?.stations ?? []) {
@@ -150,8 +153,7 @@ function buildStationLocations(
       }
     }
   }
-  for (const marker of mapSnapshot?.markers ?? []) {
-    if (marker.geometry.type !== 'Point') continue;
+  for (const marker of getRepresentativePointMarkers(mapSnapshot?.markers ?? [])) {
     const markerName = marker.label?.trim();
     if (!markerName) continue;
     const key = normalizeStationName(markerName);
@@ -184,7 +186,10 @@ function countJunctions(
       .map((node) => roadCoordinateKey(node.coordinate)),
   );
   return new Set(
-    coordinates.slice(1, -1).map(roadCoordinateKey).filter((key) => junctions.has(key)),
+    coordinates
+      .slice(1, -1)
+      .map(roadCoordinateKey)
+      .filter((key) => junctions.has(key)),
   ).size;
 }
 

@@ -84,6 +84,9 @@ export function getGeometryCoordinates(geometry: MapGeometry): MapCoordinate[] {
   if (geometry.type === 'MultiPoint' || geometry.type === 'LineString') {
     return geometry.coordinates;
   }
+  if (geometry.type === 'MultiLineString') {
+    return geometry.coordinates.flat();
+  }
   if (geometry.type === 'Rectangle') {
     return rectangleBoundsToCoordinates(geometry.bounds);
   }
@@ -135,15 +138,33 @@ export function isCoordinateInsideRegionGeometry(
     return isCoordinateInsideRectangle(coordinate, geometry.bounds);
   }
   if (geometry.type === 'MultiRectangle') {
-    return geometry.rectangles.some((bounds) => isCoordinateInsideRectangle(coordinate, bounds));
+    return containsPositiveShape(geometry.rectangles, geometry.shapeRoles, (bounds) =>
+      isCoordinateInsideRectangle(coordinate, bounds),
+    );
   }
   if (geometry.type === 'Polygon') {
     return isCoordinateInsidePolygon(coordinate, geometry.coordinates);
   }
   if (geometry.type === 'MultiPolygon') {
-    return geometry.coordinates.some((polygon) => isCoordinateInsidePolygon(coordinate, polygon));
+    return containsPositiveShape(geometry.coordinates, geometry.shapeRoles, (polygon) =>
+      isCoordinateInsidePolygon(coordinate, polygon),
+    );
   }
   return false;
+}
+
+function containsPositiveShape<T>(
+  shapes: T[],
+  roles: readonly string[] | undefined,
+  contains: (item: T) => boolean,
+): boolean {
+  let inside = false;
+  for (const [index, shape] of shapes.entries()) {
+    if (!contains(shape)) continue;
+    if (roles?.[index] === 'subtract') return false;
+    inside = true;
+  }
+  return inside;
 }
 
 export interface SpatialMarkerLike {

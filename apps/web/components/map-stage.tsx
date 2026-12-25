@@ -112,7 +112,24 @@ import {
   projectExtrusionTop,
   resolveExtrusionHeightPx,
 } from '../lib/map-extrusion';
-import { resolvePoiSemanticColor } from '../lib/map-poi-semantic-colors';
+import {
+  resolvePoiBuildingColor,
+  createPoiSemanticColorOverrides,
+  resolvePoiLinearStrokeColor,
+  resolvePoiSemanticColor,
+} from '../lib/map-poi-semantic-colors';
+import { getFocusedPoiAccessPaths } from '../lib/poi-access-path';
+import {
+  getPoiLineShapeClosedCoordinates,
+  getPoiLineShapes,
+  isPoiLineGeometry,
+} from '../lib/map-poi-geometry-shapes';
+import {
+  getRepresentativePointMarkers,
+  expandPointFamilyMarkers,
+  getPointMarkerSourceId,
+  isPointFamilyMarker,
+} from '../lib/map-point-markers';
 import { MapMeasureLayer } from './map-measure-layer';
 import { MapMeasurePanel } from './map-measure-panel';
 import type { MetroFacilityIconAssetName } from '../lib/metro-wayfinding';
@@ -124,7 +141,7 @@ import {
 } from '../lib/map-road-geometry';
 import {
   getMarkerPriorityForBrowseMode,
-  isHighwayIconFileName,
+  resolvePoiIconFileName,
   isNumberedEntranceMarker,
   isTransparentRoadIcon,
   resolveMarkerDynamicSymbol,
@@ -366,8 +383,11 @@ interface UnminedRegionIndex {
 
 interface ProjectedMarker {
   id: string;
+  /** 原始 POI id；多个点展开时用于共享选中/悬停/点击语义。 */
+  sourceMarkerId: string;
   label: string;
   categoryId?: string;
+  iconFileName?: string;
   x: number;
   z: number;
   left: number;
@@ -672,39 +692,6 @@ const mapBrowseModes: Array<{ value: MapBrowseMode; labelKey: CommonMessageKey; 
 ];
 
 /** 区域 POI 的半透明填充色：按分类语义取色，未命中的分类沿用原强调色。 */
-const mapAreaFillColorByCategory: Readonly<Record<string, string>> = {
-  park: '#3f8f5b',
-  scenery: '#2f8c7c',
-  water: '#3b7fc4',
-  museum: '#8a63b6',
-  education: '#6b74c9',
-  medical: '#c75c5c',
-  sports: '#d1812f',
-  commerce: '#c29a2c',
-  dining: '#c4763f',
-  residence: '#7c8ca6',
-  industry: '#8b7863',
-  'public-service': '#3e9ba0',
-  facility: '#8892a3',
-  parking: '#5e7fa8',
-  airport: '#6a7b92',
-  'coach-station': '#647e9e',
-  'metro-station': '#647e9e',
-  'railway-station': '#647e9e',
-  'ferry-port': '#647e9e',
-  'tram-station': '#647e9e',
-};
-
-function getMapAreaFillColor(
-  categoryId: string | undefined,
-  overrides?: ReadonlyMap<string, string>,
-): string | undefined {
-  if (!categoryId) {
-    return undefined;
-  }
-  return overrides?.get(categoryId) ?? mapAreaFillColorByCategory[categoryId];
-}
-
 const defaultRouteTransportModes: EnabledRouteTransportModes = {
   walk: true,
   taxi: false,
@@ -2129,18 +2116,34 @@ export function MapStage() {
   useEffect(() => {
     setHistoryTileStatuses({});
   }, [activeHistoryVersion?.id, activeTileZoom]);
-  const localizedStaticRoutingMarkerSnapshot = useMemo(
+  const categoryIcons = useMemo(
+    () =>
+      new Map(
+        (categoryResponse?.items ?? []).map((category) => [
+          category.id,
+          category.iconMapping.defaultIconFileName,
+        ]),
+      ),
+    [categoryResponse],
+  );
+  const localizedStaticRoutingMarkerSnapshot = useMemo<LocalizedMapMarker[]>(
     () =>
       (markerResponse?.snapshot.markers ?? [])
         .filter((marker) => marker.categoryId !== 'player')
         .map((marker) => ({
           ...marker,
+          iconFileName: resolveMarkerDynamicSymbol(marker)
+            ? marker.iconFileName
+            : resolvePoiIconFileName(
+                marker.iconFileName,
+                categoryIcons.get(marker.categoryId ?? ''),
+              ),
           label: resolveLocalizedLabel(marker.label, marker.localizedLabels, locale),
           sourceLabel: marker.label,
           hasCurrentLanguageLabel:
             locale === 'zh-CN' || Boolean(marker.localizedLabels?.[locale]?.trim()),
         })),
-    [locale, markerResponse],
+    [categoryIcons, locale, markerResponse],
   );
   const localizedStaticMarkerSnapshot = useMemo(
     () =>
@@ -2177,17 +2180,27 @@ export function MapStage() {
     () => localizeTransitOverview(transitOverview, locale),
     [locale, transitOverview],
   );
-  const rawPointMarkers = useMemo(() => markerSnapshot.filter(isPointMarker), [markerSnapshot]);
+  const pointFamilyMarkers = useMemo(
+    () =>
+      markerSnapshot.filter(
+        (marker) => isPointFamilyMarker(marker) && shouldRenderAsPointPoi(marker),
+      ),
+    [markerSnapshot],
+  );
   const pointMarkers = useMemo(
-    () => rawPointMarkers.filter(shouldRenderAsPointPoi),
-    [rawPointMarkers],
+    () => getRepresentativePointMarkers(pointFamilyMarkers),
+    [pointFamilyMarkers],
   );
   const staticPointMarkers = useMemo(
-    () => localizedStaticMarkerSnapshot.filter(isPointMarker).filter(shouldRenderAsPointPoi),
+    () =>
+      getRepresentativePointMarkers(localizedStaticMarkerSnapshot).filter(shouldRenderAsPointPoi),
     [localizedStaticMarkerSnapshot],
   );
   const staticRoutingPointMarkers = useMemo(
-    () => localizedStaticRoutingMarkerSnapshot.filter(isPointMarker).filter(shouldRenderAsPointPoi),
+    () =>
+      getRepresentativePointMarkers(localizedStaticRoutingMarkerSnapshot).filter(
+        shouldRenderAsPointPoi,
+      ),
     [localizedStaticRoutingMarkerSnapshot],
   );
   const staticEndpointGroupMarkers = useMemo(
@@ -2344,9 +2357,9 @@ export function MapStage() {
     mapView.centerZ,
     routeEndpointQuery,
   ]);
-  const filteredPointMarkers = useMemo(
-    () => filterMarkers(pointMarkers, markerQuery),
-    [markerQuery, pointMarkers],
+  const filteredPointFamilyMarkers = useMemo(
+    () => filterMarkers(pointFamilyMarkers, markerQuery),
+    [markerQuery, pointFamilyMarkers],
   );
   const filteredEndpointGroupMarkers = useMemo(
     () => filterMarkers(endpointGroupMarkers, markerQuery),
@@ -2435,8 +2448,8 @@ export function MapStage() {
     [transitLineLookup, transitLineMarkers],
   );
   const focusedPointMarker = useMemo(
-    () => pointMarkers.find((marker) => marker.id === focusedMarkerId),
-    [focusedMarkerId, pointMarkers],
+    () => pointFamilyMarkers.find((marker) => marker.id === focusedMarkerId),
+    [focusedMarkerId, pointFamilyMarkers],
   );
 
   // 把地图当前查看的线路/地点交给问一问，回答“这条线/这里”时才能用上真实上下文。
@@ -2592,11 +2605,11 @@ export function MapStage() {
   const pointOverlaySource = useMemo(() => {
     if (editingRouteEndpoint) {
       return routeEndpointQuery.trim()
-        ? filterMarkers(pointMarkers, routeEndpointQuery)
-        : pointMarkers;
+        ? filterMarkers(pointFamilyMarkers, routeEndpointQuery)
+        : pointFamilyMarkers;
     }
     if (!focusedMarker) {
-      return filteredPointMarkers;
+      return filteredPointFamilyMarkers;
     }
     if (focusedPointMarker) {
       return dedupeMarkersById([
@@ -2610,17 +2623,17 @@ export function MapStage() {
     return focusedTransitStationMarkers;
   }, [
     editingRouteEndpoint,
-    filteredPointMarkers,
+    filteredPointFamilyMarkers,
     focusedMarker,
     focusedPointMarker,
     focusedSecondaryPois,
     focusedTransitStationMarkers,
-    pointMarkers,
+    pointFamilyMarkers,
     routeEndpointQuery,
   ]);
   const markerListCategoryOptions = useMemo(() => {
     const availableCategoryIds = new Set(
-      [...pointMarkers, ...endpointGroupMarkers, ...shapeMarkers, ...transitLineMarkers]
+      [...pointFamilyMarkers, ...endpointGroupMarkers, ...shapeMarkers, ...transitLineMarkers]
         .map((marker) => marker.categoryId)
         .filter((categoryId): categoryId is string => Boolean(categoryId)),
     );
@@ -2660,7 +2673,14 @@ export function MapStage() {
       ...otherConfiguredCategories,
       ...otherInferredCategories,
     ];
-  }, [categoryResponse, endpointGroupMarkers, pointMarkers, shapeMarkers, t, transitLineMarkers]);
+  }, [
+    categoryResponse,
+    endpointGroupMarkers,
+    pointFamilyMarkers,
+    shapeMarkers,
+    t,
+    transitLineMarkers,
+  ]);
   const playerMarkerCounts = useMemo(
     () =>
       pointMarkers.reduce(
@@ -2685,7 +2705,7 @@ export function MapStage() {
       return index;
     }
 
-    for (const marker of [...shapeMarkers, ...pointMarkers]) {
+    for (const marker of [...shapeMarkers, ...pointFamilyMarkers]) {
       if (marker.id === nearbySearchCenter.markerId) {
         continue;
       }
@@ -2700,7 +2720,7 @@ export function MapStage() {
     }
 
     return index;
-  }, [nearbySearchCenter, pointMarkers, shapeMarkers]);
+  }, [nearbySearchCenter, pointFamilyMarkers, shapeMarkers]);
   const nearbyLinearRangeTrace = useMemo<ProjectedNearbyRangeTrace | undefined>(() => {
     const chain = nearbySearchCenter?.chain;
     if (
@@ -2753,14 +2773,14 @@ export function MapStage() {
           ...filteredTransitLineMarkers,
           ...filteredEndpointGroupMarkers,
           ...filteredShapeMarkers,
-          ...filteredPointMarkers,
+          ...filteredPointFamilyMarkers,
         ]
       : nearbyMode
         ? (nearbyLinearMode
-            ? [...shapeMarkers, ...pointMarkers]
-            : [...endpointGroupMarkers, ...shapeMarkers, ...pointMarkers]
+            ? [...shapeMarkers, ...pointFamilyMarkers]
+            : [...endpointGroupMarkers, ...shapeMarkers, ...pointFamilyMarkers]
           ).filter((marker) => marker.id !== nearbySearchCenter.markerId)
-        : [...endpointGroupMarkers, ...shapeMarkers, ...pointMarkers];
+        : [...endpointGroupMarkers, ...shapeMarkers, ...pointFamilyMarkers];
     const dedupedSource = dedupeEquivalentMapPlaceMarkers(source, mapPlaceRelationIndex);
     const categoryFiltered =
       markerListCategoryId === 'all'
@@ -2859,7 +2879,7 @@ export function MapStage() {
   }, [
     endpointGroupMarkers,
     filteredEndpointGroupMarkers,
-    filteredPointMarkers,
+    filteredPointFamilyMarkers,
     filteredShapeMarkers,
     filteredTransitLineMarkers,
     favoriteMarkerIds,
@@ -2872,7 +2892,7 @@ export function MapStage() {
     nearbySearchCenter,
     nearbySearchRegion,
     nearbySearchScope,
-    pointMarkers,
+    pointFamilyMarkers,
     shapeMarkers,
   ]);
 
@@ -2996,7 +3016,7 @@ export function MapStage() {
       return dedupeMarkersById([...baseSource, ...visiblePlayerSource]);
     }
 
-    const routeMarkers = pointMarkers.filter(
+    const routeMarkers = pointFamilyMarkers.filter(
       (marker) => routeResultMarkerIds.has(marker.id) && (playersVisible || !marker.playerLocation),
     );
     return dedupeMarkersById([...baseSource, ...visiblePlayerSource, ...routeMarkers]);
@@ -3005,13 +3025,18 @@ export function MapStage() {
     focusedMarkerIsPlayer,
     markersVisible,
     playersVisible,
+    pointFamilyMarkers,
     pointMarkers,
     pointOverlaySource,
     routeResultMarkerIds,
   ]);
+  const pointRenderProjectionSource = useMemo(
+    () => expandPointFamilyMarkers(pointProjectionSource),
+    [pointProjectionSource],
+  );
   const rawProjectedMarkers = useMemo(() => {
     const projected = projectPointMarkers(
-      pointProjectionSource,
+      pointRenderProjectionSource,
       mapView,
       viewportSize,
       markerIconBaseUrl,
@@ -3042,6 +3067,7 @@ export function MapStage() {
     markerQuery,
     markersVisible,
     pointProjectionSource,
+    pointRenderProjectionSource,
     representativePoiIds,
     mapView,
     markerIconBaseUrl,
@@ -3322,16 +3348,11 @@ export function MapStage() {
     shapeMarkers,
     shapePerspectiveActive,
   ]);
-  // 后台可为 POI 分类配置语义色；未配置时沿用内置分类色。
-  const areaColorByCategory = useMemo(() => {
-    const colors = new Map<string, string>();
-    for (const category of categoryResponse?.items ?? []) {
-      if (category.color) {
-        colors.set(category.id, category.color);
-      }
-    }
-    return colors;
-  }, [categoryResponse]);
+  // 后台可分别为分类和单个图标配置语义色；运行时表同时保存两者。
+  const areaColorByCategory = useMemo(
+    () => createPoiSemanticColorOverrides(categoryResponse?.items ?? []),
+    [categoryResponse],
+  );
   // 院落/楼栋判定与语言无关：类目 id + 几何包含关系 + 是否已带 volume。
   const courtyardAreaIds = useMemo(() => buildCourtyardAreaIndex(shapeMarkers), [shapeMarkers]);
   const rawProjectedShapePois = useMemo(
@@ -3664,6 +3685,13 @@ export function MapStage() {
     routeResultActive,
     selectedRoadTraceSource,
   ]);
+  const focusedAccessPaths = useMemo(
+    () =>
+      getFocusedPoiAccessPaths(markerSnapshot, focusedMarkerId).filter(
+        (marker): marker is EndpointGroupMarker => isPoiLineGeometry(marker.geometry),
+      ),
+    [markerSnapshot, focusedMarkerId],
+  );
   const projectedRoadTraces = useMemo(() => {
     const traces = projectRoadTraceMarkers(
       browseModeRoadTraceSource,
@@ -3672,11 +3700,31 @@ export function MapStage() {
       focusedMarkerId,
       {
         isMuted: browseMode === 'traffic' || browseMode === 'satellite',
+        semanticColorOverrides: areaColorByCategory,
         suppressLargeOverlap: false,
       },
     );
-    return browseMode === 'satellite' ? traces.slice(0, 160) : traces;
-  }, [browseMode, browseModeRoadTraceSource, focusedMarkerId, mapView, viewportSize]);
+    const visible = browseMode === 'satellite' ? traces.slice(0, 160) : traces;
+    if (!focusedAccessPaths.length) return visible;
+    const paths = projectRoadTraceMarkers(focusedAccessPaths, mapView, viewportSize, null, {
+      isMuted: false,
+      semanticColorOverrides: areaColorByCategory,
+      suppressLargeOverlap: false,
+    });
+    const ids = new Set(paths.map((path) => path.id));
+    return [
+      ...visible.filter((trace) => !ids.has(trace.id)),
+      ...paths.map((path) => ({ ...path, isSelected: true })),
+    ];
+  }, [
+    focusedAccessPaths,
+    areaColorByCategory,
+    browseMode,
+    browseModeRoadTraceSource,
+    focusedMarkerId,
+    mapView,
+    viewportSize,
+  ]);
   const projectedTransitTraces = useMemo(() => {
     const shouldKeepContextReference = Boolean(focusedMarker) || routeResultActive;
     if (!linearFeaturesVisible && !focusedTransitLineMarker && !shouldKeepContextReference) {
@@ -3858,7 +3906,7 @@ export function MapStage() {
   );
   const visibleProjectedMarkers = useMemo(() => {
     const baseMarkers = routeResultMarkerIds
-      ? rawProjectedMarkers.filter((marker) => routeResultMarkerIds.has(marker.id))
+      ? rawProjectedMarkers.filter((marker) => routeResultMarkerIds.has(marker.sourceMarkerId))
       : projectedMarkers;
     return [...baseMarkers, ...projectedRouteEndpointMarkers];
   }, [projectedMarkers, projectedRouteEndpointMarkers, rawProjectedMarkers, routeResultMarkerIds]);
@@ -6371,9 +6419,11 @@ export function MapStage() {
                         <div className="map-player-detail-summary">
                           <div className="map-player-detail-summary-row">
                             <span>
-                              {t(isLdBuildBot(focusedMarker.playerLocation.serverAccountName)
-                                ? 'map.player.ldbuild'
-                                : 'map.player.serverAccount')}
+                              {t(
+                                isLdBuildBot(focusedMarker.playerLocation.serverAccountName)
+                                  ? 'map.player.ldbuild'
+                                  : 'map.player.serverAccount',
+                              )}
                             </span>
                             <strong>{focusedMarker.playerLocation.serverAccountName}</strong>
                           </div>
@@ -6844,7 +6894,7 @@ export function MapStage() {
                 : loadStatus === 'ready'
                   ? t('map.source.objectCount', {
                       count:
-                        pointMarkers.length +
+                        pointFamilyMarkers.length +
                         endpointGroupMarkers.length +
                         shapeMarkers.length +
                         transitLineMarkers.length,
@@ -7429,6 +7479,7 @@ export function MapStage() {
                             '--map-poi-label-color': resolvePoiSemanticColor(
                               source.categoryId,
                               areaColorByCategory,
+                              source.iconFileName,
                             ),
                             '--map-poi-label-stroke-color':
                               'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
@@ -7540,6 +7591,7 @@ export function MapStage() {
                           '--map-poi-label-color': resolvePoiSemanticColor(
                             sourceMarker?.categoryId,
                             areaColorByCategory,
+                            sourceMarker?.iconFileName,
                           ),
                           '--map-poi-label-stroke-color':
                             'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
@@ -7575,31 +7627,34 @@ export function MapStage() {
                 <button
                   className={[
                     'map-marker-dot',
-                    !marker.isPlayer && (marker.showLabel || marker.id === focusedMarkerId)
+                    !marker.isPlayer &&
+                    (marker.showLabel || marker.sourceMarkerId === focusedMarkerId)
                       ? 'has-label'
                       : '',
-                    !marker.iconUrl && !marker.hideIcon && !marker.isLdBuild ? 'has-fallback-icon' : '',
+                    !marker.iconUrl && !marker.hideIcon && !marker.isLdBuild
+                      ? 'has-fallback-icon'
+                      : '',
                     marker.hideIcon ? 'is-icon-hidden' : '',
-                    marker.id === focusedMarkerId ? 'is-selected' : '',
+                    marker.sourceMarkerId === focusedMarkerId ? 'is-selected' : '',
                     marker.roadKind ? `is-${marker.roadKind}` : '',
                     marker.playerPresence === 'offline' ? 'is-offline' : '',
                     marker.isPlayer ? 'is-player' : '',
                     marker.isCurrentAccount ? 'is-current-account' : '',
                     marker.transitOperationStatus === 'planned' ? 'is-transit-planned' : '',
-                    marker.id === hoveredMarkerId ? 'is-hovered' : '',
+                    marker.sourceMarkerId === hoveredMarkerId ? 'is-hovered' : '',
                     leaving ? 'is-overlay-leaving' : '',
                   ]
                     .filter(Boolean)
                     .join(' ')}
                   type="button"
                   aria-label={t('map.overlay.viewMarker', { name: marker.label })}
-                  data-map-marker-id={marker.id}
+                  data-map-marker-id={marker.sourceMarkerId}
                   key={marker.id}
                   onPointerDown={handleMapMarkerPointerDown}
-                  onPointerEnter={() => handleMarkerHoverStart(marker.id)}
-                  onPointerLeave={() => handleMarkerHoverEnd(marker.id)}
+                  onPointerEnter={() => handleMarkerHoverStart(marker.sourceMarkerId)}
+                  onPointerLeave={() => handleMarkerHoverEnd(marker.sourceMarkerId)}
                   onClick={() => {
-                    const source = pointMarkers.find((item) => item.id === marker.id);
+                    const source = centerableMarkerById.get(marker.sourceMarkerId);
                     if (source) {
                       handleMapMarkerClick(source);
                     }
@@ -7608,15 +7663,16 @@ export function MapStage() {
                     {
                       '--marker-left': `${marker.left}px`,
                       '--marker-top': `${marker.top}px`,
-                      // 选中描边与填充共用分类色，避免和分类图标的主色脱节。
-                      '--map-marker-accent-color': getMapAreaFillColor(
+                      '--map-marker-accent-color': resolvePoiSemanticColor(
                         marker.categoryId,
                         areaColorByCategory,
+                        marker.iconFileName,
                       ),
                       // 标签文字统一取分类语义色；道路也走 road 的语义色，不再保留白字特例。
                       '--map-poi-label-color': resolvePoiSemanticColor(
                         marker.categoryId,
                         areaColorByCategory,
+                        marker.iconFileName,
                       ),
                       '--map-poi-label-stroke-color':
                         'var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))',
@@ -7640,7 +7696,7 @@ export function MapStage() {
                   <MaterialSymbol name={marker.symbolIcon ?? 'location_on'} aria-hidden="true" />
                   {!labelOccluded &&
                   !marker.isPlayer &&
-                  (marker.showLabel || marker.id === focusedMarkerId) ? (
+                  (marker.showLabel || marker.sourceMarkerId === focusedMarkerId) ? (
                     <span className="map-marker-label">{marker.label}</span>
                   ) : null}
                 </button>
@@ -9722,7 +9778,7 @@ function RoadMapDetail({ marker, t }: Readonly<{ marker: EndpointGroupMarker; t:
           <dt>{t('map.roadDetail.endpointCount')}</dt>
           <dd>
             {t('map.roadDetail.endpointCountValue', {
-              count: marker.geometry.coordinates.length,
+              count: getMapGeometryCoordinates(marker.geometry).length,
             })}
           </dd>
         </div>
@@ -11672,11 +11728,7 @@ function formatTransitStopOneWayLabel(
   return oneWay === 'down' ? t('lineDetail.oneWay.forward') : t('lineDetail.oneWay.reverse');
 }
 
-function isPointMarker(marker: MapMarkerSnapshot['markers'][number]): marker is PointMarker {
-  return 'sourceLabel' in marker && marker.geometry.type === 'Point';
-}
-
-function shouldRenderAsPointPoi(marker: PointMarker): boolean {
+function shouldRenderAsPointPoi(marker: CenterableMarker): boolean {
   // 道路类点位默认由道路标签层展示；显式选择「不使用图标」时仍要渲染其居中名称标签。
   return marker.categoryId !== 'road' || Boolean(marker.spatial?.hideMarkerIcon);
 }
@@ -11687,7 +11739,8 @@ function isEndpointGroupMarker(
   return (
     'sourceLabel' in marker &&
     marker.categoryId !== 'transit-line' &&
-    (marker.geometry.type === 'MultiPoint' || isRoutableLineGeometryMarker(marker))
+    ((marker.geometry.type === 'MultiPoint' && !isPointFamilyMarker(marker)) ||
+      isRoutableLineGeometryMarker(marker))
   );
 }
 
@@ -11725,7 +11778,9 @@ function isRoadEndpointGroupMarker(
   marker: MapMarkerSnapshot['markers'][number],
 ): marker is EndpointGroupMarker {
   return (
-    (marker.geometry.type === 'MultiPoint' || marker.geometry.type === 'LineString') &&
+    (marker.geometry.type === 'MultiPoint' ||
+      marker.geometry.type === 'LineString' ||
+      marker.geometry.type === 'MultiLineString') &&
     getRoadMarkerKind(marker) !== undefined
   );
 }
@@ -11736,7 +11791,7 @@ function isRoutableNetworkMarker(marker: EndpointGroupMarker): boolean {
 
 function isRoutableLineGeometryMarker(marker: MapMarkerSnapshot['markers'][number]): boolean {
   return (
-    marker.geometry.type === 'LineString' &&
+    (marker.geometry.type === 'LineString' || marker.geometry.type === 'MultiLineString') &&
     (getRoadMarkerKind(marker) !== undefined || Boolean(marker.spatial?.networkKind))
   );
 }
@@ -13340,20 +13395,23 @@ function projectPointMarkers(
         return [];
       }
       const [x, z] = marker.geometry.coordinates;
-      const forceLabel = Boolean(options?.forceLabelMarkerIds?.has(marker.id));
-      const suppressLabel = Boolean(options?.suppressLabelMarkerIds?.has(marker.id));
+      const sourceMarkerId = getPointMarkerSourceId(marker);
+      const forceLabel = Boolean(options?.forceLabelMarkerIds?.has(sourceMarkerId));
+      const suppressLabel = Boolean(options?.suppressLabelMarkerIds?.has(sourceMarkerId));
       const hideIcon = Boolean(marker.spatial?.hideMarkerIcon);
       const hasCurrentLanguageLabel = marker.hasCurrentLanguageLabel !== false;
       const priority =
         getMarkerPriorityForBrowseMode(marker, browseMode) +
-        (representativePoiIds.has(marker.id) ? representativePoiPriorityBoost : 0) +
+        (representativePoiIds.has(sourceMarkerId) ? representativePoiPriorityBoost : 0) +
         (hasCurrentLanguageLabel ? localizedPoiLabelPriorityBoost : 0) +
         (forceLabel ? 1000 : 0);
       return [
         {
           id: marker.id,
+          sourceMarkerId,
           label: formatMarkerDisplayName(marker.label),
           categoryId: marker.categoryId,
+          iconFileName: marker.iconFileName,
           x,
           z,
           left: size.width / 2 + (x - view.centerX) * scale,
@@ -13376,7 +13434,7 @@ function projectPointMarkers(
                   ? true
                   : suppressLabel
                     ? false
-                    : marker.id === focusedMarkerId ||
+                    : sourceMarkerId === focusedMarkerId ||
                       (hasCurrentLanguageLabel &&
                         shouldShowMarkerLabelForBrowseMode(marker, browseMode, priority)),
           hideIcon,
@@ -13440,7 +13498,11 @@ function projectRoadTraceMarkers(
   view: MapView,
   size: ViewportSize,
   focusedMarkerId: string | null,
-  options: { isMuted: boolean; suppressLargeOverlap: boolean },
+  options: {
+    isMuted: boolean;
+    semanticColorOverrides?: ReadonlyMap<string, string>;
+    suppressLargeOverlap: boolean;
+  },
 ): ProjectedRoadTrace[] {
   if (size.width <= 0 || size.height <= 0) {
     return [];
@@ -13450,46 +13512,53 @@ function projectRoadTraceMarkers(
   const projected: ProjectedRoadTrace[] = [];
 
   for (const marker of markers) {
-    if (marker.geometry.coordinates.length < 2) {
-      continue;
-    }
-
-    const orderedCoordinates = getRoadTraceCoordinates(marker);
-    const orderedPoints = orderedCoordinates.map(([x, z]) => ({
-      left: size.width / 2 + (x - view.centerX) * scale,
-      top: size.height / 2 + (z - view.centerZ) * scale,
-    }));
-    const traceProjection = buildTraceProjection(orderedCoordinates, view, size);
-
-    const bounds = getTraceBounds(orderedPoints);
-    if (
-      !traceProjection ||
-      orderedPoints.length < 2 ||
-      !traceBoundsIntersectsViewport(bounds, size)
-    ) {
+    const traceSets = getRoadTraceCoordinateSets(marker);
+    if (traceSets.length === 0) {
       continue;
     }
 
     const roadKind = getRoadMarkerKind(marker);
     const isSelected = marker.id === focusedMarkerId;
-    projected.push({
-      id: marker.id,
-      label: formatMarkerDisplayName(marker.label),
-      path: traceProjection.path,
-      viewBox: traceProjection.viewBox,
-      accentColor: isSelected
-        ? 'var(--yct-color-primary)'
-        : (marker.accentColor ?? (roadKind === 'highway' ? '#c2552d' : '#65706d')),
-      pointCount: marker.geometry.coordinates.length,
-      pathLength: getProjectedPathLength(orderedPoints),
-      bounds,
-      left: traceProjection.left,
-      top: traceProjection.top,
-      width: traceProjection.width,
-      height: traceProjection.height,
-      roadKind,
-      isSelected,
-      isMuted: options.isMuted,
+    const accentColor = resolvePoiLinearStrokeColor(marker, options.semanticColorOverrides);
+
+    traceSets.forEach((traceSet, shapeIndex) => {
+      if (traceSet.coordinates.length < 2) {
+        return;
+      }
+      const renderCoordinates = getPoiLineShapeClosedCoordinates(traceSet.coordinates, {
+        isLoop: traceSet.isLoop,
+      });
+      const orderedPoints = renderCoordinates.map(([x, z]) => ({
+        left: size.width / 2 + (x - view.centerX) * scale,
+        top: size.height / 2 + (z - view.centerZ) * scale,
+      }));
+      const traceProjection = buildTraceProjection(renderCoordinates, view, size);
+      const bounds = getTraceBounds(orderedPoints);
+      if (
+        !traceProjection ||
+        orderedPoints.length < 2 ||
+        !traceBoundsIntersectsViewport(bounds, size)
+      ) {
+        return;
+      }
+
+      projected.push({
+        id: traceSets.length > 1 ? `${marker.id}::${shapeIndex}` : marker.id,
+        label: formatMarkerDisplayName(marker.label),
+        path: traceProjection.path,
+        viewBox: traceProjection.viewBox,
+        accentColor,
+        pointCount: traceSet.coordinates.length,
+        pathLength: getProjectedPathLength(orderedPoints),
+        bounds,
+        left: traceProjection.left,
+        top: traceProjection.top,
+        width: traceProjection.width,
+        height: traceProjection.height,
+        roadKind,
+        isSelected,
+        isMuted: options.isMuted,
+      });
     });
   }
 
@@ -13721,6 +13790,7 @@ function projectRouteEndpointMarkers(
     return [
       {
         id: `route-result-${endpoint.kind}`,
+        sourceMarkerId: `route-result-${endpoint.kind}`,
         label: endpoint.label,
         x,
         z,
@@ -14144,18 +14214,13 @@ function applyMapOverlayCollisionVisibility(
   const markerState = new Map(markers.map((marker) => [marker.id, { ...marker }]));
   const linearState = new Map(linearPois.map((marker) => [marker.id, { ...marker }]));
   const shapeState = new Map(shapePois.map((shape) => [shape.id, { ...shape }]));
+  const focused = (id: string) => (markerState.get(id)?.sourceMarkerId ?? id) === focusedMarkerId;
   const orderedMarkers = [
     ...markers.map((marker) => createMarkerCollisionItem(marker)),
     ...linearPois.flatMap((marker) => createLinearPoiCollisionItem(marker)),
     ...shapePois.map((shape) => createShapePoiCollisionItem(shape)),
   ].sort((left, right) => {
-    if (left.id === focusedMarkerId) {
-      return -1;
-    }
-
-    if (right.id === focusedMarkerId) {
-      return 1;
-    }
+    if (focused(left.id) !== focused(right.id)) return focused(left.id) ? -1 : 1;
 
     return right.priority - left.priority;
   });
@@ -14194,10 +14259,10 @@ function applyMapOverlayCollisionVisibility(
 
     if (acceptedBoxes.some((acceptedBox) => boxesOverlap(box, acceptedBox))) {
       if (hideCollidingLabelsOnly) {
-        if (marker.id !== focusedMarkerId) {
+        if (!focused(marker.id)) {
           hideCollisionItemLabel(marker, markerState, linearState, shapeState);
         }
-      } else if (marker.id !== focusedMarkerId) {
+      } else if (!focused(marker.id)) {
         hideCollisionItem(marker, markerState, linearState, shapeState);
       }
       continue;
@@ -14437,7 +14502,7 @@ function projectShapePoiMarkers(
   const perspectiveStrengthScale = Math.min(1.25, Math.max(0.45, getScale(view.zoom)));
   return markers.flatMap((marker) => {
     const coordinateSets = getShapeGeometryCoordinateSets(marker.geometry);
-    const isArea = coordinateSets.some((set) => set.closed);
+    const isArea = isRegionMarker(marker);
     // 区域 POI 按显式 areaKind 或语言无关的结构启发式区分院落/楼栋；院落保留语义色，楼栋用半透明白色。
     const isCourtyard = isArea && courtyardAreaIds.has(marker.id);
     // 没有显式体块时，楼栋按「类目基准 × 占地规模」估一个默认高度；院落与场地保持平面。
@@ -14547,9 +14612,12 @@ function projectShapePoiMarkers(
       marker.spatial?.style?.fillColor ??
       boundTransitLineColor ??
       (isArea
-        ? isCourtyard
-          ? resolvePoiSemanticColor(marker.categoryId, areaColorByCategory)
-          : BUILDING_AREA_FILL_COLOR
+        ? resolvePoiBuildingColor(
+            marker,
+            areaColorByCategory,
+            BUILDING_AREA_FILL_COLOR,
+            isCourtyard,
+          )
         : undefined);
     const maxHeightPx = Math.max(0, ...projectedSets.map((set) => set.heightPx));
     const path = buildPath();
@@ -14607,7 +14675,9 @@ function projectShapePoiMarkers(
     const wallPaths = canUsePerspective ? buildExtrusionWalls(wallSources) : [];
     const isSelected = Boolean(focusedMarkerId) && marker.id === focusedMarkerId;
     const highlightColor = isSelected
-      ? resolvePoiSemanticColor(marker.categoryId, areaColorByCategory)
+      ? (marker.spatial?.style?.fillColor ??
+        boundTransitLineColor ??
+        resolvePoiSemanticColor(marker.categoryId, areaColorByCategory, marker.iconFileName))
       : undefined;
     const extrusion =
       wallPaths.length > 0
@@ -14670,7 +14740,9 @@ function projectShapePoiMarkers(
         dimmed: Boolean(focusedMarkerId) && marker.id !== focusedMarkerId,
         isArea,
         isRegionMarker: isRegionMarker(marker),
-        accentColor: marker.accentColor,
+        accentColor: isArea
+          ? marker.accentColor
+          : resolvePoiLinearStrokeColor(marker, areaColorByCategory),
         extrusion,
         topRings: canUsePerspective ? fillSets.map((set) => set.topPoints) : undefined,
         fillColor: resolvedFillColor,
@@ -14689,8 +14761,8 @@ function projectShapePoiMarkers(
           (isArea
             ? (marker.spatial?.style?.fillColor ??
               boundTransitLineColor ??
-              resolvePoiSemanticColor(marker.categoryId, areaColorByCategory))
-            : boundTransitLineColor),
+              resolvePoiSemanticColor(marker.categoryId, areaColorByCategory, marker.iconFileName))
+            : resolvePoiLinearStrokeColor(marker, areaColorByCategory)),
         strokeOpacity: marker.spatial?.style?.strokeOpacity,
         centerLeft: (labelAnchor ?? geometryCenter).left + centerShift.left,
         centerTop: (labelAnchor ?? geometryCenter).top + centerShift.top,
@@ -15023,16 +15095,14 @@ interface ShapeGeometryCoordinateSet {
 function getShapeGeometryCoordinateSets(
   geometry: ShapeMarker['geometry'],
 ): ShapeGeometryCoordinateSet[] {
-  if (geometry.type === 'LineString') {
-    return [
-      {
-        closed: false,
-        coordinates: geometry.coordinates,
-        shapeIndex: 0,
-        ringIndex: 0,
-        role: 'add',
-      },
-    ];
+  if (isPoiLineGeometry(geometry)) {
+    return getPoiLineShapes(geometry).map((shape) => ({
+      closed: shape.isLoop,
+      coordinates: getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta),
+      shapeIndex: shape.index,
+      ringIndex: 0,
+      role: 'add' as const,
+    }));
   }
   if (geometry.type === 'Rectangle') {
     return [
@@ -15113,7 +15183,7 @@ function linearMarkerIntersectsViewport(
   if (size.width <= 0 || size.height <= 0) {
     return false;
   }
-  const coordinates = marker.geometry.coordinates;
+  const coordinates = getMapGeometryCoordinates(marker.geometry);
   if (coordinates.length === 0) {
     return false;
   }
@@ -15155,7 +15225,7 @@ function projectLinearPoiMarkers(
       marker.id !== options.focusedMarkerId;
     const endpoints = hideEndpoints
       ? []
-      : marker.geometry.coordinates
+      : getMapGeometryCoordinates(marker.geometry)
           .map(([x, z], index) => ({
             id: `${marker.id}-${index}`,
             left: size.width / 2 + (x - view.centerX) * scale,
@@ -15176,31 +15246,31 @@ function projectLinearPoiMarkers(
       : formatMarkerDisplayName(marker.label);
     const hideMarkerIcon = Boolean(marker.spatial?.hideMarkerIcon);
     const dynamicSymbol = hideMarkerIcon ? undefined : resolveMarkerDynamicSymbol(marker);
-    const highwayIconUrl =
+    const roadIconUrl =
       !hideMarkerIcon &&
       !dynamicSymbol &&
-      roadKind === 'highway' &&
+      roadKind &&
       marker.iconFileName &&
-      isHighwayIconFileName(marker.iconFileName)
+      !isTransparentRoadIcon(marker.iconFileName)
         ? toMarkerIconUrl(marker.iconFileName, options.iconBaseUrl)
         : undefined;
     const symbolIcon = roadKind || hideMarkerIcon ? undefined : marker.symbolIcon;
-    const showTextLabel = Boolean(label) && !highwayIconUrl;
+    const showTextLabel = Boolean(label) && !roadIconUrl;
     const projectedMarker: ProjectedLinearPoi = {
       id: marker.id,
       label,
       left: size.width / 2 + (centerX - view.centerX) * scale,
       top: size.height / 2 + (centerZ - view.centerZ) * scale,
-      endpointCount: marker.geometry.coordinates.length,
+      endpointCount: getMapGeometryCoordinates(marker.geometry).length,
       accentColor: marker.accentColor,
-      iconUrl: highwayIconUrl,
+      iconUrl: roadIconUrl,
       dynamicSymbol,
       roadKind,
-      showCenter: Boolean(label || highwayIconUrl || dynamicSymbol || symbolIcon),
-      showTextLabel: Boolean(label) && !dynamicSymbol && !highwayIconUrl,
+      showCenter: Boolean(label || roadIconUrl || dynamicSymbol || symbolIcon),
+      showTextLabel: Boolean(label) && !dynamicSymbol && !roadIconUrl,
       isVerticalLabel:
         Boolean(roadKind) && showTextLabel
-          ? shouldUseVerticalMapRoadLabel(marker.geometry.coordinates, labelAnchor)
+          ? shouldUseVerticalMapRoadLabel(getMapGeometryCoordinates(marker.geometry), labelAnchor)
           : false,
       hideIcon: hideMarkerIcon,
       symbolIcon,
@@ -15702,8 +15772,12 @@ function getMarkerCenter(marker: CenterableMarker): [number, number] | undefined
  * 这两类数据再排一次会被重新选起点、把走向打乱甚至反向，因此只在重排后明显更短时才采用。
  */
 function getRoadTraceCoordinates(marker: { geometry: MapGeometry }): Array<[number, number]> {
-  if (marker.geometry.type === 'LineString') {
-    return marker.geometry.coordinates;
+  if (isPoiLineGeometry(marker.geometry)) {
+    return (
+      getPoiLineShapes(marker.geometry)
+        .map((shape) => getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta))
+        .sort((a, b) => getCoordinateChainDistance(b) - getCoordinateChainDistance(a))[0] ?? []
+    );
   }
   const coordinates = getMapGeometryCoordinates(marker.geometry);
   if (coordinates.length < 3) {
@@ -15714,10 +15788,37 @@ function getRoadTraceCoordinates(marker: { geometry: MapGeometry }): Array<[numb
   return orderedDistance < getCoordinateChainDistance(coordinates) * 0.98 ? ordered : coordinates;
 }
 
+/** 道路渲染用的子形状：新建线性几何逐条输出；旧 MultiPoint 道路点组仍按一条线处理。 */
+function getRoadTraceCoordinateSets(
+  marker: EndpointGroupMarker,
+): Array<{ coordinates: Array<[number, number]>; isLoop: boolean }> {
+  if (marker.geometry.type === 'MultiPoint') {
+    const coordinates = getRoadTraceCoordinates(marker);
+    const first = coordinates[0];
+    const last = coordinates[coordinates.length - 1];
+    return [
+      {
+        coordinates,
+        isLoop: Boolean(first && last && first[0] === last[0] && first[1] === last[1]),
+      },
+    ];
+  }
+  if (isPoiLineGeometry(marker.geometry)) {
+    return getPoiLineShapes(marker.geometry, marker.spatial).map((shape) => ({
+      coordinates: shape.coordinates,
+      isLoop: shape.isLoop,
+    }));
+  }
+  return [];
+}
+
 /**
  * 线性 POI 使用有序折线：道路端点组按道路走向排序，线路直接使用站点顺序。
  */
 function getLinearMarkerChain(marker: CenterableMarker): Array<[number, number]> {
+  if (marker.geometry.type === 'MultiLineString') {
+    return getRoadTraceCoordinates(marker);
+  }
   const coordinates = getMapGeometryCoordinates(marker.geometry);
   if (coordinates.length < 2) {
     return coordinates;
@@ -15794,6 +15895,9 @@ function getMapGeometryCoordinates(geometry: MapGeometry): Array<[number, number
   }
   if (geometry.type === 'MultiPoint' || geometry.type === 'LineString') {
     return geometry.coordinates;
+  }
+  if (geometry.type === 'MultiLineString') {
+    return geometry.coordinates.flat();
   }
   if (geometry.type === 'Rectangle') {
     return rectangleBoundsToMapCoordinates(geometry.bounds);
@@ -15920,14 +16024,27 @@ function getLinearMarkerLabelAnchor(
   view: MapView,
   size: ViewportSize,
 ): [number, number] | undefined {
-  if (marker.geometry.coordinates.length === 0) {
+  const coordinates = getMapGeometryCoordinates(marker.geometry);
+  if (coordinates.length === 0) {
     return undefined;
   }
 
-  if (marker.geometry.coordinates.length === 1) {
-    return marker.geometry.coordinates[0];
+  if (coordinates.length === 1) {
+    return coordinates[0];
   }
 
+  if (marker.geometry.type === 'MultiLineString') {
+    const visible = getPoiLineShapes(marker.geometry)
+      .map((shape) =>
+        getVisiblePolylineCoordinates(
+          getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta),
+          view,
+          size,
+        ),
+      )
+      .sort((a, b) => getCoordinateChainDistance(b) - getCoordinateChainDistance(a))[0];
+    if (visible?.length) return getPolylineMidpoint(visible);
+  }
   const orderedCoordinates = isTransitLineMarker(marker)
     ? marker.geometry.coordinates
     : getRoadTraceCoordinates(marker);
@@ -16139,7 +16256,7 @@ function PoiOperationsMessageList({
 }
 
 function formatGeometryDetail(marker: CenterableMarker, t: Translate): string {
-  if (marker.geometry.type === 'Point') {
+  if (isPointFamilyMarker(marker)) {
     return t('map.geometry.pointMarker');
   }
 
@@ -16151,6 +16268,12 @@ function formatGeometryDetail(marker: CenterableMarker, t: Translate): string {
 
   if (marker.geometry.type === 'LineString') {
     return t('map.geometry.lineString', { count: marker.geometry.coordinates.length });
+  }
+
+  if (marker.geometry.type === 'MultiLineString') {
+    return t('map.geometry.linearObject', {
+      count: getMapGeometryCoordinates(marker.geometry).length,
+    });
   }
 
   if (
@@ -16186,7 +16309,7 @@ function formatMarkerDetail(marker: SidebarMarker, t: Translate): string {
       : t('map.geometry.transitLinePending');
   }
 
-  if (marker.geometry.type !== 'MultiPoint') {
+  if (marker.geometry.type !== 'MultiPoint' || isPointFamilyMarker(marker)) {
     return formatGeometryDetail(marker, t);
   }
 
@@ -16208,12 +16331,23 @@ function formatMarkerListDistanceDetail(
     return formatGeometryDetail(marker, reference.t);
   }
 
-  if (marker.geometry.type === 'MultiPoint' || marker.geometry.type === 'LineString') {
-    const coordinates = isRoadEndpointGroupMarker(marker)
-      ? getRoadTraceCoordinates(marker)
-      : marker.geometry.coordinates;
+  if (
+    isPoiLineGeometry(marker.geometry) ||
+    (marker.geometry.type === 'MultiPoint' && !isPointFamilyMarker(marker))
+  ) {
+    const length =
+      marker.geometry.type === 'MultiPoint'
+        ? getCoordinateChainDistance(getRoadTraceCoordinates(marker))
+        : getPoiLineShapes(marker.geometry).reduce(
+            (sum, shape) =>
+              sum +
+              getCoordinateChainDistance(
+                getPoiLineShapeClosedCoordinates(shape.coordinates, shape.meta),
+              ),
+            0,
+          );
     return reference.t('map.markerList.fullLength', {
-      distance: formatRoutePlanDistance(getCoordinateChainDistance(coordinates), reference.t),
+      distance: formatRoutePlanDistance(length, reference.t),
     });
   }
 

@@ -482,6 +482,7 @@ function getMapMarkerTranslationTypeLabel(
   if (
     marker.categoryId === 'road' ||
     marker.geometry.type === 'LineString' ||
+    marker.geometry.type === 'MultiLineString' ||
     marker.geometry.type === 'MultiPoint'
   ) {
     entityType = '路名';

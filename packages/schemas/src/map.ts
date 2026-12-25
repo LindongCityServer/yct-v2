@@ -70,42 +70,98 @@ export const mapSpatialProfileUpdateSchema = z.object({
 
 const mapShapeRoleSchema = z.enum(['add', 'subtract']);
 const mapShapeRolesSchema = z.array(mapShapeRoleSchema).max(256).optional();
+const mapNetworkDirectionSchema = z.enum(['both', 'forward', 'reverse']);
+const mapRoadRoleSchema = z.enum(['main', 'auxiliary', 'ramp']);
+const mapLineShapeMetaSchema = z.object({
+  direction: mapNetworkDirectionSchema.optional(),
+  isLoop: z.boolean().optional(),
+  roadRole: mapRoadRoleSchema.optional(),
+});
 
-export const mapGeometrySchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('Point'),
-    coordinates: coordinateSchema,
-  }),
-  z.object({
-    type: z.literal('MultiPoint'),
-    coordinates: z.array(coordinateSchema).min(2).max(2000),
-  }),
-  z.object({
-    type: z.literal('LineString'),
-    coordinates: z.array(coordinateSchema).min(2).max(2000),
-  }),
-  z.object({
-    type: z.literal('Rectangle'),
-    bounds: rectangleBoundsSchema,
-  }),
-  z.object({
-    type: z.literal('MultiRectangle'),
-    rectangles: z.array(rectangleBoundsSchema).min(1).max(256),
-    shapeRoles: mapShapeRolesSchema,
-  }),
-  z.object({
-    type: z.literal('Polygon'),
-    coordinates: z.array(z.array(coordinateSchema).min(4).max(2000)).min(1).max(64),
-  }),
-  z.object({
-    type: z.literal('MultiPolygon'),
-    coordinates: z
-      .array(z.array(z.array(coordinateSchema).min(4).max(2000)).min(1).max(64))
-      .min(1)
-      .max(32),
-    shapeRoles: mapShapeRolesSchema,
-  }),
-]);
+export const mapGeometrySchema = z
+  .discriminatedUnion('type', [
+    z.object({
+      type: z.literal('Point'),
+      coordinates: coordinateSchema,
+    }),
+    z.object({
+      type: z.literal('MultiPoint'),
+      coordinates: z.array(coordinateSchema).min(1).max(2000),
+    }),
+    z.object({
+      type: z.literal('LineString'),
+      coordinates: z.array(coordinateSchema).min(2).max(2000),
+      shapeMeta: mapLineShapeMetaSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('MultiLineString'),
+      coordinates: z.array(z.array(coordinateSchema).min(2).max(2000)).min(1).max(256),
+      shapeMeta: z.array(mapLineShapeMetaSchema).max(256).optional(),
+    }),
+    z.object({
+      type: z.literal('Rectangle'),
+      bounds: rectangleBoundsSchema,
+    }),
+    z.object({
+      type: z.literal('MultiRectangle'),
+      rectangles: z.array(rectangleBoundsSchema).min(1).max(256),
+      shapeRoles: mapShapeRolesSchema,
+    }),
+    z.object({
+      type: z.literal('Polygon'),
+      coordinates: z.array(z.array(coordinateSchema).min(4).max(2000)).min(1).max(64),
+    }),
+    z.object({
+      type: z.literal('MultiPolygon'),
+      coordinates: z
+        .array(z.array(z.array(coordinateSchema).min(4).max(2000)).min(1).max(64))
+        .min(1)
+        .max(32),
+      shapeRoles: mapShapeRolesSchema,
+    }),
+  ])
+  .superRefine((geometry, context) => {
+    if (
+      geometry.type === 'MultiLineString' &&
+      geometry.shapeMeta &&
+      geometry.shapeMeta.length !== geometry.coordinates.length
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: '多线几何的 shapeMeta 数量必须与线条数量一致。',
+        path: ['shapeMeta'],
+      });
+    }
+
+    const validateLoop = (
+      coordinates: Array<[number, number]>,
+      meta: { isLoop?: boolean } | undefined,
+      path: Array<string | number>,
+    ) => {
+      const first = coordinates[0];
+      const last = coordinates.at(-1);
+      const repeated = first && last && first[0] === last[0] && first[1] === last[1];
+      if (!meta?.isLoop && !repeated) {
+        return;
+      }
+      const uniqueCount = new Set(coordinates.map(([x, z]) => `${x}:${z}`)).size;
+      if (uniqueCount < 3) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: '闭合线子形状至少需要 3 个不重复坐标。',
+          path: [...path, 'isLoop'],
+        });
+      }
+    };
+
+    if (geometry.type === 'LineString') {
+      validateLoop(geometry.coordinates, geometry.shapeMeta, ['shapeMeta']);
+    } else if (geometry.type === 'MultiLineString') {
+      geometry.coordinates.forEach((coordinates, index) => {
+        validateLoop(coordinates, geometry.shapeMeta?.[index], ['shapeMeta', index]);
+      });
+    }
+  });
 
 const mapStyleBindingSchema = z.object({
   fillColor: colorWithAlphaSchema.optional(),
@@ -345,6 +401,7 @@ export const poiIconMappingSchema = z.object({
   categoryId: idSchema,
   iconFileNames: z.array(z.string().trim().min(1).max(160)).min(1).max(32),
   defaultIconFileName: z.string().trim().min(1).max(160),
+  iconColors: z.record(z.string().trim().min(1).max(160), colorWithAlphaSchema).optional(),
 });
 
 export const poiCategorySchema = z.object({
@@ -389,6 +446,16 @@ export const poiCategoryProfileUpdateSchema = z.object({
             path: [index, 'iconMapping', 'defaultIconFileName'],
           });
         }
+
+        for (const iconFileName of Object.keys(category.iconMapping.iconColors ?? {})) {
+          if (!category.iconMapping.iconFileNames.includes(iconFileName)) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `图标语义色引用了不在分类图标列表中的文件：${iconFileName}`,
+              path: [index, 'iconMapping', 'iconColors', iconFileName],
+            });
+          }
+        }
       });
     }),
 });
@@ -423,6 +490,7 @@ const poiBoundRegionMarkerIdsSchema = z
 const poiOpeningHoursSchema = z.string().trim().max(500).optional();
 const poiAddressSchema = z.string().trim().max(300).optional();
 const poiAddressRoadMarkerIdSchema = z.string().trim().min(1).max(220).optional();
+const poiAccessPathMarkerIdSchema = z.string().trim().min(1).max(220).optional();
 export const poiFacilitySchema = z.object({
   symbolIcon: z
     .string()
@@ -441,6 +509,33 @@ function validatePoiAddressRoadBinding(
       code: z.ZodIssueCode.custom,
       message: '绑定地址道路前必须填写文字地址',
       path: ['addressRoadMarkerId'],
+    });
+  }
+}
+
+function validatePoiAccessPathBinding(
+  value: {
+    accessPathMarkerId?: string;
+    categoryId?: string;
+    geometry?: z.infer<typeof mapGeometrySchema>;
+  },
+  context: z.RefinementCtx,
+): void {
+  if (!value.accessPathMarkerId?.trim()) {
+    return;
+  }
+  if (value.categoryId?.trim() !== 'metro-entrance') {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '只有地铁出入口可以绑定接驳路径',
+      path: ['accessPathMarkerId'],
+    });
+  }
+  if (value.geometry && value.geometry.type !== 'Point' && value.geometry.type !== 'MultiPoint') {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '绑定接驳路径的地铁出入口必须使用点族几何（Point 或 MultiPoint）',
+      path: ['geometry'],
     });
   }
 }
@@ -577,10 +672,12 @@ export const poiSubmissionSchema = z
     openingHours: poiOpeningHoursSchema,
     address: poiAddressSchema,
     addressRoadMarkerId: poiAddressRoadMarkerIdSchema,
+    accessPathMarkerId: poiAccessPathMarkerIdSchema,
     facilities: poiFacilitiesSchema,
     visibility: z.enum(['private', 'public_pending_review']),
   })
   .superRefine(validatePoiAddressRoadBinding)
+  .superRefine(validatePoiAccessPathBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
   .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);
@@ -606,11 +703,13 @@ const poiSubmissionAdminUpdateBaseSchema = z.object({
   openingHours: z.union([poiOpeningHoursSchema.unwrap(), z.literal('')]).optional(),
   address: z.union([poiAddressSchema.unwrap(), z.literal('')]).optional(),
   addressRoadMarkerId: z.union([poiAddressRoadMarkerIdSchema.unwrap(), z.literal('')]).optional(),
+  accessPathMarkerId: z.union([poiAccessPathMarkerIdSchema.unwrap(), z.literal('')]).optional(),
   facilities: poiFacilitiesSchema,
 });
 
 export const poiSubmissionAdminUpdateSchema = poiSubmissionAdminUpdateBaseSchema
   .superRefine(validatePoiAddressRoadBinding)
+  .superRefine(validatePoiAccessPathBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
   .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);
@@ -622,6 +721,7 @@ export const poiSubmissionAdminCreateSchema = poiSubmissionAdminUpdateBaseSchema
     geometry: mapGeometrySchema,
   })
   .superRefine(validatePoiAddressRoadBinding)
+  .superRefine(validatePoiAccessPathBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
   .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);
@@ -658,9 +758,11 @@ export const legacyMapMarkerAdminUpdateSchema = z
     openingHours: z.union([poiOpeningHoursSchema.unwrap(), z.literal('')]).optional(),
     address: z.union([poiAddressSchema.unwrap(), z.literal('')]).optional(),
     addressRoadMarkerId: z.union([poiAddressRoadMarkerIdSchema.unwrap(), z.literal('')]).optional(),
+    accessPathMarkerId: z.union([poiAccessPathMarkerIdSchema.unwrap(), z.literal('')]).optional(),
     facilities: poiFacilitiesSchema,
   })
   .superRefine(validatePoiAddressRoadBinding)
+  .superRefine(validatePoiAccessPathBinding)
   .superRefine(validatePoiTraversalBarrierGeometry)
   .superRefine(validatePoiAreaKindGeometry)
   .superRefine(validatePoiVolumeGeometry);

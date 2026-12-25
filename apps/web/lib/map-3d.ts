@@ -12,7 +12,7 @@ import {
   getExtrusionPalette,
   getRingFootprintMetrics,
 } from './map-extrusion';
-import { resolvePoiSemanticColor } from './map-poi-semantic-colors';
+import { resolvePoiSemanticColor, resolvePoiBuildingColor } from './map-poi-semantic-colors';
 
 export type Map3DRing = Array<[number, number]>;
 
@@ -45,6 +45,7 @@ interface MarkerLike {
   id: string;
   label: string;
   categoryId?: string;
+  iconFileName?: string;
   geometry: MapGeometry;
   spatial?: MapMarkerSpatialMetadata;
   accentColor?: string;
@@ -157,6 +158,12 @@ export function getMap3DMarkerCenter(marker: MarkerLike): [number, number] {
     const middle = geometry.coordinates[Math.floor(geometry.coordinates.length / 2)];
     return middle ?? [0, 0];
   }
+  if (geometry.type === 'MultiLineString') {
+    const coordinates = geometry.coordinates.flat();
+    if (coordinates.length === 0) return [0, 0];
+    const middle = coordinates[Math.floor(coordinates.length / 2)];
+    return middle ?? [0, 0];
+  }
   const rings = getGeometryShapeRings(geometry).flat();
   const points = rings.flat();
   if (points.length === 0) return [0, 0];
@@ -191,10 +198,18 @@ export function buildMap3DShapes(
     if (shapeRings.length === 0) continue;
     const isCourtyard = options.courtyardAreaIds.has(marker.id);
     const selected = options.focusedMarkerId === marker.id;
-    const semanticColor = resolvePoiSemanticColor(marker.categoryId, options.areaColorByCategory);
-    const baseColor =
-      marker.spatial?.style?.fillColor ?? (isCourtyard ? semanticColor : BUILDING_ROOF_COLOR);
-    const palette = getExtrusionPalette(selected ? semanticColor : baseColor);
+    const semanticColor = resolvePoiSemanticColor(
+      marker.categoryId,
+      options.areaColorByCategory,
+      marker.iconFileName,
+    );
+    const baseColor = resolvePoiBuildingColor(
+      marker,
+      options.areaColorByCategory,
+      BUILDING_ROOF_COLOR,
+      isCourtyard || selected,
+    );
+    const palette = getExtrusionPalette(baseColor);
     const center = getMap3DMarkerCenter(marker);
     const heights = getMap3DShapeHeights(geometry, marker.spatial, marker.categoryId, {
       isCourtyard,
@@ -212,9 +227,10 @@ export function buildMap3DShapes(
         roofColor: palette.roof,
         wallColors: palette.walls,
         opacity: selected ? 0.94 : isCourtyard ? 0.32 : 0.86,
-        flatColor: isCourtyard ? semanticColor : baseColor,
+        flatColor: baseColor,
         flatOpacity: isCourtyard ? 0.3 : 0.16,
-        selectionColor: semanticColor,
+        selectionColor:
+          marker.spatial?.style?.strokeColor ?? marker.spatial?.style?.fillColor ?? semanticColor,
         selected,
       });
     });

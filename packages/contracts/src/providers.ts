@@ -47,6 +47,8 @@ export interface MapMarkerSnapshot {
     openingHours?: string;
     address?: string;
     addressRoadMarkerId?: string;
+    /** 地铁出入口可选绑定的接驳路径（独立线性 POI）。 */
+    accessPathMarkerId?: string;
     facilities?: Array<{
       symbolIcon: string;
       description: string;

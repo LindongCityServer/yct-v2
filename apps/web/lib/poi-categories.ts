@@ -110,6 +110,9 @@ function mergePoiCategoryProfiles(
         categoryId: profile.id,
         defaultIconFileName: profile.iconMapping.defaultIconFileName,
         iconFileNames: Array.from(new Set(profile.iconMapping.iconFileNames)),
+        ...((profile.iconMapping.iconColors ?? base?.iconMapping.iconColors)
+          ? { iconColors: profile.iconMapping.iconColors ?? base?.iconMapping.iconColors }
+          : {}),
       },
     });
   }
