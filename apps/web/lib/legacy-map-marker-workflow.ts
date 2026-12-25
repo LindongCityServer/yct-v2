@@ -8,6 +8,7 @@ import {
 } from './legacy-map-marker-override-store';
 import { ensureRoutingTopologyInvalidationListenersRegistered } from './routing-topology-invalidation-listeners';
 import { ensureMaterialSymbolAssetListenersRegistered } from './material-symbol-asset-listeners';
+import { getLegacyPoiEditableGeometry, upgradePoiGeometryAndSpatial } from './poi-geometry-format';
 
 ensureRoutingTopologyInvalidationListenersRegistered();
 ensureMaterialSymbolAssetListenersRegistered();
@@ -31,9 +32,22 @@ export async function updateLegacyMapMarkerByAdmin(input: {
     return invalidMarkerId();
   }
 
+  // PATCH 请求通常只携带变更字段。保存旧标记时，即使本次没有 geometry，
+  // 也要用路由传入的 previous 快照恢复原几何/空间属性，再统一升级到 Multi*，
+  // 否则仅改名称或简介会继续保留旧单形状，随后重新打开编辑器还会丢失来源属性。
+  const sourceGeometry = input.patch.geometry ?? input.previous?.geometry;
+  const sourceSpatial = input.patch.spatial ?? input.previous?.spatial;
+  const geometryForUpgrade = sourceGeometry
+    ? getLegacyPoiEditableGeometry(markerId, sourceGeometry)
+    : undefined;
+  const upgraded = geometryForUpgrade
+    ? upgradePoiGeometryAndSpatial(geometryForUpgrade, sourceSpatial)
+    : { geometry: undefined, spatial: sourceSpatial };
   const normalizedPatch = {
     ...input.patch,
     label: input.patch.label.trim(),
+    ...(upgraded.geometry ? { geometry: upgraded.geometry } : {}),
+    ...(sourceSpatial !== undefined ? { spatial: upgraded.spatial } : {}),
   };
   if (!normalizedPatch.label) {
     return {
@@ -117,6 +131,7 @@ function getChangedLegacyMapMarkerFields(
   | 'openingHours'
   | 'address'
   | 'addressRoadMarkerId'
+  | 'accessPathMarkerId'
   | 'facilities'
 > {
   const textFields = (
@@ -131,6 +146,7 @@ function getChangedLegacyMapMarkerFields(
       'openingHours',
       'address',
       'addressRoadMarkerId',
+      'accessPathMarkerId',
     ] as const
   ).filter((field) => (previous?.[field] ?? '') !== (patch[field] ?? ''));
   const previousGeometry = previous?.geometry as MapGeometry | undefined;

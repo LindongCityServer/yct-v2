@@ -7279,6 +7279,10 @@ function flattenTransitGeometryCoordinates(geometry: MapGeometry): Array<[number
     return geometry.coordinates;
   }
 
+  if (geometry.type === 'MultiLineString') {
+    return geometry.coordinates.flat();
+  }
+
   if (geometry.type === 'Polygon') {
     return geometry.coordinates.flat();
   }

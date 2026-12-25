@@ -82,6 +82,9 @@ jobs:
       - name: POI area kind regressions
         run: pnpm poi:area-kind:check
 
+      - name: POI subshape and road graph regressions
+        run: pnpm poi:shapes:check
+
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 

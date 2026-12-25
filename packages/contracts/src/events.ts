@@ -163,6 +163,7 @@ export interface PoiSubmittedPayload {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
 }
 
@@ -195,6 +196,7 @@ export interface PoiSubmissionUpdatedPayload {
     | 'openingHours'
     | 'address'
     | 'addressRoadMarkerId'
+    | 'accessPathMarkerId'
     | 'facilities'
   >;
 }
@@ -222,6 +224,7 @@ export interface PoiPublishedPayload {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
   publishedAt: ISODateTimeString;
 }
@@ -1070,6 +1073,7 @@ export interface LegacyMapMarkerUpdatedPayload {
     | 'openingHours'
     | 'address'
     | 'addressRoadMarkerId'
+    | 'accessPathMarkerId'
     | 'facilities'
   >;
 }

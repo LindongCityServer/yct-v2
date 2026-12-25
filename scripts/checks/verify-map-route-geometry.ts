@@ -262,3 +262,27 @@ test('14 组真实 OD 路线对比：距离与修复后的路线结果一致', (
     );
   }
 });
+
+test('真实 OD 的开放双向单线升级为单条 MultiLineString 后保留步行接近和离开候选', () => {
+  const origin = roadMarkerByLabel.get('丰兴路')!.geometry.coordinates[0] as Coordinate;
+  const destination = roadMarkerByLabel.get('拉布尼路')!.geometry.coordinates.at(-1) as Coordinate;
+  const routes = (['LineString', 'MultiLineString'] as const).map((type) => {
+    const markers: EndpointGroupMarker[] = roadMarkers.map((marker) => {
+      const coordinates = marker.geometry.coordinates as Coordinate[];
+      return {
+        ...marker,
+        geometry:
+          type === 'LineString' ? { type, coordinates } : { type, coordinates: [coordinates] },
+      };
+    });
+    const graph = buildRoadRouteGraph(markers, JUNCTION_SNAP_TOLERANCE, MAP_DEFAULT_Y, 0, WORLD_ID);
+    assert.ok(graph);
+    const route = findRoadRouteBetweenCoordinates(origin, destination, graph);
+    assert.ok(route);
+    assert.ok(Math.abs(route.distance - 3055.67) < 0.01);
+    assert.ok(route.roadSegments.some((segment) => segment.kind === 'approach'));
+    assert.ok(route.roadSegments.some((segment) => segment.kind === 'depart'));
+    return route;
+  });
+  assert.deepEqual(routes[1], routes[0]);
+});

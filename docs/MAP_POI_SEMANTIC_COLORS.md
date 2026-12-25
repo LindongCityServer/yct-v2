@@ -4,42 +4,43 @@
 > `pnpm map:poi-categories:sync` 拉取，最近一次拉取时间见
 > `artifacts/production-poi-categories-20261209/manifest.json`。
 >
-> **待实现变更（2026-12-18）**：POI 语义色的粒度计划从分类下放到单个图标，
-> 下文“标签色 = 分类语义色”的口径届时会改为按 marker 实际图标取色，并覆盖标签、
-> 区域和 2.5D / 3D 体块；编号徽标保留自身颜色不被覆盖；道路线若指定 `accentColor`
-> 则优先使用。当前实现仍按分类色。方案见
+> **已实现（2026-12-19）**：POI 语义色已从分类下放到单个图标；见
 > [MAP_POI_SUBSHAPE_GEOMETRY_PLAN.md](MAP_POI_SUBSHAPE_GEOMETRY_PLAN.md) §3.7。
+> 语义色覆盖标签、区域填充/描边与 2.5D / 3D 体块；编号徽标保留自身颜色；道路线
+> 指定 `accentColor` 时优先使用。
 
 ## 1. 必须遵守的标签规则
 
-**地图页所有 POI 文本标签的文字颜色（text color）统一取该 POI 分类的语义色。**
+**地图页所有 POI 文本标签的文字颜色（text color）统一取 marker 实际图标的语义色。**
 
-- 不是描边色，不是填充色，不是图标色。
+- marker 有图标时取该图标的逐图标语义色；没有图标时取分类默认图标的逐图标语义色。
+- 未配置逐图标色时，依次回退到后台分类色、内置分类色表、最终兜底色。
 - **与对应区域、体块是否染色无关**：`fillColor`、`fillOpacity`、2.5D 体块着色、
   院落/楼栋判定、卫星/路网/交通模式，都不参与「标签文字色」的决策。
 - 不允许回退到 `accentColor`（旧标记/线路 accent 色）或默认白字。
-- 线性 POI（道路、线路）的标签同样按分类语义色处理；若产品最终认定道路标签属于
+- 线性 POI（道路、线路）的标签同样按图标语义色处理；若产品最终认定道路标签属于
   独立图层需要保留白字，必须在本文件补充例外说明，不能只在代码里静默特例。
 
 落地位置（三个标签入口都注入同一对变量，不再读 accent / 填充色）：
 
-| 位置                                      | 取值                                                                     |
-| ----------------------------------------- | ------------------------------------------------------------------------ |
-| `map-stage.tsx` · `map-shape-poi-center`  | `resolvePoiSemanticColor(source.categoryId, areaColorByCategory)`        |
-| `map-stage.tsx` · `map-linear-poi-center` | `resolvePoiSemanticColor(sourceMarker?.categoryId, areaColorByCategory)` |
-| `map-stage.tsx` · `map-marker-dot`        | `resolvePoiSemanticColor(marker.categoryId, areaColorByCategory)`        |
+| 位置                                      | 取值                                                                                                 |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `map-stage.tsx` · `map-shape-poi-center`  | `resolvePoiSemanticColor(source.categoryId, areaColorByCategory, source.iconFileName)`               |
+| `map-stage.tsx` · `map-linear-poi-center` | `resolvePoiSemanticColor(sourceMarker?.categoryId, areaColorByCategory, sourceMarker?.iconFileName)` |
+| `map-stage.tsx` · `map-marker-dot`        | `resolvePoiSemanticColor(marker.categoryId, areaColorByCategory, marker.iconFileName)`               |
 
 三处同时设置
 `--map-poi-label-stroke-color: var(--map-poi-label-stroke-solid, var(--yct-color-surface-panel))`，
 描边 3px 且使用不透明实体色（浅色 `#ffffff` / 深色 `#1a1d20`），不会再出现半透明描边。
 `10-base.css` 的 `.map-marker-label` 兜底色改为 `#7A8684`，不再回退白字；道路标签
-按 `road` 的语义色处理，目前没有白字例外。
+按图标语义色处理，目前没有白字例外。
 
 ## 2. 生产端分类数据
 
 - 接口：`https://yct.shangxiaoguan.top/api/map/poi-categories`
-- 语义色即生产后台 `/admin/map-poi`「分类配置」弹窗里的**「地图色」字段**，对应
-  `PoiCategory.color`（`#RRGGBB` 或 `#RRGGBBAA`，与 `colorWithAlphaSchema` 一致）。
+- 语义色即后台 `/admin/map-poi`「分类配置」弹窗里的**「默认地图色」和逐图标「地图色」**：
+  `PoiCategory.color` 是分类默认/兜底色，`PoiCategory.iconMapping.iconColors` 按图标文件名
+  保存逐图标色（`#RRGGBB` 或 `#RRGGBBAA`，与 `colorWithAlphaSchema` 一致）。
 - 图标静态源：裸文件名走 `https://map.shangxiaoguan.top/<file>`，
   `/api/map/poi-icons/<file>` 走生产站同源。
 - 分类数：24；生产端已配置 `color` 16 个，未配置 8 个（需按 §4 兜底）。
@@ -65,9 +66,14 @@ pnpm map:poi-categories:sync
 
 代码侧同口径的实现是 `apps/web/lib/map-poi-semantic-colors.ts`：
 
-- `poiCategorySemanticColors`：本表在代码里的完整副本（24 个生产分类 + `water`）；
-- `resolvePoiSemanticColor(categoryId, overrides)`：后台配置色 → 本表 → 最终兜底色，
-  保证任何 POI 都能拿到一个语义文字色；
+- `poiCategorySemanticColors`：本表的分类级兜底副本（24 个生产分类 + `water`）；
+- `createPoiSemanticColorOverrides(categories)`：把 `/api/map/poi-categories` 的分类色、
+  逐图标色和默认图标色合成运行时取色表；
+- `resolvePoiSemanticColor(categoryId, overrides, iconFileName)`：已配置图标色 → 图标对应
+  分类默认色 → 分类配置色 → 内置分类色表 → 最终兜底色；
+- `hasExplicitPoiIconColor(...)`：判断是否配置了显式逐图标色；
+- `resolvePoiLinearStrokeColor(marker, overrides)`：道路线描边按
+  `accentColor` → 显式图标色 → 现有 highway/road 颜色兜底 → 语义色解析；
 - 改色时两处（本文档与模块）必须同步，`pnpm map:poi-categories:sync` 拉取的新分类
   也要补进模块，否则新分类标签会落到 `#7A8684`。
 

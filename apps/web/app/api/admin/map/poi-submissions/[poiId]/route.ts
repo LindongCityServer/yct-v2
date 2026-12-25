@@ -63,6 +63,7 @@ export async function PATCH(
     openingHours: parsed.data.openingHours,
     address: parsed.data.address,
     addressRoadMarkerId: parsed.data.addressRoadMarkerId,
+    accessPathMarkerId: parsed.data.accessPathMarkerId || undefined,
     facilities: parsed.data.facilities,
   });
 

@@ -5,8 +5,11 @@ import { requestConfirmation, requestPageWindow } from '../lib/client-dialog-eve
 import type {
   EntityTranslationRecord,
   MapGeometry,
+  MapLineShapeMeta,
   MapMarkerSpatialMetadata,
   MapMarkerSnapshot,
+  MapNetworkDirection,
+  MapRoadRole,
   MapShapeRole,
   PoiCategory,
   PoiFacilitySnapshot,
@@ -31,12 +34,16 @@ import { publishEditorDraftChanged } from '../lib/client-editor-events';
 import { roadNameTranslationEntityId } from '../lib/entity-translation-keys';
 import { selectMapTileTemplates } from '../lib/map-tile-templates';
 import { buildCourtyardAreaIndex } from '../lib/map-area-poi-kind';
+import { isPoiLineShapeLoop } from '../lib/map-poi-geometry-shapes';
+import { isPointFamilyMarker } from '../lib/map-point-markers';
 import { getMap3DShapeHeights } from '../lib/map-3d';
 import {
   findPoiAddressMarkerMatches,
   inferPoiFloorLabel,
   selectUnambiguousAddressMarker,
 } from '../lib/poi-address-inference';
+import { getPoiAccessPathError } from '../lib/poi-access-path';
+import { getLegacyPoiEditableGeometry } from '../lib/poi-geometry-format';
 import { CurrentPlayerLocationButton } from './current-player-location-button';
 import { AdminRefreshButton } from './admin-refresh-button';
 import { LayeredMapTile } from './layered-map-tile';
@@ -196,6 +203,7 @@ interface PoiSubmissionEditInput {
   openingHours: string;
   address: string;
   addressRoadMarkerId: string;
+  accessPathMarkerId: string;
   facilities: PoiFacilitySnapshot[];
   /**
    * 编辑弹窗暂存的子地点标记 id 列表。
@@ -221,6 +229,7 @@ interface LegacyPoiMarkerEditInput {
   openingHours: string;
   address: string;
   addressRoadMarkerId: string;
+  accessPathMarkerId: string;
   facilities: PoiFacilitySnapshot[];
   /** 同投稿编辑：暂存的子地点列表，保存时同步到各子地点的 `parentMarkerId`。 */
   childMarkerIds?: string[];
@@ -239,10 +248,22 @@ export interface RectangleBoundsDraft {
   maxZ: string;
 }
 
+export interface PoiLineShapeMetaDraft {
+  direction?: MapNetworkDirection;
+  isLoop: boolean;
+  roadRole: MapRoadRole;
+}
+
+export interface PoiLineShapeDraft {
+  coordinates: CoordinateDraft[];
+  shapeMeta: PoiLineShapeMetaDraft;
+}
+
 export type PoiGeometryDraft =
   | { type: 'Point'; coordinate: CoordinateDraft }
   | { type: 'MultiPoint'; coordinates: CoordinateDraft[] }
-  | { type: 'LineString'; coordinates: CoordinateDraft[] }
+  | { type: 'LineString'; coordinates: CoordinateDraft[]; shapeMeta: PoiLineShapeMetaDraft }
+  | { type: 'MultiLineString'; lines: PoiLineShapeDraft[] }
   | { type: 'Rectangle'; bounds: RectangleBoundsDraft }
   | { type: 'MultiRectangle'; rectangles: RectangleBoundsDraft[]; shapeRoles: MapShapeRole[] }
   | { type: 'Polygon'; rings: CoordinateDraft[][] }
@@ -403,7 +424,7 @@ export function AdminPoiPanel({
       mapMarkers
         .filter(
           (marker) =>
-            (marker.geometry.type === 'Point' || isRegionGeometry(marker.geometry)) &&
+            (isPointFamilyMarker(marker) || isRegionGeometry(marker.geometry)) &&
             marker.categoryId !== 'player' &&
             marker.categoryId !== 'road',
         )
@@ -455,7 +476,21 @@ export function AdminPoiPanel({
         .filter(
           (marker) =>
             isRoadReferenceMarker(marker) &&
-            (marker.geometry.type === 'MultiPoint' || marker.geometry.type === 'LineString'),
+            (marker.geometry.type === 'MultiPoint' ||
+              marker.geometry.type === 'LineString' ||
+              marker.geometry.type === 'MultiLineString'),
+        )
+        .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')),
+    [mapMarkers],
+  );
+  const accessPathMarkerOptions = useMemo(
+    () =>
+      mapMarkers
+        .filter(
+          (marker) =>
+            marker.categoryId !== 'transit-line' &&
+            marker.categoryId !== 'player' &&
+            (marker.geometry.type === 'LineString' || marker.geometry.type === 'MultiLineString'),
         )
         .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')),
     [mapMarkers],
@@ -1741,6 +1776,7 @@ export function AdminPoiPanel({
     if (editTarget) {
       return (
         <EditPoiSubmissionDialog
+          accessPathMarkerOptions={accessPathMarkerOptions}
           categories={categories}
           childMarkerOptions={childMarkerOptions}
           contextMarkers={auditContextMarkersBySubmissionId.get(editTarget.id) ?? []}
@@ -1768,6 +1804,7 @@ export function AdminPoiPanel({
     if (legacyEditTarget) {
       return (
         <EditLegacyPoiMarkerDialog
+          accessPathMarkerOptions={accessPathMarkerOptions}
           categories={categories}
           childMarkerOptions={childMarkerOptions}
           editorMode="page"
@@ -2166,6 +2203,7 @@ export function AdminPoiPanel({
 
       {editTarget ? (
         <EditPoiSubmissionDialog
+          accessPathMarkerOptions={accessPathMarkerOptions}
           categories={categories}
           childMarkerOptions={childMarkerOptions}
           iconBaseUrl={categoryIconBaseUrl}
@@ -2199,6 +2237,7 @@ export function AdminPoiPanel({
 
       {createTarget ? (
         <EditPoiSubmissionDialog
+          accessPathMarkerOptions={accessPathMarkerOptions}
           categories={categories}
           childMarkerOptions={childMarkerOptions}
           iconBaseUrl={categoryIconBaseUrl}
@@ -2225,6 +2264,7 @@ export function AdminPoiPanel({
 
       {legacyEditTarget ? (
         <EditLegacyPoiMarkerDialog
+          accessPathMarkerOptions={accessPathMarkerOptions}
           categories={categories}
           childMarkerOptions={childMarkerOptions}
           iconBaseUrl={categoryIconBaseUrl}
@@ -2336,7 +2376,7 @@ function LegacyPoiMarkerItem({
         <button type="button" disabled={isBusy} onClick={onEdit}>
           编辑
         </button>
-        {marker.geometry.type === 'Point' ? (
+        {isPointFamilyMarker(marker) ? (
           <button type="button" disabled={isBusy} onClick={onAddChild}>
             新增子地点
           </button>
@@ -2651,6 +2691,47 @@ function AdminPoiBusinessDetailsFields({
   );
 }
 
+/** 结构操作保留原草稿对象的引用。先跟随原形状重排高度，再由区域轮廓重建体块。 */
+export function remapPoiDraftVolume(
+  previous: PoiGeometryDraft,
+  next: PoiGeometryDraft,
+  spatial: MapMarkerSpatialMetadata | undefined,
+): MapMarkerSpatialMetadata | undefined {
+  if (!spatial?.volume) return spatial;
+  const shapes = (draft: PoiGeometryDraft): readonly object[] => {
+    if (draft.type === 'MultiRectangle') return draft.rectangles;
+    if (draft.type === 'MultiPolygon') return draft.polygons;
+    if (draft.type === 'Rectangle') return [draft.bounds];
+    if (draft.type === 'Polygon') return [draft.rings];
+    return [];
+  };
+  const before = shapes(previous);
+  const after = shapes(next);
+  if (!before.length || !after.length) return spatial;
+  const sourceIndices = new Map(before.map((item, index) => [item, index]));
+  const order = after.map((item, index) => {
+    const existing = sourceIndices.get(item);
+    if (existing !== undefined) return existing;
+    // 编辑坐标会替换当前对象；复制则在源形状后插入新的轮廓。
+    if (after.length > before.length && index > 0) return sourceIndices.get(after[index - 1]!) ?? 0;
+    return index;
+  });
+  if (before.length === after.length && order.every((from, index) => from === index))
+    return spatial;
+  const volume = spatial.volume;
+  if (volume.type === 'MultiExtrudedRectangle' || volume.type === 'MultiExtrudedPolygon') {
+    const reorder = <T,>(volumes: T[]) => order.map((index) => volumes[index] ?? volumes[0]!);
+    if (!volume.volumes.length) return spatial;
+    const reordered =
+      volume.type === 'MultiExtrudedRectangle'
+        ? { ...volume, volumes: reorder(volume.volumes) }
+        : { ...volume, volumes: reorder(volume.volumes) };
+    spatial = { ...spatial, volume: reordered };
+  }
+  const geometry = buildMapGeometryFromDraft(next).geometry;
+  return geometry ? synchronizePoiVolumeGeometry(spatial, geometry) : spatial;
+}
+
 function normalizePoiSpatialInput(
   spatial: MapMarkerSpatialMetadata | undefined,
   categoryId: string,
@@ -2664,15 +2745,10 @@ function normalizePoiSpatialInput(
   if (spatial?.areaKind === 'courtyard' && spatial.volume) {
     spatial = { ...spatial, volume: undefined };
   }
-  const isRoadGeometry = geometryType === 'LineString';
   const isRoadCategory = isRoadPoiCategory(categoryId);
   const networkKind =
     spatial?.networkKind ??
-    (isRoadCategory || isRoadGeometry
-      ? 'road'
-      : categoryId === 'pedestrian-path'
-        ? 'pedestrian'
-        : undefined);
+    (isRoadCategory ? 'road' : categoryId === 'pedestrian-path' ? 'pedestrian' : undefined);
   const allowedModes = spatial?.allowedModes?.length
     ? spatial.allowedModes
     : networkKind === 'road'
@@ -2877,24 +2953,12 @@ function PoiSpatialMetadataEditor({
               ]}
             />
           </div>
-          <div className="admin-segmented-field">
-            <span>方向</span>
-            <SegmentedControl
-              ariaLabel="路网方向"
-              className="material-mode-switch material-variant-switch"
-              value={normalizedValue?.direction ?? 'both'}
-              onChange={(next) =>
-                update({
-                  direction: next as NonNullable<MapMarkerSpatialMetadata['direction']>,
-                })
-              }
-              options={[
-                { value: 'both', label: '双向' },
-                { value: 'forward', label: '沿点序单向' },
-                { value: 'reverse', label: '逆点序单向' },
-              ]}
-            />
-          </div>
+          {geometry?.type === 'LineString' || geometry?.type === 'MultiLineString' ? (
+            <div className="admin-segmented-field">
+              <span>方向</span>
+              <span className="muted">在每个线子形状的属性面板中设置</span>
+            </div>
+          ) : null}
         </div>
         <FieldGroup label="允许通行方式">
           <div className="admin-inline-checkboxes">
@@ -3288,6 +3352,7 @@ function PoiWorldMetadataEditor({
 }
 
 function EditLegacyPoiMarkerDialog({
+  accessPathMarkerOptions,
   categories,
   childMarkerOptions,
   editorMode = 'dialog',
@@ -3305,6 +3370,7 @@ function EditLegacyPoiMarkerDialog({
   tilePreviewConfig,
   translation,
 }: Readonly<{
+  accessPathMarkerOptions: MapMarker[];
   categories: PoiCategory[];
   childMarkerOptions: MapMarker[];
   editorMode?: 'dialog' | 'page';
@@ -3338,10 +3404,14 @@ function EditLegacyPoiMarkerDialog({
     openingHours: marker.openingHours ?? '',
     address: marker.address ?? '',
     addressRoadMarkerId: marker.addressRoadMarkerId ?? '',
+    accessPathMarkerId: marker.accessPathMarkerId ?? '',
     facilities: marker.facilities ?? [],
   }));
   const [geometryDraft, setGeometryDraft] = useState<PoiGeometryDraft>(() =>
-    createPoiGeometryDraft(marker.geometry, marker.spatial?.coordinateY),
+    createPoiGeometryDraft(
+      getLegacyPoiEditableGeometry(marker.id, marker.geometry),
+      marker.spatial?.coordinateY,
+    ),
   );
   const [error, setError] = useState('');
   const [formDirty, setFormDirty] = useState(false);
@@ -3396,7 +3466,11 @@ function EditLegacyPoiMarkerDialog({
     setGeometryDraft(draft);
     setForm((current) => ({
       ...current,
-      spatial: normalizePoiSpatialInput(current.spatial, current.categoryId, draft.type),
+      spatial: normalizePoiSpatialInput(
+        remapPoiDraftVolume(geometryDraft, draft, current.spatial),
+        current.categoryId,
+        draft.type,
+      ),
     }));
     setError('');
     setFormDirty(true);
@@ -3487,6 +3561,7 @@ function EditLegacyPoiMarkerDialog({
       openingHours: form.openingHours.trim(),
       address: form.address.trim(),
       addressRoadMarkerId: form.addressRoadMarkerId,
+      accessPathMarkerId: form.accessPathMarkerId,
       facilities: form.facilities,
       childMarkerIds,
     });
@@ -3575,6 +3650,10 @@ function EditLegacyPoiMarkerDialog({
           contextMarkers={[]}
           draft={geometryDraft}
           entityLabel={marker.label}
+          fallbackLineDirection={form.spatial?.direction ?? 'both'}
+          roadRoleSupported={
+            form.spatial?.networkKind === 'road' || isRoadPoiCategory(form.categoryId)
+          }
           pointYText={pointYText}
           renderVolumeEditor={
             getVolumeShapeCount(volumeGeometry) > 0
@@ -3684,7 +3763,13 @@ function EditLegacyPoiMarkerDialog({
             <span>分类</span>
             <select
               value={form.categoryId}
-              onChange={(event) => updateForm({ categoryId: event.currentTarget.value })}
+              onChange={(event) => {
+                const categoryId = event.currentTarget.value;
+                updateForm({
+                  categoryId,
+                  ...(categoryId === 'metro-entrance' ? {} : { accessPathMarkerId: '' }),
+                });
+              }}
             >
               <option value="">未分类</option>
               {categories.map((category) => (
@@ -3746,6 +3831,19 @@ function EditLegacyPoiMarkerDialog({
             selectedIds={form.boundRegionMarkerIds}
             onChange={(boundRegionMarkerIds) => updateForm({ boundRegionMarkerIds })}
           />
+          {form.categoryId === 'metro-entrance' ? (
+            <PoiAccessPathBindingField
+              currentMarkerId={marker.id}
+              disabled={isBusy}
+              geometry={buildMapGeometryFromDraft(geometryDraft).geometry}
+              markerOptions={accessPathMarkerOptions}
+              parentMarkerId={form.parentMarkerId}
+              boundRegionMarkerIds={form.boundRegionMarkerIds}
+              selectedId={form.accessPathMarkerId}
+              stationOptions={parentMarkerOptions}
+              onChange={(accessPathMarkerId) => updateForm({ accessPathMarkerId })}
+            />
+          ) : null}
           <PoiFacilityEditor
             disabled={isBusy}
             facilities={form.facilities}
@@ -4131,7 +4229,10 @@ function PoiSubmissionReviewItem({
         >
           修正资料
         </button>
-        {submission.geometry.type === 'Point' ? (
+        {submission.geometry.type === 'Point' ||
+        (submission.geometry.type === 'MultiPoint' &&
+          submission.categoryId !== 'road' &&
+          submission.categoryId !== 'transit-line') ? (
           <button type="button" disabled={isBusy} onClick={onAddChild}>
             新增子地点
           </button>
@@ -4498,6 +4599,12 @@ function PoiSubmissionDetail({
               : '未绑定'}
           </dd>
         </div>
+        {submission.accessPathMarkerId ? (
+          <div>
+            <dt>接驳路径</dt>
+            <dd>{submission.accessPathMarkerId}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>审核</dt>
           <dd>
@@ -5119,6 +5226,7 @@ function BulkPublishPoiDialog({
 }
 
 function EditPoiSubmissionDialog({
+  accessPathMarkerOptions,
   categories,
   childMarkerOptions,
   contextMarkers,
@@ -5141,6 +5249,7 @@ function EditPoiSubmissionDialog({
   tilePreviewConfig,
   translation,
 }: Readonly<{
+  accessPathMarkerOptions: MapMarker[];
   categories: PoiCategory[];
   childMarkerOptions: MapMarker[];
   contextMarkers: PoiAuditContextMarker[];
@@ -5179,6 +5288,7 @@ function EditPoiSubmissionDialog({
     openingHours: submission?.openingHours ?? '',
     address: submission?.address ?? '',
     addressRoadMarkerId: submission?.addressRoadMarkerId ?? '',
+    accessPathMarkerId: submission?.accessPathMarkerId ?? '',
     facilities: submission?.facilities ?? [],
     spatial: normalizePoiSpatialInput(
       submission?.spatial,
@@ -5267,7 +5377,11 @@ function EditPoiSubmissionDialog({
     setGeometryDraft(draft);
     setForm((current) => ({
       ...current,
-      spatial: normalizePoiSpatialInput(current.spatial, current.categoryId, draft.type),
+      spatial: normalizePoiSpatialInput(
+        remapPoiDraftVolume(geometryDraft, draft, current.spatial),
+        current.categoryId,
+        draft.type,
+      ),
     }));
     setError('');
     setFormDirty(true);
@@ -5365,6 +5479,7 @@ function EditPoiSubmissionDialog({
       openingHours: form.openingHours.trim(),
       address: form.address.trim(),
       addressRoadMarkerId: form.addressRoadMarkerId,
+      accessPathMarkerId: form.accessPathMarkerId,
       facilities: form.facilities,
       ...(options?.includeChildRelations === false ? {} : { childMarkerIds }),
     };
@@ -5615,6 +5730,10 @@ function EditPoiSubmissionDialog({
           contextMarkers={contextMarkers}
           draft={geometryDraft}
           entityLabel={submission?.title ?? 'POI'}
+          fallbackLineDirection={form.spatial?.direction ?? 'both'}
+          roadRoleSupported={
+            form.spatial?.networkKind === 'road' || isRoadPoiCategory(form.categoryId)
+          }
           pointYText={pointYText}
           renderVolumeEditor={
             getVolumeShapeCount(volumeGeometry) > 0
@@ -5685,6 +5804,7 @@ function EditPoiSubmissionDialog({
               <option value="Point">点状 POI</option>
               <option value="MultiPoint">多点对象</option>
               <option value="LineString">道路 / 线性 POI</option>
+              <option value="MultiLineString">多线对象</option>
               <option value="Rectangle">矩形区域</option>
               <option value="MultiRectangle">多矩形区域</option>
               <option value="Polygon">多边形区域</option>
@@ -5742,6 +5862,10 @@ function EditPoiSubmissionDialog({
             <PoiNonPointGeometryEditor
               contextMarkers={contextMarkers}
               draft={geometryDraft}
+              fallbackLineDirection={form.spatial?.direction ?? 'both'}
+              roadRoleSupported={
+                form.spatial?.networkKind === 'road' || isRoadPoiCategory(form.categoryId)
+              }
               showMap={false}
               tilePreviewConfig={tilePreviewConfig}
               onChange={updateGeometryDraft}
@@ -5826,7 +5950,13 @@ function EditPoiSubmissionDialog({
             <span>分类</span>
             <select
               value={form.categoryId}
-              onChange={(event) => updateForm({ categoryId: event.currentTarget.value })}
+              onChange={(event) => {
+                const categoryId = event.currentTarget.value;
+                updateForm({
+                  categoryId,
+                  ...(categoryId === 'metro-entrance' ? {} : { accessPathMarkerId: '' }),
+                });
+              }}
             >
               {categories.map((category) => (
                 <option value={category.id} key={category.id}>
@@ -5887,6 +6017,19 @@ function EditPoiSubmissionDialog({
             selectedIds={form.boundRegionMarkerIds}
             onChange={(boundRegionMarkerIds) => updateForm({ boundRegionMarkerIds })}
           />
+          {form.categoryId === 'metro-entrance' ? (
+            <PoiAccessPathBindingField
+              currentMarkerId={submission ? `poi-${submission.id}` : undefined}
+              disabled={isBusy}
+              geometry={buildMapGeometryFromDraft(geometryDraft).geometry}
+              markerOptions={accessPathMarkerOptions}
+              parentMarkerId={form.parentMarkerId}
+              boundRegionMarkerIds={form.boundRegionMarkerIds}
+              selectedId={form.accessPathMarkerId}
+              stationOptions={parentMarkerOptions}
+              onChange={(accessPathMarkerId) => updateForm({ accessPathMarkerId })}
+            />
+          ) : null}
           <PoiFacilityEditor
             disabled={isBusy}
             facilities={form.facilities}
@@ -6411,7 +6554,13 @@ function PoiIntroWorkspace({
       <Select
         disabled={disabled}
         value={form.categoryId}
-        onChange={(event) => onChange({ categoryId: event.currentTarget.value })}
+        onChange={(event) => {
+          const categoryId = event.currentTarget.value;
+          onChange({
+            categoryId,
+            ...(categoryId === 'metro-entrance' ? {} : { accessPathMarkerId: '' }),
+          });
+        }}
       >
         <option value="">未选择分类</option>
         {form.categoryId && !categories.some((category) => category.id === form.categoryId) ? (
@@ -7168,10 +7317,165 @@ function PoiIntroWorkspace({
   );
 }
 
+function PoiLineShapePropertiesFields({
+  fallbackDirection = 'both',
+  onChange,
+  roadRoleSupported = false,
+  value,
+}: Readonly<{
+  fallbackDirection?: MapNetworkDirection;
+  onChange: (meta: PoiLineShapeMetaDraft) => void;
+  roadRoleSupported?: boolean;
+  value: PoiLineShapeMetaDraft;
+}>) {
+  return (
+    <div className="admin-poi-line-shape-properties">
+      <div className="admin-poi-edit-coordinate-fields">
+        {roadRoleSupported ? (
+          <Field label={<>道路角色</>}>
+            <Select
+              value={value.roadRole}
+              onChange={(event) =>
+                onChange({ ...value, roadRole: event.currentTarget.value as MapRoadRole })
+              }
+            >
+              <option value="main">主路</option>
+              <option value="auxiliary">辅路</option>
+              <option value="ramp">匝道</option>
+            </Select>
+          </Field>
+        ) : null}
+        <Field label={<>方向</>}>
+          <Select
+            value={value.direction ?? ''}
+            onChange={(event) =>
+              onChange({
+                ...value,
+                direction: (event.currentTarget.value as MapNetworkDirection) || undefined,
+              })
+            }
+          >
+            <option value="">{`继承路网方向（${fallbackDirection === 'forward' ? '沿点序单向' : fallbackDirection === 'reverse' ? '逆点序单向' : '双向'}）`}</option>
+            <option value="both">双向</option>
+            <option value="forward">沿点序单向</option>
+            <option value="reverse">逆点序单向</option>
+          </Select>
+        </Field>
+      </div>
+      <CheckboxRow
+        checked={value.isLoop}
+        label="闭合（隐式连接最后一点与第一点）"
+        onChange={(event) => onChange({ ...value, isLoop: event.currentTarget.checked })}
+      />
+      <p className="muted">
+        方向对当前线子形状生效，未指定时继承路网方向。
+        {roadRoleSupported ? '道路角色用于区分主路、辅路和匝道，沿用该 POI 的图标。' : ''}
+      </p>
+    </div>
+  );
+}
+
+function createNextLineDraft(lines: readonly PoiLineShapeDraft[]): PoiLineShapeDraft {
+  const source = lines.at(-1)?.coordinates ?? [];
+  const coordinates =
+    source.length >= 2
+      ? source.slice(0, 2).map((coordinate) => offsetDraftCoordinate(coordinate, 1))
+      : source.map((coordinate) => offsetDraftCoordinate(coordinate, 1));
+  while (coordinates.length < 2) {
+    coordinates.push(createEmptyCoordinateDraft());
+  }
+  return {
+    coordinates,
+    shapeMeta: getDefaultPoiLineShapeMetaDraft(),
+  };
+}
+
+function PoiMultiLineStringEditor({
+  fallbackLineDirection,
+  roadRoleSupported = false,
+  lines,
+  onChange,
+}: Readonly<{
+  fallbackLineDirection?: MapNetworkDirection;
+  roadRoleSupported?: boolean;
+  lines: PoiLineShapeDraft[];
+  onChange: (lines: PoiLineShapeDraft[]) => void;
+}>) {
+  return (
+    <div className="admin-poi-multi-line-editor">
+      {lines.map((line, index) => (
+        <div className="admin-poi-line-shape-editor" key={index}>
+          <div className="admin-poi-line-shape-heading">
+            <strong>{`线 ${index + 1}`}</strong>
+            <div className="admin-poi-geometry-toolbar">
+              <button
+                type="button"
+                disabled={index === 0}
+                onClick={() => {
+                  if (index === 0) return;
+                  const next = [...lines];
+                  [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
+                  onChange(next);
+                }}
+              >
+                上移
+              </button>
+              <button
+                type="button"
+                disabled={index >= lines.length - 1}
+                onClick={() => {
+                  if (index >= lines.length - 1) return;
+                  const next = [...lines];
+                  [next[index], next[index + 1]] = [next[index + 1]!, next[index]!];
+                  onChange(next);
+                }}
+              >
+                下移
+              </button>
+              <button
+                type="button"
+                disabled={lines.length <= 1}
+                onClick={() => onChange(lines.filter((_, current) => current !== index))}
+              >
+                移除
+              </button>
+            </div>
+          </div>
+          <PoiCoordinateListEditor
+            coordinates={line.coordinates}
+            minPoints={2}
+            title={`线 ${index + 1} 点序`}
+            onChange={(coordinates) =>
+              onChange(
+                lines.map((item, current) => (current === index ? { ...item, coordinates } : item)),
+              )
+            }
+          />
+          <PoiLineShapePropertiesFields
+            fallbackDirection={fallbackLineDirection}
+            roadRoleSupported={roadRoleSupported}
+            value={line.shapeMeta}
+            onChange={(shapeMeta) =>
+              onChange(
+                lines.map((item, current) => (current === index ? { ...item, shapeMeta } : item)),
+              )
+            }
+          />
+        </div>
+      ))}
+      <button type="button" onClick={() => onChange([...lines, createNextLineDraft(lines)])}>
+        添加线
+      </button>
+    </div>
+  );
+}
+
 function PoiNonPointGeometryEditor({
   contextMarkers,
   draft,
   entityLabel = 'POI',
+  fallbackLineDirection,
+  roadRoleSupported = false,
   onChange,
   showMap = true,
   tilePreviewConfig,
@@ -7179,6 +7483,8 @@ function PoiNonPointGeometryEditor({
   contextMarkers: PoiAuditContextMarker[];
   draft: PoiGeometryDraft;
   entityLabel?: string;
+  fallbackLineDirection?: MapNetworkDirection;
+  roadRoleSupported?: boolean;
   onChange: (draft: PoiGeometryDraft) => void;
   showMap?: boolean;
   tilePreviewConfig: PoiTilePreviewConfig;
@@ -7188,13 +7494,39 @@ function PoiNonPointGeometryEditor({
   }
 
   let fields;
-  if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
+  if (draft.type === 'MultiPoint') {
     fields = (
       <PoiCoordinateListEditor
         coordinates={draft.coordinates}
-        minPoints={2}
-        title={draft.type === 'LineString' ? '道路 / 线性 POI 点序' : '点组坐标'}
-        onChange={(coordinates) => onChange({ type: draft.type, coordinates })}
+        minPoints={1}
+        title="点组坐标"
+        onChange={(coordinates) => onChange({ type: 'MultiPoint', coordinates })}
+      />
+    );
+  } else if (draft.type === 'LineString') {
+    fields = (
+      <>
+        <PoiCoordinateListEditor
+          coordinates={draft.coordinates}
+          minPoints={2}
+          title="道路 / 线性 POI 点序"
+          onChange={(coordinates) => onChange({ ...draft, coordinates })}
+        />
+        <PoiLineShapePropertiesFields
+          fallbackDirection={fallbackLineDirection}
+          roadRoleSupported={roadRoleSupported}
+          value={draft.shapeMeta}
+          onChange={(shapeMeta) => onChange({ ...draft, shapeMeta })}
+        />
+      </>
+    );
+  } else if (draft.type === 'MultiLineString') {
+    fields = (
+      <PoiMultiLineStringEditor
+        fallbackLineDirection={fallbackLineDirection}
+        roadRoleSupported={roadRoleSupported}
+        lines={draft.lines}
+        onChange={(lines) => onChange({ ...draft, lines })}
       />
     );
   } else if (draft.type === 'Rectangle') {
@@ -7273,6 +7605,10 @@ function rectangleBoundsToCornerDrafts(bounds: RectangleBoundsDraft): Coordinate
 }
 
 /** 把几何草稿展开成「形状 → 边界 / 环 → 控制点」的图层树数据。 */
+function getPoiRoadRoleLabel(role: MapRoadRole): string {
+  return role === 'auxiliary' ? '辅路' : role === 'ramp' ? '匝道' : '主路';
+}
+
 function buildPoiGeometryLayerGroups(draft: PoiGeometryDraft): PoiGeometryLayerGroup[] {
   if (draft.type === 'Point') {
     return [
@@ -7289,11 +7625,11 @@ function buildPoiGeometryLayerGroups(draft: PoiGeometryDraft): PoiGeometryLayerG
       },
     ];
   }
-  if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
+  if (draft.type === 'MultiPoint') {
     return [
       {
         path: '0:0',
-        label: draft.type === 'LineString' ? '点序' : '点组',
+        label: '点组',
         icon: 'polyline',
         points: draft.coordinates,
         canvasPointCount: draft.coordinates.length,
@@ -7304,6 +7640,38 @@ function buildPoiGeometryLayerGroups(draft: PoiGeometryDraft): PoiGeometryLayerG
       },
     ];
   }
+  if (draft.type === 'LineString') {
+    return [
+      {
+        path: '0:0',
+        label: `线 1（${getPoiRoadRoleLabel(draft.shapeMeta.roadRole)}${
+          draft.shapeMeta.isLoop ? ' · 闭合' : ''
+        }）`,
+        icon: 'polyline',
+        points: draft.coordinates,
+        canvasPointCount: draft.coordinates.length,
+        canDuplicate: true,
+        canRemove: false,
+        canMoveUp: false,
+        canMoveDown: false,
+      },
+    ];
+  }
+  if (draft.type === 'MultiLineString') {
+    return draft.lines.map((line, index) => ({
+      path: `${index}:0`,
+      label: `线 ${index + 1}（${getPoiRoadRoleLabel(line.shapeMeta.roadRole)}${
+        line.shapeMeta.isLoop ? ' · 闭合' : ''
+      }）`,
+      icon: line.shapeMeta.isLoop ? 'all_inclusive' : 'polyline',
+      points: line.coordinates,
+      canvasPointCount: line.coordinates.length,
+      canDuplicate: true,
+      canRemove: draft.lines.length > 1,
+      canMoveUp: index > 0,
+      canMoveDown: index < draft.lines.length - 1,
+    }));
+  }
   if (draft.type === 'Polygon') {
     return draft.rings.map((ring, index) => ({
       path: `0:${index}`,
@@ -7313,9 +7681,9 @@ function buildPoiGeometryLayerGroups(draft: PoiGeometryDraft): PoiGeometryLayerG
       points: ring.slice(0, getPoiRingUniqueCount(ring)),
       canvasPointCount: ring.length,
       canDuplicate: true,
-      canRemove: draft.rings.length > 1,
-      canMoveUp: index > 0,
-      canMoveDown: index < draft.rings.length - 1,
+      canRemove: index > 0,
+      canMoveUp: index > 1,
+      canMoveDown: index > 0 && index < draft.rings.length - 1,
     }));
   }
   if (draft.type === 'MultiPolygon') {
@@ -7329,9 +7697,10 @@ function buildPoiGeometryLayerGroups(draft: PoiGeometryDraft): PoiGeometryLayerG
         points: ring.slice(0, getPoiRingUniqueCount(ring)),
         canvasPointCount: ring.length,
         canDuplicate: true,
-        canRemove: rings.length > 1 || draft.polygons.length > 1,
-        canMoveUp: ringIndex > 0,
-        canMoveDown: ringIndex < rings.length - 1,
+        canRemove: ringIndex > 0 || draft.polygons.length > 1,
+        canMoveUp: ringIndex === 0 ? polygonIndex > 0 : ringIndex > 1,
+        canMoveDown:
+          ringIndex === 0 ? polygonIndex < draft.polygons.length - 1 : ringIndex < rings.length - 1,
       })),
     );
   }
@@ -7986,6 +8355,74 @@ function PoiChildLocationsFieldset({
   );
 }
 
+function PoiAccessPathBindingField({
+  boundRegionMarkerIds,
+  currentMarkerId,
+  disabled,
+  geometry,
+  markerOptions,
+  onChange,
+  parentMarkerId,
+  selectedId,
+  stationOptions,
+}: Readonly<{
+  boundRegionMarkerIds: string[];
+  currentMarkerId?: string;
+  disabled?: boolean;
+  geometry?: MapGeometry;
+  markerOptions: MapMarker[];
+  onChange: (markerId: string) => void;
+  parentMarkerId: string;
+  selectedId: string;
+  stationOptions: MapMarker[];
+}>) {
+  const selectableMarkers = markerOptions.filter((marker) => marker.id !== currentMarkerId);
+  const selectedMarker = markerOptions.find((marker) => marker.id === selectedId);
+  const markers = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          [...markerOptions, ...stationOptions].map((marker) => [marker.id, marker]),
+        ).values(),
+      ),
+    [markerOptions, stationOptions],
+  );
+  const entrance = useMemo(
+    () => ({
+      id: currentMarkerId,
+      categoryId: 'metro-entrance' as const,
+      geometry,
+      parentMarkerId: parentMarkerId.trim() || undefined,
+      boundRegionMarkerIds,
+      accessPathMarkerId: selectedId.trim() || undefined,
+    }),
+    [boundRegionMarkerIds, currentMarkerId, geometry, parentMarkerId, selectedId],
+  );
+  const accessPathError = getPoiAccessPathError(entrance, markers);
+  return (
+    <label className="admin-poi-access-path-binding">
+      <span>接驳路径</span>
+      <select
+        disabled={disabled}
+        value={selectedId}
+        onChange={(event) => onChange(event.currentTarget.value)}
+      >
+        <option value="">不绑定路径</option>
+        {selectedId && !selectableMarkers.some((marker) => marker.id === selectedId) ? (
+          <option value={selectedId}>{selectedMarker?.label ?? selectedId}</option>
+        ) : null}
+        {selectableMarkers.map((marker) => (
+          <option key={marker.id} value={marker.id}>
+            {marker.label}
+          </option>
+        ))}
+      </select>
+      <small>独立线性 POI；建议路径从出口出发，并结束在所属车站区域范围内。</small>
+      {accessPathError ? <small className="admin-poi-dialog-error">{accessPathError}</small> : null}
+    </label>
+  );
+}
+
 function PoiRegionBindingsFieldset({
   markerOptions,
   onChange,
@@ -8363,11 +8800,13 @@ function PoiGeometryVisualEditor({
   );
 }
 
-function PoiStandaloneGeometryWorkspace({
+export function PoiStandaloneGeometryWorkspace({
   contextMarkers,
   draft,
   draftTypeOptions,
   entityLabel,
+  fallbackLineDirection,
+  roadRoleSupported = false,
   globalFields,
   layerRoot,
   layerStatus,
@@ -8384,6 +8823,9 @@ function PoiStandaloneGeometryWorkspace({
   /** 限制可切换的几何类型；区划工作台只开放 4 种区域几何。 */
   draftTypeOptions?: Array<{ label: string; value: PoiGeometryDraft['type'] }>;
   entityLabel: string;
+  /** 旧 POI 级 spatial.direction，线性子形状未设置方向时作为展示/保存的兜底。 */
+  fallbackLineDirection?: MapNetworkDirection;
+  roadRoleSupported?: boolean;
   /** 未选中对象时追加到「全局属性」的字段，由业务方提供。 */
   globalFields?: ReactNode;
   /** 图层树顶部的业务根节点，例如「区划」。 */
@@ -8437,19 +8879,51 @@ function PoiStandaloneGeometryWorkspace({
         })),
       );
     }
+    if (draft.type === 'MultiLineString') {
+      return draft.lines.map((_, lineIndex) => ({
+        label: `线 ${lineIndex + 1}`,
+        value: `${lineIndex}:0`,
+      }));
+    }
     return [];
   }, [draft]);
   const effectiveRingTargetValue = ringOptions.some((option) => option.value === ringTargetValue)
     ? ringTargetValue
     : (ringOptions[0]?.value ?? '0:0');
   const editingRing = useMemo(() => {
-    if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
+    if (draft.type === 'MultiPoint') {
       return {
         apply: (ring: CoordinateDraft[]): PoiGeometryDraft => ({
-          type: draft.type,
+          type: 'MultiPoint',
           coordinates: ring,
         }),
         ring: draft.coordinates,
+      };
+    }
+    if (draft.type === 'LineString') {
+      return {
+        apply: (ring: CoordinateDraft[]): PoiGeometryDraft => ({
+          ...draft,
+          coordinates: ring,
+        }),
+        ring: draft.coordinates,
+      };
+    }
+    if (draft.type === 'MultiLineString') {
+      const [lineIndex] = effectiveRingTargetValue.split(':').map(Number);
+      const safeLineIndex = clamp(
+        Number.isFinite(lineIndex) ? lineIndex : 0,
+        0,
+        Math.max(0, draft.lines.length - 1),
+      );
+      return {
+        apply: (ring: CoordinateDraft[]): PoiGeometryDraft => ({
+          ...draft,
+          lines: draft.lines.map((line, index) =>
+            index === safeLineIndex ? { ...line, coordinates: ring } : line,
+          ),
+        }),
+        ring: draft.lines[safeLineIndex]?.coordinates ?? [],
       };
     }
     if (draft.type === 'Polygon') {
@@ -8906,7 +9380,12 @@ function PoiStandaloneGeometryWorkspace({
     selectedLayerGroup && selectedPointIndex !== null
       ? (selectedLayerGroup.points[selectedPointIndex] ?? null)
       : null;
-  const selectedRingMinPoints = draft.type === 'Polygon' || draft.type === 'MultiPolygon' ? 4 : 2;
+  const selectedRingMinPoints =
+    draft.type === 'MultiPoint'
+      ? 1
+      : draft.type === 'Polygon' || draft.type === 'MultiPolygon'
+        ? 4
+        : 2;
   const selectedFlatPointIndex =
     layerSelection && layerSelection.index !== null
       ? (layerPointOffsets.get(layerSelection.path) ?? -1) + layerSelection.index
@@ -8916,10 +9395,57 @@ function PoiStandaloneGeometryWorkspace({
       ? `${selectedLayerGroup?.label ?? '控制点'} · 点 ${selectedPointIndex + 1}`
       : (selectedLayerGroup?.label ?? '未选择对象');
 
-  // 切换几何类型后旧的路径会失效，直接清空选择避免属性面板指向不存在的点。
+  const selectedLineIndex =
+    draft.type === 'LineString'
+      ? 0
+      : draft.type === 'MultiLineString'
+        ? clamp(
+            Number((selectedLayerGroup?.path ?? layerSelection?.path ?? '0:0').split(':')[0]),
+            0,
+            Math.max(0, draft.lines.length - 1),
+          )
+        : null;
+  const selectedLineMeta =
+    draft.type === 'LineString'
+      ? draft.shapeMeta
+      : draft.type === 'MultiLineString' && selectedLineIndex !== null
+        ? (draft.lines[selectedLineIndex]?.shapeMeta ?? null)
+        : null;
+  const updateSelectedLineMeta = (shapeMeta: PoiLineShapeMetaDraft) => {
+    if (draft.type === 'LineString') {
+      onChange({ ...draft, shapeMeta });
+      return;
+    }
+    if (draft.type === 'MultiLineString' && selectedLineIndex !== null) {
+      onChange({
+        ...draft,
+        lines: draft.lines.map((line, index) =>
+          index === selectedLineIndex ? { ...line, shapeMeta } : line,
+        ),
+      });
+    }
+  };
+  const lineShapeProperties = selectedLineMeta ? (
+    <PoiLineShapePropertiesFields
+      fallbackDirection={fallbackLineDirection}
+      roadRoleSupported={roadRoleSupported}
+      value={selectedLineMeta}
+      onChange={updateSelectedLineMeta}
+    />
+  ) : null;
+
+  // 切换几何类型后旧的路径会失效；线性几何默认选中第一条线，方便直接编辑方向/角色/闭合。
   useEffect(() => {
+    if (draft.type === 'LineString' || draft.type === 'MultiLineString') {
+      setLayerSelection((current) =>
+        current && layerGroups.some((group) => group.path === current.path)
+          ? current
+          : { path: '0:0', index: null },
+      );
+      return;
+    }
     setLayerSelection(null);
-  }, [draft.type]);
+  }, [draft.type, layerGroups]);
 
   const selectLayerGroup = (path: string) => {
     const [leadingIndex] = path.split(':').map(Number);
@@ -9008,6 +9534,9 @@ function PoiStandaloneGeometryWorkspace({
     if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
       return draft.coordinates;
     }
+    if (draft.type === 'MultiLineString') {
+      return draft.lines[Number(path.split(':')[0])]?.coordinates ?? null;
+    }
     if (draft.type === 'Polygon') {
       return draft.rings[Number(path.split(':')[1])] ?? null;
     }
@@ -9019,8 +9548,22 @@ function PoiStandaloneGeometryWorkspace({
   };
 
   const applyRingByPath = (path: string, ring: CoordinateDraft[]) => {
-    if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
-      onChange({ type: draft.type, coordinates: ring });
+    if (draft.type === 'MultiPoint') {
+      onChange({ type: 'MultiPoint', coordinates: ring });
+      return;
+    }
+    if (draft.type === 'LineString') {
+      onChange({ ...draft, coordinates: ring });
+      return;
+    }
+    if (draft.type === 'MultiLineString') {
+      const lineIndex = Number(path.split(':')[0]);
+      onChange({
+        ...draft,
+        lines: draft.lines.map((line, index) =>
+          index === lineIndex ? { ...line, coordinates: ring } : line,
+        ),
+      });
       return;
     }
     if (draft.type === 'Polygon') {
@@ -9126,6 +9669,37 @@ function PoiStandaloneGeometryWorkspace({
     if (!targetPath) {
       return;
     }
+    if (draft.type === 'LineString') {
+      const copy: PoiLineShapeDraft = {
+        coordinates: draft.coordinates.map((item) => offsetDraftCoordinate(item, 1)),
+        shapeMeta: { ...draft.shapeMeta },
+      };
+      onChange({
+        type: 'MultiLineString',
+        lines: [{ coordinates: draft.coordinates, shapeMeta: { ...draft.shapeMeta } }, copy],
+      });
+      const path = '1:0';
+      setRingTargetValue(path);
+      setLayerSelection({ path, index: null });
+      return;
+    }
+    if (draft.type === 'MultiLineString') {
+      const lineIndex = Number(targetPath.split(':')[0]);
+      const source = draft.lines[lineIndex];
+      if (!source) {
+        return;
+      }
+      const lines = [...draft.lines];
+      lines.splice(lineIndex + 1, 0, {
+        coordinates: source.coordinates.map((item) => offsetDraftCoordinate(item, 1)),
+        shapeMeta: { ...source.shapeMeta },
+      });
+      onChange({ ...draft, lines });
+      const path = `${lineIndex + 1}:0`;
+      setRingTargetValue(path);
+      setLayerSelection({ path, index: null });
+      return;
+    }
     if (draft.type === 'Polygon') {
       const ringIndex = Number(targetPath.split(':')[1]);
       const ring = draft.rings[ringIndex];
@@ -9182,7 +9756,7 @@ function PoiStandaloneGeometryWorkspace({
         maxZ: offsetDraftCoordinateValue(bounds.maxZ, 1),
       });
       const shapeRoles = [...draft.shapeRoles];
-      shapeRoles.splice(rectangleIndexValue + 1, 0, 'add');
+      shapeRoles.splice(rectangleIndexValue + 1, 0, draft.shapeRoles[rectangleIndexValue] ?? 'add');
       onChange({ ...draft, rectangles, shapeRoles });
       const path = `${rectangleIndexValue + 1}:0`;
       setRectangleIndex(rectangleIndexValue + 1);
@@ -9195,9 +9769,20 @@ function PoiStandaloneGeometryWorkspace({
     if (!targetPath) {
       return;
     }
+    if (draft.type === 'MultiLineString') {
+      if (draft.lines.length <= 1) {
+        return;
+      }
+      const lineIndex = Number(targetPath.split(':')[0]);
+      const lines = draft.lines.filter((_, index) => index !== lineIndex);
+      onChange({ ...draft, lines });
+      setRingTargetValue(`0:0`);
+      setLayerSelection(null);
+      return;
+    }
     if (draft.type === 'Polygon') {
       const ringIndex = Number(targetPath.split(':')[1]);
-      if (draft.rings.length <= 1) {
+      if (ringIndex === 0 || draft.rings.length <= 1) {
         return;
       }
       const rings = draft.rings.filter((_, index) => index !== ringIndex);
@@ -9211,11 +9796,11 @@ function PoiStandaloneGeometryWorkspace({
       const rings = draft.polygons[polygonIndex] ?? [];
       let polygons;
       let shapeRoles = draft.shapeRoles;
-      if (rings.length > 1) {
+      if (ringIndex > 0 && ringIndex < rings.length) {
         polygons = draft.polygons.map((item, index) =>
           index === polygonIndex ? item.filter((_, current) => current !== ringIndex) : item,
         );
-      } else if (draft.polygons.length > 1) {
+      } else if (ringIndex === 0 && draft.polygons.length > 1) {
         polygons = draft.polygons.filter((_, index) => index !== polygonIndex);
         shapeRoles = draft.shapeRoles.filter((_, index) => index !== polygonIndex);
       } else {
@@ -9245,10 +9830,24 @@ function PoiStandaloneGeometryWorkspace({
     if (!targetPath) {
       return;
     }
+    if (draft.type === 'MultiLineString') {
+      const lineIndex = Number(targetPath.split(':')[0]);
+      const nextIndex = lineIndex + offset;
+      if (nextIndex < 0 || nextIndex >= draft.lines.length) {
+        return;
+      }
+      const lines = [...draft.lines];
+      [lines[lineIndex], lines[nextIndex]] = [lines[nextIndex]!, lines[lineIndex]!];
+      onChange({ ...draft, lines });
+      const path = `${nextIndex}:0`;
+      setRingTargetValue(path);
+      setLayerSelection({ path, index: null });
+      return;
+    }
     if (draft.type === 'Polygon') {
       const ringIndex = Number(targetPath.split(':')[1]);
       const nextIndex = ringIndex + offset;
-      if (nextIndex < 0 || nextIndex >= draft.rings.length) {
+      if (ringIndex === 0 || nextIndex < 1 || nextIndex >= draft.rings.length) {
         return;
       }
       const rings = [...draft.rings];
@@ -9262,8 +9861,27 @@ function PoiStandaloneGeometryWorkspace({
     if (draft.type === 'MultiPolygon') {
       const [polygonIndex, ringIndex] = targetPath.split(':').map(Number);
       const rings = draft.polygons[polygonIndex] ?? [];
+      if (ringIndex === 0) {
+        const nextPolygonIndex = polygonIndex + offset;
+        if (nextPolygonIndex < 0 || nextPolygonIndex >= draft.polygons.length) return;
+        const polygons = [...draft.polygons];
+        [polygons[polygonIndex], polygons[nextPolygonIndex]] = [
+          polygons[nextPolygonIndex]!,
+          polygons[polygonIndex]!,
+        ];
+        const shapeRoles = [...draft.shapeRoles];
+        [shapeRoles[polygonIndex], shapeRoles[nextPolygonIndex]] = [
+          shapeRoles[nextPolygonIndex] ?? 'add',
+          shapeRoles[polygonIndex] ?? 'add',
+        ];
+        onChange({ ...draft, polygons, shapeRoles });
+        const path = `${nextPolygonIndex}:0`;
+        setRingTargetValue(path);
+        setLayerSelection({ path, index: null });
+        return;
+      }
       const nextIndex = ringIndex + offset;
-      if (nextIndex < 0 || nextIndex >= rings.length) {
+      if (nextIndex < 1 || nextIndex >= rings.length) {
         return;
       }
       const polygons = draft.polygons.map((item, index) => {
@@ -9332,6 +9950,14 @@ function PoiStandaloneGeometryWorkspace({
   };
 
   const addPolygon = () => {
+    if (draft.type === 'Polygon') {
+      const polygons = [draft.rings, [createDefaultPolygonRingDraft(draft.rings.at(-1)?.[0])]];
+      onChange({ type: 'MultiPolygon', polygons, shapeRoles: ['add', 'add'] });
+      const path = '1:0';
+      setRingTargetValue(path);
+      setLayerSelection({ path, index: null });
+      return;
+    }
     if (draft.type !== 'MultiPolygon') {
       return;
     }
@@ -9346,6 +9972,15 @@ function PoiStandaloneGeometryWorkspace({
   };
 
   const addRectangle = () => {
+    if (draft.type === 'Rectangle') {
+      const rectangles = [draft.bounds, createNextRectangleDraft([draft.bounds])];
+      onChange({ type: 'MultiRectangle', rectangles, shapeRoles: ['add', 'add'] });
+      const path = '1:0';
+      setRectangleIndex(1);
+      setRingTargetValue(path);
+      setLayerSelection({ path, index: null });
+      return;
+    }
     if (draft.type !== 'MultiRectangle') {
       return;
     }
@@ -9355,6 +9990,40 @@ function PoiStandaloneGeometryWorkspace({
     setRectangleIndex(rectangles.length - 1);
     setRingTargetValue(path);
     setLayerSelection({ path, index: null });
+  };
+
+  const addLine = () => {
+    if (draft.type === 'LineString') {
+      const lines = [
+        { coordinates: draft.coordinates, shapeMeta: { ...draft.shapeMeta } },
+        createNextLineDraft([{ coordinates: draft.coordinates, shapeMeta: draft.shapeMeta }]),
+      ];
+      onChange({ type: 'MultiLineString', lines });
+      const path = '1:0';
+      setRingTargetValue(path);
+      setLayerSelection({ path, index: null });
+      return;
+    }
+    if (draft.type !== 'MultiLineString') {
+      return;
+    }
+    const lines = [...draft.lines, createNextLineDraft(draft.lines)];
+    onChange({ ...draft, lines });
+    const path = `${lines.length - 1}:0`;
+    setRingTargetValue(path);
+    setLayerSelection({ path, index: null });
+  };
+
+  const addPoint = () => {
+    if (draft.type !== 'Point') {
+      return;
+    }
+    onChange({
+      type: 'MultiPoint',
+      coordinates: [draft.coordinate, offsetDraftCoordinate(draft.coordinate, 1)],
+    });
+    setRingTargetValue('0:0');
+    setLayerSelection({ path: '0:0', index: null });
   };
 
   const duplicateLayerSelection = () => {
@@ -9693,11 +10362,25 @@ function PoiStandaloneGeometryWorkspace({
               </ul>
             )}
           </div>
-          {draft.type === 'MultiPoint' || draft.type === 'LineString' ? (
+          {draft.type === 'Point' ? (
+            <div className="poi-visual-layer-footer">
+              <button type="button" onClick={addPoint}>
+                添加点
+              </button>
+            </div>
+          ) : null}
+          {draft.type === 'MultiPoint' ||
+          draft.type === 'LineString' ||
+          draft.type === 'MultiLineString' ? (
             <div className="poi-visual-layer-footer">
               <button disabled={!editingRing} type="button" onClick={appendPointToSelectedRing}>
                 添加点
               </button>
+              {draft.type === 'LineString' || draft.type === 'MultiLineString' ? (
+                <button type="button" onClick={addLine}>
+                  添加线
+                </button>
+              ) : null}
               <button disabled={!editingRing} type="button" onClick={reverseSelectedRing}>
                 反转点序
               </button>
@@ -9708,17 +10391,15 @@ function PoiStandaloneGeometryWorkspace({
               <button type="button" onClick={addRingToPolygon}>
                 添加减去图形
               </button>
-              {draft.type === 'MultiPolygon' ? (
-                <button type="button" onClick={addPolygon}>
-                  添加多边形
-                </button>
-              ) : null}
+              <button type="button" onClick={addPolygon}>
+                添加多边形
+              </button>
               <button disabled={!editingRing} type="button" onClick={reverseSelectedRing}>
                 反转点序
               </button>
             </div>
           ) : null}
-          {draft.type === 'MultiRectangle' ? (
+          {draft.type === 'Rectangle' || draft.type === 'MultiRectangle' ? (
             <div className="poi-visual-layer-footer">
               <button type="button" onClick={addRectangle}>
                 添加矩形
@@ -9771,6 +10452,7 @@ function PoiStandaloneGeometryWorkspace({
                     { value: 'Point', label: '点状 POI' },
                     { value: 'MultiPoint', label: '多点对象' },
                     { value: 'LineString', label: '道路 / 线性 POI' },
+                    { value: 'MultiLineString', label: '多线对象' },
                     { value: 'Rectangle', label: '矩形区域' },
                     { value: 'MultiRectangle', label: '多矩形区域' },
                     { value: 'Polygon', label: '多边形区域' },
@@ -9899,6 +10581,7 @@ function PoiStandaloneGeometryWorkspace({
                 {draft.type === 'Polygon' || draft.type === 'MultiPolygon' ? (
                   <p className="poi-visual-panel-empty">顶点 Y 只保存坐标海拔，不决定体块高度。</p>
                 ) : null}
+                {lineShapeProperties}
               </>
             ) : selectedLayerGroup ? (
               <>
@@ -9913,14 +10596,19 @@ function PoiStandaloneGeometryWorkspace({
                         添加减去图形
                       </button>
                     ) : null}
-                    {draft.type === 'MultiPolygon' ? (
+                    {draft.type === 'Polygon' || draft.type === 'MultiPolygon' ? (
                       <button type="button" onClick={addPolygon}>
                         添加多边形
                       </button>
                     ) : null}
-                    {draft.type === 'MultiRectangle' ? (
+                    {draft.type === 'Rectangle' || draft.type === 'MultiRectangle' ? (
                       <button type="button" onClick={addRectangle}>
                         添加矩形
+                      </button>
+                    ) : null}
+                    {draft.type === 'LineString' || draft.type === 'MultiLineString' ? (
+                      <button type="button" onClick={addLine}>
+                        添加线
                       </button>
                     ) : null}
                     <button type="button" onClick={() => duplicateSelectedGroup()}>
@@ -9954,6 +10642,7 @@ function PoiStandaloneGeometryWorkspace({
                     ) : null}
                   </div>
                 ) : null}
+                {lineShapeProperties}
                 {selectedVolumeShapeIndex !== null && renderVolumeEditor ? (
                   <div className="poi-visual-volume-section">
                     <div className="poi-visual-inspector-heading">
@@ -10483,8 +11172,10 @@ interface PoiCategoryDraft {
   sortOrder: number;
   defaultIconFileName: string;
   iconFileNamesText: string;
-  /** 地图区域标记的语义色；留空表示沿用内置分类色。 */
+  /** 地图区域标记的默认语义色；留空表示沿用内置分类色。 */
   color: string;
+  /** 逐图标语义色（图标文件名 → 颜色）；留空表示沿用分类默认色。 */
+  iconColors: Record<string, string>;
 }
 
 function AdminPoiIconPicker({
@@ -10686,6 +11377,21 @@ function PoiCategoryProfileDialog({
         setLocalStatus(`分类 ${invalidColor.id} 的地图色必须是 #RRGGBB 或 #RRGGBBAA。`);
         return;
       }
+      const invalidIconColor = drafts.flatMap((draft) =>
+        splitIconFileNames(draft.iconFileNamesText)
+          .map((iconFileName) => ({
+            categoryId: draft.id,
+            iconFileName,
+            color: draft.iconColors[iconFileName]?.trim() ?? '',
+          }))
+          .filter((item) => item.color && !/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(item.color)),
+      )[0];
+      if (invalidIconColor) {
+        setLocalStatus(
+          `分类 ${invalidIconColor.categoryId} 的图标 ${invalidIconColor.iconFileName} 地图色必须是 #RRGGBB 或 #RRGGBBAA。`,
+        );
+        return;
+      }
       const payload = {
         categories: drafts.map(categoryDraftToInput),
       };
@@ -10845,6 +11551,12 @@ function PoiCategoryProfileDialog({
                 ? (icons[0] ?? '')
                 : draft.defaultIconFileName,
             iconFileNamesText: icons.join('\n'),
+            iconColors: Object.fromEntries(
+              Object.entries(draft.iconColors).filter(
+                ([iconFileName]) =>
+                  extractUploadedPoiIconFileName(iconFileName) !== deletedFileName,
+              ),
+            ),
           };
         }),
       );
@@ -10886,6 +11598,7 @@ function PoiCategoryProfileDialog({
                   defaultIconFileName: '',
                   iconFileNamesText: '',
                   color: '',
+                  iconColors: {},
                 },
               ])
             }
@@ -10922,7 +11635,7 @@ function PoiCategoryProfileDialog({
               />
             </label>
             <label className="admin-poi-category-color">
-              <span>地图色</span>
+              <span>默认地图色</span>
               <span className="admin-poi-category-color-field">
                 <input
                   value={draft.color}
@@ -11001,6 +11714,31 @@ function PoiCategoryProfileDialog({
                       <code title={iconValue}>{iconValue}</code>
                     </span>
                     {isDefault ? <small>默认</small> : null}
+                    <label className="admin-poi-category-icon-color">
+                      <span>地图色</span>
+                      <span className="admin-poi-category-color-field">
+                        <input
+                          aria-label={`${iconValue} 的地图色`}
+                          value={draft.iconColors[iconValue] ?? ''}
+                          placeholder="沿用分类色"
+                          onChange={(event) => {
+                            const nextColor = event.currentTarget.value;
+                            updateDraft(draft.id, {
+                              iconColors: { ...draft.iconColors, [iconValue]: nextColor },
+                            });
+                          }}
+                        />
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            backgroundColor:
+                              draft.iconColors[iconValue]?.trim() ||
+                              draft.color.trim() ||
+                              '#9aa8a4',
+                          }}
+                        />
+                      </span>
+                    </label>
                     <button
                       type="button"
                       disabled={!iconKey || renamingIconKey === iconKey}
@@ -11333,6 +12071,7 @@ function buildPoiSubmissionRelationEditInput(
     openingHours: submission.openingHours ?? '',
     address: submission.address ?? '',
     addressRoadMarkerId: submission.addressRoadMarkerId ?? '',
+    accessPathMarkerId: submission.accessPathMarkerId ?? '',
     facilities: submission.facilities ?? [],
   };
 }
@@ -11357,6 +12096,7 @@ function buildLegacyPoiMarkerRelationEditInput(
     openingHours: marker.openingHours ?? '',
     address: marker.address ?? '',
     addressRoadMarkerId: marker.addressRoadMarkerId ?? '',
+    accessPathMarkerId: marker.accessPathMarkerId ?? '',
     facilities: marker.facilities ?? [],
   };
 }
@@ -11453,7 +12193,11 @@ function buildPoiAuditMapPreview(
     if (set.kind === 'point') {
       points.push(...projected);
     } else if (set.kind === 'line') {
-      lines.push(pointsValue);
+      const linePoints =
+        set.closed && projected.length >= 3 ? [...projected, projected[0]!] : projected;
+      lines.push(
+        linePoints.map(([x, y]) => `${roundPreviewValue(x)},${roundPreviewValue(y)}`).join(' '),
+      );
       points.push(...projected);
     } else {
       polygons.push(pointsValue);
@@ -11575,7 +12319,11 @@ function buildPoiGeometryDraftMapPreview(
     if (set.kind === 'polygon' && projected.length >= 3) {
       polygons.push(pointsValue);
     } else if (set.kind !== 'point' && projected.length >= 2) {
-      lines.push(pointsValue);
+      const linePoints =
+        set.closed && projected.length >= 3 ? [...projected, projected[0]!] : projected;
+      lines.push(
+        linePoints.map(([x, y]) => `${roundPreviewValue(x)},${roundPreviewValue(y)}`).join(' '),
+      );
     }
   }
 
@@ -11619,12 +12367,29 @@ function getDraftPolygonRingGroups(
 
 function getPoiGeometryDraftCoordinateSets(
   draft: Exclude<PoiGeometryDraft, { type: 'Point' }>,
-): Array<{ kind: 'line' | 'point' | 'polygon'; coordinates: Array<[number, number]> }> {
+): Array<{
+  kind: 'line' | 'point' | 'polygon';
+  coordinates: Array<[number, number]>;
+  closed?: boolean;
+}> {
   if (draft.type === 'MultiPoint') {
     return [{ kind: 'point', coordinates: parseValidCoordinateDrafts(draft.coordinates) }];
   }
   if (draft.type === 'LineString') {
-    return [{ kind: 'line', coordinates: parseValidCoordinateDrafts(draft.coordinates) }];
+    return [
+      {
+        kind: 'line',
+        coordinates: parseValidCoordinateDrafts(draft.coordinates),
+        closed: draft.shapeMeta.isLoop,
+      },
+    ];
+  }
+  if (draft.type === 'MultiLineString') {
+    return draft.lines.map((line) => ({
+      kind: 'line' as const,
+      coordinates: parseValidCoordinateDrafts(line.coordinates),
+      closed: line.shapeMeta.isLoop,
+    }));
   }
   if (draft.type === 'Rectangle') {
     const bounds = parseRectangleBoundsDraft(draft.bounds);
@@ -11935,7 +12700,11 @@ function buildGeometryPreview(geometry: MapGeometry): GeometryPreviewModel | nul
     if (set.kind === 'point') {
       points.push(...projected);
     } else if (set.kind === 'line') {
-      lines.push(pointsValue);
+      const linePoints =
+        set.closed && projected.length >= 3 ? [...projected, projected[0]!] : projected;
+      lines.push(
+        linePoints.map(([x, y]) => `${roundPreviewValue(x)},${roundPreviewValue(y)}`).join(' '),
+      );
       points.push(...projected);
     } else {
       polygons.push(pointsValue);
@@ -11969,9 +12738,11 @@ function getGeometryPolygonRingGroups(
   return [];
 }
 
-function getGeometryPreviewCoordinateSets(
-  geometry: MapGeometry,
-): Array<{ kind: 'point' | 'line' | 'polygon'; coordinates: Array<[number, number]> }> {
+function getGeometryPreviewCoordinateSets(geometry: MapGeometry): Array<{
+  kind: 'point' | 'line' | 'polygon';
+  coordinates: Array<[number, number]>;
+  closed?: boolean;
+}> {
   if (geometry.type === 'Point') {
     return [{ kind: 'point', coordinates: [geometry.coordinates] }];
   }
@@ -11981,7 +12752,21 @@ function getGeometryPreviewCoordinateSets(
   }
 
   if (geometry.type === 'LineString') {
-    return [{ kind: 'line', coordinates: geometry.coordinates }];
+    return [
+      {
+        kind: 'line',
+        coordinates: geometry.coordinates,
+        closed: isPoiLineShapeLoop(geometry.coordinates, geometry.shapeMeta),
+      },
+    ];
+  }
+
+  if (geometry.type === 'MultiLineString') {
+    return geometry.coordinates.map((line, lineIndex) => ({
+      kind: 'line' as const,
+      coordinates: line,
+      closed: isPoiLineShapeLoop(line, geometry.shapeMeta?.[lineIndex]),
+    }));
   }
 
   if (geometry.type === 'Rectangle') {
@@ -12048,7 +12833,14 @@ function describePoiGeometry(geometry: MapGeometry | null): {
 
   const lineLength = sets
     .filter((set) => set.kind === 'line')
-    .reduce((total, set) => total + getPolylineLength(set.coordinates), 0);
+    .reduce((total, set) => {
+      const first = set.coordinates[0];
+      const closedCoordinates =
+        set.closed && first && set.coordinates.length >= 3
+          ? [...set.coordinates, first]
+          : set.coordinates;
+      return total + getPolylineLength(closedCoordinates);
+    }, 0);
   if (lineLength > 0) {
     return { center, detail: `长度 ${formatPoiGeometryMetric(lineLength)} 格 · ${pointLabel}` };
   }
@@ -12117,6 +12909,10 @@ function getGeometryRepresentativeCoordinate(geometry: MapGeometry): [number, nu
 function flattenGeometryCoordinates(geometry: MapGeometry): Array<[number, number]> {
   if (geometry.type === 'MultiPoint' || geometry.type === 'LineString') {
     return geometry.coordinates;
+  }
+
+  if (geometry.type === 'MultiLineString') {
+    return geometry.coordinates.flat();
   }
 
   if (geometry.type === 'Polygon') {
@@ -12701,7 +13497,18 @@ function createCategoryDrafts(categories: PoiCategory[]): PoiCategoryDraft[] {
       defaultIconFileName: category.iconMapping.defaultIconFileName,
       iconFileNamesText: category.iconMapping.iconFileNames.join('\n'),
       color: category.color ?? '',
+      iconColors: { ...(category.iconMapping.iconColors ?? {}) },
     }));
+}
+
+function normalizeIconColorDraft(
+  iconColors: Readonly<Record<string, string>>,
+  iconFileNames: readonly string[],
+): Record<string, string> | undefined {
+  const entries = Object.entries(iconColors)
+    .map(([iconFileName, color]) => [iconFileName, color.trim()] as const)
+    .filter(([iconFileName, color]) => iconFileNames.includes(iconFileName) && color);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 function categoryDraftToInput(draft: PoiCategoryDraft): PoiCategory {
@@ -12709,6 +13516,7 @@ function categoryDraftToInput(draft: PoiCategoryDraft): PoiCategory {
   const defaultIconFileName =
     draft.defaultIconFileName.trim() || iconFileNames[0] || `${draft.id}.png`;
   const normalizedIconFileNames = Array.from(new Set([defaultIconFileName, ...iconFileNames]));
+  const iconColors = normalizeIconColorDraft(draft.iconColors, normalizedIconFileNames);
 
   return {
     id: draft.id,
@@ -12719,6 +13527,7 @@ function categoryDraftToInput(draft: PoiCategoryDraft): PoiCategory {
       categoryId: draft.id,
       defaultIconFileName,
       iconFileNames: normalizedIconFileNames,
+      ...(iconColors ? { iconColors } : {}),
     },
     ...(draft.color.trim() ? { color: draft.color.trim() } : {}),
   };
@@ -12730,6 +13539,8 @@ function categoryDraftToPreview(draft: PoiCategoryDraft): PoiCategory | undefine
   if (!defaultIconFileName || iconFileNames.length === 0) {
     return undefined;
   }
+  const normalizedIconFileNames = Array.from(new Set([defaultIconFileName, ...iconFileNames]));
+  const iconColors = normalizeIconColorDraft(draft.iconColors, normalizedIconFileNames);
   return {
     id: draft.id,
     name: draft.name.trim() || draft.id,
@@ -12738,7 +13549,8 @@ function categoryDraftToPreview(draft: PoiCategoryDraft): PoiCategory | undefine
     iconMapping: {
       categoryId: draft.id,
       defaultIconFileName,
-      iconFileNames: Array.from(new Set([defaultIconFileName, ...iconFileNames])),
+      iconFileNames: normalizedIconFileNames,
+      ...(iconColors ? { iconColors } : {}),
     },
   };
 }
@@ -12792,6 +13604,21 @@ function iconPreviewToneLabel(tone: string): string {
   return '浅色背景预览';
 }
 
+function createPoiLineShapeMetaDraft(
+  meta: MapLineShapeMeta | undefined,
+  legacyClosed: boolean,
+): PoiLineShapeMetaDraft {
+  return {
+    direction: meta?.direction,
+    isLoop: Boolean(meta?.isLoop || legacyClosed),
+    roadRole: meta?.roadRole ?? 'main',
+  };
+}
+
+function getDefaultPoiLineShapeMetaDraft(): PoiLineShapeMetaDraft {
+  return { isLoop: false, roadRole: 'main' };
+}
+
 export function createPoiGeometryDraft(
   geometry: MapGeometry,
   coordinateY?: Array<number | null>,
@@ -12817,9 +13644,44 @@ export function createPoiGeometryDraft(
   }
 
   if (geometry.type === 'LineString') {
+    const coordinates = geometry.coordinates.map(toDraftWithY);
+    const first = geometry.coordinates[0];
+    const last = geometry.coordinates[geometry.coordinates.length - 1];
+    const legacyClosed = Boolean(
+      geometry.coordinates.length >= 3 &&
+      first &&
+      last &&
+      first[0] === last[0] &&
+      first[1] === last[1],
+    );
+    if (legacyClosed) {
+      coordinates.pop();
+    }
     return {
       type: 'LineString',
-      coordinates: geometry.coordinates.map(toDraftWithY),
+      coordinates,
+      shapeMeta: createPoiLineShapeMetaDraft(geometry.shapeMeta, legacyClosed),
+    };
+  }
+
+  if (geometry.type === 'MultiLineString') {
+    return {
+      type: 'MultiLineString',
+      lines: geometry.coordinates.map((line, lineIndex) => {
+        const coordinates = line.map(toDraftWithY);
+        const first = line[0];
+        const last = line[line.length - 1];
+        const legacyClosed = Boolean(
+          line.length >= 3 && first && last && first[0] === last[0] && first[1] === last[1],
+        );
+        if (legacyClosed) {
+          coordinates.pop();
+        }
+        return {
+          coordinates,
+          shapeMeta: createPoiLineShapeMetaDraft(geometry.shapeMeta?.[lineIndex], legacyClosed),
+        };
+      }),
     };
   }
 
@@ -12876,8 +13738,26 @@ export function createEmptyPoiGeometryDraft(
   if (type === 'Point') {
     return { type, coordinate };
   }
-  if (type === 'MultiPoint' || type === 'LineString') {
+  if (type === 'MultiPoint') {
     return { type, coordinates: [coordinate, nextCoordinate] };
+  }
+  if (type === 'LineString') {
+    return {
+      type,
+      coordinates: [coordinate, nextCoordinate],
+      shapeMeta: getDefaultPoiLineShapeMetaDraft(),
+    };
+  }
+  if (type === 'MultiLineString') {
+    return {
+      type,
+      lines: [
+        {
+          coordinates: [coordinate, nextCoordinate],
+          shapeMeta: getDefaultPoiLineShapeMetaDraft(),
+        },
+      ],
+    };
   }
   if (type === 'Rectangle') {
     return {
@@ -12926,11 +13806,37 @@ function appendPoiGeometryDraftCoordinate(
   coordinate: [number, number],
 ): PoiGeometryDraft {
   const coordinateDraft = coordinateToDraft(coordinate);
-  if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
+  if (draft.type === 'MultiPoint') {
     return {
       type: draft.type,
       coordinates: fillOrAppendCoordinateDraft(draft.coordinates, coordinateDraft),
     };
+  }
+  if (draft.type === 'LineString') {
+    return {
+      ...draft,
+      coordinates: fillOrAppendCoordinateDraft(draft.coordinates, coordinateDraft),
+    };
+  }
+  if (draft.type === 'MultiLineString') {
+    if (draft.lines.length === 0) {
+      return {
+        ...draft,
+        lines: [
+          {
+            coordinates: fillOrAppendCoordinateDraft([], coordinateDraft),
+            shapeMeta: getDefaultPoiLineShapeMetaDraft(),
+          },
+        ],
+      };
+    }
+    const lines = [...draft.lines];
+    const lastIndex = lines.length - 1;
+    lines[lastIndex] = {
+      ...lines[lastIndex]!,
+      coordinates: fillOrAppendCoordinateDraft(lines[lastIndex]!.coordinates, coordinateDraft),
+    };
+    return { ...draft, lines };
   }
   if (draft.type === 'Rectangle') {
     return { type: 'Rectangle', bounds: expandRectangleDraft(draft.bounds, coordinate) };
@@ -12962,11 +13868,38 @@ function replacePoiGeometryDraftCoordinate(
   targetIndex: number,
   coordinate: [number, number],
 ): Exclude<PoiGeometryDraft, { type: 'Point' }> {
-  if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
+  if (draft.type === 'MultiPoint') {
     return {
       type: draft.type,
       coordinates: replaceValidCoordinateDraft(draft.coordinates, targetIndex, coordinate),
     };
+  }
+  if (draft.type === 'LineString') {
+    return {
+      ...draft,
+      coordinates: replaceValidCoordinateDraft(draft.coordinates, targetIndex, coordinate),
+    };
+  }
+  if (draft.type === 'MultiLineString') {
+    let cursor = 0;
+    const lines = draft.lines.map((line) => {
+      const validCount = line.coordinates.filter((item) => parseCoordinateDraft(item)).length;
+      if (targetIndex >= cursor && targetIndex < cursor + validCount) {
+        const nextLine = {
+          ...line,
+          coordinates: replaceValidCoordinateDraft(
+            line.coordinates,
+            targetIndex - cursor,
+            coordinate,
+          ),
+        };
+        cursor += validCount;
+        return nextLine;
+      }
+      cursor += validCount;
+      return line;
+    });
+    return { ...draft, lines };
   }
   if (draft.type === 'Rectangle') {
     return {
@@ -13083,8 +14016,12 @@ function replacePolygonRingCoordinate(
 function canRemovePoiGeometryDraftCoordinate(
   draft: Exclude<PoiGeometryDraft, { type: 'Point' }>,
 ): boolean {
-  if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
+  if (draft.type === 'MultiPoint') return draft.coordinates.length > 1;
+  if (draft.type === 'LineString') {
     return draft.coordinates.length > 2;
+  }
+  if (draft.type === 'MultiLineString') {
+    return (draft.lines.at(-1)?.coordinates.length ?? 0) > 2;
   }
   if (draft.type === 'Polygon') {
     return (draft.rings[0]?.length ?? 0) > 4;
@@ -13098,8 +14035,23 @@ function canRemovePoiGeometryDraftCoordinate(
 function removeLastPoiGeometryDraftCoordinate(
   draft: Exclude<PoiGeometryDraft, { type: 'Point' }>,
 ): PoiGeometryDraft {
-  if (draft.type === 'MultiPoint' || draft.type === 'LineString') {
+  if (draft.type === 'MultiPoint') {
     return { type: draft.type, coordinates: draft.coordinates.slice(0, -1) };
+  }
+  if (draft.type === 'LineString') {
+    return { ...draft, coordinates: draft.coordinates.slice(0, -1) };
+  }
+  if (draft.type === 'MultiLineString') {
+    if (draft.lines.length === 0) {
+      return draft;
+    }
+    const lines = [...draft.lines];
+    const lastIndex = lines.length - 1;
+    lines[lastIndex] = {
+      ...lines[lastIndex]!,
+      coordinates: lines[lastIndex]!.coordinates.slice(0, -1),
+    };
+    return { ...draft, lines };
   }
   if (draft.type === 'Polygon') {
     return {
@@ -13139,6 +14091,7 @@ function supportsPoiCoordinateInsertion(draft: PoiGeometryDraft): boolean {
   return (
     draft.type === 'MultiPoint' ||
     draft.type === 'LineString' ||
+    draft.type === 'MultiLineString' ||
     draft.type === 'Polygon' ||
     draft.type === 'MultiPolygon'
   );
@@ -13295,6 +14248,7 @@ function geometryLabelFromDraft(draft: PoiGeometryDraft): string {
     Point: '点状 POI',
     MultiPoint: '多点对象',
     LineString: '线性 POI',
+    MultiLineString: '多线对象',
     Rectangle: '矩形区域',
     MultiRectangle: '多矩形区域',
     Polygon: '多边形区域',
@@ -13330,17 +14284,40 @@ export function buildMapGeometryFromDraft(draft: PoiGeometryDraft): {
   }
 
   if (draft.type === 'MultiPoint') {
-    const coordinates = parseCoordinateDrafts(draft.coordinates, 2);
+    const coordinates = parseCoordinateDrafts(draft.coordinates, 1);
     return coordinates
       ? { geometry: { type: 'MultiPoint', coordinates } }
-      : { error: '点组至少需要 2 个有效坐标。' };
+      : { error: '点组至少需要 1 个有效坐标。' };
   }
 
   if (draft.type === 'LineString') {
     const coordinates = parseCoordinateDrafts(draft.coordinates, 2);
+    const shapeMeta = compactPoiLineShapeMeta(draft.shapeMeta);
     return coordinates
-      ? { geometry: { type: 'LineString', coordinates } }
+      ? {
+          geometry: {
+            type: 'LineString',
+            coordinates,
+            ...(shapeMeta ? { shapeMeta } : {}),
+          },
+        }
       : { error: '线性 POI 至少需要 2 个有效坐标。' };
+  }
+
+  if (draft.type === 'MultiLineString') {
+    const coordinates = draft.lines.map((line) => parseCoordinateDrafts(line.coordinates, 2));
+    if (coordinates.length === 0 || !coordinates.every(Boolean)) {
+      return { error: '多线对象至少需要 1 条线，每条线至少 2 个有效坐标。' };
+    }
+    const metas = draft.lines.map((line) => compactPoiLineShapeMeta(line.shapeMeta));
+    const shapeMeta = metas.some(Boolean) ? metas.map((meta) => meta ?? {}) : undefined;
+    return {
+      geometry: {
+        type: 'MultiLineString',
+        coordinates: coordinates as Array<Array<[number, number]>>,
+        ...(shapeMeta ? { shapeMeta } : {}),
+      },
+    };
   }
 
   if (draft.type === 'Rectangle') {
@@ -13390,6 +14367,15 @@ function compactPoiShapeRoles(
   return normalized.some((role) => role === 'subtract') ? { shapeRoles: normalized } : {};
 }
 
+function compactPoiLineShapeMeta(meta: PoiLineShapeMetaDraft): MapLineShapeMeta | undefined {
+  const compacted: MapLineShapeMeta = {
+    ...(meta.direction ? { direction: meta.direction } : {}),
+    ...(meta.isLoop ? { isLoop: true } : {}),
+    ...(meta.roadRole !== 'main' ? { roadRole: meta.roadRole } : {}),
+  };
+  return Object.keys(compacted).length > 0 ? compacted : undefined;
+}
+
 function coordinateToDraft([x, z]: [number, number]): CoordinateDraft {
   return {
     x: roundCoordinateForQuery(x),
@@ -13402,11 +14388,13 @@ function extractCoordinateYDraftValues(draft: PoiGeometryDraft): Array<number | 
   const coordinates =
     draft.type === 'MultiPoint' || draft.type === 'LineString'
       ? draft.coordinates
-      : draft.type === 'Polygon'
-        ? draft.rings.flat()
-        : draft.type === 'MultiPolygon'
-          ? draft.polygons.flat(2)
-          : [];
+      : draft.type === 'MultiLineString'
+        ? draft.lines.flatMap((line) => line.coordinates)
+        : draft.type === 'Polygon'
+          ? draft.rings.flat()
+          : draft.type === 'MultiPolygon'
+            ? draft.polygons.flat(2)
+            : [];
   const values = coordinates.map((coordinate) => {
     const text = coordinate.y?.trim() ?? '';
     if (!text) {

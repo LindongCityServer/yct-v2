@@ -157,10 +157,34 @@ export type MapShapeRole = 'add' | 'subtract';
  */
 export type MapAreaKind = 'courtyard' | 'building';
 
+/**
+ * 线性子形状的道路角色。它是同一个 POI 内部线子形状的分类，
+ * 不涉及 POI 分类、图标或语义色；缺省按主路处理。
+ */
+export type MapRoadRole = 'main' | 'auxiliary' | 'ramp';
+
+/**
+ * 线性子形状的属性。LineString 用一个对象（对应第 0 个子形状），
+ * MultiLineString 用与 coordinates 一一对应的数组。
+ */
+export interface MapLineShapeMeta {
+  /** 未填写时沿用 POI 级 spatial.direction（旧数据兼容）。 */
+  direction?: MapNetworkDirection;
+  /** true 表示隐式补上“末点 → 首点”的闭合段；不重复保存首点。 */
+  isLoop?: boolean;
+  /** 未填写时按 main（主路）处理。 */
+  roadRole?: MapRoadRole;
+}
+
 export type MapGeometry =
   | { type: 'Point'; coordinates: [number, number] }
   | { type: 'MultiPoint'; coordinates: Array<[number, number]> }
-  | { type: 'LineString'; coordinates: Array<[number, number]> }
+  | { type: 'LineString'; coordinates: Array<[number, number]>; shapeMeta?: MapLineShapeMeta }
+  | {
+      type: 'MultiLineString';
+      coordinates: Array<Array<[number, number]>>;
+      shapeMeta?: MapLineShapeMeta[];
+    }
   | { type: 'Rectangle'; bounds: RectangleBounds }
   | { type: 'MultiRectangle'; rectangles: RectangleBounds[]; shapeRoles?: MapShapeRole[] }
   | { type: 'Polygon'; coordinates: Array<Array<[number, number]>> }
@@ -386,6 +410,8 @@ export interface PoiIconMapping {
   categoryId: string;
   iconFileNames: string[];
   defaultIconFileName: string;
+  /** 按图标文件名配置的语义色；缺省回退到分类 color。 */
+  iconColors?: Record<string, string>;
 }
 
 export interface PoiCategory {
@@ -426,6 +452,8 @@ export interface PoiSubmission {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  /** 地铁出入口可选绑定的接驳路径（独立线性 POI）。 */
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
   visibility: PoiVisibility;
   status: PoiSubmissionStatus;

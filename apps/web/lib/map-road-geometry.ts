@@ -58,8 +58,19 @@ export function getMapRoadMarkerKind(
 
 export function isMapRoadGeometryMarker(marker: MapMarker): boolean {
   return (
-    (marker.geometry.type === 'MultiPoint' || marker.geometry.type === 'LineString') &&
+    (marker.geometry.type === 'MultiPoint' ||
+      marker.geometry.type === 'LineString' ||
+      marker.geometry.type === 'MultiLineString') &&
     getMapRoadMarkerKind(marker) !== undefined
+  );
+}
+
+/** 线图层同时绘制道路线与显式步行网络，保留旧道路点组的线性语义。 */
+export function isMapNetworkLineGeometryMarker(marker: MapMarker): boolean {
+  return (
+    isMapRoadGeometryMarker(marker) ||
+    ((marker.geometry.type === 'LineString' || marker.geometry.type === 'MultiLineString') &&
+      marker.spatial?.networkKind !== undefined)
   );
 }
 
