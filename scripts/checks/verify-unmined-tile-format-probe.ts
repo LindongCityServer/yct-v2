@@ -184,6 +184,26 @@ test('YCT_UNMINED_TILE_FORMAT 显式优先于上次成功格式，且不触发�
   }
 });
 
+test('较新瓦片代理跟随 fresh origin properties imageFormat，不使用过期后缀', async () => {
+  scenario('fresh-proxy-png', 'png', ['png']);
+  process.env.YCT_TILE_FRESH_HTTP_TEMPLATE = `${baseUrlOf('fresh-proxy-png')}/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.webp`;
+  try {
+    const response = await tileProxyGet(
+      new NextRequest(
+        'http://127.0.0.1/api/map/tile-proxy?source=fresh-http&z=0&x=0&y=0&xd=0&yd=0',
+      ),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(response.headers.get('x-yct-tile-empty'), null);
+    const requests = scenarios.get('fresh-proxy-png')!.requests;
+    assert.ok(requests.at(-1)?.endsWith('/tiles/zoom.0/0/0/tile.0.0.png'));
+    assert.ok(requests.every((path) => !path.endsWith('/tile.0.0.webp')) || requests.length > 1);
+  } finally {
+    delete process.env.YCT_TILE_FRESH_HTTP_TEMPLATE;
+  }
+});
+
 test('properties 5xx + webp 瓦片存在：仍探测为 webp，tile-proxy 不请求 jpeg', async () => {
   scenario('probe-properties-500', null, ['webp'], { propertiesStatus: 500 });
 

@@ -89,6 +89,16 @@ export function resolveUnminedBaseUrl(tileTemplate: string): string | null {
   return index > 0 ? tileTemplate.slice(0, index) : null;
 }
 
+/** Follow an upstream uNmINeD imageFormat declaration when a configured template has an image suffix. */
+export function withUnminedTileImageFormat(
+  template: string,
+  imageFormat: string | null | undefined,
+): string {
+  const format = normalizeUnminedTileImageFormat(imageFormat);
+  if (!format) return template;
+  return template.replace(/\.(?:jpe?g|png|webp)(?=([?#]|$))/i, `.${format}`);
+}
+
 export function buildMapTileProxyTemplate(source: MapTileProxySource): string {
   return appPath(`/api/map/tile-proxy?source=${source}&z={z}&x={x}&y={y}&xd={xd}&yd={yd}`);
 }

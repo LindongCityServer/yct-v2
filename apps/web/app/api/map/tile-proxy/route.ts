@@ -8,6 +8,7 @@ import {
 import {
   buildUnminedTileTemplate,
   fillMapTileTemplate,
+  withUnminedTileImageFormat,
   type MapTileProxySource,
 } from '../../../../lib/map-tile-templates';
 import { resolveTileImageResponse } from '../../../../lib/tile-image-response';
@@ -63,7 +64,8 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const upstreamUrl = fillMapTileTemplate(template, { z, x, y, xd, yd });
+  const resolvedTemplate = await resolveTemplateImageFormat(template, source);
+  const upstreamUrl = fillMapTileTemplate(resolvedTemplate, { z, x, y, xd, yd });
 
   try {
     const upstreamResponse = await fetch(upstreamUrl, {
@@ -163,6 +165,19 @@ async function respondHistoryTile(
   } catch {
     return createHistoryTileEmptyResponse(versionId, 'upstream-unavailable');
   }
+}
+
+async function resolveTemplateImageFormat(
+  template: string,
+  source: MapTileProxySource,
+): Promise<string> {
+  if (source !== 'fresh-http') return template;
+  const marker = '/tiles/';
+  const index = template.indexOf(marker);
+  if (index <= 0) return template;
+  const baseUrl = template.slice(0, index);
+  const metadata = await readUnminedMapMetadata(`${baseUrl}/`);
+  return withUnminedTileImageFormat(template, metadata?.imageFormat);
 }
 
 function readTileSource(value: string | null): MapTileProxySource | null {
