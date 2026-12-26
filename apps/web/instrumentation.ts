@@ -8,6 +8,12 @@
  *
  * 物料候选池仍由 `/api/qq-bot/materials/render` 首次请求惰性预热，不影响出图。
  */
-export async function register(): Promise<void> {
-  // 启动阶段不再做任何原生模块导入。
+import { readRuntimeConfig } from './lib/runtime-config';
+import { warmUnminedMapMetadata } from './lib/unmined-map-metadata';
+
+export function register(): void {
+  // uNmINeD 元信息只在启动阶段后台预热；`/map` 的 SSR 只读内存 peek，绝不在这里等网络。
+  // 不 await：冷进程首个 `/map` 不能被元信息探测拖慢；预热完成前 SSR 只输出 preconnect，
+  // 完成后下一次请求再出 3×3 preload。失败由 warm 内部的 30 秒重试兜底。
+  void warmUnminedMapMetadata(readRuntimeConfig().unminedMapBaseUrl);
 }
