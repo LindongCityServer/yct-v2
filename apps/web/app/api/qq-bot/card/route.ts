@@ -1,6 +1,16 @@
 import QRCode from 'qrcode';
 import { NextResponse } from 'next/server';
-import { parseQqBotCardPayload, renderQqBotCardPng, type QqBotCard } from '../../../../lib/qq-bot-card';
+import {
+  consumePublicRenderRateLimit,
+  tryAcquirePublicRenderSlot,
+  withPublicRenderDeadline,
+} from '../../../../lib/public-render-guard';
+import { resolveClientIp } from '../../../../lib/request-client-ip';
+import {
+  parseQqBotCardPayload,
+  renderQqBotCardPng,
+  type QqBotCard,
+} from '../../../../lib/qq-bot-card';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,27 +26,67 @@ export async function GET(request: Request) {
   if (!payload || payload.length > 4096) {
     return new NextResponse('Bad Request', { status: 400 });
   }
+  // 公开接口：先按来源 IP 限流，渲染时再占用全局并发槽，避免匿名请求打满 CPU。
+  const ipAddress = resolveClientIp(request.headers);
+  const rateLimit = consumePublicRenderRateLimit('qq-bot-card', ipAddress, {
+    windowMs: 60_000,
+    maximum: 60,
+  });
+  if (!rateLimit.allowed) {
+    return new NextResponse('Too Many Requests', {
+      status: 429,
+      headers: {
+        'Cache-Control': 'no-store, max-age=0',
+        'Retry-After': String(rateLimit.retryAfterSeconds),
+      },
+    });
+  }
 
   const parsed = parseQqBotCardPayload(payload);
   if (!parsed) {
     return new NextResponse('Bad Request', { status: 400 });
   }
 
-  try {
-    const card = parsed.type === 'poi' ? await enrichPoiCard(parsed) : parsed;
-    const png = renderQqBotCardPng(card);
-    return new NextResponse(new Uint8Array(png), {
+  // 占位必须在拉取远端图片与二维码之前：这些异步步骤同样消耗资源，
+  // 只把最后的同步渲染放进闸门会让并发闸形同虚设。
+  const release = tryAcquirePublicRenderSlot(ipAddress);
+  if (!release) {
+    return new NextResponse('Render Busy', {
+      status: 429,
       headers: {
         'Cache-Control': 'no-store, max-age=0',
-        'Content-Type': 'image/png',
-        'X-Content-Type-Options': 'nosniff',
-        'X-Robots-Tag': 'noindex',
+        'Retry-After': '1',
       },
     });
+  }
+
+  let png: Buffer;
+  try {
+    const renderPromise = (async () => {
+      const card = parsed.type === 'poi' ? await enrichPoiCard(parsed) : parsed;
+      // 卡片 SVG 尺寸由渲染器固定（宽 640，高度按内容自适应），不需要额外的像素预算。
+      return renderQqBotCardPng(card);
+    })().finally(release);
+    png = await withPublicRenderDeadline(renderPromise);
   } catch (error) {
+    if (error instanceof Error && error.name === 'PublicRenderTimeoutError') {
+      return new NextResponse('Render Timeout', {
+        status: 504,
+        headers: { 'Cache-Control': 'no-store, max-age=0' },
+      });
+    }
     console.error('QQ 机器人卡片渲染失败：', error);
     return new NextResponse('Card Render Failed', { status: 500 });
   }
+
+  return new NextResponse(new Uint8Array(png), {
+    headers: {
+      'Cache-Control': 'no-store, max-age=0',
+      'Content-Type': 'image/png',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex',
+    },
+  });
 }
 
 async function enrichPoiCard(card: Extract<QqBotCard, { type: 'poi' }>): Promise<QqBotCard> {
