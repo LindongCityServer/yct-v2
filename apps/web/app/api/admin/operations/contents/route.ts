@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
     return admin.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = adminContentCreateDraftSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

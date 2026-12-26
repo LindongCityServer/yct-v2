@@ -8,7 +8,7 @@ import { renderTelegraphPaper } from '../../../../lib/telegraph-renderer';
 import { formatValidationErrorMessage } from '../../../../lib/validation-error-message';
 
 export async function POST(request: NextRequest) {
-  const parsed = telegraphRenderRequestSchema.safeParse(await request.json());
+  const parsed = telegraphRenderRequestSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

@@ -20,7 +20,7 @@ export async function POST(
     return admin.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = transitItemApprovalActionSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -63,7 +63,7 @@ export async function PATCH(
     return admin.response;
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const parsed = transitLineDraftSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

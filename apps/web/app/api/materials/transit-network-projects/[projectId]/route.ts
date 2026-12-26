@@ -21,7 +21,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       { status: 413 },
     );
   }
-  const parsed = materialTransitNetworkProjectUpdateSchema.safeParse(await request.json());
+  const parsed = materialTransitNetworkProjectUpdateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

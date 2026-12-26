@@ -35,7 +35,7 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const parsed = adminMembershipUpdateSchema.safeParse(await request.json());
+  const parsed = adminMembershipUpdateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

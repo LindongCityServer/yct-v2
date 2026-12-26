@@ -15,7 +15,7 @@ export async function PATCH(
     return admin.response;
   }
 
-  const parsed = transitStationDetailUpdateSchema.safeParse(await request.json());
+  const parsed = transitStationDetailUpdateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

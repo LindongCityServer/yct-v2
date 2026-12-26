@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
     return admin.response;
   }
 
-  const parsed = poiSubmissionAdminCreateSchema.safeParse(await request.json());
+  const parsed = poiSubmissionAdminCreateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

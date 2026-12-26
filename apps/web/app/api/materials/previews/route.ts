@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { materialPreviewRequestSchema } from '@yct/schemas';
+import { readApiJsonBody, withApiHandler } from '../../../../lib/api-response';
 import { requireActiveLdpassUser } from '../../../../lib/user-auth';
 import { prepareMaterialPreview } from '../../../../lib/material-workflow';
 import { resolveClientIp } from '../../../../lib/request-client-ip';
 import { resolveClientIpLocation } from '../../../../lib/client-ip-location';
 import { formatValidationErrorMessage } from '../../../../lib/validation-error-message';
 
-export async function POST(request: NextRequest) {
-  const parsed = materialPreviewRequestSchema.safeParse(await request.json());
+export const POST = withApiHandler(async (request: NextRequest) => {
+  const body = await readApiJsonBody(request);
+  if (!body.ok) {
+    return body.response;
+  }
+
+  const parsed = materialPreviewRequestSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       {
@@ -49,4 +55,4 @@ export async function POST(request: NextRequest) {
       'X-Yct-Material-Content-Summary': encodeURIComponent(result.contentSummary ?? ''),
     },
   });
-}
+});

@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
   if (!user.ok) {
     return user.response;
   }
-  const parsed = materialDraftInputSchema.safeParse(await request.json());
+  const parsed = materialDraftInputSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {

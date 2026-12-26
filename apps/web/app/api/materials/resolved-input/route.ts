@@ -12,7 +12,7 @@ const requestSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
-  const parsed = requestSchema.safeParse(await request.json());
+  const parsed = requestSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
       {
