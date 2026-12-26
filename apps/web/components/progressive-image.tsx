@@ -5,6 +5,7 @@ import { appBasePath, appPath } from '../lib/app-paths';
 import {
   resolveContentImageLqipSrc,
   resolveContentImageVariants,
+  type ContentImageVariantEntry,
 } from '../lib/content-image-variants';
 import { buildProgressiveImageOptimizerSrc } from '../lib/progressive-image-source';
 
@@ -99,9 +100,11 @@ export function ProgressiveImage({
   const responsiveFailed = responsiveFallbackSrc === src;
   const ladderBaseSrc = responsiveFailed ? src : (responsiveSrc ?? src);
   const responsiveLqipSrc = responsiveSrc ? resolveContentImageLqipSrc(src) : undefined;
+  // 缺 32px 静态 LQIP 时退回最小静态变体：非激活轮播项仍只加载变体，不回退整张原图。
+  const staticLqipSrc = responsiveLqipSrc ?? responsiveSrc;
   const [placeholder, setPlaceholder] = useState<{ src: string; url?: string }>(() => ({
     src,
-    url: deferPlaceholder ? undefined : (placeholderSrc ?? responsiveLqipSrc),
+    url: deferPlaceholder ? undefined : (placeholderSrc ?? staticLqipSrc),
   }));
 
   // 前景图使用展示宽度的优化图；无法优化时保持原图，避免出现必然 400 的请求。
@@ -114,7 +117,7 @@ export function ProgressiveImage({
   const [optimizerFallbackSrc, setOptimizerFallbackSrc] = useState<string | null>(null);
   const fallbackSrc = optimizerFallbackSrc === src ? src : (optimizerSrc ?? src);
   const deferredForegroundSrc =
-    responsiveLqipSrc ?? buildPlaceholderSrc(src, firstPlaceholderWidth);
+    staticLqipSrc ?? buildPlaceholderSrc(src, firstPlaceholderWidth);
   const foregroundSrc = deferForeground
     ? (responsiveFailed ? fallbackSrc : (deferredForegroundSrc ?? fallbackSrc))
     : responsiveSrc && !responsiveFailed
@@ -127,7 +130,7 @@ export function ProgressiveImage({
   // SSR 阶段没有渲染尺寸，先给自定义占位或静态 32px 变体；挂载后再换成阶梯的第一档。
   const initialPlaceholder = deferPlaceholder
     ? undefined
-    : (placeholderSrc ?? responsiveLqipSrc);
+    : (placeholderSrc ?? staticLqipSrc);
   const commitLoaded = () => {
     loadedSrcRef.current = foregroundSrc;
     setLoadedSrc(foregroundSrc);
@@ -166,6 +169,39 @@ export function ProgressiveImage({
     let observer: IntersectionObserver | undefined;
 
     const startLadder = () => {
+      // 命中预生成静态变体时，中间档直接走 WebP 变体，不再调用运行时图片优化器。
+      const staticLadder = resolveStaticLadderSrcs(responsiveEntries, image);
+      if (staticLadder.length > 0) {
+        let staticIndex = 0;
+        const loadNextStatic = () => {
+          if (
+            cancelled ||
+            staticIndex >= staticLadder.length ||
+            loadedSrcRef.current === foregroundSrc
+          ) {
+            return;
+          }
+
+          const nextUrl = staticLadder[staticIndex++];
+          const preloader = new Image();
+          preloader.decoding = 'async';
+          preloader.onload = () => {
+            if (cancelled || loadedSrcRef.current === foregroundSrc) {
+              return;
+            }
+            setPlaceholder({ src, url: nextUrl });
+            loadNextStatic();
+          };
+          preloader.onerror = () => {
+            // 任意一档失败就停止，避免连续失败请求。
+          };
+          preloader.src = nextUrl;
+        };
+
+        loadNextStatic();
+        return;
+      }
+
       if (!optimize) {
         return;
       }
@@ -202,7 +238,7 @@ export function ProgressiveImage({
     const loadFirstPlaceholder = () => {
       const firstUrl =
         placeholderSrc ??
-        responsiveLqipSrc ??
+        staticLqipSrc ??
         buildPlaceholderSrc(ladderBaseSrc, firstPlaceholderWidth);
       if (!firstUrl) {
         startLadder();
@@ -259,8 +295,9 @@ export function ProgressiveImage({
     loading,
     optimize,
     placeholderSrc,
-    responsiveLqipSrc,
+    responsiveSrcSet,
     src,
+    staticLqipSrc,
   ]);
 
   // React 的 onError 只能覆盖 hydration 之后的失败；如果首屏变体在 hydration 前已经
@@ -362,6 +399,30 @@ function resolveLadderWidths(image: HTMLImageElement): number[] {
   );
 
   return eligible.slice(-maxLadderLevels);
+}
+
+/**
+ * 预生成静态变体的阶梯：按渲染尺寸取不超过上限的最后 3 档，直接复用 WebP 变体。
+ * 没有任何一档落在上限内时，至少保留最小前景档，保证非激活/小视口也有静态占位。
+ */
+function resolveStaticLadderSrcs(
+  entries: readonly ContentImageVariantEntry[],
+  image: HTMLImageElement,
+): string[] {
+  if (entries.length === 0) {
+    return [];
+  }
+
+  const renderedWidth = image.clientWidth || image.getBoundingClientRect().width || 640;
+  const targetWidth = Math.min(
+    Math.max(renderedWidth * (window.devicePixelRatio || 1), ladderWidths[0]),
+    2048,
+  );
+  // 变体宽度本身就是精确档位，直接取不超过渲染目标与预览上限的档，再保留最后 3 档。
+  const eligible = entries.filter((entry) => entry.width <= Math.min(targetWidth, maxPreviewWidth));
+  const chosen = eligible.length > 0 ? eligible.slice(-maxLadderLevels) : entries.slice(0, 1);
+
+  return chosen.map((entry) => entry.src);
 }
 
 /**

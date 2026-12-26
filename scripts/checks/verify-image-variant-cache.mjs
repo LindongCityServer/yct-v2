@@ -27,70 +27,84 @@ if (options.help) {
 }
 
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-const sourceKey = manifest.sources[preferredSource]
-  ? preferredSource
-  : Object.keys(manifest.sources)[0];
-const entry = manifest.sources[sourceKey];
-const width = preferredWidths.find((candidate) => entry.variants[String(candidate)]);
-if (!width) {
-  throw new Error(`${sourceKey} 没有可用于验收的变体宽度。`);
-}
-
-const variantPath = entry.variants[String(width)];
-const missingPath = variantPath.replace(/[^/]+$/, '__missing__.webp');
-const variantUrl = buildUrl(options.baseUrl, options.basePath, variantPath);
-const missingUrl = buildUrl(options.baseUrl, options.basePath, missingPath);
-
-console.log(`验收站点：${options.baseUrl}${options.basePath || '/'}`);
-console.log(`存在变体：${variantUrl}`);
-console.log(`缺失变体：${missingUrl}`);
-
+// 同时验收 ASCII 与中文封面：中文名最容易在编码/反代解码上出问题，
+// 必须覆盖「200 长缓存」与「缺失 404 + no-store」两种语义。
+const targets = buildTargets(manifest);
 const errors = [];
-let existing;
-let missing;
-try {
-  existing = await head(variantUrl);
-  missing = await head(missingUrl);
-} catch (error) {
-  console.error('');
-  console.error(`验收失败：${error.message}`);
-  process.exit(1);
-}
 
-const variantCacheControl = existing.headers['cache-control'] ?? '';
-const variantExpires = existing.headers.expires ?? '';
-if (existing.status !== 200) {
-  errors.push(`存在变体应返回 200，实际 ${existing.status}`);
-}
-if (!/max-age=31536000/i.test(variantCacheControl)) {
-  errors.push(`存在变体缺少 max-age=31536000：${variantCacheControl || '(无 Cache-Control)'}`);
-}
-if (!/immutable/i.test(variantCacheControl)) {
-  errors.push(`存在变体缺少 immutable：${variantCacheControl || '(无 Cache-Control)'}`);
-}
-if (/no-store/i.test(variantCacheControl)) {
-  errors.push(`存在变体不应带 no-store：${variantCacheControl}`);
-}
-if (variantExpires) {
-  errors.push(`存在变体不应带 Expires（已移除 expires 1y）：${variantExpires}`);
-}
+for (const target of targets) {
+  const entry = manifest.sources[target.sourceKey];
+  const width = preferredWidths.find((candidate) => entry.variants[String(candidate)]);
+  if (!width) {
+    errors.push(`[${target.label}] ${target.sourceKey} 没有可用于验收的变体宽度`);
+    continue;
+  }
 
-const missingCacheControl = missing.headers['cache-control'] ?? '';
-if (missing.status !== 404) {
-  errors.push(`缺失变体应返回 404，实际 ${missing.status}`);
-}
-if (!/no-store/i.test(missingCacheControl)) {
-  errors.push(`缺失变体缺少 no-store：${missingCacheControl || '(无 Cache-Control)'}`);
-}
-if (/max-age=31536000|immutable/i.test(missingCacheControl)) {
-  errors.push(`缺失变体不应带长缓存：${missingCacheControl}`);
-}
+  const variantPath = entry.variants[String(width)];
+  // 缺 404 的路径保留原文件名（含中文），确保中文名的 404 语义也被覆盖。
+  const missingPath = variantPath.endsWith('.webp')
+    ? `${variantPath.slice(0, -'.webp'.length)}.__missing__.webp`
+    : `${variantPath}.__missing__`;
+  const variantUrl = buildUrl(options.baseUrl, options.basePath, variantPath);
+  const missingUrl = buildUrl(options.baseUrl, options.basePath, missingPath);
 
-console.log('');
-console.log(
-  `200 检查：status=${existing.status} cache-control=${variantCacheControl || '(无)'} expires=${variantExpires || '(无)'}`,
-);
-console.log(`404 检查：status=${missing.status} cache-control=${missingCacheControl || '(无)'}`);
+  console.log('');
+  console.log(`[${target.label}] 验收站点：${options.baseUrl}${options.basePath || '/'}`);
+  console.log(`[${target.label}] 存在变体：${variantUrl}`);
+  console.log(`[${target.label}] 缺失变体：${missingUrl}`);
+
+  let existing;
+  let missing;
+  try {
+    existing = await head(variantUrl);
+    missing = await head(missingUrl);
+  } catch (error) {
+    errors.push(`[${target.label}] 无法访问变体：${error.message}`);
+    continue;
+  }
+
+  const variantCacheControl = existing.headers['cache-control'] ?? '';
+  const variantExpires = existing.headers.expires ?? '';
+  if (existing.status !== 200) {
+    errors.push(`[${target.label}] 存在变体应返回 200，实际 ${existing.status}`);
+  }
+  if (!/max-age=31536000/i.test(variantCacheControl)) {
+    errors.push(
+      `[${target.label}] 存在变体缺少 max-age=31536000：${variantCacheControl || '(无 Cache-Control)'}`,
+    );
+  }
+  if (!/immutable/i.test(variantCacheControl)) {
+    errors.push(
+      `[${target.label}] 存在变体缺少 immutable：${variantCacheControl || '(无 Cache-Control)'}`,
+    );
+  }
+  if (/no-store/i.test(variantCacheControl)) {
+    errors.push(`[${target.label}] 存在变体不应带 no-store：${variantCacheControl}`);
+  }
+  if (variantExpires) {
+    errors.push(`[${target.label}] 存在变体不应带 Expires（已移除 expires 1y）：${variantExpires}`);
+  }
+
+  const missingCacheControl = missing.headers['cache-control'] ?? '';
+  if (missing.status !== 404) {
+    errors.push(`[${target.label}] 缺失变体应返回 404，实际 ${missing.status}`);
+  }
+  if (!/no-store/i.test(missingCacheControl)) {
+    errors.push(
+      `[${target.label}] 缺失变体缺少 no-store：${missingCacheControl || '(无 Cache-Control)'}`,
+    );
+  }
+  if (/max-age=31536000|immutable/i.test(missingCacheControl)) {
+    errors.push(`[${target.label}] 缺失变体不应带长缓存：${missingCacheControl}`);
+  }
+
+  console.log(
+    `[${target.label}] 200 检查：status=${existing.status} cache-control=${variantCacheControl || '(无)'} expires=${variantExpires || '(无)'}`,
+  );
+  console.log(
+    `[${target.label}] 404 检查：status=${missing.status} cache-control=${missingCacheControl || '(无)'}`,
+  );
+}
 
 if (errors.length > 0) {
   console.error('');
@@ -102,7 +116,30 @@ if (errors.length > 0) {
 }
 
 console.log('');
-console.log('验收通过：变体 200 长缓存正确，缺失变体 404 且 no-store。');
+console.log('验收通过：ASCII 与中文封面的变体 200 长缓存正确，缺失变体 404 且 no-store。');
+
+/** 同时验收一个 ASCII 封面与一个中文封面，中文名用于覆盖百分号编码链路。 */
+function buildTargets(manifestSources) {
+  const asciiSource = manifestSources.sources[preferredSource]
+    ? preferredSource
+    : Object.keys(manifestSources.sources).find((key) => !/[\u3400-\u9fff]/.test(key));
+  const chineseSource = Object.keys(manifestSources.sources).find((key) =>
+    /[\u3400-\u9fff]/.test(key),
+  );
+
+  const targets = [];
+  if (asciiSource) {
+    targets.push({ sourceKey: asciiSource, label: 'ASCII 封面' });
+  }
+  if (chineseSource && chineseSource !== asciiSource) {
+    targets.push({ sourceKey: chineseSource, label: '中文封面' });
+  }
+  if (targets.length === 0) {
+    throw new Error('manifest 中没有任何可验收的封面。');
+  }
+
+  return targets;
+}
 
 function parseArgs(args) {
   const parsed = { baseUrl: 'http://127.0.0.1:3300', basePath: '', help: false };

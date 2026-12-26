@@ -184,6 +184,31 @@ test('中文、空格、#、? 文件名按解码后的 key 查表并正确编码
   );
 });
 
+test('中文封面文件名生成编码正确的变体地址且对应文件存在', async () => {
+  const chineseSource = Object.keys(manifest.sources).find((key) => /[\u3400-\u9fff]/.test(key));
+  assert.ok(chineseSource, 'manifest 应至少包含一个中文封面');
+
+  for (const width of expectedWidths) {
+    const src = buildContentImageVariantSrc(chineseSource, width, { basePath: '' });
+    assert.ok(src, `${chineseSource} @ ${width}px 应生成变体地址`);
+    assert.ok(
+      /%[0-9A-F]{2}/i.test(src),
+      `${chineseSource} @ ${width}px 的中文路径应按段百分号编码`,
+    );
+
+    const manifestVariant = manifest.sources[chineseSource].variants[String(width)];
+    const expected = manifestVariant
+      .split('/')
+      .map((segment, index) => (index === 0 ? '' : encodeURIComponent(segment)))
+      .join('/');
+    assert.equal(src, expected, `${chineseSource} @ ${width}px 的编码地址应与 manifest 一致`);
+    await assertFileExists(
+      path.join(publicDirectory, manifestVariant.slice(1)),
+      `${chineseSource} @ ${width}px`,
+    );
+  }
+});
+
 test('manifest 缺档时省略该档且不产生非法描述符', () => {
   const source = Object.keys(manifest.sources)[0];
   const partialManifest = {
