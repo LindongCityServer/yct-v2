@@ -1943,6 +1943,28 @@
   gap: var(--yct-space-4);
 }
 
+/* 结果异步到达：面板与结果区预留最小高度，插入结果时不再把下方内容顶动（CLS）。 */
+.search-page-stack .search-results-panel {
+  align-content: start;
+  min-height: clamp(420px, 56vh, 640px);
+}
+
+.search-page-stack .search-result-groups {
+  align-content: start;
+  min-height: 320px;
+}
+
+/* 离屏分组跳过布局与绘制；contain-intrinsic-size 给滚动条一个稳定的估算高度。 */
+.search-result-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
+.search-result-sentinel {
+  grid-column: 1 / -1;
+  min-height: 1px;
+}
+
 .search-page-stack {
   display: grid;
   gap: var(--yct-space-3);
