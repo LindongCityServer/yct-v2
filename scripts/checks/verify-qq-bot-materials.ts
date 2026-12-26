@@ -64,6 +64,7 @@ import {
   type QqBotMaterialResolvedKind,
   type QqBotMaterialTemplateId,
 } from '../../apps/web/lib/qq-bot-material';
+import { createQqBotReplayGuard } from '../../apps/web/lib/qq-bot-signature';
 import {
   BUS_STOP_DETAIL_TEMPLATE_ID,
   BUS_STOP_HORIZONTAL_DETAIL_TEMPLATE_ID,
@@ -910,7 +911,7 @@ test('HMAC 签名：格式、时间窗与篡改拒绝', () => {
   const body = JSON.stringify({ kind: 'random', templateId: 'x' });
   const nowSeconds = 1_900_000_000;
   const signature = createQqBotMaterialSignature({ secret, body, timestampSeconds: nowSeconds });
-  assert.match(signature, /^\d+\.[0-9a-f]{64}$/u);
+  assert.match(signature, /^\d+\.[0-9a-f]{16,64}\.[0-9a-f]{64}$/u);
 
   assert.equal(
     verifyQqBotMaterialSignature({ secret, signature, body, nowMs: nowSeconds * 1000 }).ok,
@@ -948,7 +949,15 @@ test('HMAC 签名：格式、时间窗与篡改拒绝', () => {
     }).ok,
     true,
   );
-  for (const malformed of ['', 'abc', '123.', '123.zz', '1.2.3', '1234.ABCDEF']) {
+  for (const malformed of [
+    '',
+    'abc',
+    '123.',
+    '123.zz',
+    '1.2.3',
+    '1234.ABCDEF',
+    `${nowSeconds}.deadbeef`,
+  ]) {
     assert.deepEqual(
       verifyQqBotMaterialSignature({
         secret,
@@ -960,6 +969,59 @@ test('HMAC 签名：格式、时间窗与篡改拒绝', () => {
       `签名 ${JSON.stringify(malformed)} 应判为 malformed`,
     );
   }
+});
+
+test('nonce 重放防护：同一签名在时间窗内只接受一次', () => {
+  const secret = 'verify-secret';
+  const body = JSON.stringify({ kind: 'random', templateId: 'x' });
+  const nowSeconds = 1_900_000_000;
+  const guard = createQqBotReplayGuard();
+  const signature = createQqBotMaterialSignature({
+    secret,
+    body,
+    timestampSeconds: nowSeconds,
+    nonce: '0123456789abcdef0123456789abcdef',
+  });
+  const verify = () =>
+    verifyQqBotMaterialSignature({
+      secret,
+      signature,
+      body,
+      nowMs: nowSeconds * 1000,
+      replayGuard: guard,
+    });
+
+  assert.deepEqual(verify(), {
+    ok: true,
+    timestampSeconds: nowSeconds,
+    nonce: '0123456789abcdef0123456789abcdef',
+  });
+  assert.deepEqual(verify(), { ok: false, reason: 'replayed' });
+
+  // 不同 nonce 的请求不受影响。
+  const fresh = createQqBotMaterialSignature({ secret, body, timestampSeconds: nowSeconds });
+  assert.equal(
+    verifyQqBotMaterialSignature({
+      secret,
+      signature: fresh,
+      body,
+      nowMs: nowSeconds * 1000,
+      replayGuard: guard,
+    }).ok,
+    true,
+  );
+
+  // 时间窗过期后缓存条目被清理，同 nonce 重新可用（但此时签名本身也已过期）。
+  assert.deepEqual(
+    verifyQqBotMaterialSignature({
+      secret,
+      signature,
+      body,
+      nowMs: (nowSeconds + 120) * 1000,
+      replayGuard: guard,
+    }),
+    { ok: false, reason: 'expired' },
+  );
 });
 
 test('进程内限流：全局 60 次/分钟、并发 2', () => {
