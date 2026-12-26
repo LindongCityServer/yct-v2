@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { appPath } from '../lib/app-paths';
 import {
   getDefaultLoginRequiredMessage,
@@ -11,18 +11,8 @@ import { isEmbeddedContext, publishEmbeddedAuthState } from '../lib/client-embed
 import { publishToastRequested } from '../lib/client-toast-events';
 
 export function LoginRequiredBridge() {
-  const redirectTimer = useRef<number | null>(null);
-
   useEffect(() => {
-    const clearRedirectTimer = () => {
-      if (redirectTimer.current !== null) {
-        window.clearTimeout(redirectTimer.current);
-        redirectTimer.current = null;
-      }
-    };
-
     const unsubscribe = subscribeLoginRequired((payload) => {
-      clearRedirectTimer();
       const message = payload.message?.trim() || getDefaultLoginRequiredMessage();
 
       if (isEmbeddedContext()) {
@@ -42,18 +32,11 @@ export function LoginRequiredBridge() {
         message,
         tone: 'warning',
       });
-      redirectTimer.current = window.setTimeout(
-        () => {
-          window.location.assign(appPath('/api/auth/ldpass/start'));
-        },
-        Math.max(0, payload.durationMs ?? loginRequiredNoticeDurationMs),
-      );
+      // 立即整页 replace：慢网下不再保留可观察的页面结构，也不留可被取消的跳转窗口。
+      window.location.replace(appPath('/api/auth/ldpass/start'));
     });
 
-    return () => {
-      clearRedirectTimer();
-      unsubscribe();
-    };
+    return unsubscribe;
   }, []);
 
   return null;

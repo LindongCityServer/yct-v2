@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { cookies } from 'next/headers';
 import '@yct/design-tokens/tokens.css';
 import { AnalyticsBridge } from '../components/analytics-bridge';
 import { EmbeddedContextBridge } from '../components/embedded-context-bridge';
@@ -13,6 +14,11 @@ import { PreferenceBridge } from '../components/preference-bridge';
 import { PwaBridge } from '../components/pwa-bridge';
 import { ToastViewport } from '../components/toast-viewport';
 import { appPath } from '../lib/app-paths';
+import {
+  normalizeThemeMode,
+  themePreferenceBootstrapScript,
+  themePreferenceCookieName,
+} from '../lib/theme-preference-cookie';
 import { publicSiteUrl } from '../lib/public-api';
 import {
   createSiteMetadata,
@@ -74,10 +80,14 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const shouldExposePwaManifest = process.env.NODE_ENV === 'production';
   const locale = await resolveRequestLocale();
   const siteName = getSiteName(locale);
+  // 主题偏好由 cookie 带到服务端，首屏即输出正确的 data-color-scheme。
+  const cookieStore = await cookies();
+  const themeMode = normalizeThemeMode(cookieStore.get(themePreferenceCookieName)?.value);
 
   return (
-    <html lang={locale} data-color-scheme="system" data-material-mode="balanced">
+    <html lang={locale} data-color-scheme={themeMode} data-material-mode="balanced">
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themePreferenceBootstrapScript }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
