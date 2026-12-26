@@ -94,6 +94,9 @@ jobs:
       - name: UI controls inventory
         run: pnpm ui:controls:check
 
+      - name: Public site origin trust regressions
+        run: pnpm public:origin:check
+
       - name: Portal design tokens
         run: pnpm portal:tokens:check
 
