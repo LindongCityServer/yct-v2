@@ -47,6 +47,10 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: API cache policy regressions
+        # proxy.ts 接入策略表前只跑默认用例；门禁模式见 package.json 的 api:cache-policy:gate。
+        run: pnpm api:cache-policy:check
+
       - name: Metro and material checks
         run: pnpm metro:check
 

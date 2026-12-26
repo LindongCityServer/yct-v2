@@ -84,12 +84,12 @@ export const apiCachePolicies: readonly ApiCachePolicyEntry[] = [
     gzip: true,
     cacheControl: 'public, max-age=300, stale-while-revalidate=3600',
   },
-  // 非 version 瓦片由路由写缓存头；version 历史瓦片仍由路由按版本自管。
+  // 瓦片代理由路由按请求分支写头：当前瓦片 300s；version 历史瓦片 1 年 immutable + ETag。
+  // 两者都归 route-controlled，proxy 不写，避免把历史瓦片降到 300s。
   {
     path: '/api/map/tile-proxy',
-    policy: 'public-cacheable',
+    policy: 'route-controlled',
     contentType: 'image',
-    cacheControl: 'public, max-age=300, stale-while-revalidate=3600',
   },
 
   // 公交：实时与发布型只读数据
@@ -158,12 +158,13 @@ export const apiCachePolicies: readonly ApiCachePolicyEntry[] = [
     gzip: true,
     cacheControl: 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
   },
+  // 浏览器最坏 1h+12h=13h、共享缓存最坏 12h+12h=24h，合计不超过 1 天。
   {
     path: '/api/travel/holiday-calendars',
     policy: 'public-cacheable',
     contentType: 'json',
     gzip: true,
-    cacheControl: 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400',
+    cacheControl: 'public, max-age=3600, s-maxage=43200, stale-while-revalidate=43200',
   },
 
   // 服务目录与公开运营内容
@@ -206,11 +207,19 @@ export const apiCachePolicies: readonly ApiCachePolicyEntry[] = [
   },
 
   // 公开静态 / 二进制资源：缓存头由路由写入，nginx 不做 JSON gzip
+  // 占位图按访问者分支：匿名公开占位 300s must-revalidate；管理员预览投稿图片
+  // 返回 private, no-store；404 为 no-store。proxy 不写，避免把私有响应改写成 public。
   {
     path: '/api/image-placeholder',
-    policy: 'public-cacheable',
+    policy: 'route-controlled',
     contentType: 'image',
-    cacheControl: 'public, max-age=300, must-revalidate',
+  },
+  // 投稿图片按发布态由路由写头（#163）：已发布公开引用 1 年 immutable；
+  // 管理员预览 private, no-store；其余 404 + no-store（fail closed）。
+  {
+    path: '/api/map/poi-submission-images',
+    policy: 'route-controlled',
+    contentType: 'image',
   },
   {
     path: '/api/material-symbols',
@@ -257,8 +266,6 @@ export const alwaysNoStoreApiPrefixes: readonly string[] = [
   // 用户内容与素材
   '/api/materials',
   '/api/map/poi-submissions',
-  // 投稿图片在状态门禁落地前保持 no-store，避免未审核内容进入共享缓存。
-  '/api/map/poi-submission-images',
   '/api/map/share-links',
   // 助手与机器人
   '/api/assistant',

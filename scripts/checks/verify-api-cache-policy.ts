@@ -10,6 +10,7 @@ import {
   resolveApiCachePolicy,
 } from '../../apps/web/lib/api-cache-policy';
 import { readProxyCacheControl } from '../../apps/web/lib/api-cache-policy-proxy-probe';
+import { createHistoryTileHeaders } from '../../apps/web/lib/map-history';
 
 const publicEntries = apiCachePolicies.filter((entry) => entry.policy === 'public-cacheable');
 const requireProxyIntegration = process.env.YCT_REQUIRE_PROXY_CACHE_POLICY === '1';
@@ -88,9 +89,9 @@ test('私有前缀保持 private-no-store，且不写公开缓存头', () => {
   }
 });
 
-test('投稿图片的 .png/.jpg 等扩展名不会绕过私有前缀', () => {
-  // proxy.ts 的 staticAssetPattern 会匹配 png/jpg/webp 等扩展名；
-  // API 路径必须先按策略表判定，不能落入静态资源例外。
+test('投稿图片、占位图、瓦片代理由路由按状态写头，策略表不替它们定值', () => {
+  // #163 已把投稿图片改为 route-controlled：已发布公开引用 1 年 immutable，
+  // 管理员预览 private, no-store，其余 404 + no-store。
   for (const fileName of [
     'abc.png',
     'abc.jpg',
@@ -102,9 +103,23 @@ test('投稿图片的 .png/.jpg 等扩展名不会绕过私有前缀', () => {
     'abc.json',
   ]) {
     const pathname = `/api/map/poi-submission-images/${fileName}`;
-    assert.equal(resolveApiCachePolicy(pathname, 'GET'), 'private-no-store', pathname);
+    assert.equal(resolveApiCachePolicy(pathname, 'GET'), 'route-controlled', pathname);
     assert.equal(resolveApiCacheControl(pathname), undefined, pathname);
   }
+
+  // 占位图有管理员预览的 private 分支，不能按公开值统一改写。
+  assert.equal(resolveApiCachePolicy('/api/image-placeholder', 'GET'), 'route-controlled');
+  assert.equal(resolveApiCacheControl('/api/image-placeholder'), undefined);
+
+  // 瓦片代理当前瓦片 300s、version 历史瓦片 1 年 immutable，二者都由路由决定。
+  assert.equal(resolveApiCachePolicy('/api/map/tile-proxy', 'GET'), 'route-controlled');
+  assert.equal(resolveApiCacheControl('/api/map/tile-proxy'), undefined);
+});
+
+test('version 历史瓦片保持 1 年 immutable，不被策略表降到 300s', () => {
+  const headers = createHistoryTileHeaders('2024-q1', { contentType: 'image/png' });
+  assert.equal(headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.equal(resolveApiCacheControl('/api/map/tile-proxy'), undefined);
 });
 
 test('/api/v1/public 维持现有豁免，proxy 不写头（路由自写 30s）', () => {
@@ -135,6 +150,24 @@ test('公开缓存新鲜度不超过 1 天', () => {
         );
       }
     }
+  }
+});
+
+test('公开缓存的最坏陈旧窗口不超过 1 天（浏览器与共享缓存分别计算）', () => {
+  for (const entry of publicEntries) {
+    const cacheControl = entry.cacheControl ?? '';
+    const maxAge = readCacheDirective(cacheControl, 'max-age') ?? 0;
+    const sMaxAge = readCacheDirective(cacheControl, 's-maxage') ?? maxAge;
+    const staleWhileRevalidate = readCacheDirective(cacheControl, 'stale-while-revalidate') ?? 0;
+
+    assert.ok(
+      maxAge + staleWhileRevalidate <= MAX_API_CACHE_SECONDS,
+      `${entry.path} 浏览器最坏 ${maxAge + staleWhileRevalidate}s 超过 ${MAX_API_CACHE_SECONDS}s`,
+    );
+    assert.ok(
+      sMaxAge + staleWhileRevalidate <= MAX_API_CACHE_SECONDS,
+      `${entry.path} 共享缓存最坏 ${sMaxAge + staleWhileRevalidate}s 超过 ${MAX_API_CACHE_SECONDS}s`,
+    );
   }
 });
 
@@ -173,10 +206,10 @@ test(
     skip: !requireProxyIntegration,
   },
   () => {
-    assert.match(
-      readProxyCacheControl('GET', '/api/map/poi-submission-images/abc.png') ?? '',
-      /no-store/u,
-      '.png 投稿图片仍绕过 no-store',
+    // #163 之后投稿图片由路由按发布态写头；proxy 不得再写 no-store 覆盖公开引用。
+    assert.ok(
+      !readProxyCacheControl('GET', '/api/map/poi-submission-images/abc.png')?.includes('no-store'),
+      'proxy.ts 仍对投稿图片写 no-store',
     );
     assert.match(
       readProxyCacheControl('GET', '/api/admin/overview') ?? '',
