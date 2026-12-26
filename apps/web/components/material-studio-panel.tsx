@@ -2360,6 +2360,9 @@ export function MaterialStudioPanel({
       const pendingRequests: Array<Promise<void>> = [
         fetch(appPath('/api/materials/drafts'), { cache: 'no-store' })
           .then(async (response) => {
+            if (publishLoginRequiredForResponse(response)) {
+              return;
+            }
             const data = (await readJsonResponse<{ items?: MaterialDraft[] }>(response)) ?? {};
             if (response.ok) {
               setDrafts(data.items ?? []);

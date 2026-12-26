@@ -74,8 +74,13 @@ export async function fetchServerLocalePreference(): Promise<
     return undefined;
   }
 
-  const data = (await response.json()) as { item?: UserLocalePreference };
-  return data.item ? normalizeServerLocalePreference(data.item) : undefined;
+  const data = (await response.json()) as {
+    item?: UserLocalePreference & { anonymous?: boolean };
+  };
+  // 匿名默认值只用于避免 401 噪音，不能覆盖访客本地选择的语言。
+  return data.item && data.item.anonymous !== true
+    ? normalizeServerLocalePreference(data.item)
+    : undefined;
 }
 
 export async function updateServerLocalePreference(

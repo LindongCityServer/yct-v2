@@ -2848,6 +2848,9 @@
 .metro-wayfinding-canvas-stage {
   display: grid;
   place-items: center;
+  /* 导视牌按像素尺寸渲染后等比缩放；限制舞台布局宽度，避免把 390px 视口撑出横向滚动。 */
+  max-width: 100%;
+  min-width: 0;
   transform-origin: center center;
   will-change: transform;
 }
