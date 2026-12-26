@@ -88,6 +88,9 @@ jobs:
       - name: Map route geometry regressions
         run: pnpm map:route-geometry:check
 
+      - name: Map SSR shell regressions
+        run: pnpm map:ssr-shell:check
+
       - name: QQ bot regressions
         run: pnpm qqbot:test
 
