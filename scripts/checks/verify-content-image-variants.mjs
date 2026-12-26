@@ -14,15 +14,16 @@ const sourceDirectory = path.join(root, 'apps/web/public/legacy-assets/data/cont
 const publicDirectory = path.join(root, 'apps/web/public');
 const variantsDirectory = path.join(publicDirectory, 'legacy-assets/__variants__');
 const manifestPath = path.join(root, 'apps/web/lib/data/content-image-variants.json');
-const expectedWidths = [32, 160, 320, 390, 720, 768, 1080, 1440];
-const foregroundWidths = [160, 320, 390, 720, 768, 1080, 1440];
+const expectedWidths = [32, 160, 240, 320, 390, 720, 768, 1080, 1440];
+const foregroundWidths = [160, 240, 320, 390, 720, 768, 1080, 1440];
 const imageExtensions = /\.(?:jpe?g|png|webp)$/i;
 
-// 单档体积上限按首页封面的实测最大值留约 5–10% 余量；
-// 真正不可突破的验收线是下面 390px 视口的合计 ≤250KB。
+// 单档体积上限按 390px 首屏实测最大值留约 5–10% 余量（q62）；
+// 真正不可突破的验收线是下面 390px DPR3 的真实总量 ≤250KB。
 const widthLimits = {
   32: 2 * 1024,
   160: 8 * 1024,
+  240: 14 * 1024,
   320: 24 * 1024,
   390: 36 * 1024,
   720: 100 * 1024,
@@ -47,7 +48,7 @@ test('manifest 覆盖 content_banner 全部封面且哈希与源文件一致', a
   assert.deepEqual(manifestSources, expectedSources, 'manifest 源文件清单应与磁盘一致');
 });
 
-test('每张封面的 7 档变体都存在且哈希文件名正确', async () => {
+test('每张封面的全部宽度档变体都存在且哈希文件名正确', async () => {
   for (const name of sources) {
     const sourceKey = `/legacy-assets/data/content_banner/${name}`;
     const entry = manifest.sources[sourceKey];
@@ -83,18 +84,23 @@ test('单档变体体积不超过预算', async () => {
   }
 });
 
-test('390px 视口 DPR2/DPR3 首页图片总量不超过 250KB', async () => {
-  // 390 视口首页会请求：hero 一张（DPR2 命中 720，DPR3 命中 1080）、
-  // 全部信息流 160px 前景、以及对应的 32px 静态 LQIP。
-  const feedBytes = await sumWidthBytes(160);
+test('390px 视口 DPR2/DPR3 首页图片真实总量不超过 250KB', async () => {
+  // 真实口径（对齐 390px 实测 321.7KB）：hero 取 DPR 命中的最大档，
+  // 信息流取 76px×DPR 命中的档（DPR2→160，DPR3→240），
+  // 加上全部封面的 32px LQIP，以及 hero 的一档中间过渡（hero/8）。
   const lqipBytes = await sumWidthBytes(32);
+  const cases = [
+    { dpr: 2, heroWidth: 720, feedWidth: 160 },
+    { dpr: 3, heroWidth: 1080, feedWidth: 240 },
+  ];
 
-  for (const heroWidth of [720, 1080]) {
+  for (const { dpr, heroWidth, feedWidth } of cases) {
     const heroBytes = await maxWidthBytes(heroWidth);
+    const feedBytes = await sumWidthBytes(feedWidth);
     const total = heroBytes + feedBytes + lqipBytes + heroBytes / 8;
     assert.ok(
       total <= mobileImageBudget,
-      `390px 视口 hero@${heroWidth} 估算总量 ${Math.round(total / 1024)}KB，超过 250KB`,
+      `390px DPR${dpr} 真实总量 ${Math.round(total / 1024)}KB（hero@${heroWidth} + feed@${feedWidth} + LQIP），超过 250KB`,
     );
   }
 });

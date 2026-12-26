@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -13,6 +14,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const root = path.resolve(import.meta.dirname, '../..');
 const manifestPath = path.join(root, 'apps/web/lib/data/content-image-variants.json');
+const publicDirectory = path.join(root, 'apps/web/public');
 const preferredSource = '/legacy-assets/data/content_banner/yct-v2.jpg';
 const preferredWidths = [720, 768, 1440, 390];
 
@@ -98,6 +100,42 @@ for (const target of targets) {
     errors.push(`[${target.label}] 缺失变体不应带长缓存：${missingCacheControl}`);
   }
 
+  // alias 校验：200 变体的字节必须与本次部署根里的工件完全一致。
+  // 若 nginx alias 指向了其他目录，常见表现是 200 + 另一份内容（或 HTML），
+  // 仅看状态码/缓存头会假通过，因此这里比对 Content-Type、WebP 魔数与 SHA-256。
+  if (existing.status === 200) {
+    const localVariantFile = path.join(publicDirectory, variantPath.slice(1));
+    let localBytes;
+    try {
+      localBytes = await readFile(localVariantFile);
+    } catch {
+      errors.push(`[${target.label}] 本地缺少变体工件，无法校验 alias 部署根：${localVariantFile}`);
+    }
+
+    const contentType = existing.headers['content-type'] ?? '';
+    if (contentType && !/image\/webp/i.test(contentType)) {
+      errors.push(`[${target.label}] 变体 Content-Type 不是 image/webp：${contentType || '(无)'}`);
+    }
+
+    let remoteBytes;
+    try {
+      remoteBytes = await fetchBody(variantUrl);
+    } catch (error) {
+      errors.push(`[${target.label}] 无法下载变体内容：${error.message}`);
+    }
+
+    if (remoteBytes && !isWebp(remoteBytes)) {
+      errors.push(
+        `[${target.label}] 变体内容不是合法 WebP（疑似 alias 指向错误目录或返回 HTML）`,
+      );
+    }
+    if (remoteBytes && localBytes && sha256(remoteBytes) !== sha256(localBytes)) {
+      errors.push(
+        `[${target.label}] 线上变体字节与本地工件不一致（疑似 alias 指向错误部署根或部署陈旧）`,
+      );
+    }
+  }
+
   console.log(
     `[${target.label}] 200 检查：status=${existing.status} cache-control=${variantCacheControl || '(无)'} expires=${variantExpires || '(无)'}`,
   );
@@ -116,7 +154,7 @@ if (errors.length > 0) {
 }
 
 console.log('');
-console.log('验收通过：ASCII 与中文封面的变体 200 长缓存正确，缺失变体 404 且 no-store。');
+console.log('验收通过：ASCII 与中文封面的变体 200 长缓存正确、字节与部署根工件一致，缺失变体 404 且 no-store。');
 
 /** 同时验收一个 ASCII 封面与一个中文封面，中文名用于覆盖百分号编码链路。 */
 function buildTargets(manifestSources) {
@@ -139,6 +177,27 @@ function buildTargets(manifestSources) {
   }
 
   return targets;
+}
+
+/** 下载变体原始字节，用于和部署根工件做逐字节比对。 */
+async function fetchBody(url) {
+  const { stdout } = await execFileAsync('curl', ['-sS', '--max-time', '30', url], {
+    encoding: 'buffer',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout;
+}
+
+function sha256(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function isWebp(buffer) {
+  return (
+    buffer.length >= 12 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP'
+  );
 }
 
 function parseArgs(args) {

@@ -21,9 +21,12 @@ const variantsDirectory = path.join(publicDirectory, 'legacy-assets/__variants__
 const manifestPath = path.join(root, 'apps/web/lib/data/content-image-variants.json');
 
 // 390/768/1440 覆盖移动/平板/桌面三档视口；720 精确兜住 390 视口 DPR2（358×2=716），
-// 1080 兜住 390 视口 DPR3；32 只用于 LQIP，160/320 用于 76px 信息流缩略图。
-const widths = [32, 160, 320, 390, 720, 768, 1080, 1440];
+// 1080 兜住 390 视口 DPR3（358×3=1074）；32 只用于 LQIP，160 用于 390 DPR2 的 76px 信息流缩略图，
+// 240 用于 390 DPR3（76×3=228），320 仅兜底更高 DPR。
+// 质量 62 是在 390px 首屏真实总量（hero+信息流+LQIP）压到 250KB 以内的实测取值。
+const widths = [32, 160, 240, 320, 390, 720, 768, 1080, 1440];
 const variantWidths = widths.filter((width) => width !== 32);
+const webpQuality = 62;
 const imageExtensions = /\.(?:jpe?g|png|webp)$/i;
 
 const checkOnly = process.argv.includes('--check');
@@ -78,7 +81,7 @@ for (const name of sources) {
     await sharp(sourceBytes)
       .rotate()
       .resize({ width, withoutEnlargement: true })
-      .webp({ quality: 75, effort: 4 })
+      .webp({ quality: webpQuality, effort: 4 })
       .toFile(outputPath);
     generated += 1;
   }

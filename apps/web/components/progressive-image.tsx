@@ -255,7 +255,7 @@ export function ProgressiveImage({
         startLadder();
       };
       first.onerror = () => {
-        // 占位不可用时保留原图加载，不再尝试中间档，避免连续失败请求。
+        // 占位不可用时不再尝试中间档；前景变体继续加载，不回退原图。
         if (!cancelled) {
           setPlaceholder({ src, url: undefined });
         }
@@ -300,16 +300,16 @@ export function ProgressiveImage({
     staticLqipSrc,
   ]);
 
-  // React 的 onError 只能覆盖 hydration 之后的失败；如果首屏变体在 hydration 前已经
+  // React 的 onError 只能覆盖 hydration 之后的失败；如果首屏前景变体在 hydration 前已经
   // 404，浏览器会停在 broken image。挂载后补一次 complete && naturalWidth === 0 探测，
-  // 让 SSR 首屏失败也能切回原图。
+  // 让 SSR 首屏前景失败也能切回原图；非激活项的 32px LQIP 失败不回退原图。
   useEffect(() => {
     const image = imageRef.current;
     if (!image || !image.complete || image.naturalWidth !== 0) {
       return;
     }
 
-    if (responsiveSrc && !responsiveFailed) {
+    if (!deferForeground && responsiveSrc && !responsiveFailed) {
       setResponsiveFallbackSrc(src);
       return;
     }
@@ -317,6 +317,7 @@ export function ProgressiveImage({
       setOptimizerFallbackSrc(src);
     }
   }, [
+    deferForeground,
     foregroundSrc,
     optimizerFallbackSrc,
     optimizerSrc,
@@ -350,8 +351,9 @@ export function ProgressiveImage({
             : style
         }
         onError={(event) => {
-          // 静态变体失败时先退回原图重试，避免 srcSet 里所有档位都失败后破图。
-          if (responsiveSrc && !responsiveFailed) {
+          // 仅当前景静态变体失败时才退回原图；非激活轮播项的 32px LQIP 失败不再回退原图，
+          // 等切换为激活项后自然改请求响应式变体，避免把整张原图拉下来。
+          if (!deferForeground && responsiveSrc && !responsiveFailed) {
             setResponsiveFallbackSrc(src);
             return;
           }

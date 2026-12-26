@@ -602,7 +602,7 @@ function FeedList({ items, t }: Readonly<{ items: OperationsFeedItem[]; t: Trans
                 decoding="async"
                 fetchPriority="low"
                 maxDisplayWidth={384}
-                responsiveWidths={[160, 320]}
+                responsiveWidths={[160, 240, 320]}
                 sizes="76px"
               />
             ) : (

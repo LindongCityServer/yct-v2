@@ -483,11 +483,11 @@ pnpm content:images:cache:check --base-url https://yct.shangxiaoguan.top
 pnpm content:images:cache:check --base-url https://yct.shangxiaoguan.top --base-path /v2
 ```
 
-验收要求：变体 `200` 且带 `public, max-age=31536000, immutable`、不带 `Expires`；缺失变体 `404` 且 `Cache-Control: no-store`、无长缓存。
+验收要求：变体 `200` 且带 `public, max-age=31536000, immutable`、不带 `Expires`；缺失变体 `404` 且 `Cache-Control: no-store`、无长缓存。除状态码与响应头外，还会把线上变体原始字节与本地工件做 SHA-256 比对并校验 WebP 魔数，确保 nginx `alias` 指向本次部署根，而不是旧目录或返回 HTML 的兜底路由。`check-yct-web-smoke.ps1` 在服务器上用 staging 里的同一份变体文件做同样的字节比对。
 
 ### 首页图片变体已知限制
 
-- `deferForeground` 下非激活轮播项只请求 32px LQIP。如果该 LQIP 在 hydration 前 404，浏览器会先短暂绕过响应式变体请求原图，挂载后的 `complete && naturalWidth === 0` 探测再切回响应式变体。正常部署由构建期变体守卫保证 LQIP 存在，此路径只作为异常兜底。
+- `deferForeground` 下非激活轮播项只请求 32px LQIP。正常部署由构建期变体守卫保证 LQIP 存在；若该 LQIP 仍 404，非激活项不会回退整张原图，切换为激活项后直接改请求响应式变体。
 
 ### A+B 公共 AI 入口验收
 

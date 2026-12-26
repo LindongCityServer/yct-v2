@@ -168,6 +168,34 @@ if ($missingVariantCacheControl -match 'max-age=31536000|immutable') {
   throw "Missing content image variant must not receive long cache policy (actual: $missingVariantCacheControl; url: $missingVariantUrl)."
 }
 
+# 校验 nginx alias 真正指向本次部署根：线上字节必须与 staging 里的同一份变体文件一致。
+# 仅看 200/缓存头会假通过（alias 指到旧目录或返回 HTML 时也可能 200），因此比对 WebP 魔数与 SHA-256。
+$stagedVariantRelative = $variantPath.TrimStart('/').Replace('/', '\')
+$stagedVariantFile = Join-Path (Join-Path $PSScriptRoot "apps\web\public") $stagedVariantRelative
+if (-not (Test-Path -LiteralPath $stagedVariantFile)) {
+  throw "Staged content image variant is missing; cannot verify nginx alias root (expected: $stagedVariantFile)."
+}
+$stagedVariantHash = (Get-FileHash -LiteralPath $stagedVariantFile -Algorithm SHA256).Hash.ToLowerInvariant()
+$tempVariantFile = [System.IO.Path]::GetTempFileName()
+try {
+  & curl.exe -sS --max-time 30 -o $tempVariantFile $variantUrl
+  if ($LASTEXITCODE -ne 0) {
+    throw "Failed to download content image variant for alias root verification (curl exit $LASTEXITCODE; url: $variantUrl)."
+  }
+  $remoteVariantBytes = [System.IO.File]::ReadAllBytes($tempVariantFile)
+  if ($remoteVariantBytes.Length -lt 12 -or
+    [System.Text.Encoding]::ASCII.GetString($remoteVariantBytes, 0, 4) -ne 'RIFF' -or
+    [System.Text.Encoding]::ASCII.GetString($remoteVariantBytes, 8, 4) -ne 'WEBP') {
+    throw "Content image variant is not a valid WebP; nginx alias likely points to the wrong deploy root (url: $variantUrl)."
+  }
+  $remoteVariantHash = (Get-FileHash -LiteralPath $tempVariantFile -Algorithm SHA256).Hash.ToLowerInvariant()
+} finally {
+  Remove-Item -LiteralPath $tempVariantFile -Force -ErrorAction SilentlyContinue
+}
+if ($remoteVariantHash -ne $stagedVariantHash) {
+  throw "Content image variant bytes do not match the staged file; nginx alias likely points to the wrong deploy root (url: $variantUrl; staged: $stagedVariantHash; remote: $remoteVariantHash)."
+}
+
 if ($robotsResponse.Content -notmatch '/api/v1/public') {
   throw "robots.txt does not advertise the versioned public API allow rule."
 }
