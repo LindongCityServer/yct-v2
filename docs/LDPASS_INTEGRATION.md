@@ -556,7 +556,7 @@ LDPASS_BASE_URL=https://ldpass.shangxiaoguan.top
 LDPASS_CLIENT_ID=yuchengtong
 LDPASS_YCT_PROVIDER_API_KEY=<从 yct 发卡方后台领取的一次性 Secret>
 LDPASS_RIDE_CODE_REQUESTED_VALUE=1
-LDPASS_RIDE_CODE_VERIFICATION_METHOD=server_account
+LDPASS_RIDE_CODE_VERIFICATION_METHOD=pin
 LDPASS_RIDE_CODE_EXPIRES_IN_SECONDS=120
 ```
 
@@ -568,7 +568,7 @@ LDPASS_RIDE_CODE_EXPIRES_IN_SECONDS=120
 | `LDPASS_CLIENT_ID`                     | 关联的客户端应用   | 必须已启用并绑定到 `yct` 发卡方                                            |
 | `LDPASS_YCT_PROVIDER_API_KEY`          | YCT 服务端签名密钥 | 必须属于 `yct`，且拥有 `action_links:create`；禁止使用 `NEXT_PUBLIC_` 前缀 |
 | `LDPASS_RIDE_CODE_REQUESTED_VALUE`     | 每次核销的数值     | 必须大于 `0`，最多 6 位小数；默认 `1`                                      |
-| `LDPASS_RIDE_CODE_VERIFICATION_METHOD` | 核销验证方式       | `server_account` 或 `pin`；其他值会回退为 `server_account`                 |
+| `LDPASS_RIDE_CODE_VERIFICATION_METHOD` | 核销验证方式       | `pin`（默认）或 `server_account`；未设置或非法值回退为 `pin`               |
 | `LDPASS_RIDE_CODE_EXPIRES_IN_SECONDS`  | 链接有效秒数       | `60` 至 `86400`；默认 `120`                                                |
 
 生产部署使用 `/v2` BasePath 时，登录相关变量仍需保持一致：

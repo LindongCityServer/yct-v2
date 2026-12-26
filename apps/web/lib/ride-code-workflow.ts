@@ -311,7 +311,7 @@ async function createRideAuthorizationActionLink(sessionId: string): Promise<voi
       selectionScope: 'same_provider',
       clientId: config.ldpassClientId,
       requestedValue: session.maximumFareValue,
-      verificationMethod: 'pin',
+      verificationMethod: config.ldpassRideCodeVerificationMethod,
       expiresInSeconds: config.ldpassRideCodeExpiresInSeconds,
       authorizationExpiresInSeconds: config.ldpassRideCodeAuthorizationExpiresInSeconds,
       externalReferenceId: session.id,
