@@ -288,3 +288,41 @@ test('存储失败按服务端错误处理且不返回路径', async (t) => {
   assert.ok(!result.message.includes(root));
   assert.equal((await readMapSignageSnapshot()).revision, 0);
 });
+
+test('客户端文件名不可信：按内容落盘为 sha256 前 24 位，并按落盘名回读', async () => {
+  const bytes = await fixture(128, 64).jpeg().toBuffer();
+  const sha256 = digest(bytes);
+  const storedName = `${sha256.slice(0, 24)}.jpg`;
+  // 客户端声明 .PNG，但内容与类型都是 JPEG：落盘名与 imageUrl 只能用内容推导。
+  const response = await post(bytes, 'image/jpeg', { name: '出口指路牌.PNG' });
+  assert.equal(response.status, 201);
+  const { asset } = await response.json();
+  assert.equal(asset.imageUrl, `/api/map/signage-images/${storedName}`);
+  assert.equal(asset.sha256, sha256);
+  assert.deepEqual(await readdir(imageDir), [storedName]);
+  // 客户端原始文件名既不能落盘，也不能当作读取路径。
+  missing(
+    await readImage(
+      request(`/api/map/signage-images/${encodeURIComponent('出口指路牌.PNG')}`, false),
+      { params: Promise.resolve({ imageId: encodeURIComponent('出口指路牌.PNG') }) },
+    ),
+  );
+  missing(await get(storedName));
+  await setStatus(asset.id, 'published');
+  await visible(await get(storedName), bytes, 'image/jpeg');
+});
+
+test('资产写入失败时清理本次刚落盘的图片，不留孤儿文件', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const bytes = await fixture().png().toBuffer();
+  // 仓储路径指向目录：图片能落盘，但快照读取/写入必然失败。
+  const storePath = path.join(path.dirname(imageDir), 'store-as-directory');
+  await mkdir(storePath);
+  process.env.YCT_MAP_SIGNAGE_STORE_PATH = storePath;
+  const response = await post(bytes, 'image/png');
+  assert.equal(response.status, 500);
+  const result = await response.json();
+  assert.equal(result.error, 'signage_upload_failed');
+  assert.ok(!result.message.includes(root));
+  assert.deepEqual(await readdir(imageDir), []);
+});

@@ -5508,6 +5508,16 @@ export function Map3DView({
       // 不满足时只保留离屏幕中心更近的那个，并把让出的空间重新分配给之前被挤掉的道路标签组。
       // 路线规划的 roadLabels 同样走这条规则（按 segmentId 分组），导航路径也受其约束。
       const roadMarkerIds = new Set(roadMarkersRef.current.map((marker) => marker.id));
+      // 组信息与整组显隐每帧都要按 groupKey 查找：先建一次索引，
+      // 避免逐组扫描全部标签（组数 × 标签数的 O(n×m) 查找）。
+      const entriesByGroup = new Map<string, Map3DLabelEntry[]>();
+      for (const entry of labelEntries) {
+        // 只有带 groupKey 的标签会进 groupRects，没有分组的标签不需要索引。
+        if (!entry.groupKey) continue;
+        const bucket = entriesByGroup.get(entry.groupKey);
+        if (bucket) bucket.push(entry);
+        else entriesByGroup.set(entry.groupKey, [entry]);
+      }
       const groupInfos = [...groupRects.entries()]
         .map(([groupKey, rects]) => {
           const union = rects.reduce<LabelRect>(
@@ -5519,7 +5529,7 @@ export function Map3DView({
             }),
             { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity },
           );
-          const owner = labelEntries.find((entry) => entry.groupKey === groupKey);
+          const owner = entriesByGroup.get(groupKey)?.[0];
           const centerX = (union.left + union.right) / 2;
           const centerY = (union.top + union.bottom) / 2;
           const roadNameGroupKey =
@@ -5539,8 +5549,7 @@ export function Map3DView({
         })
         .sort((left, right) => left.centerDistance - right.centerDistance);
       const setGroupVisible = (groupKey: string, visible: boolean) => {
-        for (const entry of labelEntries) {
-          if (entry.groupKey !== groupKey) continue;
+        for (const entry of entriesByGroup.get(groupKey) ?? []) {
           const set = labelSprites.get(entry.id);
           if (set) hideEntry(set, visible);
         }

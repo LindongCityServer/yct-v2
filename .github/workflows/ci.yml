@@ -85,6 +85,9 @@ jobs:
       - name: POI subshape and road graph regressions
         run: pnpm poi:shapes:check
 
+      - name: Map signage and 3D near-view regressions
+        run: pnpm map:signage:check
+
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 
