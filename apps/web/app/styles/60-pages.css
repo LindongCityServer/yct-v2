@@ -5302,3 +5302,27 @@ dialog.transit-health-target-dialog > header p {
   font-size: 0.86rem;
   text-align: center;
 }
+
+/* 路由级错误/404/加载兜底：独立窄面板，不依赖具体页面布局。 */
+.app-error-panel {
+  margin: var(--yct-space-6) auto;
+  max-width: 640px;
+  width: 100%;
+}
+
+.app-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--yct-space-3);
+  justify-content: center;
+  margin-top: var(--yct-space-4);
+}
+
+.page-loading {
+  align-items: center;
+  color: var(--yct-color-text-muted);
+  display: flex;
+  gap: var(--yct-space-2);
+  justify-content: center;
+  min-height: 240px;
+}

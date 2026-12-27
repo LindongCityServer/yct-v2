@@ -82,6 +82,15 @@ jobs:
       - name: POI area kind regressions
         run: pnpm poi:area-kind:check
 
+      - name: App Router boundaries
+        run: pnpm app:boundaries:check
+
+      - name: Web build
+        run: pnpm --filter @yct/web build
+
+      - name: Route status codes
+        run: pnpm app:status:check
+
       - name: Metro query and OpenMap date regressions
         run: pnpm metro:query:check
 

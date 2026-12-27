@@ -39,6 +39,14 @@ type MapCategoryMessageKey =
 
 export type CommonMessageKey =
   | MapCategoryMessageKey
+  | 'app.loading'
+  | 'appError.title'
+  | 'appError.description'
+  | 'appError.retry'
+  | 'appError.home'
+  | 'notFound.title'
+  | 'notFound.description'
+  | 'notFound.home'
   | 'account.offlinePackage.area'
   | 'account.offlinePackage.bounds'
   | 'account.offlinePackage.close'
