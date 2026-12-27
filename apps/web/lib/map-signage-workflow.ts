@@ -4,7 +4,6 @@ import type { MapSignageUpdateInput } from '@yct/schemas';
 import { publishDomainEvent } from './app-event-bus';
 import {
   addDraftMapSignageAsset,
-  filterPublishedMapSignageSnapshot,
   readMapSignageSnapshot,
   replaceMapSignageSnapshot,
 } from './map-signage-store';
@@ -13,9 +12,7 @@ export async function getMapSignageSnapshot(): Promise<MapSignageSnapshot> {
   return readMapSignageSnapshot();
 }
 
-export async function getPublishedMapSignageSnapshot(): Promise<MapSignageSnapshot> {
-  return filterPublishedMapSignageSnapshot(await readMapSignageSnapshot());
-}
+export { getPublishedMapSignageSnapshot } from './map-signage-store';
 
 export async function updateMapSignage(input: { actorId: string; update: MapSignageUpdateInput }) {
   const result = await replaceMapSignageSnapshot(input);

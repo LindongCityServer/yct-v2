@@ -6,6 +6,7 @@ import type {
   LocalePreference,
   MapSpatialProfile,
   MapGeometry,
+  MapDirectionSignKind,
   MapMarkerSpatialMetadata,
   MaterialCanvasConfig,
   MaterialDraftStatus,
@@ -466,7 +467,7 @@ export interface MapSignageUpdatedPayload {
 
 export interface MapSignageAssetCreatedPayload {
   assetId: string;
-  kind: 'place_direction' | 'exit_direction';
+  kind: MapDirectionSignKind;
   imageUrl: string;
 }
 

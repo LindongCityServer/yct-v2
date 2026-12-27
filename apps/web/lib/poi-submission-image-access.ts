@@ -5,7 +5,6 @@ import {
   listPublishedPublicPoiSubmissions,
 } from './poi-submission-store';
 import { createTimedCache } from './server-cache';
-import { isPublishedMapSignageImage } from './map-signage-store';
 
 const imagePublicPathSegment = '/api/map/poi-submission-images/';
 const storedImageFileNamePattern = /^[a-f0-9]{24}\.(?:png|jpg|gif|webp|avif)$/;
@@ -65,11 +64,7 @@ export async function resolvePoiSubmissionImageAccess(
     return 'admin';
   }
 
-  const [poiImage, signageImage] = await Promise.all([
-    isPublishedPublicPoiSubmissionImage(fileName),
-    isPublishedMapSignageImage(fileName),
-  ]);
-  return poiImage || signageImage ? 'published_public' : 'denied';
+  return (await isPublishedPublicPoiSubmissionImage(fileName)) ? 'published_public' : 'denied';
 }
 
 /**

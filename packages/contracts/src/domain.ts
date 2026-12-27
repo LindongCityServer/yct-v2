@@ -350,7 +350,33 @@ export interface RoadTimingProfile {
   busJunctionDelaySeconds: number;
 }
 
-export type MapDirectionSignKind = 'place_direction' | 'exit_direction';
+export type MapDirectionSignKind =
+  'place_direction' | 'exit_direction' | 'road_guide' | 'bus_stop' | 'traffic_signal';
+export type MapSignageModuleId = 'LDSign' | 'LDSignal';
+export interface MapSignageModuleProvenance {
+  moduleId: MapSignageModuleId;
+  moduleVersion: string;
+  sourceRecordId: string;
+  repositoryUrl: string;
+  licenseName: string;
+  licenseUrl: string;
+  attribution: string;
+  rightsConfirmed: true;
+}
+
+/** Normalized static facility identity. Never a live signal phase or a routing constraint. */
+export type MapSignageModuleSource = MapSignageModuleProvenance &
+  (
+    | { moduleId: 'LDSign'; type: 'guide'; templateId: string; depth: number }
+    | {
+        moduleId: 'LDSign';
+        type: 'bus';
+        station: string;
+        intercity: boolean;
+        services: Array<{ routeKey: string; stopIndex: number; origin: boolean }>;
+      }
+    | { moduleId: 'LDSignal'; type: 'signal'; blockId: string; channel?: string; pole?: number }
+  );
 export type MapSignageRecordStatus = 'draft' | 'published' | 'archived';
 export type MapSignageMountKind = 'wall' | 'pole' | 'cantilever' | 'gantry' | 'unknown';
 export type MapRoadLaneMovement =
@@ -375,6 +401,9 @@ export interface MapDirectionSignPlacement {
   id: string;
   title: string;
   assetId: string;
+  /** Optional independently composed rear face; never mirror the front. */
+  backAssetId?: string;
+  source?: MapSignageModuleSource;
   worldId: string;
   x: number;
   z: number;
@@ -434,6 +463,15 @@ export interface MapSignageSnapshot {
   assets: MapDirectionSignAsset[];
   placements: MapDirectionSignPlacement[];
   junctions: MapRoadJunction[];
+}
+
+/** Public map rendering must not expose administrator account identifiers. */
+export interface PublicMapSignageSnapshot {
+  revision: number;
+  updatedAt?: ISODateTimeString;
+  assets: Omit<MapDirectionSignAsset, 'createdBy' | 'updatedBy'>[];
+  placements: Omit<MapDirectionSignPlacement, 'createdBy' | 'updatedBy'>[];
+  junctions: Omit<MapRoadJunction, 'createdBy' | 'updatedBy'>[];
 }
 
 export interface MapSpatialProfile {

@@ -6,9 +6,11 @@ import type {
   MapDirectionSignPlacement,
   MapRoadJunction,
   MapSignageSnapshot,
+  PublicMapSignageSnapshot,
 } from '@yct/contracts';
 import type { MapSignageUpdateInput } from '@yct/schemas';
-import { mapSignageSnapshotSchema } from '@yct/schemas';
+import { mapSignageSnapshotSchema, moduleAssetKind } from '@yct/schemas';
+import { isDeepStrictEqual } from 'node:util';
 import { readRuntimeConfig } from './runtime-config';
 
 export type MapSignageWriteResult =
@@ -34,16 +36,23 @@ export function getMapSignageRevision(): number {
 
 export async function readMapSignageSnapshot(): Promise<MapSignageSnapshot> {
   try {
-    const parsed = mapSignageSnapshotSchema.safeParse(
-      JSON.parse(await readFile(resolveStorePath(), 'utf8')),
-    );
-    return parsed.success ? parsed.data : { ...emptyMapSignageSnapshot };
+    return mapSignageSnapshotSchema.parse(JSON.parse(await readFile(resolveStorePath(), 'utf8')));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
-      console.warn('[map-signage-store] failed to read signage data', error);
-    }
+    // A corrupt or temporarily unreadable store must not be overwritten as revision zero.
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
     return { ...emptyMapSignageSnapshot };
   }
+}
+
+// Serialize uploads and compare-and-swap saves within this server process.
+let writes = Promise.resolve();
+function withSignageWrite<T>(operation: () => Promise<T>): Promise<T> {
+  const result = writes.then(operation);
+  writes = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
 }
 
 export function resolveMapSignageWriteResult(input: {
@@ -58,26 +67,33 @@ export function resolveMapSignageWriteResult(input: {
   }
   const now = input.now ?? new Date().toISOString();
   const existingAssets = new Map(current.assets.map((asset) => [asset.id, asset]));
-  const assets: MapDirectionSignAsset[] = input.update.assets.map((item) => {
-    const previous = item.id ? existingAssets.get(item.id) : undefined;
-    const id = item.id ?? createRecordId('sign_asset');
-    return {
-      ...item,
-      id,
-      status: item.status ?? previous?.status ?? 'draft',
-      createdAt: previous?.createdAt ?? now,
-      createdBy: previous?.createdBy ?? input.actorId,
-      updatedAt: now,
-      updatedBy: input.actorId,
-    };
-  });
-  const assetIds = uniqueIds(assets.map((asset) => asset.id));
-  if (!assetIds) return { ok: false, reason: 'duplicate_id', snapshot: current };
+  const updatedAssets = new Map<string, MapDirectionSignAsset>();
+  for (const item of input.update.assets) {
+    if (updatedAssets.has(item.id)) return { ok: false, reason: 'duplicate_id', snapshot: current };
+    const previous = existingAssets.get(item.id);
+    // Only the upload workflow can register bytes. A manifest must not publish a POI file by hash.
+    if (
+      !previous ||
+      previous.kind !== item.kind ||
+      previous.sha256 !== item.sha256 ||
+      previous.imageUrl !== item.imageUrl ||
+      previous.pixelWidth !== item.pixelWidth ||
+      previous.pixelHeight !== item.pixelHeight
+    )
+      return { ok: false, reason: 'invalid_reference', snapshot: current };
+    const status = item.status ?? previous.status;
+    updatedAssets.set(
+      item.id,
+      previous.title === item.title && status === previous.status
+        ? previous
+        : { ...previous, title: item.title, status, updatedAt: now, updatedBy: input.actorId },
+    );
+  }
+  const assets = [...updatedAssets.values()];
+  const existingJunctions = new Map(current.junctions.map((j) => [j.id, j]));
 
   const junctions: MapRoadJunction[] = input.update.junctions.map((item) => {
-    const previous = item.id
-      ? current.junctions.find((junction) => junction.id === item.id)
-      : undefined;
+    const previous = item.id ? existingJunctions.get(item.id) : undefined;
     const id = item.id ?? createRecordId('junction');
     return {
       ...item,
@@ -101,10 +117,9 @@ export function resolveMapSignageWriteResult(input: {
     }
   }
 
+  const existingPlacements = new Map(current.placements.map((p) => [p.id, p]));
   const placements: MapDirectionSignPlacement[] = input.update.placements.map((item) => {
-    const previous = item.id
-      ? current.placements.find((placement) => placement.id === item.id)
-      : undefined;
+    const previous = item.id ? existingPlacements.get(item.id) : undefined;
     const id = item.id ?? createRecordId('sign_place');
     return {
       ...item,
@@ -116,20 +131,42 @@ export function resolveMapSignageWriteResult(input: {
       updatedBy: input.actorId,
     };
   });
-  const invalidApproachReference = placements.some((placement) => {
-    if (!placement.approachId) return false;
-    const junction = junctions.find((item) => item.id === placement.junctionId);
-    return !junction?.approaches.some((approach) => approach.id === placement.approachId);
-  });
-  if (
-    !uniqueIds(placements.map((placement) => placement.id)) ||
-    placements.some((placement) => !assetIds.has(placement.assetId)) ||
-    placements.some(
-      (placement) => placement.junctionId && !junctionIds.has(placement.junctionId),
-    ) ||
-    invalidApproachReference
-  ) {
-    return { ok: false, reason: 'invalid_reference', snapshot: current };
+  const byJunction = new Map(junctions.map((j) => [j.id, j]));
+  const sources = new Set<string>();
+  const invalid = { ok: false, reason: 'invalid_reference', snapshot: current } as const;
+  if (!uniqueIds(placements.map((p) => p.id)))
+    return { ok: false, reason: 'duplicate_id', snapshot: current };
+  for (const placement of placements) {
+    const { assetId, backAssetId, junctionId, approachId, source } = placement;
+    const front = updatedAssets.get(assetId);
+    if (!front || (backAssetId && updatedAssets.get(backAssetId)?.kind !== front.kind))
+      return invalid;
+    const junction = junctionId ? byJunction.get(junctionId) : undefined;
+    if (
+      (junctionId && junction?.worldId !== placement.worldId) ||
+      (approachId && !junction?.approaches.some((a) => a.id === approachId))
+    )
+      return invalid;
+    const previous = existingPlacements.get(placement.id);
+    if (previous && !isDeepStrictEqual(previous.source, source)) return invalid;
+    if (!source) {
+      if (placement.id.startsWith('module:')) return invalid;
+      continue;
+    }
+    const key = `${source.moduleId}:${source.sourceRecordId}`;
+    if (sources.has(key)) return { ok: false, reason: 'duplicate_id', snapshot: current };
+    sources.add(key);
+    // Imported faces require a separate save before publication and cannot silently change provenance.
+    if (
+      placement.id !== `module:${key}` ||
+      front.kind !== moduleAssetKind(source) ||
+      (!previous && placement.status !== 'draft') ||
+      (previous &&
+        (previous.assetId !== assetId ||
+          previous.backAssetId !== backAssetId ||
+          previous.worldId !== placement.worldId))
+    )
+      return invalid;
   }
 
   const next: MapSignageSnapshot = {
@@ -147,10 +184,12 @@ export async function replaceMapSignageSnapshot(input: {
   actorId: string;
   update: MapSignageUpdateInput;
 }): Promise<MapSignageWriteResult> {
-  const current = await readMapSignageSnapshot();
-  const result = resolveMapSignageWriteResult({ ...input, current });
-  if (result.ok) await writeSnapshot(result.snapshot);
-  return result;
+  return withSignageWrite(async () => {
+    const current = await readMapSignageSnapshot();
+    const result = resolveMapSignageWriteResult({ ...input, current });
+    if (result.ok) await writeSnapshot(result.snapshot);
+    return result;
+  });
 }
 
 export async function addDraftMapSignageAsset(input: {
@@ -162,60 +201,72 @@ export async function addDraftMapSignageAsset(input: {
   pixelHeight: number;
   sha256: string;
 }): Promise<{ asset: MapDirectionSignAsset; snapshot: MapSignageSnapshot; created: boolean }> {
-  const current = await readMapSignageSnapshot();
-  const existing = current.assets.find(
-    (asset) => asset.sha256 === input.sha256 && asset.kind === input.kind,
-  );
-  if (existing) return { asset: existing, snapshot: current, created: false };
-  const now = new Date().toISOString();
-  const asset: MapDirectionSignAsset = {
-    id: createRecordId('sign_asset'),
-    title: input.title.trim(),
-    kind: input.kind,
-    imageUrl: input.imageUrl,
-    pixelWidth: input.pixelWidth,
-    pixelHeight: input.pixelHeight,
-    sha256: input.sha256,
-    status: 'draft',
-    createdAt: now,
-    createdBy: input.actorId,
-    updatedAt: now,
-    updatedBy: input.actorId,
-  };
-  const next: MapSignageSnapshot = {
-    ...current,
-    revision: current.revision + 1,
-    updatedAt: now,
-    updatedBy: input.actorId,
-    assets: [...current.assets, asset],
-  };
-  await writeSnapshot(next);
-  return { asset, snapshot: next, created: true };
+  return withSignageWrite(async () => {
+    const current = await readMapSignageSnapshot();
+    const existing = current.assets.find(
+      (asset) => asset.sha256 === input.sha256 && asset.kind === input.kind,
+    );
+    if (existing) return { asset: existing, snapshot: current, created: false };
+    const now = new Date().toISOString();
+    const asset: MapDirectionSignAsset = {
+      id: createRecordId('sign_asset'),
+      title: input.title.trim(),
+      kind: input.kind,
+      imageUrl: input.imageUrl,
+      pixelWidth: input.pixelWidth,
+      pixelHeight: input.pixelHeight,
+      sha256: input.sha256,
+      status: 'draft',
+      createdAt: now,
+      createdBy: input.actorId,
+      updatedAt: now,
+      updatedBy: input.actorId,
+    };
+    const next: MapSignageSnapshot = {
+      ...current,
+      revision: current.revision + 1,
+      updatedAt: now,
+      updatedBy: input.actorId,
+      assets: [...current.assets, asset],
+    };
+    await writeSnapshot(next);
+    return { asset, snapshot: next, created: true };
+  });
 }
 
-export async function isPublishedMapSignageImage(fileName: string): Promise<boolean> {
-  const snapshot = await readMapSignageSnapshot();
-  return snapshot.assets.some(
-    (asset) => asset.status === 'published' && asset.imageUrl.endsWith(`/${fileName}`),
-  );
+function publicRecord<T extends { createdBy: string; updatedBy: string }>({
+  createdBy: _creator,
+  updatedBy: _editor,
+  ...record
+}: T) {
+  return record;
 }
 
 export function filterPublishedMapSignageSnapshot(
   snapshot: MapSignageSnapshot,
-): MapSignageSnapshot {
+): PublicMapSignageSnapshot {
   const assets = snapshot.assets.filter((asset) => asset.status === 'published');
   const assetIds = new Set(assets.map((asset) => asset.id));
+  const junctions = snapshot.junctions.filter((j) => j.status === 'published');
+  const junctionIds = new Set(junctions.map((j) => j.id));
   return {
-    ...snapshot,
-    assets,
-    placements: snapshot.placements.filter(
-      (placement) => placement.status === 'published' && assetIds.has(placement.assetId),
-    ),
-    junctions: snapshot.junctions.filter((junction) => junction.status === 'published'),
+    revision: snapshot.revision,
+    updatedAt: snapshot.updatedAt,
+    assets: assets.map(publicRecord),
+    placements: snapshot.placements
+      .filter(
+        (p) =>
+          p.status === 'published' &&
+          assetIds.has(p.assetId) &&
+          (!p.backAssetId || assetIds.has(p.backAssetId)) &&
+          (!p.junctionId || junctionIds.has(p.junctionId)),
+      )
+      .map(publicRecord),
+    junctions: junctions.map(publicRecord),
   };
 }
 
-export async function getPublishedMapSignageSnapshot(): Promise<MapSignageSnapshot> {
+export async function getPublishedMapSignageSnapshot(): Promise<PublicMapSignageSnapshot> {
   return filterPublishedMapSignageSnapshot(await readMapSignageSnapshot());
 }
 
@@ -229,6 +280,7 @@ function uniqueIds(ids: string[]): Set<string> | undefined {
 }
 
 async function writeSnapshot(snapshot: MapSignageSnapshot): Promise<void> {
+  mapSignageSnapshotSchema.parse(snapshot);
   const filePath = resolveStorePath();
   const temporaryPath = `${filePath}.${createHash('sha256').update(`${Date.now()}-${randomUUID()}`).digest('hex').slice(0, 16)}.tmp`;
   await mkdir(path.dirname(filePath), { recursive: true });
