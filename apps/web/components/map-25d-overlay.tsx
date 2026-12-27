@@ -13,7 +13,7 @@ import {
   getRingFootprintMetrics,
   resolveExtrusionHeightPx,
 } from '../lib/map-extrusion';
-import { resolvePoiSemanticColor } from '../lib/map-poi-semantic-colors';
+import { resolvePoiBuildingColor } from '../lib/map-poi-semantic-colors';
 
 type Marker = MapMarkerSnapshot['markers'][number];
 
@@ -142,9 +142,13 @@ function buildVolumeRings(
     const isCourtyard = options.courtyardAreaIds.has(marker.id);
     if (isCourtyard) continue;
     const selected = marker.id === options.focusedMarkerId;
-    const semanticColor = resolvePoiSemanticColor(marker.categoryId, options.areaColorByCategory);
-    const baseColor = marker.spatial?.style?.fillColor ?? BUILDING_ROOF_COLOR;
-    const palette = getExtrusionPalette(selected ? semanticColor : baseColor);
+    const baseColor = resolvePoiBuildingColor(
+      marker,
+      options.areaColorByCategory,
+      BUILDING_ROOF_COLOR,
+      selected,
+    );
+    const palette = getExtrusionPalette(baseColor);
     shapeSets.forEach((rings, shapeIndex) => {
       const cleanRings = rings
         .map((ring) => ring.filter(([x, z]) => Number.isFinite(x) && Number.isFinite(z)))

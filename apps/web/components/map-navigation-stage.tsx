@@ -19,12 +19,19 @@ import {
 } from '../lib/client-map-settings';
 import { publishToastRequested } from '../lib/client-toast-events';
 import { buildCourtyardAreaIndex } from '../lib/map-area-poi-kind';
+import { createPoiSemanticColorOverrides } from '../lib/map-poi-semantic-colors';
 import {
   getNavigationArrivalCamera,
   getNavigationFollowCamera,
   type NavigationViewMode,
 } from '../lib/map-navigation/camera';
 import { LIVE_NAVIGATION_CONFIG } from '../lib/map-navigation/live-config';
+import {
+  actionGuidance,
+  canPresentGuidance,
+  presentGuidance,
+} from '../lib/map-navigation/guidance-presentation';
+import { NavigationGuidance } from './map-navigation-guidance';
 import {
   fetchLiveNavigationLocation,
   fetchNavigationReplan,
@@ -1863,6 +1870,10 @@ function NavigationSimulationStage({
         finishLiveArrival(startIndex);
         return;
       }
+      // A slow initial replan can outlive the original fix. Wait for a fresh on-route update
+      // instead of voicing even one stale lane or destination instruction at startup.
+      if (evalResult.offRoute || evalResult.suspectedWrongWay || effectiveAge > staleAfterMs)
+        return;
       const remainingMinutes = getLiveRemainingMinutes(
         startIndex,
         evalResult.distance,
@@ -1878,7 +1889,11 @@ function NavigationSimulationStage({
         speed: voiceSpeedRate,
         t,
       });
-      speakText(startPrompt.text, { cue: startPrompt.cue === 'near', urgent: true });
+      if (
+        speakText(startPrompt.text, { cue: startPrompt.cue === 'near', urgent: true }) &&
+        voiceStateRef.current
+      )
+        confirmNavigationVoicePrompt(voiceStateRef.current, startPrompt);
     },
     [
       cancelSpeech,
@@ -2063,7 +2078,11 @@ function NavigationSimulationStage({
       t,
       totalMinutes,
     });
-    speakText(startPrompt.text, { cue: startPrompt.cue === 'near', urgent: true });
+    if (
+      speakText(startPrompt.text, { cue: startPrompt.cue === 'near', urgent: true }) &&
+      voiceStateRef.current
+    )
+      confirmNavigationVoicePrompt(voiceStateRef.current, startPrompt);
   }, [
     cancelSpeech,
     checkNavigationAudioOutput,
@@ -3136,9 +3155,8 @@ function NavigationSimulationStage({
       const liveVoiceAllowed =
         !liveMode ||
         (phaseRef.current === 'running' &&
-          liveHudRef.current?.status === 'ready' &&
-          !liveHudRef.current?.offRoute &&
-          !liveReplanningRef.current);
+          canPresentGuidance('live', liveHudRef.current, Date.now(), liveReplanningRef.current));
+      if (!liveVoiceAllowed) pendingSpeechRef.current = null;
       if (
         phaseRef.current === 'running' &&
         document.visibilityState === 'visible' &&
@@ -3164,14 +3182,17 @@ function NavigationSimulationStage({
             const urgent = prompt.kind === 'transition';
             const isNear = prompt.cue === 'near';
             const queued = pendingSpeechRef.current;
-            let priorityDelivered = false;
-            if (prompt.priority) {
+            let delivered = false;
+            if (isNear && answerSpeechRef.current) {
+              // A counted junction and a near turn may share a cue; don't defer it behind an answer.
+              answerNarrationActionsRef.current.handlePrompt(prompt, { near: true });
+            } else if (prompt.priority) {
               // 路口前缀/通过路口提示优先播报：正在播的早提醒/近提醒让位，避免用户听不到
               // 第 X 个路口或通过路口；若有已排队的近提醒，合并进来以免丢动作。
               const text = queued ? `${queued.text} ${prompt.text}` : prompt.text;
               const combinedCue = queued ? queued.cue || isNear : isNear;
               pendingSpeechRef.current = null;
-              priorityDelivered = speakText(text, { cue: combinedCue, urgent: true });
+              delivered = speakText(text, { cue: combinedCue, urgent: true });
             } else if (answerSpeechRef.current) {
               // 回答播报期间：普通导航播报延后到回答结束按最新情况补播一次；
               // 近提醒则打断回答，节目播完后从被打断那句的开头继续。
@@ -3183,7 +3204,7 @@ function NavigationSimulationStage({
               const combinedCue = queued.cue || isNear;
               pendingSpeechRef.current = null;
               if (urgent || canSpeakNow) {
-                speakText(combinedText, { cue: combinedCue, urgent });
+                delivered = speakText(combinedText, { cue: combinedCue, urgent });
               } else if (canDeliverSpeech) {
                 pendingSpeechRef.current = {
                   actionElapsedSeconds: queued.actionElapsedSeconds,
@@ -3195,7 +3216,7 @@ function NavigationSimulationStage({
             } else if (isNear) {
               if (canSpeakNow) {
                 // 提示音由 speakText 在语音真正开始时同步触发，不再人为延迟。
-                speakText(prompt.text, { cue: true, urgent: false });
+                delivered = speakText(prompt.text, { cue: true, urgent: false });
               } else if (canDeliverSpeech) {
                 pendingSpeechRef.current = {
                   actionElapsedSeconds: nextForSpeech?.globalElapsedSeconds,
@@ -3205,9 +3226,9 @@ function NavigationSimulationStage({
                 };
               }
             } else {
-              speakText(prompt.text, { cue: prompt.cue === 'near', urgent });
+              delivered = speakText(prompt.text, { cue: prompt.cue === 'near', urgent });
             }
-            if (prompt.junctionPrefix && priorityDelivered) {
+            if (delivered) {
               // 只有前缀确实开始播报，才允许后续“通过第 N 个路口”；被回答等延后时
               // 保持未确认，宁可不报通过提示。
               confirmNavigationVoicePrompt(state, prompt);
@@ -3266,7 +3287,20 @@ function NavigationSimulationStage({
     viewMode,
   ]);
 
-  const liveActionLabel = nextAction?.action.label ?? '';
+  const showGuidance = canPresentGuidance(
+    source,
+    liveHud,
+    liveClock,
+    liveReplanStatus === 'replanning',
+  );
+  const currentGuidance = useMemo(() => {
+    if (!nextAction || !showGuidance) return undefined;
+    const guide = actionGuidance(nextAction.action, navigationView.leg.leg);
+    return guide ? presentGuidance(guide, t) : undefined;
+  }, [nextAction, navigationView.leg.leg, showGuidance, t]);
+  const liveActionLabel = [nextAction?.action.label, currentGuidance?.label]
+    .filter(Boolean)
+    .join('; ');
   useEffect(() => {
     if (phase === 'arrived') {
       setLiveAnnouncement(
@@ -3586,6 +3620,7 @@ function NavigationSimulationStage({
       }
       const distance = liveDistanceRef.current;
       return buildNavigationCatchUpPrompt({
+        state: voiceStateRef.current,
         density,
         distance,
         elapsedSeconds: getNavigationElapsedAtDistance(activeIndex, distance),
@@ -3597,6 +3632,7 @@ function NavigationSimulationStage({
     const elapsed = readElapsedNow();
     const distance = getNavigationDistanceAtElapsed(activeIndex, elapsed);
     return buildNavigationCatchUpPrompt({
+      state: voiceStateRef.current,
       density,
       distance,
       elapsedSeconds: elapsed,
@@ -3665,16 +3701,27 @@ function NavigationSimulationStage({
     }
     // 以最新导航状态为准：优先按当前位置重新组织“下一动作”播报，取不到再回退到
     // 回答期间缓存的那条指令。
+    if (
+      !canPresentGuidance(
+        sourceRef.current,
+        liveHudRef.current,
+        Date.now(),
+        liveReplanningRef.current,
+      )
+    )
+      return;
     const catchUp = buildCatchUpPromptNow();
     const text = catchUp?.text ?? deferred?.text;
     if (!text) {
       return;
     }
-    startSpeech(text, {
+    const delivered = startSpeech(text, {
       owner: 'nav',
       cue: catchUp ? catchUp.cue === 'near' : Boolean(deferred?.cue),
       urgent: true,
     });
+    if (delivered && catchUp && voiceStateRef.current)
+      confirmNavigationVoicePrompt(voiceStateRef.current, catchUp);
   }
 
   function speakAnswerChunk(index: number) {
@@ -4217,7 +4264,7 @@ function NavigationSimulationStage({
           <button
             type="button"
             className="map-navigation-instruction"
-            aria-label={`${t('map.navigation.tapForSteps')}: ${nextAction.action.label}`}
+            aria-label={`${t('map.navigation.tapForSteps')}: ${liveActionLabel}`}
             title={t('map.navigation.tapForSteps')}
             onClick={handleOpenSteps}
           >
@@ -4256,6 +4303,7 @@ function NavigationSimulationStage({
             >
               format_list_bulleted
             </span>
+            {currentGuidance ? <NavigationGuidance presentation={currentGuidance} /> : null}
           </button>
           {livePausedBanner ? (
             <div
@@ -4656,12 +4704,7 @@ function prepareNavigationMarkers(
   addEndpointMarker('origin', plan.origin);
   addEndpointMarker('destination', plan.destination);
 
-  const areaColorByCategory = new Map<string, string>();
-  for (const category of data.categories) {
-    if (category.color) {
-      areaColorByCategory.set(category.id, category.color);
-    }
-  }
+  const areaColorByCategory = createPoiSemanticColorOverrides(data.categories);
 
   return {
     areaColorByCategory,

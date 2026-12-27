@@ -3,6 +3,8 @@ import type {
   MapGeometry,
   MapMarkerSnapshot,
   MapNetworkDirection,
+  MapRoadLaneMovement,
+  MapRoadRole,
   MapTravelMode,
   TransitFareQuote,
   TransitLineRouteMode,
@@ -216,8 +218,26 @@ export interface RouteNavigationPoint {
   y: number;
 }
 
+/** Advisory information only. Never used as a restriction or a live phase. */
+export interface RouteNavigationGuidance {
+  signalized?: boolean;
+  destination?: string;
+  lanes?: Array<{ movements: MapRoadLaneMovement[]; recommended: boolean }>;
+}
+
 export interface RouteNavigationAction {
   id: string;
+  /** Last actual incoming road segment, not the target road or the merged display label. */
+  approach?: {
+    roadMarkerId: string;
+    roadShapeId?: string;
+    headingDegrees: number;
+    groundY: number;
+    length: number;
+  };
+  guidance?: RouteNavigationGuidance;
+  /** A through junction hint on an unchanged road is not a new physical maneuver. */
+  guidanceOnly?: boolean;
   kind: RouteNavigationActionKind;
   icon: string;
   label: string;
@@ -241,6 +261,14 @@ export interface RouteNavigationAction {
   distanceFromLegStart: number;
   durationFromLegStartSeconds: number;
 }
+
+/** Optional navigation-only decoration. Invoked after the path and times have been decided. */
+export type NavigationLegEnricher = (
+  leg: RouteNavigationLeg,
+  segments: readonly RoadRouteInstructionSegment[],
+  offset: number,
+  t: Translate,
+) => RouteNavigationLeg;
 
 export interface RouteNavigationLeg {
   id: string;
@@ -307,6 +335,10 @@ export interface RoadRouteEdge {
   label: string;
   allowedModes: MapTravelMode[];
   roadId?: string;
+  roadShapeId?: string;
+  startY?: number;
+  endY?: number;
+  speedLimitKmh?: number;
   to: string;
 }
 
@@ -317,8 +349,17 @@ export interface RoadRouteSegment {
   id: string;
   allowedModes: MapTravelMode[];
   direction: MapNetworkDirection;
+  /** 原始道路 POI，供地址绑定、导航和展示使用。 */
   roadId: string;
+  /** 图内独立子线，供路口投影和候选去重使用。 */
+  shapeId: string;
+  /** Only the persisted shapeMeta.id can be used for a facility binding. */
+  roadShapeId?: string;
   roadLabel: string;
+  roadRole: MapRoadRole;
+  speedLimitKmh?: number;
+  /** 开放双向单线保留旧步行接近/离开候选；复杂拓扑和车辆使用精确接入点。 */
+  allowsWalkingAccess: boolean;
   start: [number, number];
   startY: number;
   startIsRoadTerminus: boolean;
@@ -351,26 +392,25 @@ export interface RoadRouteInstructionSegment {
   kind: 'approach' | 'connection' | 'depart' | 'road';
   label: string;
   roadId?: string;
-}
-
-export interface RoadConnectionCandidate {
-  distance: number;
-  leftCoordinate: [number, number];
-  leftRoadLabel: string;
-  leftSegmentId: string;
-  rightCoordinate: [number, number];
-  rightRoadLabel: string;
-  rightSegmentId: string;
+  roadShapeId?: string;
+  /** Traversal-ordered elevations. Do not resolve an overpass by X/Z alone. */
+  startY?: number;
+  endY?: number;
+  /** Full declared limit for route logic; narration and speed modelling apply their own factors. */
+  speedLimitKmh?: number;
 }
 
 export interface RoadAccessCandidate {
   allowedModes: MapTravelMode[];
+  /** 继承道路的开放双向单线步行接近/离开兼容行为。 */
+  allowsWalkingAccess?: boolean;
   coordinate: [number, number];
   direction: MapNetworkDirection;
   distanceToPoint: number;
   endDistance: number;
   endNodeId: string;
   roadId: string;
+  roadShapeId?: string;
   roadLabel: string;
   startDistance: number;
   startNodeId: string;
@@ -440,7 +480,10 @@ export type PointMarker = LocalizedMapMarker & {
   geometry: Extract<MapMarkerSnapshot['markers'][number]['geometry'], { type: 'Point' }>;
 };
 
-export type LinearMarkerGeometry = Extract<MapGeometry, { type: 'MultiPoint' | 'LineString' }>;
+export type LinearMarkerGeometry = Extract<
+  MapGeometry,
+  { type: 'MultiPoint' | 'LineString' | 'MultiLineString' }
+>;
 
 export type EndpointGroupMarker = LocalizedMapMarker & {
   geometry: LinearMarkerGeometry;

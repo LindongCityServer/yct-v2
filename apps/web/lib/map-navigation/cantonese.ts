@@ -125,6 +125,17 @@ export function localizeCantoneseSpeech(
   result = result.replace(/步行/g, '行路');
   result = result.replace(/行驶|行駛/g, '行車');
 
+  // 固定指令中的交通設施用香港口語；不替換任意含「燈」的地名。
+  result = result.replace(/在(?:信号灯|號誌)路口/g, '喺交通燈路口');
+  result = result.replace(/前方(?:信号灯|號誌)路口[请請]/g, '前面交通燈路口請');
+  result = result.replace(/的(?:信号灯|號誌)[处處]/g, '嘅交通燈位');
+  result = result.replace(/[请請]使用(最?)([左右])[侧側]/g, '請行$1$2邊');
+  result = result.replace(/[请請]使用左起第/g, '請行由左邊數第');
+  result = result.replace(
+    /第\s*(\d+)\s*(?=(?:或第|[条條][车車]道))/g,
+    (_match, n: string) => `第${toChineseOrdinalNumber(Number(n))}`,
+  );
+  result = result.replace(/[条條][车車]道/g, '條行車線').replace(/[边邊][车車]道/g, '邊行車線');
   // 路口与通过提示。
   result = result.replace(/通过第一个路口|通過第一個路口/g, '過咗第一個路口');
   result = result.replace(/通过第二个路口|通過第二個路口/g, '過咗第二個路口');

@@ -61,6 +61,7 @@ export async function createLocalPoiSubmission(input: {
   openingHours?: string;
   address?: string;
   addressRoadMarkerId?: string;
+  accessPathMarkerId?: string;
   facilities?: PoiFacilitySnapshot[];
   visibility: PoiVisibility;
   actorId: string;
@@ -84,6 +85,7 @@ export async function createLocalPoiSubmission(input: {
     openingHours: input.openingHours,
     address: input.address,
     addressRoadMarkerId: input.addressRoadMarkerId,
+    accessPathMarkerId: input.accessPathMarkerId,
     facilities: input.facilities,
     visibility: input.visibility,
     status: 'draft',

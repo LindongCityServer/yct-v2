@@ -1,0 +1,104 @@
+.admin-signage-workbench {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.admin-signage-import {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.admin-signage-preview {
+  margin: 0;
+  padding: 0;
+  max-height: 44vh;
+  overflow: auto;
+  list-style: none;
+}
+.admin-signage-preview li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-block-start: 1px solid var(--yct-color-border);
+}
+.admin-signage-preview img {
+  object-fit: contain;
+}
+.admin-signage-import input[type='file'] {
+  max-width: 100%;
+}
+.admin-map-signage-editor {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.admin-signage-workbench select {
+  max-width: 100%;
+}
+.admin-signage-binding {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-signage-binding label,
+.admin-signage-binding select {
+  min-width: 0;
+  width: 100%;
+}
+.admin-signage-binding p {
+  margin: 0;
+}
+.admin-signage-binding-note {
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--yct-color-primary);
+  overflow-wrap: anywhere;
+}
+.admin-map-signage-record,
+.admin-map-signage-approach {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .admin-signage-workbench .admin-map-signage-lane {
+    grid-template-columns: 1fr;
+  }
+}
+.admin-map-signage-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.admin-map-signage-record {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--yct-color-border);
+  border-radius: 12px;
+  background: var(--yct-color-surface-muted);
+}
+.admin-map-signage-record img {
+  max-width: 240px;
+  max-height: 120px;
+  object-fit: contain;
+  background: #f1f5f9;
+}
+.admin-map-signage-approach {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-left: 3px solid var(--yct-color-primary);
+  margin-top: 8px;
+}
+.admin-map-signage-lane {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.5fr) minmax(180px, 1fr) minmax(180px, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 8px;
+  border: 1px dashed var(--yct-color-border);
+  border-radius: 8px;
+}

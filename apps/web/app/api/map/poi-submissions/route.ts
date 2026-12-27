@@ -61,6 +61,7 @@ export async function POST(request: NextRequest) {
     openingHours: parsed.data.openingHours,
     address: parsed.data.address,
     addressRoadMarkerId: parsed.data.addressRoadMarkerId,
+    accessPathMarkerId: parsed.data.accessPathMarkerId,
     facilities: parsed.data.facilities,
     actorId: user.ldpassUserId,
   });

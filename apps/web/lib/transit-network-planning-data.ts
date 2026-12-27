@@ -249,6 +249,8 @@ function geometryCenter(geometry: MapGeometry): [number, number] | undefined {
     case 'MultiPoint':
     case 'LineString':
       return averageCoordinates(geometry.coordinates);
+    case 'MultiLineString':
+      return averageCoordinates(geometry.coordinates.flat());
     case 'MultiRectangle':
       return averageCoordinates(
         geometry.rectangles.map((rectangle) => [

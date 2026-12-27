@@ -1,5 +1,6 @@
 import type { LocaleCode } from '@yct/contracts';
-import type { RouteNavigationAction } from '../map-route-plan/types';
+import type { RouteNavigationAction, RouteNavigationGuidance } from '../map-route-plan/types';
+import { actionGuidance, guidedInstruction } from './guidance-presentation';
 import type { Translate } from '../map-route-plan/types';
 import {
   getNavigationView,
@@ -37,6 +38,8 @@ export interface NavigationJunctionSequence {
 export interface NavigationVoiceState {
   actionKey?: string;
   lastRemainingSeconds?: number;
+  /** Only remember an accepted guidance prompt. Suppressed early reminders may retry at near. */
+  guidedActionKey?: string;
   legIndex: number;
   passedActionKeys: Set<string>;
   /** 已并入前一动作播报的后续动作 60 秒早提醒，避免同一动作在近播报时重复。 */
@@ -64,6 +67,7 @@ export interface NavigationVoicePrompt {
   junctionPrefix?: boolean;
   /** 路口前缀/通过路口提示应优先播报，避免被早期提醒或普通播报压掉。 */
   priority?: boolean;
+  guidedActionKey?: string;
 }
 
 /**
@@ -74,6 +78,8 @@ export function confirmNavigationVoicePrompt(
   state: NavigationVoiceState,
   prompt: NavigationVoicePrompt,
 ): void {
+  if (prompt.guidedActionKey && prompt.guidedActionKey === state.actionKey)
+    state.guidedActionKey = prompt.guidedActionKey;
   if (!prompt.junctionPrefix || !state.junctionSequence) return;
   state.junctionSequence.prefixConfirmed = true;
 }
@@ -579,6 +585,7 @@ export function advanceNavigationVoice(
   const remainingSeconds = (next.globalElapsedSeconds - input.elapsedSeconds) / speed;
   if (state.actionKey !== actionKey) {
     state.actionKey = actionKey;
+    state.guidedActionKey = undefined;
     state.lastRemainingSeconds = remainingSeconds;
     state.mergedEarlyActionKeys.clear();
     state.junctionSequence = undefined;
@@ -587,6 +594,10 @@ export function advanceNavigationVoice(
 
   const previousRemaining = state.lastRemainingSeconds;
   state.lastRemainingSeconds = remainingSeconds;
+  const guidance = voiceGuidance(next, view, input.density, state);
+  const nearDue =
+    previousRemaining !== undefined && previousRemaining > 10 + lag && remainingSeconds <= 10 + lag;
+  const guidedNear = nearDue && Boolean(next.action.guidance) && input.density !== 'concise';
 
   /*
    * 详细档路口提示（“在道路尽头”与“在第 X 个路口”共用）：
@@ -617,7 +628,14 @@ export function advanceNavigationVoice(
     const nonTurnDistances = junctionDistances.filter((distanceToAction) => distanceToAction > 2.5);
     if (nonTurnDistances.length > 0) {
       const currentRemainingDistance = next.globalDistance - input.distance;
-      const actionClause = next.action.baseLabel ?? next.action.label;
+      const clause = next.action.baseLabel ?? next.action.label;
+      const actionClause = guidance
+        ? guidedInstruction(clause, next.action, guidance, input.t, {
+            prefix: 'counted',
+            near: guidedNear,
+            short: false,
+          })
+        : clause;
       const existingSequence =
         state.junctionSequence?.actionKey === actionKey ? state.junctionSequence : undefined;
 
@@ -643,18 +661,46 @@ export function advanceNavigationVoice(
               const isLast = passNumber === lastPendingIndex;
               if (!isLast) return input.t('map.navigation.voice.passFirst');
               return passNumber === 1
-                ? input.t('map.navigation.voice.passFirstTurnAhead', { action: actionClause })
-                : input.t('map.navigation.voice.passSecondTurnAhead', { action: actionClause });
+                ? input.t(
+                    guidance?.signalized
+                      ? 'map.navigation.guidance.signalAfterFirst'
+                      : 'map.navigation.voice.passFirstTurnAhead',
+                    { action: actionClause },
+                  )
+                : input.t(
+                    guidance?.signalized
+                      ? 'map.navigation.guidance.signalAfterSecond'
+                      : 'map.navigation.voice.passSecondTurnAhead',
+                    { action: actionClause },
+                  );
             });
-            return {
+            const lastPassed = nextPassIndex === lastPendingIndex;
+            // If a single fix crosses the final count and the near threshold, one cue must contain the turn.
+            if (guidedNear && !lastPassed)
+              parts.push(
+                buildActionThresholdPrompt(
+                  'near',
+                  next,
+                  view,
+                  input.distance,
+                  input.elapsedSeconds,
+                  input.t,
+                  true,
+                  guidance,
+                ).text,
+              );
+            const pass: NavigationVoicePrompt = {
               key: `${actionKey}:pass:${duePassNumbers.join('-')}`,
               kind: 'action',
               text: parts.join(' '),
               priority: true,
+              ...(guidedNear ? { cue: 'near' as const } : {}),
+              ...(guidance && (lastPassed || guidedNear) ? { guidedActionKey: actionKey } : {}),
             };
+            return guidedNear ? mergeFollowingEarlyPrompt(state, input, next, 'near', pass) : pass;
           }
         }
-      } else if (remainingSeconds > 10.5) {
+      } else if (remainingSeconds > 10.5 && !guidedNear) {
         // 还没播前缀：只把仍在转弯点前方的非转弯路口纳入本轮，最多取最近 2 个。
         // distanceToAction 是“该路口到动作点”的距离：小于当前剩余距离才在前方。
         const aheadNonTurn = nonTurnDistances.filter(
@@ -681,11 +727,19 @@ export function advanceNavigationVoice(
               kind: 'action',
               text:
                 next.action.instructionPrefixKind === 'roadEnd'
-                  ? input.t('map.navigation.voice.roadEndTurn', { action: actionClause })
-                  : input.t('map.navigation.voice.junctionTurn', {
-                      action: actionClause,
-                      count: aheadNonTurn.length + 1,
-                    }),
+                  ? guidance?.signalized
+                    ? input.t('map.navigation.guidance.endSignalTurn', { action: actionClause })
+                    : input.t('map.navigation.voice.roadEndTurn', { action: actionClause })
+                  : input.t(
+                      guidance?.signalized
+                        ? 'map.navigation.guidance.countedSignal'
+                        : 'map.navigation.voice.junctionTurn',
+                      {
+                        action: actionClause,
+                        count: aheadNonTurn.length + 1,
+                      },
+                    ),
+              ...(guidance ? { guidedActionKey: actionKey } : {}),
               junctionPrefix: true,
               priority: true,
             };
@@ -719,6 +773,9 @@ export function advanceNavigationVoice(
     input.elapsedSeconds,
     input.t,
     input.density === 'detailed',
+    remainingSeconds <= 60 + lag ? guidance : undefined,
+    Boolean(next.action.guidance && state.junctionSequence?.prefixConfirmed),
+    threshold === 'near' && shortStraightThenTurn(input.index, next),
   );
   return mergeFollowingEarlyPrompt(state, input, next, threshold, basePrompt);
 }
@@ -771,7 +828,12 @@ function mergeFollowingEarlyPrompt(
   threshold: 'near' | 'early' | 'preview' | 'continue',
   basePrompt: NavigationVoicePrompt,
 ): NavigationVoicePrompt {
-  if (input.density === 'concise' || (threshold !== 'early' && threshold !== 'near')) {
+  const shortPair = shortStraightThenTurn(input.index, current);
+  if (shortPair && threshold !== 'near') return basePrompt;
+  if (
+    (!shortPair && input.density === 'concise') ||
+    (threshold !== 'early' && threshold !== 'near')
+  ) {
     return basePrompt;
   }
   const following = getFollowingAction(input.index, current);
@@ -943,7 +1005,8 @@ function buildImmediateActionReminder(input: {
   index: NavigationIndex;
   speed?: number;
   t: Translate;
-}): { cue?: 'near'; text: string } | undefined {
+  state?: NavigationVoiceState | null;
+}): { cue?: 'near'; text: string; guidedActionKey?: string } | undefined {
   const { density, distance, elapsedSeconds, index, t } = input;
   const speed = Math.max(0.25, input.speed ?? 1);
   const view = getNavigationView(index, distance);
@@ -951,13 +1014,25 @@ function buildImmediateActionReminder(input: {
   if (!next) return undefined;
   const remainingSeconds = (next.globalElapsedSeconds - elapsedSeconds) / speed;
   const suppressIntersectionPrefix = density === 'detailed';
+  const guidance = voiceGuidance(next, view, density, input.state);
+  const short = shortStraightThenTurn(index, next);
+  const immediate = (threshold: 'near' | 'early') =>
+    buildActionThresholdPrompt(
+      threshold,
+      next,
+      view,
+      distance,
+      elapsedSeconds,
+      t,
+      suppressIntersectionPrefix,
+      guidance,
+      Boolean(next.action.guidance && input.state?.junctionSequence?.prefixConfirmed),
+      short && threshold === 'near',
+    );
   if (remainingSeconds <= 10 + 0.5) {
-    let text = t('map.navigation.voice.actionNear', {
-      // 近提醒保留道路尽头前缀：即使 15s 轮询跳过了专用前缀提示，也能在最后 10 秒听到。
-      action: getNavigationActionInstructionLabel(next, distance, t, false),
-    });
+    let { text } = immediate('near');
     const following = getFollowingAction(index, next);
-    if (following && density !== 'concise') {
+    if (following && (density !== 'concise' || short)) {
       const gapSeconds = following.globalElapsedSeconds - next.globalElapsedSeconds;
       if (gapSeconds > 0 && gapSeconds <= 60) {
         const segmentDistance = getApproximateNavigationDistance(
@@ -969,16 +1044,10 @@ function buildImmediateActionReminder(input: {
         })}`;
       }
     }
-    return { cue: 'near', text };
+    return { cue: 'near', text, ...(guidance ? { guidedActionKey: getActionKey(next) } : {}) };
   }
   if (density !== 'concise' && remainingSeconds <= 60 + 0.5) {
-    const distanceText = getApproximateNavigationDistance(next.globalDistance - distance);
-    return {
-      text: t('map.navigation.voice.actionAhead', {
-        action: getNavigationActionInstructionLabel(next, distance, t, suppressIntersectionPrefix),
-        distance: distanceText,
-      }),
-    };
+    return immediate('early');
   }
   if (density === 'detailed' && remainingSeconds <= 180 + 0.5) {
     const distanceText = getApproximateNavigationDistance(next.globalDistance - distance);
@@ -999,6 +1068,7 @@ function buildImmediateActionReminder(input: {
  * 没有下一动作（已在终点或尾段）时返回 undefined，由调用方决定是否回退到缓存播报。
  */
 export function buildNavigationCatchUpPrompt(input: {
+  state?: NavigationVoiceState | null;
   density: NavigationVoiceDensity;
   distance: number;
   elapsedSeconds: number;
@@ -1013,6 +1083,7 @@ export function buildNavigationCatchUpPrompt(input: {
       kind: 'action',
       text: reminder.text,
       ...(reminder.cue ? { cue: reminder.cue } : {}),
+      ...(reminder.guidedActionKey ? { guidedActionKey: reminder.guidedActionKey } : {}),
     };
   }
   const view = getNavigationView(input.index, input.distance);
@@ -1054,6 +1125,7 @@ function appendImmediateActionReminder(
     ...base,
     text: `${base.text} ${reminder.text}`,
     ...(reminder.cue ? { cue: reminder.cue } : {}),
+    ...(reminder.guidedActionKey ? { guidedActionKey: reminder.guidedActionKey } : {}),
   };
 }
 
@@ -1098,6 +1170,29 @@ export function buildLiveNavigationStartPrompt(input: {
   return appendImmediateActionReminder({ key: 'start', kind: 'action', text: startText }, input);
 }
 
+function voiceGuidance(
+  next: NavigationActionIndex,
+  view: ReturnType<typeof getNavigationView>,
+  density: NavigationVoiceDensity,
+  state?: NavigationVoiceState | null,
+) {
+  if (density === 'concise' || state?.guidedActionKey === getActionKey(next)) return undefined;
+  return actionGuidance(next.action, view.leg.leg);
+}
+
+function shortStraightThenTurn(index: NavigationIndex, next: NavigationActionIndex) {
+  if (next.action.kind !== 'straight' || !next.action.guidance) return false;
+  const following = getFollowingAction(index, next);
+  return Boolean(
+    following &&
+    following.legIndex === next.legIndex &&
+    isTurnAction(following.action) &&
+    following.action.kind !== 'straight' &&
+    following.globalElapsedSeconds - next.globalElapsedSeconds > 0 &&
+    following.globalElapsedSeconds - next.globalElapsedSeconds <= 25,
+  );
+}
+
 function buildActionThresholdPrompt(
   threshold: 'near' | 'early' | 'preview' | 'continue',
   next: NavigationActionIndex,
@@ -1106,6 +1201,9 @@ function buildActionThresholdPrompt(
   currentElapsedSeconds: number,
   t: Translate,
   suppressIntersectionPrefix = false,
+  guidance?: RouteNavigationGuidance,
+  confirmedPrefix = false,
+  short = false,
 ): NavigationVoicePrompt {
   const remainingSeconds = next.globalElapsedSeconds - currentElapsedSeconds;
   if (threshold === 'continue') {
@@ -1118,12 +1216,24 @@ function buildActionThresholdPrompt(
     );
   }
   const distance = getApproximateNavigationDistance(next.globalDistance - currentDistance);
-  const actionLabel = getNavigationActionInstructionLabel(
-    next,
-    currentDistance,
-    t,
-    suppressIntersectionPrefix && threshold !== 'near',
-  );
+  const roadEnd = next.action.instructionPrefixKind === 'roadEnd';
+  const suppressPrefix =
+    confirmedPrefix ||
+    (suppressIntersectionPrefix &&
+      threshold !== 'near' &&
+      hasDedicatedDetailedJunctionSequence(next.action));
+  const combineEnd = roadEnd && !suppressPrefix && guidance?.signalized;
+  const label =
+    combineEnd || confirmedPrefix
+      ? (next.action.baseLabel ?? next.action.label)
+      : getNavigationActionInstructionLabel(next, currentDistance, t, suppressPrefix);
+  const actionLabel = guidance
+    ? guidedInstruction(label, next.action, guidance, t, {
+        prefix: combineEnd ? 'roadEnd' : 'normal',
+        near: threshold === 'near',
+        short,
+      })
+    : label;
   // 近提醒不再播报具体距离；早提醒/预览继续带距离。
   const text =
     threshold === 'near'
@@ -1136,6 +1246,7 @@ function buildActionThresholdPrompt(
     kind: 'action',
     text,
     ...(threshold === 'near' ? { cue: 'near' as const } : {}),
+    ...(guidance ? { guidedActionKey: getActionKey(next) } : {}),
   };
 }
 

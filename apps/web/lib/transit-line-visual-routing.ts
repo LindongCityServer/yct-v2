@@ -1,9 +1,11 @@
-import type { MapMarkerSnapshot, MapNetworkDirection, MapTravelMode } from '@yct/contracts';
-import {
-  collectMapRoadConnectionProjections,
-  getMapRoadMarkerKind,
-  orderMapRoadCoordinates,
-} from './map-road-geometry';
+import type {
+  MapMarkerSnapshot,
+  MapNetworkDirection,
+  MapRoadRole,
+  MapTravelMode,
+} from '@yct/contracts';
+import { getMapRoadMarkerKind } from './map-road-geometry';
+import { buildRoadGraphBase, preferExactRoadAccess } from './map-route-plan/helpers';
 
 export interface VisualRoadGraph {
   adjacency: ReadonlyMap<string, readonly VisualRoadEdge[]>;
@@ -42,6 +44,8 @@ export interface VisualRoadSegment {
   endY: number;
   id: string;
   roadId: string;
+  roadRole: MapRoadRole;
+  speedLimitKmh?: number;
   start: [number, number];
   startIsRoadTerminus: boolean;
   startNodeId: string;
@@ -92,94 +96,18 @@ export function buildVisualRoadGraph(
 ): VisualRoadGraph | undefined {
   const defaultY = options.defaultY ?? 64;
   const verticalTolerance = Math.max(0, options.verticalTolerance ?? 0);
-  const roads = markers.flatMap((marker) => {
-    if (
-      !isVisualRoadMarker(marker) ||
-      (options.worldId && marker.spatial?.worldId && marker.spatial.worldId !== options.worldId)
-    ) {
-      return [];
-    }
-    const allowedModes = resolveVisualRoadAllowedModes(marker);
-    if (allowedModes.length === 0) {
-      return [];
-    }
-    const direction = marker.spatial?.direction ?? 'both';
-    const fallbackY = marker.spatial?.defaultY ?? defaultY;
-    const createRoad = (coordinates: Array<[number, number]>, shouldOrder: boolean) => {
-      const orderedCoordinates = shouldOrder ? orderMapRoadCoordinates(coordinates) : coordinates;
-      const points = dedupeRoadPoints(
-        orderedCoordinates.map((coordinate, index) => ({
-          coordinate,
-          y: marker.spatial?.coordinateY?.[index] ?? fallbackY,
-        })),
-      );
-      return points.length >= 2
-        ? [
-            {
-              allowedModes,
-              direction,
-              id: marker.id,
-              points,
-              verticalConnector: marker.spatial?.verticalConnectorKind !== undefined,
-            },
-          ]
-        : [];
-    };
-    if (marker.geometry.type === 'LineString') {
-      return createRoad(marker.geometry.coordinates, false);
-    }
-    if (marker.geometry.type === 'MultiPoint') {
-      return createRoad(marker.geometry.coordinates, marker.spatial?.coordinateY === undefined);
-    }
-    return [];
-  });
-  const nodes: VisualRoadNode[] = [];
-  const adjacency = new Map<string, VisualRoadEdge[]>();
-  const nodesById = new Map<string, VisualRoadNode>();
-  const baseSegments: VisualRoadSegment[] = [];
-
-  for (const road of roads) {
-    const roadNodes = road.points.map((point, index) => ({
-      coordinate: point.coordinate,
-      id: `${road.id}:${index}`,
-      roadId: road.id,
-      y: point.y,
-    }));
-    for (const node of roadNodes) {
-      nodes.push(node);
-      nodesById.set(node.id, node);
-      adjacency.set(node.id, []);
-    }
-    for (let index = 1; index < roadNodes.length; index += 1) {
-      const previous = roadNodes[index - 1];
-      const current = roadNodes[index];
-      if (
-        previous &&
-        current &&
-        (road.verticalConnector || Math.abs(previous.y - current.y) <= verticalTolerance)
-      ) {
-        baseSegments.push({
-          allowedModes: road.allowedModes,
-          direction: road.direction,
-          end: current.coordinate,
-          endIsRoadTerminus: index === roadNodes.length - 1,
-          endNodeId: current.id,
-          endY: current.y,
-          id: `${previous.id}->${current.id}`,
-          roadId: road.id,
-          start: previous.coordinate,
-          startIsRoadTerminus: index === 1,
-          startNodeId: previous.id,
-          startY: previous.y,
-        });
-      }
-    }
-  }
-
-  if (nodes.length < 2 || nodes.length > 1200) {
-    return undefined;
-  }
-
+  const base = buildRoadGraphBase(
+    markers.filter(isVisualRoadMarker),
+    defaultY,
+    verticalTolerance,
+    junctionSnapTolerance,
+    options.worldId,
+  );
+  if (!base) return undefined;
+  const nodes: VisualRoadNode[] = base.nodes;
+  const baseSegments: VisualRoadSegment[] = base.segments;
+  const adjacency = new Map<string, VisualRoadEdge[]>(nodes.map((node) => [node.id, []]));
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
   const segmentById = new Map(baseSegments.map((segment) => [segment.id, segment]));
   const segmentPointsById = new Map<
     string,
@@ -225,10 +153,7 @@ export function buildVisualRoadGraph(
     return { coordinate, nodeId: node.id, ratio: getSegmentRatio(segment, coordinate) };
   };
 
-  for (const candidate of collectMapRoadConnectionProjections(
-    baseSegments,
-    junctionSnapTolerance,
-  )) {
+  for (const candidate of base.connections) {
     const leftSegment = segmentById.get(candidate.leftSegmentId);
     const rightSegment = segmentById.get(candidate.rightSegmentId);
     if (!leftSegment || !rightSegment) {
@@ -295,6 +220,7 @@ export function buildVisualRoadGraph(
         endY: currentNode.y,
         id: `${segment.id}:${index - 1}`,
         roadId: segment.roadId,
+        roadRole: segment.roadRole,
         start: previous.coordinate,
         startIsRoadTerminus: segment.startIsRoadTerminus && previous.ratio === 0,
         startNodeId: previous.nodeId,
@@ -521,7 +447,7 @@ function findRoadAccessCandidates(
   if (nearbyCandidates.length === 0) {
     return [];
   }
-  const candidatePool = nearbyCandidates;
+  const candidatePool = preferExactRoadAccess(nearbyCandidates);
   const byScore = [...candidatePool]
     .sort((left, right) => left.score - right.score)
     .slice(0, limit);
@@ -575,20 +501,26 @@ function projectPointToRoadSegment(
 }
 
 function getDepartureNodeIds(candidate: VisualRoadAccessCandidate): string[] {
-  if (candidate.direction === 'forward') {
+  if (candidate.direction === 'forward' && candidate.startDistance > 0.01) {
     return [candidate.endNodeId];
   }
-  if (candidate.direction === 'reverse') {
+  if (
+    candidate.direction === 'reverse' &&
+    candidate.segmentLength - candidate.startDistance > 0.01
+  ) {
     return [candidate.startNodeId];
   }
   return [candidate.startNodeId, candidate.endNodeId];
 }
 
 function getArrivalNodeIds(candidate: VisualRoadAccessCandidate): string[] {
-  if (candidate.direction === 'forward') {
+  if (
+    candidate.direction === 'forward' &&
+    candidate.segmentLength - candidate.startDistance > 0.01
+  ) {
     return [candidate.startNodeId];
   }
-  if (candidate.direction === 'reverse') {
+  if (candidate.direction === 'reverse' && candidate.startDistance > 0.01) {
     return [candidate.endNodeId];
   }
   return [candidate.startNodeId, candidate.endNodeId];
@@ -739,18 +671,6 @@ function visualNodeDistance(left: VisualRoadNode, right: VisualRoadNode): number
   );
 }
 
-function resolveVisualRoadAllowedModes(
-  marker: Pick<MapMarkerSnapshot['markers'][number], 'categoryId' | 'spatial'>,
-): readonly MapTravelMode[] {
-  if (marker.spatial?.allowedModes) {
-    return [...new Set(marker.spatial.allowedModes)];
-  }
-  if (marker.spatial?.networkKind === 'pedestrian' || marker.categoryId === 'pedestrian-path') {
-    return ['walk'];
-  }
-  return allMapTravelModes;
-}
-
 function intersectTravelModes(
   left: readonly MapTravelMode[],
   right: readonly MapTravelMode[],
@@ -817,17 +737,6 @@ function dedupeConsecutive(coordinates: Array<[number, number]>): Array<[number,
   return coordinates.filter((coordinate, index) => {
     const previous = coordinates[index - 1];
     return !previous || coordinate[0] !== previous[0] || coordinate[1] !== previous[1];
-  });
-}
-
-function dedupeRoadPoints<T extends { coordinate: [number, number] }>(points: T[]): T[] {
-  return points.filter((point, index) => {
-    const previous = points[index - 1];
-    return (
-      !previous ||
-      point.coordinate[0] !== previous.coordinate[0] ||
-      point.coordinate[1] !== previous.coordinate[1]
-    );
   });
 }
 
