@@ -70,9 +70,11 @@ test('每张车型 SVG 都能从车次及车组卡的规范化入口渲染，保
   }
 });
 
-test('车型共享与十个字头的回退互不覆盖，S 使用 CRH6', () => {
+test('车型共享与十个字头的回退互不覆盖，X 与 G 分别使用 CR450AF 和 CR400AF', () => {
+  assert.equal(icon('CRH2B', '', 'X1'), 'CR450AF');
+  assert.equal(icon('CR450BF', '', 'X1'), 'CR450BF');
   for (const [prefix, id] of Object.entries({
-    X: 'CR400AF',
+    X: 'CR450AF',
     G: 'CR400AF',
     T: 'CRH1',
     K: 'CRH1',

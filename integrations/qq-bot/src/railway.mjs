@@ -1358,7 +1358,7 @@ const DEFAULT_TRAIN_LIVERY = {
 
 // 只在没有专属图标时按实际车次字头回退，不把车次等级当作实测速度。
 const TRAIN_ICON_BY_PREFIX = {
-  X: 'CR400AF',
+  X: 'CR450AF',
   G: 'CR400AF',
   T: 'CRH1',
   K: 'CRH1',
