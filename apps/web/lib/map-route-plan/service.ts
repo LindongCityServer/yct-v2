@@ -4,6 +4,8 @@ import { readMapSpatialProfile } from '../map-spatial-profile-store';
 import { getMapRoadMarkerKind } from '../map-road-geometry';
 import { getRepresentativePointMarkers, isPointFamilyMarker } from '../map-point-markers';
 import { getNavigationModeForRouteOption } from '../map-navigation/eligibility';
+import { createFacilityGuidance } from '../map-navigation/facility-guidance';
+import { readCachedMapSignageSnapshot } from '../map-signage-store';
 import { buildMapNavigationOptionPath } from '../map-navigation/route-intent';
 import { readTransitRealtimeOverview } from '../transit-data';
 import { getBeijingClockMinutes } from '../transit-realtime';
@@ -394,8 +396,13 @@ async function prepareMapRoutePlanning(
     omitId: Boolean(destinationCoordinateMarker),
   });
 
-  const [spatialProfile, transitOverview] = await Promise.all([
+  // Only initial/replanned turn-by-turn navigation needs facility metadata. The layer is
+  // optional: corrupt/unavailable signage must never take down normal route planning.
+  const [spatialProfile, signage, transitOverview] = await Promise.all([
     readMapSpatialProfile(),
+    options.includeTransit === false
+      ? readCachedMapSignageSnapshot().catch(() => undefined)
+      : undefined,
     options.includeTransit === false
       ? Promise.resolve(undefined)
       : readTransitRealtimeOverview().catch(() => undefined),
@@ -439,6 +446,9 @@ async function prepareMapRoutePlanning(
   };
 
   const plannedOptions = buildRoutePlanOptions({
+    enrichNavigationLeg: signage?.junctions.length
+      ? createFacilityGuidance(signage, snapshotRecord.snapshot.markers, spatialProfile.worldId)
+      : undefined,
     defaultDrivingSpeedKmh: spatialProfile.defaultDrivingSpeedKmh,
     draft,
     enabledModes,

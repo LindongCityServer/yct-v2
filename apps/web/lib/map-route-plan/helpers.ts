@@ -140,7 +140,7 @@ export function buildRoadGraphBase(
         ? [
             {
               id: `legacy-line-0`,
-              meta: {},
+              meta: { id: undefined },
               coordinates: getRoadTraceCoordinates(marker),
               coordinateYs: spatial?.coordinateY,
               direction: spatial?.direction ?? 'both',
@@ -188,6 +188,7 @@ export function buildRoadGraphBase(
         segments.push({
           id: `${shapeId}:${index - 1}`,
           shapeId,
+          roadShapeId: shape.meta.id,
           roadId: marker.id,
           roadLabel,
           allowedModes,

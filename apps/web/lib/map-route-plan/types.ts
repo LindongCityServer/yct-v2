@@ -3,6 +3,7 @@ import type {
   MapGeometry,
   MapMarkerSnapshot,
   MapNetworkDirection,
+  MapRoadLaneMovement,
   MapRoadRole,
   MapTravelMode,
   TransitFareQuote,
@@ -217,8 +218,26 @@ export interface RouteNavigationPoint {
   y: number;
 }
 
+/** Advisory information only. Never used as a restriction or a live phase. */
+export interface RouteNavigationGuidance {
+  signalized?: boolean;
+  destination?: string;
+  lanes?: Array<{ movements: MapRoadLaneMovement[]; recommended: boolean }>;
+}
+
 export interface RouteNavigationAction {
   id: string;
+  /** Last actual incoming road segment, not the target road or the merged display label. */
+  approach?: {
+    roadMarkerId: string;
+    roadShapeId?: string;
+    headingDegrees: number;
+    groundY: number;
+    length: number;
+  };
+  guidance?: RouteNavigationGuidance;
+  /** A through junction hint on an unchanged road is not a new physical maneuver. */
+  guidanceOnly?: boolean;
   kind: RouteNavigationActionKind;
   icon: string;
   label: string;
@@ -242,6 +261,14 @@ export interface RouteNavigationAction {
   distanceFromLegStart: number;
   durationFromLegStartSeconds: number;
 }
+
+/** Optional navigation-only decoration. Invoked after the path and times have been decided. */
+export type NavigationLegEnricher = (
+  leg: RouteNavigationLeg,
+  segments: readonly RoadRouteInstructionSegment[],
+  offset: number,
+  t: Translate,
+) => RouteNavigationLeg;
 
 export interface RouteNavigationLeg {
   id: string;
@@ -309,6 +336,8 @@ export interface RoadRouteEdge {
   allowedModes: MapTravelMode[];
   roadId?: string;
   roadShapeId?: string;
+  startY?: number;
+  endY?: number;
   speedLimitKmh?: number;
   to: string;
 }
@@ -324,6 +353,8 @@ export interface RoadRouteSegment {
   roadId: string;
   /** 图内独立子线，供路口投影和候选去重使用。 */
   shapeId: string;
+  /** Only the persisted shapeMeta.id can be used for a facility binding. */
+  roadShapeId?: string;
   roadLabel: string;
   roadRole: MapRoadRole;
   speedLimitKmh?: number;
@@ -362,6 +393,9 @@ export interface RoadRouteInstructionSegment {
   label: string;
   roadId?: string;
   roadShapeId?: string;
+  /** Traversal-ordered elevations. Do not resolve an overpass by X/Z alone. */
+  startY?: number;
+  endY?: number;
   /** Full declared limit for route logic; narration and speed modelling apply their own factors. */
   speedLimitKmh?: number;
 }
@@ -376,6 +410,7 @@ export interface RoadAccessCandidate {
   endDistance: number;
   endNodeId: string;
   roadId: string;
+  roadShapeId?: string;
   roadLabel: string;
   startDistance: number;
   startNodeId: string;

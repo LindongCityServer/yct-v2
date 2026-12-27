@@ -13,12 +13,19 @@ import { mapSignageSnapshotSchema, moduleAssetKind } from '@yct/schemas';
 import { isDeepStrictEqual } from 'node:util';
 import { readRuntimeConfig } from './runtime-config';
 import { createTimedCache } from './server-cache';
+import { readPublicMapMarkerSnapshot } from './map-marker-public-snapshot-store';
+import { readMapSpatialProfile } from './map-spatial-profile-store';
+import {
+  changedPublishedRoadBindings,
+  validateMapSignageRoadBindings,
+} from './map-signage-bindings';
 
 export type MapSignageWriteResult =
   | { ok: true; snapshot: MapSignageSnapshot }
   | {
       ok: false;
-      reason: 'revision_conflict' | 'invalid_reference' | 'duplicate_id';
+      reason: 'revision_conflict' | 'invalid_reference' | 'duplicate_id' | 'invalid_road_binding';
+      message?: string;
       snapshot: MapSignageSnapshot;
     };
 
@@ -206,7 +213,21 @@ export async function replaceMapSignageSnapshot(input: {
   return withSignageWrite(async () => {
     const current = await readMapSignageSnapshot();
     const result = resolveMapSignageWriteResult({ ...input, current });
-    if (result.ok) await writeSnapshot(result.snapshot);
+    if (!result.ok) return result;
+    // Validate the effective statuses after applying PUT defaults. Never let an old, invalid
+    // binding prevent unrelated uploads, withdrawals or repairs to another junction.
+    const changed = changedPublishedRoadBindings(current, result.snapshot);
+    if (changed.length) {
+      const [publicMap, profile] = await Promise.all([
+        readPublicMapMarkerSnapshot(),
+        readMapSpatialProfile(),
+      ]);
+      const message = publicMap
+        ? validateMapSignageRoadBindings(changed, publicMap.snapshot.markers, profile.worldId)
+        : '地图道路快照暂不可用，无法核对进口道路。请保留草稿，待地图刷新后重试。';
+      if (message) return { ok: false, reason: 'invalid_road_binding', message, snapshot: current };
+    }
+    await writeSnapshot(result.snapshot);
     return result;
   });
 }

@@ -1,9 +1,14 @@
 import { z } from 'zod';
-import type { MapDirectionSignPlacement, MapSignageSnapshot } from '@yct/contracts';
+import type {
+  MapDirectionSignPlacement,
+  MapSignageSnapshot,
+  MapGuideSemantics,
+} from '@yct/contracts';
 import {
   ldGuideDepth,
-  ldGuideLayouts,
+  ldGuideLayouts17,
   ldGuideTemplate,
+  ldSignVersions,
   ldSignalDevices,
   ldSignalVersions,
   mapDirectionSignPlacementSchema,
@@ -27,34 +32,111 @@ const common = z.strictObject({
   assetId: z.string().min(1).max(160),
   markerId: z.string().min(1).max(160).optional(),
 });
-const guide = common.extend({
-  type: z.literal('guide'),
-  anchor: pos,
-  // dist/gb/index.json[j][0], NOT an item ID or a palette slot.
-  row: z
-    .tuple(
-      [
-        ldGuideTemplate,
-        z.array(z.string().max(64)).min(1).max(64),
-        z.int().min(0).max(5),
-        face,
-        ldGuideDepth,
-      ],
-      z.union([
-        natural.max(2 ** 30 - 1),
-        z
-          .array(z.union([z.string().max(64), natural]))
-          .min(10)
-          .max(12),
-      ]),
-    )
-    .refine(
-      (r) =>
-        r.length <= 7 &&
-        (r.length === 5 || typeof r[5] === 'number') &&
-        (r.length < 7 || Array.isArray(r[6])),
-    ),
+const studioText = z
+  .string()
+  .max(40)
+  .regex(/^[^\p{Cc}\p{Cf}§]*$/u);
+const studioFace = z.tuple([
+  studioText.trim().min(1),
+  studioText,
+  z.enum(['', '东', '南', '西', '北']),
+]);
+const offset = z.int().min(-32).max(32).optional();
+const studio = z.strictObject({
+  name: studioText.trim().min(1),
+  size: z.enum(['3×1', '3×2', '4×2', '5×2']),
+  back: studioFace.optional(),
+  finish: z.enum(['new', 'faded', 'dirty']).optional(),
+  reflect: z.boolean().optional(),
+  hardware: z.boolean().optional(),
+  route: z
+    .string()
+    .regex(/^(?:[GSXY]\d{1,4})?$/)
+    .optional(),
+  x: offset,
+  y: offset,
+  arrow: offset,
+  gap: offset,
 });
+const fields = [
+  ldGuideTemplate,
+  z.array(z.string().max(64)).min(1).max(64),
+  z.int().min(0).max(5),
+  face,
+  ldGuideDepth,
+] as const;
+const mask = natural.max(2 ** 30 - 1);
+const custom = z
+  .array(z.union([z.string().max(64), natural]))
+  .min(10)
+  .max(12);
+// dist/gb/index.json[j][0], NOT an item ID or a palette slot. A studio recipe is not a custom overlay.
+export const ldGuideRowSchema = z.union([
+  z.tuple(fields),
+  z.tuple([...fields, mask]),
+  z.tuple([...fields, mask, custom]),
+  z
+    .tuple([
+      z.literal('AJ'),
+      studioFace,
+      z.literal([0, 1, 2, 5]),
+      face,
+      ldGuideDepth,
+      z.literal(0),
+      z.null(),
+      studio,
+    ])
+    .refine((r) => !r[7].hardware || (!r[7].back && r[4] === 16)),
+]);
+type GuideRow = z.infer<typeof ldGuideRowSchema>;
+const guide = common
+  .extend({
+    type: z.literal('guide'),
+    anchor: pos,
+    row: ldGuideRowSchema,
+    backAssetId: z.string().min(1).max(160).optional(),
+  })
+  .refine(
+    (record) => Boolean(record.row[7]?.back) === Boolean(record.backAssetId),
+    '双面 AJ 必须单独指定背面图片；单面记录不能指定背面',
+  );
+
+/** Extract only visible native fields. For custom overlays the original values are placeholders. */
+export function getGuideSemantics(row: GuideRow): MapGuideSemantics | undefined {
+  const [id, values, , , , hidden = 0, overlay, design] = row;
+  if (overlay) return;
+  const visible = (i: number) => {
+    if (hidden & (1 << i)) return;
+    const value = values[i]?.trim();
+    return value && !/[\p{Cc}\p{Cf}§]/u.test(value) ? value : undefined;
+  };
+  const result: MapGuideSemantics = {};
+  if (id === '1' || id === 'LD') {
+    const count = id === 'LD' ? 12 : 11;
+    if (values.length !== count && values.length !== count + 7) return;
+    for (const [j, direction] of (['straight', 'left', 'right'] as const).entries()) {
+      if (hidden & (1 << j)) continue;
+      const name = visible(j);
+      if (hidden & (1 << (25 + j)) || name === '此路不通') (result.deadEnds ??= []).push(direction);
+      else if (name) result[direction] = name;
+    }
+    const roads = [visible(3), visible(count + 3)].filter((v): v is string => Boolean(v));
+    if (roads.length)
+      result.crossRoads =
+        roads.length === 1 && /^\S+\s+\S+$/u.test(roads[0]!) ? roads[0]!.split(/\s+/u) : roads;
+    const restricted = id === 'LD' ? visible(11) : undefined;
+    if (restricted) result.restrictedRoad = restricted;
+  } else {
+    const name = ['44', '45'].includes(id)
+      ? visible(3)
+      : ['6', '7', '37', '31', '56', '58', '60', 'AJ', 'AJ2'].includes(id)
+        ? visible(0)
+        : undefined;
+    if (name) result.roadName = name;
+    if (design?.back) result.backRoadName = design.back[0];
+  }
+  return Object.keys(result).length ? result : undefined;
+}
 const panel = z.int().min(0).max(7);
 const layer = z.tuple([natural, panel]);
 const bus = common.extend({
@@ -104,7 +186,7 @@ const commonBundle = z.strictObject({
 const manifest = z.discriminatedUnion('moduleId', [
   commonBundle.extend({
     moduleId: z.literal('LDSign'),
-    moduleVersion: z.literal('1.22.14'),
+    moduleVersion: ldSignVersions,
     busIndex: busIndex.optional(),
     records: z
       .array(z.discriminatedUnion('type', [guide, bus]))
@@ -129,7 +211,10 @@ const bearings = [0, 270, 180, 90] as const;
 function guideGeometry(record: z.infer<typeof guide>) {
   const [x, y, z] = record.anchor;
   const [templateId, , , dir, depth, mask] = record.row;
-  const [w, h] = ldGuideLayouts[templateId]!;
+  const design = record.row[7];
+  const [w, h] = design
+    ? ([Number(design.size[0]), Number(design.size[2])] as const)
+    : ldGuideLayouts17[templateId]!;
   const small = w * h <= 3;
   const scale = small ? Math.min(1, 1.875 / Math.max(w, h)) : 1;
   const separate =
@@ -187,9 +272,11 @@ type Device = { blockId: string; channel?: string; pole?: number };
 /** LDSignal BP/scripts/main.js, ls1 pages. Ignore timing, captions and countdowns. */
 export function decodeSignalPages(bundle: {
   dimension: string;
-  moduleVersion: '1.4.4' | '1.6.7';
+  moduleVersion: z.infer<typeof ldSignalVersions>;
   pages: Record<string, string>;
 }) {
+  if (!ldSignalVersions.safeParse(bundle.moduleVersion).success)
+    throw Error('不支持该 LDSignal 版本');
   const result = new Map<string, Device>();
   const add = (xyz: number[], device: Device) => {
     const key = xyz.join(',');
@@ -209,8 +296,19 @@ export function decodeSignalPages(bundle: {
       number,
       number,
     ];
-    const [templates, rows] = pageSchema.parse(JSON.parse(raw));
+    if (raw.length > 32000) throw Error('信号区段记录过大');
+    const page = pageSchema.safeParse(JSON.parse(raw));
+    if (!page.success) throw Error(`无效的信号区段：${section}`);
+    const [templates, rows] = page.data;
     for (const [slot, row] of Object.entries(rows)) {
+      // S1 only changes the timing string, not the device layout. Never simulate the plan.
+      if (/^S\d+:/.test(row[1])) {
+        if (bundle.moduleVersion !== '1.8.7' || !row[1].startsWith('S1:') || row[1].length > 512)
+          throw Error('简易配时与信号版本不匹配');
+        const timing: unknown = JSON.parse(row[1].slice(3));
+        if (!Array.isArray(timing) || timing.length !== 17 || !timing.every(Number.isSafeInteger))
+          throw Error('无效的 S1 配时记录');
+      }
       const n = Number(slot),
         large = row[5] === 1,
         solar = row[6] === 1;
@@ -236,7 +334,7 @@ export function decodeSignalPages(bundle: {
         return parseInt(digits, 36);
       }
       while (cursor < encoded.length) {
-        if (++count > (large && bundle.moduleVersion === '1.6.7' ? 128 : 64))
+        if (++count > (large && bundle.moduleVersion !== '1.4.4' ? 128 : 64))
           throw Error('超出控制箱设备上限');
         const bits = Math.floor(take(wide ? 8 : 7) / (wide ? 2 : 1));
         const channel = 'ABCDEFGH'.charAt(Math.floor(bits / 2) % 8),
@@ -268,6 +366,25 @@ export function previewSignageImport(
   snapshot: MapSignageSnapshot,
   worldId: string,
 ) {
+  // Reject oversized arrays before Zod traverses their contents or collects per-item errors.
+  if (value && typeof value === 'object') {
+    if ('records' in value && Array.isArray(value.records) && value.records.length > 500)
+      throw Error('清单超过 500 条，请分批导入');
+    if (
+      'busIndex' in value &&
+      value.busIndex &&
+      typeof value.busIndex === 'object' &&
+      Object.values(value.busIndex).some((a) => Array.isArray(a) && a.length > 50000)
+    )
+      throw Error('公交索引过大');
+    if (
+      'pages' in value &&
+      value.pages &&
+      typeof value.pages === 'object' &&
+      Object.keys(value.pages).length > 4096
+    )
+      throw Error('信号区段太多，请分批导入');
+  }
   const parsed = manifest.safeParse(value);
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
@@ -322,10 +439,20 @@ export function previewSignageImport(
     };
     let candidate;
     if (record.type === 'guide') {
+      if ((record.row[0] === 'AJ2' || record.row[7]) && bundle.moduleVersion !== '1.22.17')
+        throw Error(`${key}：AJ2 和离线设计需要 LDSign 1.22.17`);
+      const semantics = getGuideSemantics(record.row);
       candidate = {
         ...base,
         ...guideGeometry(record),
-        source: { ...commonSource, type: 'guide', templateId: record.row[0], depth: record.row[4] },
+        ...(record.backAssetId ? { backAssetId: record.backAssetId } : {}),
+        source: {
+          ...commonSource,
+          type: 'guide',
+          templateId: record.row[0],
+          depth: record.row[4],
+          ...(semantics ? { semantics } : {}),
+        },
       };
     } else if (record.type === 'bus') {
       const slot = buses.get(

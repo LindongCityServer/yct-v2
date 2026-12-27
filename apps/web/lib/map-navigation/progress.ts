@@ -292,7 +292,7 @@ export function getNavigationVehicleSpeedRatio(index: NavigationIndex, distance:
     ratio = Math.min(ratio, Math.sqrt(initialRatio ** 2 + (1 - initialRatio ** 2) * u));
   }
   for (const entry of index.actions) {
-    if (entry.legIndex !== activeLeg.legIndex) continue;
+    if (entry.legIndex !== activeLeg.legIndex || entry.action.guidanceOnly) continue;
     const profile = vehicleSlowdownProfiles[entry.action.kind];
     if (!profile) continue;
     ratio = applyVehicleSlowdown(ratio, entry.globalDistance - target, profile);

@@ -38,6 +38,29 @@
 .admin-signage-workbench select {
   max-width: 100%;
 }
+.admin-signage-binding {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-signage-binding label,
+.admin-signage-binding select {
+  min-width: 0;
+  width: 100%;
+}
+.admin-signage-binding p {
+  margin: 0;
+}
+.admin-signage-binding-note {
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--yct-color-primary);
+  overflow-wrap: anywhere;
+}
+.admin-map-signage-record,
+.admin-map-signage-approach {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 760px) {
   .admin-signage-workbench .admin-map-signage-lane {
     grid-template-columns: 1fr;

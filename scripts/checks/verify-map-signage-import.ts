@@ -127,6 +127,107 @@ test('LDSign: 54 templates + four legacy IDs, anchor vs centered carrier and bit
   assert.throws(() => from(['5', ['008'], 3, 0, 4]));
 });
 
+test('LDSign: 入口方向、附牌及交路仅保留已显示且非断头的文字，自定义不提取模板内容', () => {
+  const fields = [
+    '直走',
+    '左转',
+    '右转',
+    '交路一',
+    '北',
+    '',
+    '',
+    '',
+    '左名',
+    '右名',
+    '别名',
+    '严管路',
+    '',
+    '',
+    '',
+    '交路二',
+    '',
+    '',
+    '',
+  ];
+  const from = (row: unknown[]) => {
+    const [p] = preview({ ...signs, moduleVersion: '1.22.17', records: [{ ...guide, row }] });
+    assert.ok(p?.source?.type === 'guide');
+    const saved = save(current, [p]);
+    assert.ok(saved.ok);
+    assert.deepEqual(saved.snapshot.placements[0]?.source, p.source);
+    return p.source.semantics;
+  };
+  assert.deepEqual(from(['LD', fields, 0, 2, 16, 2 | (1 << 27)]), {
+    straight: '直走',
+    deadEnds: ['right'],
+    restrictedRoad: '严管路',
+    crossRoads: ['交路一', '交路二'],
+  });
+  assert.deepEqual(from(['LD', fields, 0, 2, 16, (1 << 11) | (1 << 15) | (1 << 25) | (1 << 26)]), {
+    right: '右转',
+    deadEnds: ['straight', 'left'],
+    crossRoads: ['交路一'],
+  });
+  assert.deepEqual(from(['1', fields.slice(0, 11), 0, 2, 16, 1 | (1 << 25)]), {
+    left: '左转',
+    right: '右转',
+    crossRoads: ['交路一'],
+  });
+  assert.equal(
+    from(['1', fields.slice(0, 11), 0, 2, 16, 0, [0, 0, '自定义', '', '', '', '', '', '', 0]]),
+    undefined,
+  );
+  assert.equal(from(['1', fields.slice(0, 11), 0, 2, 16, 15]), undefined);
+  assert.equal(from(['6', ['占位路'], 5, 1, 16, 1]), undefined);
+  assert.deepEqual(from(['AJ2', ['样街', 'SAMPLE ST.', '南'], 0, 2, 16]), { roadName: '样街' });
+  assert.deepEqual(from(['7', ['样路', '北', '南'], 0, 1, 16]), { roadName: '样路' });
+  assert.equal(from(['4', ['直行模板', '右转模板'], 0, 1, 16]), undefined);
+});
+
+test('LDSign: 1.22.17 supports AJ2 and actual AJ dimensions, validates independent rear and refuses unknown versions', () => {
+  const make = (row: unknown[], extra = {}) => ({
+    ...signs,
+    moduleVersion: '1.22.17',
+    records: [{ ...guide, row, ...extra }],
+  });
+  const aj2 = ['AJ2', ['前街', 'FRONT ST.', '东'], 0, 0, 16];
+  const [tall] = preview(make(aj2));
+  assert.deepEqual([tall?.widthBlocks, tall?.heightBlocks, tall?.yawDegrees], [3, 2, 0]);
+  const rear = {
+    ...current,
+    assets: [...current.assets, fixture('rear-guide', 'road_guide', '7')],
+  };
+  const base = ['AJ', ['前街', '', '东'], 5, 0, 16, 0, null];
+  const options = { name: '示例', size: '5×2', gap: 2, route: 'G105', back: ['后街', '', '南'] };
+  const dual = [...base, options];
+  const withRear = { backAssetId: 'rear-guide' };
+  const parse = (value: unknown) => previewSignageImport(value, rear, worldId).drafts[0]!;
+  const p = parse(make(dual, withRear));
+  assert.deepEqual(
+    [p.x, p.y, p.z, p.widthBlocks, p.heightBlocks, p.backAssetId],
+    [-6.5, 69, 12.5, 5, 2, 'rear-guide'],
+  );
+  assert.ok(p.source?.type === 'guide');
+  assert.deepEqual(p.source.semantics, { roadName: '前街', backRoadName: '后街' });
+  const single = parse(make([...base, { name: '示例', size: '3×1' }]));
+  assert.deepEqual([single.x, single.widthBlocks, single.y], [-4.5, 1.875, 68.5]);
+  for (const bad of [
+    make(dual),
+    make(aj2, withRear),
+    { ...make(dual, withRear), moduleVersion: '1.22.14' },
+    { ...make(aj2), moduleVersion: '1.22.14' },
+    { ...make(aj2), moduleVersion: '1.22.21' },
+    ...[
+      { size: '9×2' },
+      { hardware: true },
+      { back: ['坏牌', '', '错'] },
+      { arrow: 40 },
+      { evil: true },
+    ].map((patch) => make([...base, { ...options, ...patch }], withRear)),
+  ])
+    assert.throws(() => parse(bad));
+});
+
 test('LDSign: bus identity requires the three ordered pairs and matching head, never a POI guess', () => {
   const [p] = preview(busBundle);
   assert.deepEqual(
@@ -213,6 +314,42 @@ test('LDSignal: narrow, !, ?, ~ and # records, signed coordinates and large boxe
     decodeSignalPages({ ...signals, pages: pages('', 0, true) }).get('-13,65,34')?.blockId,
     'lds:solar',
   );
+});
+
+test('LDSignal: 1.6.17 / 1.8.7 支持立柱式行人灯，S1 仅解析静态设备，未知配时版本拒绝', () => {
+  const signal = {
+    ...signals,
+    pages: pages('#12may5oj02111y0o3j', 1),
+    records: [{ ...lamp, block: [-15, 68, 30], blockId: 'lds:ped_column' }],
+  };
+  for (const moduleVersion of ['1.6.17', '1.8.7']) {
+    const [p] = preview({ ...signal, moduleVersion });
+    assert.ok(p?.source?.type === 'signal' && p.source.channel === 'H');
+    assert.ok(save(current, [p]).ok);
+  }
+  const withPattern = (pattern: string) => ({
+    ...signal,
+    moduleVersion: '1.8.7',
+    pages: {
+      'ls1:minecraft:overworld:-1,4,2': JSON.stringify([
+        ['2g3mt4p'],
+        { '291': [0, pattern, 0, 0, true, 0] },
+      ]),
+    },
+    records: [lamp],
+  });
+  const simple = withPattern('S1:[0,1,0,0,0,20,35,0,0,0,3,2,3,15,5,15,1]');
+  const [p] = preview(simple);
+  assert.ok(p?.source?.type === 'signal' && p.source.blockId === 'lds:through');
+  assert.doesNotMatch(JSON.stringify(p), /S1:|pattern|phase|timeRanges|offset|ls1:/);
+  for (const input of [
+    withPattern('S2:[]'),
+    withPattern('S1:[]'),
+    withPattern('S1:bad'),
+    { ...simple, moduleVersion: '1.6.17' },
+    { ...signal, moduleVersion: '1.8.8' },
+  ])
+    assert.throws(() => preview(input));
 });
 
 test('LDSignal: invalid equipment, dimensions, prefixes, sections and truncated records fail closed', () => {

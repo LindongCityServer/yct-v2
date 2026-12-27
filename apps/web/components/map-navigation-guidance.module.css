@@ -1,0 +1,71 @@
+/* The instruction surface is dark in every theme. Use its full width across the two HUD layers. */
+.panel {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  min-width: 0;
+  padding-block-start: 7px;
+  border-block-start: 1px solid var(--yct-color-border);
+  color: var(--yct-material-dark-text);
+  font-size: var(--yct-font-size-14);
+  font-weight: 650;
+  line-height: 1.3;
+}
+.caption,
+.signal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.signal {
+  flex: none;
+  gap: 4px;
+  white-space: nowrap;
+}
+.toward {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lanes {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  width: 100%;
+}
+.lane {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 3px 1px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.lane svg {
+  display: block;
+  width: 100%;
+  height: 23px;
+}
+.lane[data-recommended='true'] {
+  color: #142839;
+  background: #a4ebfa;
+  box-shadow: inset 0 -3px 0 #efffff;
+}
+@media (max-width: 460px), (max-height: 520px) {
+  .panel {
+    gap: 4px;
+    padding-block-start: 4px;
+    font-size: var(--yct-font-size-13);
+  }
+  .lane svg {
+    height: 19px;
+  }
+}
+@media (forced-colors: active) {
+  .lane[data-recommended='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

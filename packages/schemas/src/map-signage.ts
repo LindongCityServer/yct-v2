@@ -67,7 +67,8 @@ export const ldSignalDevices = [
   'lds:road_stud',
   'lds:ped_column',
 ] as const;
-export const ldSignalVersions = z.enum(['1.4.4', '1.6.7']);
+export const ldSignalVersions = z.enum(['1.4.4', '1.6.7', '1.6.17', '1.8.7']);
+export const ldSignVersions = z.enum(['1.22.14', '1.22.17']);
 export const ldGuideDepth = z.literal([1, 2, 3, 8, 16]);
 export const ldBusServiceSchema = z.strictObject({
   routeKey: z.string().regex(/^[0-9a-f]{16}$/),
@@ -92,14 +93,40 @@ for (const [width, height, ids] of [
 ] as const)
   for (const id of ids.split(' ')) guideLayouts[id] = [width, height];
 export const ldGuideLayouts = Object.freeze(guideLayouts);
+// Keep the legacy menu distinct: AJ2 and the studio recipes did not exist in 1.22.14.
+export const ldGuideLayouts17 = Object.freeze<Readonly<Record<string, readonly [number, number]>>>({
+  ...ldGuideLayouts,
+  AJ2: [3, 2],
+});
 export const ldGuideTemplate = z
   .string()
-  .refine((id) => Object.hasOwn(ldGuideLayouts, id), '不支持该 LDSign 版式');
+  .refine((id) => Object.hasOwn(ldGuideLayouts17, id), '不支持该 LDSign 版式');
+
+const guideText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[^\p{Cc}\p{Cf}§]+$/u);
+const guideSemantics = z.strictObject({
+  straight: guideText.optional(),
+  left: guideText.optional(),
+  right: guideText.optional(),
+  crossRoads: z.array(guideText).min(1).max(2).optional(),
+  deadEnds: z
+    .array(z.enum(['straight', 'left', 'right']))
+    .min(1)
+    .max(3)
+    .optional(),
+  restrictedRoad: guideText.optional(),
+  roadName: guideText.optional(),
+  backRoadName: guideText.optional(),
+});
 
 const signSource = mapSignageLicenseSchema.extend({
   sourceRecordId: idSchema,
   moduleId: z.literal('LDSign'),
-  moduleVersion: z.literal('1.22.14'),
+  moduleVersion: ldSignVersions,
   repositoryUrl: z.literal('https://github.com/LindongCityServer/LDSign'),
 });
 export const mapSignageSourceSchema = z
@@ -108,6 +135,7 @@ export const mapSignageSourceSchema = z
       type: z.literal('guide'),
       templateId: ldGuideTemplate,
       depth: ldGuideDepth,
+      semantics: guideSemantics.optional(),
     }),
     signSource.extend({
       type: z.literal('bus'),
@@ -137,10 +165,24 @@ export const mapSignageSourceSchema = z
     '公交方向重复或数量超限',
   )
   .refine((source) => {
+    if (source.type !== 'guide') return true;
+    const { templateId, moduleVersion, semantics: s } = source;
+    if (templateId === 'AJ2' && moduleVersion !== '1.22.17') return false;
+    if (!s) return true;
+    if (s.backRoadName && !(templateId === 'AJ' && moduleVersion === '1.22.17')) return false;
+    if (s.restrictedRoad && templateId !== 'LD') return false;
+    if (s.deadEnds?.some((direction) => s[direction])) return false;
+    return (
+      templateId === '1' ||
+      templateId === 'LD' ||
+      !(s.straight || s.left || s.right || s.crossRoads || s.deadEnds)
+    );
+  }, '指路牌语义与版式或显示方向不符')
+  .refine((source) => {
     if (source.type !== 'signal') return true;
     const idx = ldSignalDevices.findIndex((id) => id === source.blockId);
     if (idx < 0) return source.channel === undefined && source.pole === undefined;
-    if (idx >= 12 && (idx !== 16 || source.moduleVersion !== '1.6.7')) return false;
+    if (idx >= 12 && (idx !== 16 || source.moduleVersion === '1.4.4')) return false;
     return source.channel !== undefined && source.pole !== undefined;
   }, '信号设备版本或通道不符');
 
@@ -149,8 +191,12 @@ export function moduleAssetKind(
 ): MapDirectionSignAsset['kind'] {
   if (source.type === 'signal') return 'traffic_signal';
   if (source.type === 'bus') return 'bus_stop';
-  if (['33', '34', '35'].includes(source.templateId)) return 'place_direction';
-  if (['43', '45', '47', '48', '51'].includes(source.templateId)) return 'exit_direction';
+  return ldGuideAssetKind(source.templateId);
+}
+
+export function ldGuideAssetKind(templateId: string): MapDirectionSignAsset['kind'] {
+  if (['33', '34', '35'].includes(templateId)) return 'place_direction';
+  if (['43', '45', '47', '48', '51'].includes(templateId)) return 'exit_direction';
   return 'road_guide';
 }
 
@@ -219,15 +265,21 @@ export const mapRoadLaneDefinitionSchema = z.object({
   destinationLabels: z.array(z.string().trim().min(1).max(120)).max(6).optional(),
 });
 
-export const mapJunctionApproachSchema = z.object({
-  id: idSchema,
-  roadMarkerId: idSchema,
-  roadShapeId: idSchema.optional(),
-  /** Heading toward the junction, clockwise from north. */
-  headingDegrees: z.number().finite().min(0).max(359.999999),
-  /** Drivers' left-to-right lane order. */
-  lanes: z.array(mapRoadLaneDefinitionSchema).min(1).max(16),
-}) satisfies z.ZodType<MapRoadJunction['approaches'][number]>;
+export const mapJunctionApproachSchema = z
+  .object({
+    id: idSchema,
+    roadMarkerId: idSchema,
+    roadShapeId: idSchema.optional(),
+    /** Heading toward the junction, clockwise from north. */
+    headingDegrees: z.number().finite().min(0).max(359.999999),
+    lanesPending: z.boolean().optional(),
+    /** Drivers' left-to-right lane order. Only an explicitly unsurveyed approach may be empty. */
+    lanes: z.array(mapRoadLaneDefinitionSchema).max(16),
+  })
+  .refine((a) => (a.lanesPending ? a.lanes.length === 0 : a.lanes.length > 0), {
+    path: ['lanes'],
+    message: '请登记实际车道，或将空的车道分布标为待核实',
+  }) satisfies z.ZodType<MapRoadJunction['approaches'][number]>;
 
 export const mapRoadJunctionSchema = z.object({
   id: idSchema,
@@ -235,6 +287,7 @@ export const mapRoadJunctionSchema = z.object({
   worldId: worldIdSchema,
   x: coordinateSchema,
   z: coordinateSchema,
+  groundY: z.number().finite().min(-4096).max(4096).optional(),
   approaches: z.array(mapJunctionApproachSchema).min(1).max(8),
   status: statusSchema,
   createdAt: z.string().datetime(),

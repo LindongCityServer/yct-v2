@@ -45,6 +45,7 @@ import type {
   CenterableMarker,
   EnabledRouteTransportModes,
   EndpointGroupMarker,
+  NavigationLegEnricher,
   PointMarker,
   RegionGeometry,
   ResolvedRoadRoute,
@@ -103,6 +104,7 @@ export function getRouteTransportModeLabel(mode: RouteTransportMode, t: Translat
 }
 
 export function buildRoutePlanOptions(input: {
+  enrichNavigationLeg?: NavigationLegEnricher;
   defaultDrivingSpeedKmh: number;
   draft: RoutePlanDraft;
   enabledModes: EnabledRouteTransportModes;
@@ -218,6 +220,7 @@ export function buildRoutePlanOptions(input: {
           ? input.t('map.route.walkNote.road')
           : input.t('map.route.walkNote.direct'),
         navigation: buildWalkNavigationPlan({
+          enrichNavigationLeg: input.enrichNavigationLeg,
           draft,
           roadGraph,
           route: directWalkRoute,
@@ -285,6 +288,7 @@ export function buildRoutePlanOptions(input: {
         ],
         note: input.t('map.route.walkNote.road'),
         navigation: buildWalkNavigationPlan({
+          enrichNavigationLeg: input.enrichNavigationLeg,
           draft,
           roadGraph,
           route: fewerTurnWalkRoute,
@@ -352,6 +356,7 @@ export function buildRoutePlanOptions(input: {
         ],
         note: input.t('map.route.walkNote.road'),
         navigation: buildWalkNavigationPlan({
+          enrichNavigationLeg: input.enrichNavigationLeg,
           draft,
           roadGraph,
           route: fewestSegmentWalkRoute,
@@ -425,6 +430,7 @@ export function buildRoutePlanOptions(input: {
         ],
         note: input.t('map.route.walkNote.road'),
         navigation: buildWalkNavigationPlan({
+          enrichNavigationLeg: input.enrichNavigationLeg,
           draft,
           roadGraph,
           route: alternativeRoute,
@@ -553,6 +559,7 @@ export function buildRoutePlanOptions(input: {
           speed: Math.round(distanceWeightedLimitKmh),
         }),
         navigation: buildTaxiNavigationPlan({
+          enrichNavigationLeg: input.enrichNavigationLeg,
           defaultDrivingSpeedKmh: distanceWeightedLimitKmh,
           destinationWalkDistance: taxiRoute.destinationWalkDistance,
           destinationWalkSegments: taxiRoute.destinationWalkSegments,
@@ -1620,7 +1627,7 @@ export function buildRoadRouteGraph(
         kind: 'road',
         label: segment.roadLabel,
         roadId: segment.roadId,
-        roadShapeId: segment.shapeId,
+        roadShapeId: segment.roadShapeId,
         speedLimitKmh: segment.speedLimitKmh,
         reverseLabel: segment.roadLabel,
       });
@@ -1737,6 +1744,8 @@ function addRoadRouteGraphEdge(
       roadId: input.roadId,
       roadShapeId: input.roadShapeId,
       speedLimitKmh: input.speedLimitKmh,
+      startY: from.y,
+      endY: to.y,
       to: to.id,
     });
   }
@@ -1750,9 +1759,17 @@ function addRoadRouteGraphEdge(
       roadId: input.roadId,
       roadShapeId: input.roadShapeId,
       speedLimitKmh: input.speedLimitKmh,
+      startY: to.y,
+      endY: from.y,
       to: from.id,
     });
   }
+}
+
+// All route strategies must carry the same incoming identity and elevation to navigation.
+function roadInstructionFromEdge(edge: RoadRouteEdge): RoadRouteInstructionSegment {
+  const { coordinates, kind, label, roadId, roadShapeId, startY, endY, speedLimitKmh } = edge;
+  return { coordinates, kind, label, roadId, roadShapeId, startY, endY, speedLimitKmh };
 }
 
 function findRoadRoutePath(
@@ -1865,14 +1882,7 @@ function findRoadRoutePath(
     }
 
     appendRouteSegmentCoordinates(coordinates, edge.coordinates);
-    segments.push({
-      coordinates: edge.coordinates,
-      kind: edge.kind,
-      label: edge.label,
-      roadId: edge.roadId,
-      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
-      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
-    });
+    segments.push(roadInstructionFromEdge(edge));
   }
 
   return { coordinates, distance, nodes, segments };
@@ -1999,14 +2009,7 @@ function findPenalizedRoadRoutePath(
     }
     appendRouteSegmentCoordinates(coordinates, edge.coordinates);
     distance += edge.distance;
-    segments.push({
-      coordinates: edge.coordinates,
-      kind: edge.kind,
-      label: edge.label,
-      roadId: edge.roadId,
-      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
-      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
-    });
+    segments.push(roadInstructionFromEdge(edge));
   }
 
   return { coordinates, distance, nodes, segments };
@@ -2139,14 +2142,7 @@ function findFewestSegmentRoadRoutePath(
       continue;
     }
     appendRouteSegmentCoordinates(coordinates, edge.coordinates);
-    segments.push({
-      coordinates: edge.coordinates,
-      kind: edge.kind,
-      label: edge.label,
-      roadId: edge.roadId,
-      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
-      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
-    });
+    segments.push(roadInstructionFromEdge(edge));
   }
   return { coordinates, distance, nodes, segments };
 }
@@ -2274,14 +2270,7 @@ function findFewerTurnRoadRoutePath(
   for (const edge of orderedEdges) {
     appendRouteSegmentCoordinates(coordinates, edge.coordinates);
     distance += edge.distance;
-    segments.push({
-      coordinates: edge.coordinates,
-      kind: edge.kind,
-      label: edge.label,
-      roadId: edge.roadId,
-      ...(edge.roadShapeId ? { roadShapeId: edge.roadShapeId } : {}),
-      ...(edge.speedLimitKmh !== undefined ? { speedLimitKmh: edge.speedLimitKmh } : {}),
-    });
+    segments.push(roadInstructionFromEdge(edge));
   }
 
   return { coordinates, distance, nodes, segments };
@@ -3413,6 +3402,7 @@ function attachTrailingOffRoadWalk(
 }
 
 function buildWalkNavigationPlan(input: {
+  enrichNavigationLeg?: NavigationLegEnricher;
   draft: RoutePlanDraft;
   roadGraph?: RoadRouteGraph;
   route: ResolvedWalkRoute;
@@ -3468,12 +3458,15 @@ function buildWalkNavigationPlan(input: {
   return {
     distance: navLeg.distance,
     durationSeconds: navLeg.durationSeconds,
-    legs: [navLeg],
+    legs: [
+      input.enrichNavigationLeg?.(navLeg, routeSegments, originAccessDistance, input.t) ?? navLeg,
+    ],
     referenceY: input.roadGraph?.defaultY ?? 64,
   };
 }
 
 function buildTaxiNavigationPlan(input: {
+  enrichNavigationLeg?: NavigationLegEnricher;
   defaultDrivingSpeedKmh: number;
   destinationWalkDistance: number;
   destinationWalkSegments: RoadRouteInstructionSegment[];
@@ -3552,7 +3545,8 @@ function buildTaxiNavigationPlan(input: {
     terminalKind: hasDestinationWalk ? 'dropoff' : 'arrive',
   });
   if (taxiLeg) {
-    legs.push(attachTrailingOffRoadWalk(taxiLeg, taxiPieces));
+    const navLeg = attachTrailingOffRoadWalk(taxiLeg, taxiPieces);
+    legs.push(input.enrichNavigationLeg?.(navLeg, input.taxiSegments, 0, input.t) ?? navLeg);
   }
 
   if (hasDestinationWalk) {
@@ -6602,6 +6596,7 @@ function projectPointToRoadSegment(
     endDistance: totalDistance - startDistance,
     endNodeId: segment.endNodeId,
     roadId: segment.roadId,
+    roadShapeId: segment.roadShapeId,
     roadLabel: segment.roadLabel,
     startDistance,
     startNodeId: segment.startNodeId,
@@ -6795,6 +6790,9 @@ function buildSameSegmentRoadRoute(
       kind: 'road',
       label: originAccess.roadLabel,
       roadId: originAccess.roadId,
+      roadShapeId: originAccess.roadShapeId,
+      startY: originAccess.y,
+      endY: destinationAccess.y,
     });
   }
   if (getCoordinateDistance(destinationAccess.coordinate, destination) > 0.01) {
@@ -6939,6 +6937,9 @@ function buildGraphRoadRouteCandidate(input: {
       kind: 'road',
       label: input.originAccess.roadLabel,
       roadId: input.originAccess.roadId,
+      roadShapeId: input.originAccess.roadShapeId,
+      startY: input.originAccess.y,
+      endY: originNode.y,
     });
   }
   instructionSegments.push(...roadPath.segments);
@@ -6951,6 +6952,9 @@ function buildGraphRoadRouteCandidate(input: {
       kind: 'road',
       label: input.destinationAccess.roadLabel,
       roadId: input.destinationAccess.roadId,
+      roadShapeId: input.destinationAccess.roadShapeId,
+      startY: destinationNode.y,
+      endY: input.destinationAccess.y,
     });
   }
   if (getCoordinateDistance(input.destinationAccess.coordinate, input.destination) > 0.01) {

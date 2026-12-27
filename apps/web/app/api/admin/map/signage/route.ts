@@ -37,7 +37,7 @@ export async function PUT(request: NextRequest) {
         message:
           result.reason === 'revision_conflict'
             ? '方向标志数据已被其他管理员更新，请刷新后重试。'
-            : '标志资产、摆放或路口关联无效。',
+            : (result.message ?? '标志资产、摆放或路口关联无效。'),
         snapshot: result.snapshot,
       },
       { status: result.reason === 'revision_conflict' ? 409 : 400 },

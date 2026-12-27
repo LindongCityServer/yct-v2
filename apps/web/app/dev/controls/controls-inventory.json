@@ -480,6 +480,7 @@
         "apps/web/app/admin/layout.tsx",
         "apps/web/app/admin/map-signage/page.tsx",
         "apps/web/app/layout.tsx",
+        "apps/web/components/admin-map-signage-bindings.tsx",
         "apps/web/components/admin-map-signage-import.tsx",
         "apps/web/components/admin-map-signage-panel.tsx",
         "apps/web/components/admin-section-navigation.tsx",
@@ -5713,6 +5714,122 @@
       ]
     },
     {
+      "source": "apps/web/components/admin-map-signage-bindings.tsx",
+      "routes": ["/admin/map-signage"],
+      "controls": [
+        {
+          "owner": "PlacementBindings",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["admin-signage-binding"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [37]
+        },
+        {
+          "owner": "PlacementBindings",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["admin-map-signage-fields"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [38]
+        },
+        {
+          "owner": "PlacementBindings",
+          "element": "select",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [41]
+        },
+        {
+          "owner": "PlacementBindings",
+          "element": "select",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": ["disabled"],
+          "lines": [65]
+        },
+        {
+          "owner": "PlacementBindings",
+          "element": "p",
+          "kind": "surface",
+          "classes": [],
+          "roles": ["alert"],
+          "types": [],
+          "states": [],
+          "lines": [89]
+        },
+        {
+          "owner": "PlacementBindings",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["muted"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [92, 95, 97, 99]
+        },
+        {
+          "owner": "ApproachRoadBindings",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["admin-signage-binding"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [126]
+        },
+        {
+          "owner": "ApproachRoadBindings",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["admin-map-signage-fields"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [127]
+        },
+        {
+          "owner": "ApproachRoadBindings",
+          "element": "select",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": ["disabled"],
+          "lines": [130, 152]
+        },
+        {
+          "owner": "ApproachRoadBindings",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["admin-signage-binding-note"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [181]
+        },
+        {
+          "owner": "ApproachRoadBindings",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["muted"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [183, 189]
+        }
+      ]
+    },
+    {
       "source": "apps/web/components/admin-map-signage-import.tsx",
       "routes": ["/admin/map-signage"],
       "controls": [
@@ -5724,7 +5841,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [50]
+          "lines": [78]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5734,7 +5851,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [56]
+          "lines": [84]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5744,7 +5861,7 @@
           "roles": [],
           "types": ["file"],
           "states": ["disabled"],
-          "lines": [62]
+          "lines": [90]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5754,7 +5871,17 @@
           "roles": ["alert"],
           "types": [],
           "states": [],
-          "lines": [73, 74]
+          "lines": [101, 114]
+        },
+        {
+          "owner": "AdminMapSignageImport",
+          "element": "AuditForm",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [103]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5764,7 +5891,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [82]
+          "lines": [122]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5774,7 +5901,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [86]
+          "lines": [126]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5784,7 +5911,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [104]
+          "lines": [144]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5794,7 +5921,7 @@
           "roles": [],
           "types": ["checkbox"],
           "states": ["checked"],
-          "lines": [114]
+          "lines": [154]
         },
         {
           "owner": "AdminMapSignageImport",
@@ -5804,7 +5931,97 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [121]
+          "lines": [161]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "p",
+          "kind": "surface",
+          "classes": [],
+          "roles": ["status"],
+          "types": [],
+          "states": [],
+          "lines": [212]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "div",
+          "kind": "surface",
+          "classes": ["admin-map-signage-fields"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [239, 273, 293]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "select",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": ["required"],
+          "lines": [242, 262, 277]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "input",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [251]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "input",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": ["number"],
+          "states": ["required"],
+          "lines": [289]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "input",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": ["required"],
+          "lines": [296, 304]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "input",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": ["url"],
+          "states": ["required"],
+          "lines": [300]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "input",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": ["checkbox"],
+          "states": ["required"],
+          "lines": [308]
+        },
+        {
+          "owner": "AuditForm",
+          "element": "Button",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": ["submit"],
+          "states": ["disabled"],
+          "lines": [310]
         }
       ]
     },
@@ -5820,7 +6037,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [301]
+          "lines": [335]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5830,7 +6047,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [302]
+          "lines": [336]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5840,7 +6057,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [305, 375, 469, 671]
+          "lines": [339, 417, 511, 726, 807]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5850,7 +6067,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [310]
+          "lines": [344]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5860,7 +6077,7 @@
           "roles": ["status"],
           "types": [],
           "states": [],
-          "lines": [311]
+          "lines": [345]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5870,7 +6087,17 @@
           "roles": [],
           "types": ["button"],
           "states": ["disabled"],
-          "lines": [314, 317, 411, 787, 798]
+          "lines": [348, 351, 453, 515, 729, 854, 865, 889, 904, 918]
+        },
+        {
+          "owner": "AdminMapSignagePanel",
+          "element": "p",
+          "kind": "surface",
+          "classes": [],
+          "roles": ["alert"],
+          "types": [],
+          "states": [],
+          "lines": [363, 747]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5880,7 +6107,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [328]
+          "lines": [368]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5890,7 +6117,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [329]
+          "lines": [369]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5900,7 +6127,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["aria-pressed"],
-          "lines": [330, 337, 344]
+          "lines": [370, 377, 384]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5910,7 +6137,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [354]
+          "lines": [394]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5920,7 +6147,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [372]
+          "lines": [414]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5930,7 +6157,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [373, 467, 669]
+          "lines": [415, 509, 724]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5940,7 +6167,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [379, 580, 689, 706]
+          "lines": [421, 635, 754, 795]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5950,7 +6177,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [382, 486, 681, 775]
+          "lines": [424, 534, 736, 842]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5960,7 +6187,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [390, 428, 542, 619, 709, 747, 868]
+          "lines": [432, 470, 674, 814, 940]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5970,7 +6197,7 @@
           "roles": [],
           "types": ["file"],
           "states": [],
-          "lines": [405]
+          "lines": [447]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5980,7 +6207,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [416, 483, 678]
+          "lines": [458, 531, 733]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -5990,7 +6217,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [448, 473, 561, 651, 674, 809, 821, 834, 848, 881]
+          "lines": [490, 617, 706, 876, 953]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -6000,7 +6227,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [496]
+          "lines": [544]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -6010,7 +6237,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [497]
+          "lines": [545]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -6020,7 +6247,17 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [504, 523, 634]
+          "lines": [552, 571, 596, 689]
+        },
+        {
+          "owner": "AdminMapSignagePanel",
+          "element": "PlacementBindings",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [588]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -6030,7 +6267,27 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [581, 586, 591, 596, 601, 606, 611, 690, 695, 732]
+          "lines": [636, 641, 646, 651, 656, 661, 666, 755, 779, 796]
+        },
+        {
+          "owner": "AdminMapSignagePanel",
+          "element": "p",
+          "kind": "surface",
+          "classes": ["admin-signage-binding-note"],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [750]
+        },
+        {
+          "owner": "AdminMapSignagePanel",
+          "element": "input",
+          "kind": "control",
+          "classes": [],
+          "roles": [],
+          "types": ["number"],
+          "states": [],
+          "lines": [762]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -6040,7 +6297,17 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [702]
+          "lines": [786]
+        },
+        {
+          "owner": "AdminMapSignagePanel",
+          "element": "ApproachRoadBindings",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [790]
         },
         {
           "owner": "AdminMapSignagePanel",
@@ -6050,7 +6317,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [743]
+          "lines": [810]
         },
         {
           "owner": "Numeric",
@@ -6060,7 +6327,7 @@
           "roles": [],
           "types": ["number"],
           "states": [],
-          "lines": [912]
+          "lines": [977]
         }
       ]
     },
@@ -24936,7 +25203,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [164]
+          "lines": [170]
         },
         {
           "owner": "MapNavigationStage",
@@ -24946,7 +25213,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [477, 491]
+          "lines": [483, 497]
         },
         {
           "owner": "MapNavigationStage",
@@ -24956,7 +25223,7 @@
           "roles": ["status"],
           "types": [],
           "states": [],
-          "lines": [478]
+          "lines": [484]
         },
         {
           "owner": "MapNavigationStage",
@@ -24966,7 +25233,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [479]
+          "lines": [485]
         },
         {
           "owner": "MapNavigationStage",
@@ -24976,7 +25243,7 @@
           "roles": ["alert"],
           "types": [],
           "states": [],
-          "lines": [492]
+          "lines": [498]
         },
         {
           "owner": "MapNavigationStage",
@@ -24986,7 +25253,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [493]
+          "lines": [499]
         },
         {
           "owner": "MapNavigationStage",
@@ -24996,7 +25263,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [498]
+          "lines": [504]
         },
         {
           "owner": "MapNavigationStage",
@@ -25006,7 +25273,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [500, 510]
+          "lines": [506, 516]
         },
         {
           "owner": "MapNavigationStage",
@@ -25016,7 +25283,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [519]
+          "lines": [525]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25026,7 +25293,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4058]
+          "lines": [4104]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25036,7 +25303,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4065]
+          "lines": [4111]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25046,7 +25313,7 @@
           "roles": ["status"],
           "types": [],
           "states": [],
-          "lines": [4066]
+          "lines": [4112]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25056,7 +25323,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4070]
+          "lines": [4116]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25066,7 +25333,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4071]
+          "lines": [4117]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25076,7 +25343,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4108]
+          "lines": [4154]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25086,7 +25353,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4119]
+          "lines": [4165]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25096,7 +25363,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4124]
+          "lines": [4170]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25106,7 +25373,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4125]
+          "lines": [4171]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25116,7 +25383,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4126, 4136, 4266, 4284, 4333, 4389]
+          "lines": [4172, 4182, 4313, 4331, 4380, 4436]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25126,7 +25393,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4133]
+          "lines": [4179]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25136,7 +25403,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4134]
+          "lines": [4180]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25146,7 +25413,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4139]
+          "lines": [4185]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25156,7 +25423,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4142]
+          "lines": [4188]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25166,7 +25433,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4149]
+          "lines": [4195]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25176,7 +25443,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4150, 4157, 4165]
+          "lines": [4196, 4203, 4211]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25186,7 +25453,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4154]
+          "lines": [4200]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25196,7 +25463,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4164]
+          "lines": [4210]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25206,7 +25473,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4168]
+          "lines": [4214]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25216,7 +25483,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [4172]
+          "lines": [4218]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25226,7 +25493,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4182]
+          "lines": [4228]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25236,7 +25503,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4183]
+          "lines": [4229]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25246,7 +25513,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4184, 4206]
+          "lines": [4230, 4252]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25256,7 +25523,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4190, 4421, 4425]
+          "lines": [4236, 4468, 4472]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25266,7 +25533,7 @@
           "roles": [],
           "types": [],
           "states": ["disabled"],
-          "lines": [4197]
+          "lines": [4243]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25276,7 +25543,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4217]
+          "lines": [4263]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25286,7 +25553,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [4218]
+          "lines": [4264]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25296,7 +25563,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4225]
+          "lines": [4271]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25306,7 +25573,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4231]
+          "lines": [4277]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25316,7 +25583,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4232]
+          "lines": [4278]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25326,7 +25593,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4233]
+          "lines": [4279]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25336,7 +25603,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4236]
+          "lines": [4282]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25346,7 +25613,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4239]
+          "lines": [4285]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25356,7 +25623,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4241]
+          "lines": [4287]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25366,7 +25633,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4244]
+          "lines": [4290]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25376,7 +25643,17 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4254]
+          "lines": [4300]
+        },
+        {
+          "owner": "NavigationSimulationStage",
+          "element": "NavigationGuidance",
+          "kind": "component",
+          "classes": [],
+          "roles": [],
+          "types": [],
+          "states": [],
+          "lines": [4306]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25386,7 +25663,7 @@
           "roles": ["status"],
           "types": [],
           "states": [],
-          "lines": [4262]
+          "lines": [4309]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25396,7 +25673,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4269, 4287]
+          "lines": [4316, 4334]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25406,7 +25683,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4271, 4300]
+          "lines": [4318, 4347]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25416,7 +25693,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4272]
+          "lines": [4319]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25426,7 +25703,7 @@
           "roles": ["status"],
           "types": [],
           "states": [],
-          "lines": [4283]
+          "lines": [4330]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25436,7 +25713,7 @@
           "roles": [],
           "types": ["button"],
           "states": ["disabled"],
-          "lines": [4301]
+          "lines": [4348]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25446,7 +25723,7 @@
           "roles": ["group"],
           "types": [],
           "states": [],
-          "lines": [4312]
+          "lines": [4359]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25456,7 +25733,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4318]
+          "lines": [4365]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25466,7 +25743,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4327]
+          "lines": [4374]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25476,7 +25753,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4332]
+          "lines": [4379]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25486,7 +25763,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4338]
+          "lines": [4385]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25496,7 +25773,7 @@
           "roles": ["img"],
           "types": [],
           "states": [],
-          "lines": [4346]
+          "lines": [4393]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25506,7 +25783,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4351]
+          "lines": [4398]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25516,7 +25793,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4352]
+          "lines": [4399]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25526,7 +25803,7 @@
           "roles": [],
           "types": [],
           "states": ["readOnly"],
-          "lines": [4358]
+          "lines": [4405]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25536,7 +25813,7 @@
           "roles": [],
           "types": ["button"],
           "states": [],
-          "lines": [4370]
+          "lines": [4417]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25546,7 +25823,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4377]
+          "lines": [4424]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25556,7 +25833,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4378]
+          "lines": [4425]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25566,7 +25843,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4387]
+          "lines": [4434]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25576,7 +25853,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4388]
+          "lines": [4435]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25586,7 +25863,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4398]
+          "lines": [4445]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25596,7 +25873,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4402]
+          "lines": [4449]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25606,7 +25883,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4408]
+          "lines": [4455]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25616,7 +25893,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4419]
+          "lines": [4466]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25626,7 +25903,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4437]
+          "lines": [4484]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25636,7 +25913,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4438]
+          "lines": [4485]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25646,7 +25923,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4439, 4459]
+          "lines": [4486, 4506]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25656,7 +25933,7 @@
           "roles": ["status"],
           "types": [],
           "states": [],
-          "lines": [4442]
+          "lines": [4489]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25666,7 +25943,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4447]
+          "lines": [4494]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25676,7 +25953,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4450]
+          "lines": [4497]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25686,7 +25963,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4452]
+          "lines": [4499]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25696,7 +25973,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4468]
+          "lines": [4515]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25706,7 +25983,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4470]
+          "lines": [4517]
         },
         {
           "owner": "NavigationSimulationStage",
@@ -25716,7 +25993,7 @@
           "roles": [],
           "types": [],
           "states": [],
-          "lines": [4476]
+          "lines": [4523]
         }
       ]
     },

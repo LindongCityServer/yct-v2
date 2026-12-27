@@ -364,10 +364,28 @@ export interface MapSignageModuleProvenance {
   rightsConfirmed: true;
 }
 
+/** Only visible text from a known layout. Missing fields do not imply a traffic restriction. */
+export interface MapGuideSemantics {
+  straight?: string;
+  left?: string;
+  right?: string;
+  crossRoads?: string[];
+  deadEnds?: Array<'straight' | 'left' | 'right'>;
+  restrictedRoad?: string;
+  roadName?: string;
+  backRoadName?: string;
+}
+
 /** Normalized static facility identity. Never a live signal phase or a routing constraint. */
 export type MapSignageModuleSource = MapSignageModuleProvenance &
   (
-    | { moduleId: 'LDSign'; type: 'guide'; templateId: string; depth: number }
+    | {
+        moduleId: 'LDSign';
+        type: 'guide';
+        templateId: string;
+        depth: number;
+        semantics?: MapGuideSemantics;
+      }
     | {
         moduleId: 'LDSign';
         type: 'bus';
@@ -439,6 +457,8 @@ export interface MapJunctionApproach {
   roadShapeId?: string;
   /** Heading of incoming traffic toward the junction, in degrees clockwise from north. */
   headingDegrees: number;
+  /** An unsurveyed approach can bind facilities without inventing a default travel lane. */
+  lanesPending?: boolean;
   lanes: MapRoadLaneDefinition[];
 }
 
@@ -448,6 +468,8 @@ export interface MapRoadJunction {
   worldId: string;
   x: number;
   z: number;
+  /** Absolute road surface Y. Uncalibrated legacy junctions are display-only. */
+  groundY?: number;
   approaches: MapJunctionApproach[];
   status: MapSignageRecordStatus;
   createdAt: ISODateTimeString;

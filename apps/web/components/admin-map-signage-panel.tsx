@@ -8,7 +8,13 @@ import type {
   MapSpatialProfile,
 } from '@yct/contracts';
 import { getRepresentativePointMarkers } from '../lib/map-point-markers';
-import { isMapRoadGeometryMarker } from '../lib/map-road-geometry';
+import {
+  indexMapSignageRoads,
+  changedPublishedRoadBindings,
+  removeSignageBindingTarget,
+  validateMapSignageRoadBindings,
+} from '../lib/map-signage-bindings';
+import { ApproachRoadBindings, PlacementBindings } from './admin-map-signage-bindings';
 import { AdminMapSignageImport, SourceSummary } from './admin-map-signage-import';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
@@ -40,10 +46,15 @@ const emptySnapshot: MapSignageSnapshot = {
 
 export function AdminMapSignagePanel() {
   const [draft, setDraft] = useState<SignageDraft>({ snapshot: emptySnapshot, activeTab: 'signs' });
-  const [allMarkers, setMarkers] = useState<MapMarkerSnapshot['markers']>([]);
-  const markers = useMemo(() => getRepresentativePointMarkers(allMarkers), [allMarkers]);
-  const roads = useMemo(() => allMarkers.filter(isMapRoadGeometryMarker), [allMarkers]);
+  const [saved, setSaved] = useState<MapSignageSnapshot>(emptySnapshot);
+  const [allMarkers, setMarkers] = useState<MapMarkerSnapshot['markers']>();
   const [profile, setProfile] = useState<MapSpatialProfile>();
+  const [importKey, setImportKey] = useState(0);
+  const markers = useMemo(() => getRepresentativePointMarkers(allMarkers ?? []), [allMarkers]);
+  const roads = useMemo(
+    () => (allMarkers && profile ? indexMapSignageRoads(allMarkers, profile.worldId) : undefined),
+    [allMarkers, profile],
+  );
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState('正在读取方向标志和地图地点…');
   const [busy, setBusy] = useState(true);
@@ -60,7 +71,7 @@ export function AdminMapSignagePanel() {
       const [signageResponse, markerData, profileData] = await Promise.all([
         fetch(appPath('/api/admin/map/signage'), { cache: 'no-store' }),
         fetch(appPath('/api/map/markers'), { cache: 'no-store' })
-          .then((r) => r.json() as Promise<MapMarkersResponse>)
+          .then((r) => (r.ok ? (r.json() as Promise<MapMarkersResponse>) : null))
           .catch(() => null),
         fetch(appPath('/api/map/spatial-profile'), { cache: 'no-store' })
           .then((r) => (r.ok ? (r.json() as Promise<{ profile: MapSpatialProfile }>) : null))
@@ -72,9 +83,15 @@ export function AdminMapSignagePanel() {
       };
       if (!signageResponse.ok || !signage.snapshot)
         throw new Error(signage.message ?? '方向标志数据暂不可用');
+      setSaved(signage.snapshot);
       setDraft((current) => ({ ...current, snapshot: signage.snapshot! }));
-      setProfile(profileData?.profile);
-      setMarkers(markerData?.snapshot?.markers ?? []);
+      const nextProfile = profileData?.profile;
+      setProfile(
+        nextProfile?.worldId && Number.isFinite(nextProfile.defaultY) ? nextProfile : undefined,
+      );
+      const nextMarkers = markerData?.snapshot?.markers;
+      setMarkers(Array.isArray(nextMarkers) ? nextMarkers : undefined);
+      setImportKey((key) => key + 1);
       setPendingIds(new Set());
       setDirty(false);
       setLoaded(true);
@@ -150,6 +167,13 @@ export function AdminMapSignagePanel() {
   };
 
   const save = async () => {
+    const junctions = changedPublishedRoadBindings(saved, draft.snapshot);
+    if (junctions.length) {
+      if (!profile || !allMarkers)
+        return setStatus('地图数据未加载，无法核实已发布路口。请保留修改，待地图恢复后再保存。');
+      const issue = validateMapSignageRoadBindings(junctions, allMarkers, profile.worldId);
+      if (issue) return setStatus(issue);
+    }
     setBusy(true);
     setStatus('正在校验并保存方向标志数据…');
     try {
@@ -161,6 +185,7 @@ export function AdminMapSignagePanel() {
       const result = (await response.json()) as { snapshot?: MapSignageSnapshot; message?: string };
       if (!response.ok || !result.snapshot)
         throw new Error(result.message ?? '方向标志数据保存失败');
+      setSaved(result.snapshot);
       setDraft((current) => ({ ...current, snapshot: result.snapshot! }));
       setDirty(false);
       setPendingIds(new Set());
@@ -183,7 +208,8 @@ export function AdminMapSignagePanel() {
     if (!asset) return setStatus('请先上传设施图片。');
     const x = 0;
     const z = 0;
-    const groundY = profile?.defaultY ?? 64;
+    if (!profile) return setStatus('请先加载地图世界与默认高度。');
+    const groundY = profile.defaultY;
     const y = groundY + 4;
     updateSnapshot({
       placements: [
@@ -192,7 +218,7 @@ export function AdminMapSignagePanel() {
           id: createId('sign_place'),
           title: `${asset.title}摆放`,
           assetId: asset.id,
-          worldId: profile?.worldId ?? 'lindong-overworld',
+          worldId: profile.worldId,
           x,
           z,
           y,
@@ -212,13 +238,15 @@ export function AdminMapSignagePanel() {
   };
 
   const addJunction = () => {
+    if (!profile) return setStatus('请先加载地图世界与默认高度。');
     updateSnapshot({
       junctions: [
         ...draft.snapshot.junctions,
         {
           id: createId('junction'),
           title: '新建路口',
-          worldId: profile?.worldId ?? 'lindong-overworld',
+          worldId: profile.worldId,
+          groundY: profile.defaultY,
           x: 0,
           z: 0,
           status: 'draft',
@@ -227,7 +255,8 @@ export function AdminMapSignagePanel() {
               id: createId('approach'),
               roadMarkerId: '',
               headingDegrees: 0,
-              lanes: [{ id: createId('lane'), movements: ['straight'] }],
+              lanesPending: true,
+              lanes: [],
             },
           ],
           createdAt: nowIso(),
@@ -260,22 +289,27 @@ export function AdminMapSignagePanel() {
     approachIndex: number,
     patch: Partial<MapSignageSnapshot['junctions'][number]['approaches'][number]>,
   ) => {
-    setDraft((current) => ({
-      ...current,
-      snapshot: {
-        ...current.snapshot,
-        junctions: current.snapshot.junctions.map((junction, index) =>
-          index !== junctionIndex
-            ? junction
-            : {
-                ...junction,
-                approaches: junction.approaches.map((approach, itemIndex) =>
-                  itemIndex === approachIndex ? { ...approach, ...patch } : approach,
-                ),
-              },
-        ),
-      },
-    }));
+    const junction = draft.snapshot.junctions[junctionIndex];
+    if (!junction) return;
+    updateJunction(junctionIndex, {
+      approaches: junction.approaches.map((approach, itemIndex) =>
+        itemIndex === approachIndex ? { ...approach, ...patch } : approach,
+      ),
+    });
+  };
+  const removeTarget = (junctionId: string, approachId?: string) => {
+    const count = draft.snapshot.placements.filter(
+      (p) => p.junctionId === junctionId && (!approachId || p.approachId === approachId),
+    ).length;
+    const target = approachId ? '进口' : '路口';
+    const effect = approachId ? '仅解除进口关联，保留路口' : '同时解除路口和进口关联';
+    if (
+      !window.confirm(
+        `删除该${target}？${count ? `涉及 ${count} 个摆放，将${effect}，不删除摆放。` : ''}保存后生效。`,
+      )
+    )
+      return;
+    updateSnapshot(removeSignageBindingTarget(draft.snapshot, junctionId, approachId));
   };
   const updateLane = (
     junctionIndex: number,
@@ -325,6 +359,12 @@ export function AdminMapSignagePanel() {
           </Button>
         </div>
       </div>
+      {loaded && (!profile || !allMarkers) ? (
+        <p role="alert">
+          {!profile ? '地图世界和默认高度读取失败。' : '道路与地点读取失败。'}已保留原有绑定
+          ID，请刷新后再核对或发布路口。
+        </p>
+      ) : null}
       <fieldset className="admin-signage-workbench" disabled={busy || !loaded}>
         <div className="material-studio-toolbar">
           <Button
@@ -350,8 +390,9 @@ export function AdminMapSignagePanel() {
             模组离线导入
           </Button>
         </div>
-        {draft.activeTab === 'import' ? (
+        <div hidden={draft.activeTab !== 'import'}>
           <AdminMapSignageImport
+            key={importKey}
             snapshot={draft.snapshot}
             worldId={profile?.worldId ?? ''}
             onAppend={(items) => {
@@ -368,7 +409,8 @@ export function AdminMapSignagePanel() {
               setStatus(`已追加 ${items.length} 个摆放。请先保存草稿，核对后另行发布。`);
             }}
           />
-        ) : draft.activeTab === 'signs' ? (
+        </div>
+        {draft.activeTab === 'import' ? null : draft.activeTab === 'signs' ? (
           <div className="admin-map-signage-editor">
             <section className="admin-detail-card" aria-label="标志图片资产">
               <h2>标志图片资产</h2>
@@ -470,11 +512,17 @@ export function AdminMapSignagePanel() {
                 保存世界 X/Y/Z、地面
                 Y、正面朝向和实测尺寸。近景显示依赖真实摆放校准数据；不会根据车道自动生成标志。
               </p>
-              <Button type="button" onClick={addPlacement}>
+              <Button type="button" onClick={addPlacement} disabled={!profile}>
                 添加摆放实例
               </Button>
               {draft.snapshot.placements.map((placement, index) => {
                 const asset = assetsById.get(placement.assetId);
+                const points = markers.filter(
+                  (m) => (m.spatial?.worldId ?? profile?.worldId) === placement.worldId,
+                );
+                const linkedPoint = placement.markerId
+                  ? points.find((m) => m.id === placement.markerId)
+                  : undefined;
                 const set = <K extends keyof typeof placement>(
                   field: K,
                   value: (typeof placement)[K],
@@ -537,32 +585,39 @@ export function AdminMapSignagePanel() {
                           ))}
                       </select>
                     </label>
+                    <PlacementBindings
+                      placement={placement}
+                      junctions={draft.snapshot.junctions}
+                      roads={profile?.worldId === placement.worldId ? roads : undefined}
+                      onChange={(patch) => updatePlacement(index, patch)}
+                    />
                     <label>
                       关联地点（可选）
                       <select
+                        disabled={!allMarkers}
                         value={placement.markerId ?? ''}
                         onChange={(event) =>
                           set('markerId', event.currentTarget.value || undefined)
                         }
                       >
                         <option value="">不关联</option>
-                        {markers
-                          .filter(
-                            (m) => !m.spatial?.worldId || m.spatial.worldId === placement.worldId,
-                          )
-                          .map((marker) => (
-                            <option value={marker.id} key={marker.id}>
-                              {marker.label} · {marker.id}
-                            </option>
-                          ))}
+                        {placement.markerId && !linkedPoint ? (
+                          <option value={placement.markerId} disabled>
+                            原地点待核实 · {placement.markerId}
+                          </option>
+                        ) : null}
+                        {points.map((marker) => (
+                          <option value={marker.id} key={marker.id}>
+                            {marker.label} · {marker.id}
+                          </option>
+                        ))}
                       </select>
                     </label>
-                    {placement.markerId ? (
+                    {linkedPoint ? (
                       <Button
                         type="button"
                         onClick={() => {
-                          const marker = markers.find((item) => item.id === placement.markerId);
-                          if (!marker) return;
+                          const marker = linkedPoint;
                           updatePlacement(index, {
                             x: marker.geometry.coordinates[0],
                             z: marker.geometry.coordinates[1],
@@ -669,9 +724,9 @@ export function AdminMapSignagePanel() {
           <section className="admin-detail-card" aria-label="路口进口车道">
             <h2>路口进口车道分布</h2>
             <p className="muted">
-              每个进口按驾驶人视角从左至右记录车道与箭头去向。此信息目前用于管理和标志核对，不改变路线连通或转向选择。
+              按驾驶人视角从左至右登记车道。多子线道路须选定进口子线；请核对实际地面高度，区分地面道路和高架。发布后可用于导航提示，不改变路线连通或转向选择。
             </p>
-            <Button type="button" onClick={addJunction}>
+            <Button type="button" onClick={addJunction} disabled={!profile || !roads}>
               添加路口
             </Button>
             {draft.snapshot.junctions.map((junction, index) => (
@@ -685,13 +740,42 @@ export function AdminMapSignagePanel() {
                     }
                   />
                 </label>
-                <code>{junction.id}</code>
+                <code>
+                  {junction.id} · {junction.worldId}
+                </code>
+                {profile && profile.worldId !== junction.worldId ? (
+                  <p role="alert">非当前世界，无法核对该路口的进口道路。</p>
+                ) : null}
+                {junction.groundY === undefined ? (
+                  <p className="admin-signage-binding-note">
+                    缺少路口地面 Y，仅展示，不参与导航。请补录实测值。
+                  </p>
+                ) : null}
                 <div className="admin-map-signage-fields">
                   <Numeric
                     label="路口 X"
                     value={junction.x}
                     onChange={(value) => updateJunction(index, { x: value })}
                   />
+                  <label>
+                    路口地面 Y
+                    <input
+                      type="number"
+                      step="any"
+                      min={-4096}
+                      max={4096}
+                      placeholder="待实测"
+                      value={junction.groundY ?? ''}
+                      onChange={(event) =>
+                        updateJunction(index, {
+                          groundY:
+                            event.currentTarget.value === ''
+                              ? undefined
+                              : event.currentTarget.valueAsNumber,
+                        })
+                      }
+                    />
+                  </label>
                   <Numeric
                     label="路口 Z"
                     value={junction.z}
@@ -703,32 +787,12 @@ export function AdminMapSignagePanel() {
                     <strong>
                       进口 {approachIndex + 1}（稳定 ID {approach.id}）
                     </strong>
+                    <ApproachRoadBindings
+                      approach={approach}
+                      roads={profile?.worldId === junction.worldId ? roads : undefined}
+                      onChange={(patch) => updateApproach(index, approachIndex, patch)}
+                    />
                     <div className="admin-map-signage-fields">
-                      <label>
-                        道路
-                        <select
-                          value={approach.roadMarkerId}
-                          onChange={(event) =>
-                            updateApproach(index, approachIndex, {
-                              roadMarkerId: event.currentTarget.value,
-                              roadShapeId: undefined,
-                            })
-                          }
-                        >
-                          <option value="">选择道路</option>
-                          {roads
-                            .filter(
-                              (marker) =>
-                                !marker.spatial?.worldId ||
-                                marker.spatial.worldId === junction.worldId,
-                            )
-                            .map((marker) => (
-                              <option key={marker.id} value={marker.id}>
-                                {marker.label} · {marker.id}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
                       <Numeric
                         label="驶向路口的方向（北起顺时针）"
                         value={approach.headingDegrees}
@@ -739,6 +803,9 @@ export function AdminMapSignagePanel() {
                         }
                       />
                     </div>
+                    {approach.lanesPending ? (
+                      <p className="muted">车道待核实。可以先发布信号灯和指路牌，不会推荐车道。</p>
+                    ) : null}
                     {approach.lanes.map((lane, laneIndex) => (
                       <div className="admin-map-signage-lane" key={lane.id}>
                         <strong>车道 {laneIndex + 1}（左至右）</strong>
@@ -810,6 +877,7 @@ export function AdminMapSignagePanel() {
                           type="button"
                           onClick={() =>
                             updateApproach(index, approachIndex, {
+                              lanesPending: approach.lanes.length === 1 || undefined,
                               lanes: approach.lanes.filter((_, current) => current !== laneIndex),
                             })
                           }
@@ -820,8 +888,10 @@ export function AdminMapSignagePanel() {
                     ))}
                     <Button
                       type="button"
+                      disabled={approach.lanes.length >= 16}
                       onClick={() =>
                         updateApproach(index, approachIndex, {
+                          lanesPending: undefined,
                           lanes: [
                             ...approach.lanes,
                             { id: createId('lane'), movements: ['straight'] },
@@ -829,17 +899,17 @@ export function AdminMapSignagePanel() {
                         })
                       }
                     >
-                      向最右侧添加车道
+                      {approach.lanesPending ? '登记第一条车道' : '向最右侧添加车道'}
                     </Button>
                     <Button
                       type="button"
-                      onClick={() =>
-                        updateJunction(index, {
-                          approaches: junction.approaches.filter(
-                            (_, current) => current !== approachIndex,
-                          ),
-                        })
+                      disabled={junction.approaches.length === 1}
+                      title={
+                        junction.approaches.length === 1
+                          ? '路口至少保留一个进口，如不再使用请删除路口。'
+                          : undefined
                       }
+                      onClick={() => removeTarget(junction.id, approach.id)}
                     >
                       删除进口
                     </Button>
@@ -847,6 +917,7 @@ export function AdminMapSignagePanel() {
                 ))}
                 <Button
                   type="button"
+                  disabled={junction.approaches.length >= 8}
                   onClick={() =>
                     updateJunction(index, {
                       approaches: [
@@ -855,7 +926,8 @@ export function AdminMapSignagePanel() {
                           id: createId('approach'),
                           roadMarkerId: '',
                           headingDegrees: 0,
-                          lanes: [{ id: createId('lane'), movements: ['straight'] }],
+                          lanesPending: true,
+                          lanes: [],
                         },
                       ],
                     })
@@ -878,14 +950,7 @@ export function AdminMapSignagePanel() {
                     <option value="archived">归档</option>
                   </select>
                 </label>
-                <Button
-                  type="button"
-                  onClick={() =>
-                    updateSnapshot({
-                      junctions: draft.snapshot.junctions.filter((_, current) => current !== index),
-                    })
-                  }
-                >
+                <Button type="button" onClick={() => removeTarget(junction.id)}>
                   删除路口
                 </Button>
               </article>
