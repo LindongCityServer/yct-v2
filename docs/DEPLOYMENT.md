@@ -13,14 +13,14 @@
 3. 地图默认按 WebP、JPEG、PNG 尝试识别瓦片；若已确认静态站仅提供 WebP，可在 Web 环境设置 YCT_UNMINED_TILE_FORMAT=webp 并重启。不要在未知格式时强制指定。检查 /api/map/tile-providers 返回的模板、实际瓦片和导航路线；保留现有路口吸附容差。所有探测均失败时仍可能回退 JPEG。
 4. 线网健康报告使用单进程缓存。若 /api/transit/network-health 返回 503 且 Retry-After 为 60，检查规划地点源，60 秒后复查，勿把空结果作为正常报告。HTTP/2 属于独立运维变更，另见 NGINX_HTTP2_ALPN_RUNBOOK.md，应用包不会替换生产站点配置。
 5. QQ 提醒与快速绑定均可保持关闭。若需提醒，先更新机器人，再更新 Web，按下文验证。快速绑定须先按机器人 README 的要求完成真实私聊和群聊映射核验。
-6. 方向标志图片上传单文件上限 8MB，multipart 编码后略大。Nginx 默认 `client_max_body_size 1m` 会在进入应用前直接返回 413，必须按 `deploy/nginx/yct-root-locations.conf` 里的 `location = /api/admin/map/signage/upload`（`client_max_body_size 12m`）合入站点配置，然后 `nginx -t && nginx -s reload`。验收命令（不带管理凭据应返回 401，说明已到达应用层；返回 413 表示限制还没放开）：
+6. 方向标志图片上传单文件上限 8MB，multipart 编码后略大。Nginx 默认 `client_max_body_size 1m` 会在进入应用前直接返回 413，必须按 `deploy/nginx/yct-root-locations.conf` 里的上传 location（`client_max_body_size 12m`，覆盖 `/api/admin/map/signage/upload` 的尾斜杠写法与 `/v2` 子路径）合入站点配置，然后 `nginx -t && nginx -s reload`。Web 必须单实例部署：撤发布靠进程内快照缓存失效立即生效，多实例下其它实例最多延迟 5s（缓存 TTL）才停止返回已撤下的图片。验收命令（不带管理凭据应返回 401，说明已到达应用层；返回 413 表示限制还没放开）：
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://yct.shangxiaoguan.top/api/admin/map/signage/upload \
   -F title=验收 -F kind=place_direction -F 'file=@fixture.png;type=image/png'
 ```
 
-拿到管理凭据后，用 8MB 以内的真实图片再上传一次，应返回 201，且返回的 `imageUrl` 形如 `/api/map/signage-images/<sha256 前 24 位>.png`。
+拿到管理凭据后，用 8MB 以内的真实图片再上传一次，应返回 201，且返回的 `imageUrl` 形如 `/api/map/signage-images/<sha256 前 24 位>.png`。边界再用 9MB 图片验一次：应返回 400（`invalid_signage_image`，应用层拒绝），而不是 413 或 500——返回 413 说明 Nginx 限制仍是默认值，返回 500 说明大小校验被绕过。
 
 ## 构建产物在哪里
 

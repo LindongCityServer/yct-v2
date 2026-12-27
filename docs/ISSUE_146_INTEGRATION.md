@@ -46,7 +46,7 @@ node scripts/checks/verify-poi-subshape-browser.cjs
 ## 本轮验证结果
 
 - 全仓 `pnpm typecheck` 通过。
-- `pnpm poi:shapes:check` 的 67 项检查通过，涵盖子形状、道路图、代表点消费者、旧道路聚合、v1 兼容和线路编辑器。
+- `pnpm poi:shapes:check` 的 68 项检查通过，涵盖子形状、道路图、代表点消费者、旧道路聚合、v1 兼容和线路编辑器。
 - 体块、区域、真实道路、路线评分与导航联合检查 95 项通过，包含 14 组既有真实起终点距离及等价几何升级一致性。
 - 地图道路接入、可视化道路接入的 5 项检查和挤出检查通过。
 - `pnpm --filter @yct/web build` 完整通过，包括编译、类型、59 个静态页面生成和构建追踪。
