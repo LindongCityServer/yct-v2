@@ -55,7 +55,7 @@
   padding: 12px;
   border: 1px solid var(--yct-color-border);
   border-radius: 12px;
-  background: var(--yct-color-surface-subtle);
+  background: var(--yct-color-surface-muted);
 }
 .admin-map-signage-record img {
   max-width: 240px;

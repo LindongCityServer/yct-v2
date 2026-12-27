@@ -12,6 +12,7 @@ import type { MapSignageUpdateInput } from '@yct/schemas';
 import { mapSignageSnapshotSchema, moduleAssetKind } from '@yct/schemas';
 import { isDeepStrictEqual } from 'node:util';
 import { readRuntimeConfig } from './runtime-config';
+import { createTimedCache } from './server-cache';
 
 export type MapSignageWriteResult =
   | { ok: true; snapshot: MapSignageSnapshot }
@@ -42,6 +43,24 @@ export async function readMapSignageSnapshot(): Promise<MapSignageSnapshot> {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
     return { ...emptyMapSignageSnapshot };
   }
+}
+
+/**
+ * 图片等只读热路径的进程内 TTL（兜底）。
+ * 每次请求全量读文件 + `JSON.parse` + Zod 校验代价约为命中缓存的 10 倍，因此单独缓存。
+ * 失效方式：1. 同进程经仓储写入会立即清空；2. 跨进程写入最迟 5 秒自动过期。
+ * 写路径必须继续使用 `readMapSignageSnapshot()`，不能读缓存做修订号比较。
+ */
+export const mapSignageSnapshotCacheTtlMs = 5_000;
+
+const cachedSnapshot = createTimedCache<MapSignageSnapshot>(mapSignageSnapshotCacheTtlMs);
+
+export async function readCachedMapSignageSnapshot(): Promise<MapSignageSnapshot> {
+  return cachedSnapshot.read(`${resolveStorePath()}:${inMemoryRevision}`, readMapSignageSnapshot);
+}
+
+export function clearMapSignageSnapshotCache(): void {
+  cachedSnapshot.clear();
 }
 
 // Serialize uploads and compare-and-swap saves within this server process.
@@ -287,6 +306,7 @@ async function writeSnapshot(snapshot: MapSignageSnapshot): Promise<void> {
   await writeFile(temporaryPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
   await rename(temporaryPath, filePath);
   inMemoryRevision = snapshot.revision;
+  clearMapSignageSnapshotCache();
 }
 
 function resolveStorePath(): string {
