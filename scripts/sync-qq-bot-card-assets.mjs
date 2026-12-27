@@ -25,6 +25,7 @@ for (const [from, to] of copies) {
 
 for (const name of await readdir(join(source, 'public', 'card-templates'))) {
   await cp(join(source, 'public', 'card-templates', name), join(target, 'card-templates', name), {
+    recursive: true, // train-liveries/ 存放车型 SVG。
     force: true,
   });
 }

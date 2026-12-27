@@ -66,6 +66,10 @@ $required = @(
   (Join-Path $staging 'QQ_BOT_OPS_REMINDER.md'),
   (Join-Path $staging 'QQ_BOT_ADMIN_ACTIVITY.md')
 )
+$liveryDir = 'card-templates\train-liveries'
+foreach ($icon in Get-ChildItem -LiteralPath (Join-Path $root "apps\web\public\$liveryDir") -Filter '*.svg' -File) {
+  $required += Join-Path $staging "assets\$liveryDir\$($icon.Name)"
+}
 foreach ($path in $required) {
   if (-not (Test-Path -LiteralPath $path)) {
     throw "部署包缺少必要文件：$path"

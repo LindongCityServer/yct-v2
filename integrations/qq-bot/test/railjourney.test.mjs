@@ -338,6 +338,7 @@ test('行程卡：显示车型百科封面（按车型匹配，不按车组号�
   assert.match(result.card.imageCredit ?? '', /N509FZ/u);
   assert.match(result.card.imageCredit ?? '', /CC BY-SA 4\.0/u);
   assert.match(result.card.imageCaption ?? '', /复兴号CR400BF型电力动车组/u);
+  assert.equal(result.card.liveryId, 'CR400BF');
 });
 
 test('漫游介绍：解释玩法、指令和计分公式', async () => {

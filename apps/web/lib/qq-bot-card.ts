@@ -169,8 +169,9 @@ export interface FortuneCard {
   footer?: string;
 }
 
-/** 标题图标块：车身底色 + 底部涂装色带 + 车头图标，车次 / 车组卡共用。 */
+/** 车次 / 车组卡共用：优先本地车型 SVG，其次用色板绘制。 */
 export interface LiveryIconTile {
+  liveryId?: string;
   tile: string;
   band: string;
   glyph: string;
@@ -470,6 +471,8 @@ export interface TrainCard {
   eyebrow?: string;
   /** 卡片底色（浅色晕染/名次圆点等）用的主题色；缺省取 band，band 为纯黑时取 tile。 */
   color?: string;
+  /** 标题图标的本地车型资源标识，不接收外部路径或 SVG 内容。 */
+  liveryId?: string;
   /** 车型图标块的底色（车身主色）。 */
   tile?: string;
   /** 图标块底部的裙边/色带颜色（涂装腰线）。 */
@@ -1161,6 +1164,7 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         tile: normalizeColor(card.tile ?? card.color),
         band: normalizeColor(card.band ?? card.tile ?? card.color),
         glyph: normalizeColor(card.glyph ?? '#FFFFFF'),
+        liveryId: normalizeLiveryId(card.liveryId),
         icon: liveryIconPaths24[iconName] ? iconName : 'directions_railway',
         imageDataUri: normalizeInlineImage(card.imageDataUri),
         imageCredit: cleanText(card.imageCredit, 60),
@@ -2819,7 +2823,7 @@ function buildTrainCard(card: TrainCard): string {
     height,
     color,
     icon: 'train',
-    iconTile: { tile, band, glyph, icon },
+    iconTile: { tile, band, glyph, icon, liveryId: card.liveryId },
     title: card.title,
     eyebrow: card.eyebrow || '车次时刻',
     footer: card.footer || '由雨城通生成',
@@ -3971,8 +3975,8 @@ function buildFrame(input: {
   height: number;
   color: string;
   icon: string;
-  /** 车次卡等自定义车头图标块：底色 + 底部色带 + 图标颜色 + 24 单位图标名。 */
-  iconTile?: { tile: string; band: string; glyph: string; icon: string };
+  /** 车次、车组与漫游共用的标题图标。 */
+  iconTile?: LiveryIconTile;
   /** 有 POI 自己的图标时替代 Material Symbol。 */
   iconDataUri?: string;
   title: string;
@@ -4141,7 +4145,7 @@ function toView(card: QqBotCard): CardView {
 
 function renderHeader(header: {
   icon: string;
-  iconTile?: { tile: string; band: string; glyph: string; icon: string };
+  iconTile?: LiveryIconTile;
   iconDataUri?: string;
   title: string;
   eyebrow: string;
@@ -4165,16 +4169,48 @@ function renderHeader(header: {
   ].join('');
 }
 
-/** 车头图标块：圆角车身底色 + 底部涂装色带 + 24 单位车头图标。 */
-function renderLiveryIconTile(input: {
-  x: number;
-  y: number;
-  size: number;
-  tile: string;
-  band: string;
-  glyph: string;
-  icon: string;
-}): string {
+// 入口也接受未经过 normalizeCard 的本地卡片，所以读文件前必须重新校验标识。
+const liveryIds = new Set([
+  'CR450AF',
+  'CR450BF',
+  'CR400AF',
+  'CR400AF-Z',
+  'CR400BF',
+  'CR400BF-Z',
+  'CR400BF-C-5162',
+  'CR400BF-Z-0524',
+  'CR300AF',
+  'CR300BF',
+  'CRH380',
+  'CRH380A-MTR',
+  'CRH1',
+  'CRH2A',
+  'CRH6',
+  'CJ1',
+  'CR220J',
+  'CR200J',
+  'CR200JS',
+  'CR200J-C',
+  'CR200J3-B',
+  'LCR200J3-B',
+  '25T',
+  '25K',
+  '25G',
+  '25B',
+]);
+
+function normalizeLiveryId(value: unknown): string | undefined {
+  return typeof value === 'string' && liveryIds.has(value) ? value : undefined;
+}
+
+function renderLiveryIconTile(
+  input: LiveryIconTile & { x: number; y: number; size: number },
+): string {
+  const id = normalizeLiveryId(input.liveryId);
+  const svg = id && getCardTemplateDataUri(`train-liveries/${id}.svg`);
+  if (svg) {
+    return `<image x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" href="${svg}"/>`;
+  }
   // 底部色带收细，让圆角把色带两端带出弧度；半径略放大，车身块更接近 App 图标。
   const bandHeight = Math.max(7, Math.round(input.size * 0.09));
   const radius = Math.round(input.size * 0.18);
@@ -5038,7 +5074,9 @@ function normalizeLiveryIconTile(value: unknown): LiveryIconTile | undefined {
   }
   const tile = value as Record<string, unknown>;
   const icon = cleanText(tile.icon, 32);
+  const liveryId = normalizeLiveryId(tile.liveryId);
   return {
+    ...(liveryId ? { liveryId } : {}),
     tile: normalizeColor(tile.tile),
     band: normalizeColor(tile.band),
     glyph: normalizeColor(tile.glyph),

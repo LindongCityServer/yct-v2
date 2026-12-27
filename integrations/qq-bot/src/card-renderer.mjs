@@ -632,6 +632,7 @@ function normalizeCard(input) {
         tile: normalizeColor(card.tile ?? card.color),
         band: normalizeColor(card.band ?? card.tile ?? card.color),
         glyph: normalizeColor(card.glyph ?? "#FFFFFF"),
+        liveryId: normalizeLiveryId(card.liveryId),
         icon: liveryIconPaths24[iconName] ? iconName : "directions_railway",
         imageDataUri: normalizeInlineImage(card.imageDataUri),
         imageCredit: cleanText(card.imageCredit, 60),
@@ -1910,7 +1911,7 @@ function buildTrainCard(card) {
     height,
     color,
     icon: "train",
-    iconTile: { tile, band, glyph, icon },
+    iconTile: { tile, band, glyph, icon, liveryId: card.liveryId },
     title: card.title,
     eyebrow: card.eyebrow || "\u8F66\u6B21\u65F6\u523B",
     footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
@@ -2975,7 +2976,43 @@ function renderHeader(header) {
     `<text x="152" y="108" font-size="14" font-weight="600" fill="${colors.textMuted}">${escapeXml(clipTextKeepingTail(header.eyebrow, 528, 14))}</text>`
   ].join("");
 }
+var liveryIds = /* @__PURE__ */ new Set([
+  "CR450AF",
+  "CR450BF",
+  "CR400AF",
+  "CR400AF-Z",
+  "CR400BF",
+  "CR400BF-Z",
+  "CR400BF-C-5162",
+  "CR400BF-Z-0524",
+  "CR300AF",
+  "CR300BF",
+  "CRH380",
+  "CRH380A-MTR",
+  "CRH1",
+  "CRH2A",
+  "CRH6",
+  "CJ1",
+  "CR220J",
+  "CR200J",
+  "CR200JS",
+  "CR200J-C",
+  "CR200J3-B",
+  "LCR200J3-B",
+  "25T",
+  "25K",
+  "25G",
+  "25B"
+]);
+function normalizeLiveryId(value) {
+  return typeof value === "string" && liveryIds.has(value) ? value : void 0;
+}
 function renderLiveryIconTile(input) {
+  const id = normalizeLiveryId(input.liveryId);
+  const svg = id && getCardTemplateDataUri(`train-liveries/${id}.svg`);
+  if (svg) {
+    return `<image x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" href="${svg}"/>`;
+  }
   const bandHeight = Math.max(7, Math.round(input.size * 0.09));
   const radius = Math.round(input.size * 0.18);
   const iconSize = Math.round(input.size * 0.54);
@@ -3638,7 +3675,9 @@ function normalizeLiveryIconTile(value) {
   }
   const tile = value;
   const icon = cleanText(tile.icon, 32);
+  const liveryId = normalizeLiveryId(tile.liveryId);
   return {
+    ...liveryId ? { liveryId } : {},
     tile: normalizeColor(tile.tile),
     band: normalizeColor(tile.band),
     glyph: normalizeColor(tile.glyph),

@@ -1499,11 +1499,7 @@ async function buildStatusCard(journey, nowMs, mediaOptions = {}) {
       type: 'train',
       title,
       eyebrow: `当前车次 ${journey.current.trainCode} · 铁路漫游 · 基地 ${journey.baseCity}`,
-      color: livery.color,
-      tile: livery.tile,
-      band: livery.band,
-      glyph: livery.glyph,
-      icon: livery.icon,
+      ...livery,
       ...(trainMedia?.imageDataUri
         ? {
             imageDataUri: trainMedia.imageDataUri,

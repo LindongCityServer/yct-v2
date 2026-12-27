@@ -1158,7 +1158,7 @@ test('车次卡片涂装色板按车型系列优先、字头兜底', async () =>
       tint: '#12a719',
     },
     {
-      car: 'CR200J3-B',
+      car: 'LCR200J3-B',
       code: 'D87',
       tile: '#f4f4f4',
       band: '#ce1126',
@@ -1306,7 +1306,43 @@ test('车次卡片涂装色板按车型系列优先、字头兜底', async () =>
     assert.equal(result.card?.glyph, item.glyph, label);
     assert.equal(result.card?.icon, item.icon, label);
     assert.equal(result.card?.color, item.tint, label);
+    if (item.car === 'LCR200J3-B') assert.equal(result.card.liveryId, 'LCR200J3-B');
   }
+});
+
+test('车组卡片：只有配属、暂无担当时仍按完整车组号选图', async () => {
+  const id = 'CR200J3-B-4005';
+  const { fetchImpl } = makeFetch([
+    ['api/query?keyword=', { data: [] }],
+    ['api/car/query', { data: [{ id, model: 'CR200J3-B' }] }],
+  ]);
+  const result = await runRailway(`/车组 ${id}`, {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.match(result.reply, /近期暂无担当记录/u);
+  assert.equal(result.card?.iconTile?.liveryId, 'CR200J3-B');
+});
+
+test('车组卡片：没有专图时取最近一次担当的车次字头', async () => {
+  const id = 'CRH2B-2461';
+  const { fetchImpl } = makeFetch([
+    [
+      'api/query?keyword=',
+      {
+        data: [
+          { runDate: '2026-11-29', trainCode: [id], trainNum: 'C1' },
+          { runDate: '2026-11-30', trainCode: [id], trainNum: 'S1' },
+        ],
+      },
+    ],
+    ['api/car/query', { data: [{ id, model: 'CRH2B' }] }],
+  ]);
+  const result = await runRailway(`/车组 ${id}`, {
+    fetchImpl,
+    config: { railway: { enabled: true, provider: 'railgo' } },
+  });
+  assert.equal(result.card?.iconTile?.liveryId, 'CRH6');
 });
 
 test('车组卡片：冬奥 5162 使用瑞雪迎春涂装', async () => {
@@ -1344,6 +1380,7 @@ test('车组卡片：冬奥 5162 使用瑞雪迎春涂装', async () => {
   // 同型 5144/5145 仍是金凤凰，5162 用冬奥「瑞雪迎春」冰蓝色带。
   assert.equal(result.card?.color, '#4fa8d8');
   assert.deepEqual(result.card?.iconTile, {
+    liveryId: 'CR400BF-C-5162',
     tile: '#f4f4f4',
     band: '#4fa8d8',
     glyph: '#1f6fa8',
@@ -1378,6 +1415,7 @@ test('车组卡片：亚运 0524 使用虹韵紫涂装', async () => {
   assert.equal(result.handled, true);
   assert.equal(result.card?.color, '#5e3a8c');
   assert.deepEqual(result.card?.iconTile, {
+    liveryId: 'CR400BF-Z-0524',
     tile: '#7b4fa8',
     band: '#5e3a8c',
     glyph: '#ffffff',
@@ -1412,6 +1450,7 @@ test('车组卡片：动感号 0251 使用银色红橙涂装', async () => {
   assert.equal(result.handled, true);
   assert.equal(result.card?.color, '#e4572e');
   assert.deepEqual(result.card?.iconTile, {
+    liveryId: 'CRH380A-MTR',
     tile: '#d9dde0',
     band: '#e4572e',
     glyph: '#000000',
@@ -1419,7 +1458,7 @@ test('车组卡片：动感号 0251 使用银色红橙涂装', async () => {
   });
 });
 
-test('车组卡片标题图标沿用车辆涂装色块', async () => {
+test('车组卡片标题图标使用车型 SVG 并保留回退色板', async () => {
   const emuRows = {
     data: [
       {
@@ -1446,8 +1485,9 @@ test('车组卡片标题图标沿用车辆涂装色块', async () => {
     config: { railway: { enabled: true, provider: 'railgo' } },
   });
   assert.equal(result.card?.type, 'action');
-  // 与 /车次 卡片一致：白底 + 金裙 + 黑色车头，而不是纯金色 Material 图标。
+  // CR400BF-A 与普通 CR400BF 共用金凤凰图标。
   assert.deepEqual(result.card?.iconTile, {
+    liveryId: 'CR400BF',
     tile: '#f4f4f4',
     band: '#ac710a',
     glyph: '#000000',
@@ -1650,6 +1690,7 @@ test('车次卡：最新车组是冬奥 5162 时用特殊涂装', async () => {
   assert.equal(result.handled, true);
   assert.ok(result.card.meta.includes('车底 CR400BF-C-5162'));
   // 5162 是冬奥「瑞雪迎春」，色带应为冰蓝而不是金凤凰
+  assert.equal(result.card.liveryId, 'CR400BF-C-5162');
   assert.equal(result.card.color, '#4fa8d8');
   assert.equal(result.card.tile, '#f4f4f4');
 });
