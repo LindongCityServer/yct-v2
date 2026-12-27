@@ -9,9 +9,11 @@
 
 <!-- changelog:unreleased:start -->
 
-区间：2026-12-20T06:57:20.139Z → 当前时间；已合并 PR 0 个。
+区间：2026-12-20T06:57:20.139Z → 当前时间；已合并 PR 1 个。
 
-本区间无经 PR 合并的改动（直接推送到 main 的提交按体例不收录）。
+### 修复
+
+- 同步控件清单以恢复构建门禁（[#174](https://github.com/LindongCityServer/yct-v2/pull/174)，@WangKai-878787）
 
 <!-- changelog:unreleased:end -->
 
