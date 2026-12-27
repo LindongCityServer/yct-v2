@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import sharp from 'sharp';
 import {
   buildContentImageSrcSet,
   buildContentImageVariantSrc,
@@ -120,19 +121,40 @@ test('变体目录没有未被 manifest 引用的过期文件', async () => {
 
 test('已知封面生成升序 srcSet，且 src 取最小前景档', () => {
   const source = Object.keys(manifest.sources)[0];
+  const sourceWidth = manifest.sources[source].width ?? Number.POSITIVE_INFINITY;
+  // 超过源图宽度的档位实际就是源图宽度，描述符要去重后仍保持升序。
+  const expectedDescriptors = [...new Set(foregroundWidths.map((width) => Math.min(width, sourceWidth)))];
   const entries = resolveContentImageVariants(source, foregroundWidths, { basePath: '' });
   const srcSet = buildContentImageSrcSet(source, foregroundWidths, { basePath: '' });
 
   assert.deepEqual(
     entries.map((entry) => entry.width),
-    foregroundWidths,
-    'srcSet 档位应按升序输出',
+    expectedDescriptors,
+    'srcSet 档位应按升序输出且为实际像素',
   );
   assert.ok(srcSet, '已知封面应生成 srcSet');
-  assert.equal(srcSet.split(', ').length, foregroundWidths.length);
+  assert.equal(srcSet.split(', ').length, expectedDescriptors.length);
   assert.match(srcSet, / 160w/);
-  assert.match(srcSet, / 1440w/);
+  assert.match(srcSet, new RegExp(` ${expectedDescriptors.at(-1)}w$`));
   assert.equal(buildContentImageVariantSrc(source, 160, { basePath: '' }), entries[0].src);
+});
+
+test('srcSet 的 w 描述符与变体文件实际像素宽度一致', async () => {
+  for (const name of sources) {
+    const sourceKey = `/legacy-assets/data/content_banner/${name}`;
+    const entries = resolveContentImageVariants(sourceKey, foregroundWidths, { basePath: '' });
+    assert.ok(entries.length > 0, `${sourceKey} 应至少有一个前景变体`);
+
+    for (const entry of entries) {
+      const relative = decodeURIComponent(entry.src).replace(/^\//, '');
+      const metadata = await sharp(path.join(publicDirectory, relative)).metadata();
+      assert.equal(
+        entry.width,
+        metadata.width,
+        `${sourceKey} 的描述符 ${entry.width}w 与文件实际像素 ${metadata.width} 不一致`,
+      );
+    }
+  }
 });
 
 test('未知站内路径、远程 URL、SVG、data、优化地址与 content-assets 一律返回 undefined', () => {

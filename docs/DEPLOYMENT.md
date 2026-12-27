@@ -462,8 +462,10 @@ Invoke-WebRequest -Uri "https://yct.shangxiaoguan.top/api/health?check=$(Get-Dat
 部署包中还会附带一个现成的烟雾检查脚本，可把上面的几步合并成一次检查：
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\check-yct-web-smoke.ps1 -Origin "https://yct.shangxiaoguan.top" -BasePath "v2"
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\check-yct-web-smoke.ps1 -Origin "https://yct.shangxiaoguan.top"
 ```
+
+当前是根路径部署，`/v2` 反代 location 默认是注释状态；只有改用 `/v2` BasePath 且启用对应 location 时，才在命令后追加 `-BasePath "v2"`，避免检查前缀与实际拐点不一致。
 
 它会依次检查：
 
@@ -484,6 +486,25 @@ pnpm content:images:cache:check --base-url https://yct.shangxiaoguan.top --base-
 ```
 
 验收要求：变体 `200` 且带 `public, max-age=31536000, immutable`、不带 `Expires`；缺失变体 `404` 且 `Cache-Control: no-store`、无长缓存。除状态码与响应头外，还会把线上变体原始字节与本地工件做 SHA-256 比对并校验 WebP 魔数，确保 nginx `alias` 指向本次部署根，而不是旧目录或返回 HTML 的兜底路由。`check-yct-web-smoke.ps1` 在服务器上用 staging 里的同一份变体文件做同样的字节比对。
+
+「不带 `Expires`」的前提是变体 location 内 `expires off`（仓库自带配置已加，避免 server 级 `expires` 被继承）。若前置 CDN/反代额外注入 `Expires`，只按变体 location 的 `Cache-Control` 判定，或先关闭上游的 `expires`。
+
+### 首页封面换图流程（必须重新生成变体）
+
+直接在服务器上替换 `apps/web/public/legacy-assets/data/content_banner/` 里的原图不会生效：线上实际请求的是构建期预生成的 WebP 变体，文件名带源图内容哈希并配 `immutable` 一年缓存，旧变体与被缓存的旧图会继续命中。换图必须走完整流程：
+
+1. 把新原图放回仓库 `apps/web/public/legacy-assets/data/content_banner/`（文件名与内容项引用保持一致）。
+2. 运行 `pnpm content:images:variants`，重新生成 `apps/web/public/legacy-assets/__variants__/` 与 `apps/web/lib/data/content-image-variants.json`。
+3. 跑通 `pnpm content:images:check`，再重新打包发布（`web-build-artifact` + 部署），让新哈希文件名与新 manifest 一起上线。
+
+验证办法：`content-image-variants.json` 里该源的 `hash` 必须等于新原图 SHA-256 的前 8 位，且 `__variants__/*/... .<hash>.webp` 文件名带同一哈希：
+
+```bash
+sha256sum apps/web/public/legacy-assets/data/content_banner/yct-v2.jpg | cut -c1-8
+node -e "console.log(require('./apps/web/lib/data/content-image-variants.json').sources['/legacy-assets/data/content_banner/yct-v2.jpg'].hash)"
+```
+
+仓内原图需与生产同名文件逐字节一致，可用生产 `https://<域名>/data/content_banner/<文件名>` 与仓内文件做 SHA-256 比对确认来源。当前 `yct-v2.jpg`（237646 字节）与生产 `/data/content_banner/yct-v2.jpg` 的 SHA-256 均为 `8e963357…`，逐字节一致。
 
 ### 首页图片变体已知限制
 

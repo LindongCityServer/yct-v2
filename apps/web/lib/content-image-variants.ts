@@ -92,12 +92,27 @@ export function resolveContentImageVariants(
     .filter((width) => Number.isInteger(width) && width > 0 && width !== lqipWidth)
     .sort((left, right) => left - right);
 
-  return uniqueWidths.flatMap((width) => {
+  // 生成时用 withoutEnlargement，超过源图宽度的档位会被压到源图实际宽度；
+  // 因此 srcSet 的 w 必须写实际像素，否则浏览器会按虚高描述符选择，甚至把同一张图列成多个 w。
+  const sourceWidth = entry.width;
+  const seenWidths = new Set<number>();
+  const entries: ContentImageVariantEntry[] = [];
+
+  for (const width of uniqueWidths) {
     const variant = entry.variants[String(width)];
-    return variant
-      ? [{ width, src: toPublicUrl(variant, resolveBasePath(options)) }]
-      : [];
-  });
+    if (!variant) {
+      continue;
+    }
+
+    const actualWidth = sourceWidth ? Math.min(width, sourceWidth) : width;
+    if (seenWidths.has(actualWidth)) {
+      continue;
+    }
+    seenWidths.add(actualWidth);
+    entries.push({ width: actualWidth, src: toPublicUrl(variant, resolveBasePath(options)) });
+  }
+
+  return entries;
 }
 
 /** 首页封面的预生成 32px LQIP；没有变体时返回 undefined，由调用方回退占位接口。 */
