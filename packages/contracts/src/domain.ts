@@ -550,6 +550,10 @@ export interface TransitLineSnapshot {
   sourceId: string;
   mode: Exclude<TransportMode, 'walk'>;
   name: string;
+  /** 按原始站序运行时的环行方向；旧版公交约定顺时针为内环。 */
+  circularDirection?: 'clockwise' | 'counterclockwise';
+  /** 线路方向完整文案（非班次标签）；down 按站序，up 逆站序。 */
+  directionLabels?: { down?: string; up?: string };
   /** 运营状态与审批/发布状态正交；未设置的旧数据按 operating 解释。 */
   operationStatus?: TransitOperationStatus;
   approvalStatus?: TransitItemApprovalStatus;

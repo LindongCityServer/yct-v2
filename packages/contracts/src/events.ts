@@ -374,6 +374,7 @@ export interface TransitDataRevisionLineUpdatedPayload {
     | 'departureRules'
     | 'departureTimesByDirection'
     | 'departureRulesByDirection'
+    | 'directionLabels'
     | 'tripLabelConfigByDirection'
     | 'tripLabelsByDirection'
     | 'specialTripsByDirection'

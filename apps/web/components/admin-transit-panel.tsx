@@ -33,8 +33,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import { useI18n } from '../lib/client-i18n';
 import { selectMapTileTemplates } from '../lib/map-tile-templates';
 import { formatTransitDepartureRulesForEditor } from '../lib/transit-departure-editor';
+import { getTransitLineDirectionLabel } from '../lib/transit-line-direction';
 import {
   getTransitStationServiceModes,
   isTransitPoiMarkerCompatibleWithStation,
@@ -113,6 +115,7 @@ interface TransitLineEditorSubmitPayload {
   segmentPaths?: TransitRevisionLine['segmentPaths'];
   operator?: string;
   operatorUrl?: string;
+  directionLabels?: TransitRevisionLine['directionLabels'];
   fare?: string;
   firstBus?: string;
   lastBus?: string;
@@ -158,6 +161,7 @@ interface TransitLineRouteNodeDraft {
   direction: 'both' | 'up' | 'down';
   boundPoiMarkerId?: string;
   boundPoiLabel?: string;
+  stopDirections?: TransitRevisionLine['stops'][number]['stopDirections'];
   stopLocationRefs?: TransitLineStopLocationRef[];
 }
 
@@ -5446,6 +5450,7 @@ function TransitLineEditorDialog({
   tripLabelPools: TransitTripLabelPool[];
 }>) {
   const router = useRouter();
+  const { t } = useI18n();
   const initialMode = line?.mode ?? modeProfiles.find((profile) => profile.enabled)?.mode ?? 'bus';
   const [mode, setMode] = useState<TransitRevisionLine['mode']>(initialMode);
   const [name, setName] = useState(line?.name ?? '');
@@ -5458,6 +5463,10 @@ function TransitLineEditorDialog({
   );
   const [operator, setOperator] = useState(line?.operator ?? '');
   const [operatorUrl, setOperatorUrl] = useState(line?.operatorUrl ?? '');
+  const [directionLabels, setDirectionLabels] = useState({
+    down: line?.directionLabels?.down ?? '',
+    up: line?.directionLabels?.up ?? '',
+  });
   const [fare, setFare] = useState(line?.fare ?? '');
   const [firstBus, setFirstBus] = useState(line?.firstLastBus?.first ?? '');
   const [lastBus, setLastBus] = useState(line?.firstLastBus?.last ?? '');
@@ -5472,9 +5481,7 @@ function TransitLineEditorDialog({
   const [segmentTravelMinutes, setSegmentTravelMinutes] = useState<Record<string, string>>(() =>
     buildTransitSegmentTravelMinutesDraft(line),
   );
-  const [stopDirections, setStopDirections] = useState<
-    Record<string, { down: boolean; up: boolean }>
-  >(() => buildTransitStopDirectionsDraft(line));
+  const initialRoute = useRef({ routeNodeDrafts, segmentTravelMinutes, routeMode });
   const [operatingDateRule] = useState(line?.operatingDateRule ?? '');
   const [departureTimesDownText, setDepartureTimesDownText] = useState(
     formatTransitDepartureRulesForEditor(line, 'down'),
@@ -5538,17 +5545,18 @@ function TransitLineEditorDialog({
     return coordinatesByStationId;
   }, [mapMarkers, routeNodeDrafts, stationById]);
   const parsedStationSourceIds = parsedRoute.stationSourceIds;
-  useEffect(() => {
-    setStopDirections((current) => {
-      const next = Object.fromEntries(
-        parsedStationSourceIds.map((stationSourceId) => [
-          stationSourceId,
-          current[stationSourceId] ?? { down: true, up: true },
-        ]),
-      );
-      return JSON.stringify(current) === JSON.stringify(next) ? current : next;
-    });
-  }, [parsedStationSourceIds]);
+  const stationDrafts = routeNodeDrafts.filter((node) => node.kind === 'station');
+  const automaticDirectionLine = {
+    sourceId: line?.sourceId,
+    mode,
+    circularDirection: line?.circularDirection,
+    stationStops: stationDrafts.map((node) => ({
+      stationSourceId: node.stationSourceId.trim(),
+      stationName: stationById.get(node.stationSourceId.trim())?.name ?? '',
+      oneWay: node.direction === 'both' ? undefined : node.direction,
+      stopDirections: node.stopDirections,
+    })),
+  };
   const missingStationSourceIds = parsedStationSourceIds.filter(
     (stationSourceId) => !stationById.has(stationSourceId),
   );
@@ -5598,6 +5606,15 @@ function TransitLineEditorDialog({
       return;
     }
 
+    // 历史路径的站点节点可能与停站表不一致。未编辑路径时不要把额外节点写成停站。
+    const initial = initialRoute.current;
+    const keepHistoricalPath =
+      line &&
+      routeNodeDrafts === initial.routeNodeDrafts &&
+      segmentTravelMinutes === initial.segmentTravelMinutes &&
+      routeMode === initial.routeMode &&
+      (parsedStationSourceIds.length !== line.stationSourceIds.length ||
+        parsedStationSourceIds.some((id, index) => id !== line.stationSourceIds[index]));
     const result = await onSubmit({
       mode,
       name: name.trim(),
@@ -5605,24 +5622,26 @@ function TransitLineEditorDialog({
       color: color.trim() || undefined,
       maxCarCount: maxCarCount.trim() ? Number(maxCarCount) : undefined,
       routeMode,
-      routeNodes: parsedRoute.routeNodes,
-      stationSourceIds: parsedStationSourceIds,
-      oneWayStops: parsedRoute.oneWayStops,
-      stopDirections: parsedStationSourceIds.map((stationSourceId, index) => ({
-        stationSourceId,
-        down:
-          index === 0 || index === parsedStationSourceIds.length - 1
-            ? true
-            : (stopDirections[stationSourceId]?.down ?? true),
-        up:
-          index === 0 || index === parsedStationSourceIds.length - 1
-            ? true
-            : (stopDirections[stationSourceId]?.up ?? true),
-      })),
-      stopLocationRefs: buildTransitLineStopLocationPayload(routeNodeDrafts),
-      segmentPaths: parsedRoute.segmentPaths,
+      ...(keepHistoricalPath
+        ? { stationSourceIds: line.stationSourceIds }
+        : {
+            routeNodes: parsedRoute.routeNodes,
+            stationSourceIds: parsedStationSourceIds,
+            oneWayStops: parsedRoute.oneWayStops,
+            stopDirections: parsedStationSourceIds.map((stationSourceId, index) => ({
+              stationSourceId,
+              down: stationDrafts[index].stopDirections?.down ?? true,
+              up: stationDrafts[index].stopDirections?.up ?? true,
+            })),
+            stopLocationRefs: stationDrafts.map((node) => ({
+              stationSourceId: node.stationSourceId.trim(),
+              refs: node.stopLocationRefs ?? [],
+            })),
+            segmentPaths: parsedRoute.segmentPaths,
+          }),
       operator: operator.trim() || undefined,
       operatorUrl: operatorUrl.trim(),
+      directionLabels: { down: directionLabels.down.trim(), up: directionLabels.up.trim() },
       fare: fare.trim() || undefined,
       firstBus: firstBus.trim() || undefined,
       lastBus: lastBus.trim() || undefined,
@@ -5880,7 +5899,29 @@ function TransitLineEditorDialog({
                 placeholder="https://..."
               />
             </label>
+            {(['down', 'up'] as const).map((side) => (
+              <label key={side}>
+                <span>{side === 'down' ? '正向方向标签（下行）' : '反向方向标签（上行）'}</span>
+                <input
+                  maxLength={40}
+                  value={directionLabels[side]}
+                  placeholder={getTransitLineDirectionLabel(
+                    automaticDirectionLine,
+                    side === 'down' ? 'forward' : 'reverse',
+                    t,
+                  )}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setDirectionLabels((previous) => ({ ...previous, [side]: value }));
+                  }}
+                />
+              </label>
+            ))}
           </div>
+          <p className="muted">
+            方向标签可选，每侧最多 40 字。线路详情和路线规划将直接显示填写的文案，不再追加“方向”。
+            留空时自动显示内外环、环行正反向或终点站方向。
+          </p>
         </div>
       ) : null}
 
@@ -5999,6 +6040,8 @@ function TransitLineEditorDialog({
                             onChange={(event) =>
                               updateRouteNode(index, {
                                 stationSourceId: event.currentTarget.value,
+                                stopDirections: undefined,
+                                stopLocationRefs: undefined,
                               })
                             }
                             placeholder="选择或输入站点 sourceId"
@@ -7393,21 +7436,28 @@ function buildTransitLineRouteNodeDrafts(
   const stopByStationId = new Map(
     (line?.stops ?? []).map((stop) => [stop.stationSourceId, stop] as const),
   );
+  // 同一站多次经过的限向和停靠位置各自独立；途径点不占停站序号。
+  const stopAt = (id: string, index: number) => {
+    const stop = line?.stops[index];
+    return stop?.stationSourceId === id ? stop : stopByStationId.get(id);
+  };
   if (line?.routeNodes?.length) {
-    return line.routeNodes.map((node, index) => ({
-      id: `route-node-${node.kind}-${index}`,
-      kind: node.kind,
-      stationSourceId: node.kind === 'station' ? node.stationSourceId : '',
-      xText: node.kind === 'waypoint' ? String(node.x) : '',
-      zText: node.kind === 'waypoint' ? String(node.z) : '',
-      direction: node.direction ?? 'both',
-      boundPoiMarkerId: node.kind === 'waypoint' ? node.boundPoiMarkerId : undefined,
-      boundPoiLabel: node.kind === 'waypoint' ? node.boundPoiLabel : undefined,
-      stopLocationRefs:
-        node.kind === 'station'
-          ? stopByStationId.get(node.stationSourceId)?.stopLocationRefs
-          : undefined,
-    }));
+    let stationIndex = 0;
+    return line.routeNodes.map((node, index) => {
+      const stop = node.kind === 'station' ? stopAt(node.stationSourceId, stationIndex++) : undefined;
+      return {
+        id: `route-node-${node.kind}-${index}`,
+        kind: node.kind,
+        stationSourceId: node.kind === 'station' ? node.stationSourceId : '',
+        xText: node.kind === 'waypoint' ? String(node.x) : '',
+        zText: node.kind === 'waypoint' ? String(node.z) : '',
+        direction: stop?.oneWay ?? node.direction ?? 'both',
+        boundPoiMarkerId: node.kind === 'waypoint' ? node.boundPoiMarkerId : undefined,
+        boundPoiLabel: node.kind === 'waypoint' ? node.boundPoiLabel : undefined,
+        stopDirections: stop?.stopDirections,
+        stopLocationRefs: stop?.stopLocationRefs,
+      };
+    });
   }
 
   if (!line) {
@@ -7425,15 +7475,16 @@ function buildTransitLineRouteNodeDrafts(
   );
   const drafts: TransitLineRouteNodeDraft[] = [];
   line.stationSourceIds.forEach((stationSourceId, stationIndex) => {
-    const oneWay = stopByStationId.get(stationSourceId)?.oneWay;
+    const stop = stopAt(stationSourceId, stationIndex);
     drafts.push({
       id: `route-node-station-${stationIndex}`,
       kind: 'station',
       stationSourceId,
       xText: '',
       zText: '',
-      direction: oneWay ?? 'both',
-      stopLocationRefs: stopByStationId.get(stationSourceId)?.stopLocationRefs,
+      direction: stop?.oneWay ?? 'both',
+      stopDirections: stop?.stopDirections,
+      stopLocationRefs: stop?.stopLocationRefs,
     });
     const nextStationSourceId = line.stationSourceIds[stationIndex + 1];
     if (!nextStationSourceId) {
@@ -7454,20 +7505,6 @@ function buildTransitLineRouteNodeDrafts(
     }
   });
   return drafts;
-}
-
-function buildTransitLineStopLocationPayload(
-  drafts: TransitLineRouteNodeDraft[],
-): NonNullable<TransitLineEditorSubmitPayload['stopLocationRefs']> {
-  const refsByStationId = new Map<string, TransitLineStopLocationRef[]>();
-  for (const draft of drafts) {
-    const stationSourceId = draft.kind === 'station' ? draft.stationSourceId.trim() : '';
-    if (stationSourceId) {
-      refsByStationId.set(stationSourceId, draft.stopLocationRefs ?? []);
-    }
-  }
-
-  return Array.from(refsByStationId, ([stationSourceId, refs]) => ({ stationSourceId, refs }));
 }
 
 function parseTransitLineRouteNodeDrafts(
@@ -7603,20 +7640,6 @@ function filterTripLabelsForSchedule(
     .map(([time, label]) => [time, label.trim()] as const)
     .filter(([time, label]) => activeTimes.has(time) && Boolean(label));
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
-}
-
-function buildTransitStopDirectionsDraft(
-  line: TransitRevisionLine | undefined,
-): Record<string, { down: boolean; up: boolean }> {
-  return Object.fromEntries(
-    (line?.stops ?? []).map((stop) => [
-      stop.stationSourceId,
-      {
-        down: stop.stopDirections?.down ?? true,
-        up: stop.stopDirections?.up ?? true,
-      },
-    ]),
-  );
 }
 
 function preserveTransitSegmentOperationStatuses(

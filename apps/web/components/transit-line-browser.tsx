@@ -8,6 +8,7 @@ import { appPath } from '../lib/app-paths';
 import { Chip } from './ui/chip';
 import { useI18n, type CommonMessageKey } from '../lib/client-i18n';
 import type { TransitLineSummary, TransitModeSummary } from '../lib/legacy-transit';
+import { formatTransitLineEndpoints } from '../lib/transit-line-direction';
 import { TitleWithBreaks } from './title-with-breaks';
 
 type FallbackModeProfile = TransitModeProfile & { labelKey: CommonMessageKey };
@@ -184,9 +185,8 @@ export function TransitLineBrowser({
               <LineBadge line={line} modeProfile={modeProfileByMode.get(line.mode)} />
             </span>
             <span className="line-list-detail">
-              {line.firstStationName && line.lastStationName
-                ? `${line.firstStationName} - ${line.lastStationName}`
-                : t('lineDetail.extra.stations', { count: line.stationCount })}
+              {formatTransitLineEndpoints(line, t, ' - ') ??
+                t('lineDetail.extra.stations', { count: line.stationCount })}
               {line.stopMetadataCount > 0
                 ? ` · ${t('lineDetail.extra.stopMetadata', { count: line.stopMetadataCount })}`
                 : ''}

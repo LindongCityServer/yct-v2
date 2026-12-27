@@ -3744,22 +3744,8 @@ function buildLinePayload(
     color: /^#[0-9a-f]{6}$/iu.test(line.color ?? '') ? line.color : undefined,
     maxCarCount: line.maxCarCount,
     routeMode: line.routeMode,
-    routeNodes: line.routeNodes,
+    // 班次编辑不改路径或停站配置，避免稀疏回传把同站多次停靠的限向和站台合并。
     stationSourceIds: line.stationSourceIds,
-    oneWayStops: line.stops.flatMap((stop) =>
-      stop.oneWay ? [{ stationSourceId: stop.stationSourceId, oneWay: stop.oneWay }] : [],
-    ),
-    stopDirections: line.stops.map((stop) => ({
-      stationSourceId: stop.stationSourceId,
-      down: stop.stopDirections?.down ?? true,
-      up: stop.stopDirections?.up ?? true,
-    })),
-    stopLocationRefs: line.stops.flatMap((stop) =>
-      stop.stopLocationRefs?.length
-        ? [{ stationSourceId: stop.stationSourceId, refs: stop.stopLocationRefs }]
-        : [],
-    ),
-    segmentPaths: line.segmentPaths,
     operator: line.operator,
     fare: line.fare,
     firstBus: line.firstLastBus?.first,

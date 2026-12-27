@@ -8,6 +8,7 @@ import type {
   TransitLineRouteMode,
   TransitLineRouteNodeSnapshot,
   TransitLineSegmentPathSnapshot,
+  TransitLineSnapshot,
   TransitLineSpecialTripSnapshot,
   TransitLineStopLocationRef,
 } from '@yct/contracts';
@@ -17,7 +18,10 @@ import type { TransitTripInstance } from '../transit-realtime';
 /** 与 useI18n 的 t 结构一致，供服务端注入自己的翻译器。 */
 export type Translate = (key: CommonMessageKey, values?: Record<string, string | number>) => string;
 
-export interface TransitOverviewLine {
+export interface TransitOverviewLine extends Pick<
+  TransitLineSnapshot,
+  'circularDirection' | 'directionLabels'
+> {
   id: string;
   mode: string;
   name: string;
@@ -73,6 +77,7 @@ export interface TransitLineStopForMap {
   stopLocationRefs?: TransitLineStopLocationRef[];
   sequence: number;
   oneWay?: 'up' | 'down';
+  stopDirections?: { down: boolean; up: boolean };
   status?: string;
   travelTime?: number;
 }

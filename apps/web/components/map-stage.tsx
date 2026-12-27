@@ -132,7 +132,11 @@ import {
   type MapBrowseMode,
 } from '../lib/map-marker-presentation';
 import {
-  isTransitLineDirectionIncluded,
+  formatTransitLineEndpoints,
+  getAvailableTransitLineDirections,
+  getTransitLineDirectionLabel,
+  getTransitLineDirectionOverride,
+  getTransitLineTerminal,
   type TransitLineTravelDirection,
 } from '../lib/transit-line-direction';
 import {
@@ -149,7 +153,7 @@ import { resolveDirectionalDepartureTimes } from '../lib/transit-departure-edito
 import { createTripReminder } from '../lib/client-trip-reminders';
 import { requestConfirmation } from '../lib/client-dialog-events';
 import { resolveLegacySegmentMinutes } from '../lib/transit-segment-minutes';
-import { getTransitStopLocationMarkerIdsForDirection } from '../lib/transit-stop-location';
+import { getDirectionalLineStops } from '../lib/map-route-plan/helpers';
 import {
   buildMapMarkerSearchText,
   filterMapMarkers,
@@ -2447,10 +2451,15 @@ export function MapStage() {
   const focusedTransitLine = focusedTransitLineMarker
     ? findTransitLineByMarker(focusedTransitLineMarker, transitLineLookup)
     : undefined;
+  const focusedDirections = focusedTransitLine
+    ? getAvailableTransitLineDirections(focusedTransitLine)
+    : [];
   const focusedTransitLineDirection =
-    focusedTransitLine && transitLineDirectionSelection?.lineId === focusedTransitLine.id
+    focusedTransitLine &&
+    transitLineDirectionSelection?.lineId === focusedTransitLine.id &&
+    focusedDirections.includes(transitLineDirectionSelection.direction)
       ? transitLineDirectionSelection.direction
-      : 'forward';
+      : (focusedDirections[0] ?? 'forward');
   /**
    * 3D 线路聚焦的停站清单：直接取线路详情的 stationStops（含明确停靠 POI 绑定），
    * 让 3D 沿途车站与详情面板的站序一致，而不是按 24 格距离猜附近站点。
@@ -2502,9 +2511,7 @@ export function MapStage() {
         kind: 'line',
         title: focusedTransitLine.name,
         detail: [
-          focusedTransitLine.firstStationName && focusedTransitLine.lastStationName
-            ? `${focusedTransitLine.firstStationName} → ${focusedTransitLine.lastStationName}`
-            : undefined,
+          formatTransitLineEndpoints(focusedTransitLine, t),
           (focusedTransitLine.stationCount ?? 0) > 0
             ? `共 ${focusedTransitLine.stationCount} 站`
             : undefined,
@@ -2532,7 +2539,7 @@ export function MapStage() {
     }
 
     publishAssistantPageContext({ pathname: window.location.pathname, highlights });
-  }, [focusedMarker, focusedTransitLine, locale, markerQuery]);
+  }, [focusedMarker, focusedTransitLine, locale, markerQuery, t]);
 
   const centerableMarkerById = useMemo(
     () => new Map(centerableMarkers.map((marker) => [marker.id, marker])),
@@ -5167,12 +5174,9 @@ export function MapStage() {
     updateCursorWorld(event);
     event.currentTarget.setPointerCapture(event.pointerId);
     activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const markerId =
-      editingRouteEndpoint || poiCoordinatePickMode
-        ? undefined
-        : getPointerTargetMapMarkerId(event.target);
+    const markerId = coordinatePick ? undefined : getPointerTargetMapMarkerId(event.target);
     tapRef.current =
-      !measureMode && (editingRouteEndpoint || poiCoordinatePickMode || markerId)
+      !measureMode && (coordinatePick || markerId)
         ? {
             pointerId: event.pointerId,
             startX: event.clientX,
@@ -5251,7 +5255,7 @@ export function MapStage() {
           }, 300);
           handleMapMarkerActivate(marker);
         }
-      } else if (!wasPinching && (editingRouteEndpoint || poiCoordinatePickMode)) {
+      } else if (!wasPinching && coordinatePick) {
         const rect = event.currentTarget.getBoundingClientRect();
         const coordinates = toCoordinatePair(
           screenToWorld(
@@ -5261,11 +5265,7 @@ export function MapStage() {
             viewportSize,
           ),
         );
-        if (editingRouteEndpoint) {
-          applyRouteEndpointCoordinate(editingRouteEndpoint, coordinates);
-        } else {
-          applyPoiCoordinateFromMap(coordinates);
-        }
+        coordinatePick.onPick(coordinates);
       }
     }
 
@@ -5806,9 +5806,20 @@ export function MapStage() {
     setSelectedRouteOptionId(null);
   };
 
+  // WebGL 透视、平视和无 WebGL 的地图共用回填逻辑。投稿选点期间不改动路线草稿。
+  const coordinatePick = poiCoordinatePickMode
+    ? { mode: 'ground-only' as const, onPick: applyPoiCoordinateFromMap }
+    : editingRouteEndpoint
+      ? {
+          mode: 'marker-first' as const,
+          onPick: (coordinates: [number, number]) =>
+            applyRouteEndpointCoordinate(editingRouteEndpoint, coordinates),
+        }
+      : undefined;
+
   const handleMapMarkerActivate = (marker: CenterableMarker) => {
-    // 测量模式下 POI 与路线端点点击一律让位给准星取点，退出后自动恢复。
-    if (measureMode) {
+    // 测量和投稿选点期间不打开地图标记详情。
+    if (measureMode || poiCoordinatePickMode) {
       return;
     }
     if (editingRouteEndpoint) {
@@ -6960,6 +6971,7 @@ export function MapStage() {
             hoveredMarkerId={hoveredMarkerId}
             // 3D 渲染器接管指针事件后由它回报光标处地面坐标，HUD 的「查看坐标」chip 才能继续工作。
             onCursorWorldChange={setCursorWorld}
+            coordinatePick={coordinatePick}
             initialCenterX={mapView.centerX}
             initialCenterZ={mapView.centerZ}
             initialHeading={
@@ -8224,16 +8236,12 @@ export function MapStage() {
             <div>
               <dt>{t('map.lineDetail.stations')}</dt>
               <dd>
-                {focusedTransitLine.displayFirstStationName &&
-                focusedTransitLine.displayLastStationName
-                  ? `${focusedTransitLine.displayFirstStationName} → ${focusedTransitLine.displayLastStationName}`
-                  : focusedTransitLine.firstStationName && focusedTransitLine.lastStationName
-                    ? `${focusedTransitLine.firstStationName} → ${focusedTransitLine.lastStationName}`
-                    : t('lineDetail.extra.stations', {
-                        count:
-                          focusedTransitLine.stationStops?.length ??
-                          focusedTransitLine.stationNames.length,
-                      })}
+                {formatTransitLineEndpoints(focusedTransitLine, t) ??
+                  t('lineDetail.extra.stations', {
+                    count:
+                      focusedTransitLine.stationStops?.length ??
+                      focusedTransitLine.stationNames.length,
+                  })}
               </dd>
             </div>
           </dl>
@@ -9222,18 +9230,7 @@ function TransitLineMapDetail({
   );
   const vehicleIcon = getTransitLineModeIcon(line, modeProfiles);
   const detailColor = lineColor ?? line.color ?? 'var(--yct-color-primary)';
-  const forwardDirectionName =
-    line.displayLastStationName ??
-    line.lastStationName ??
-    line.displayStationNames?.at(-1) ??
-    line.stationNames.at(-1) ??
-    t('lineDetail.lastStation');
-  const reverseDirectionName =
-    line.displayFirstStationName ??
-    line.firstStationName ??
-    line.displayStationNames?.[0] ??
-    line.stationNames[0] ??
-    t('lineDetail.firstStation');
+  const directions = getAvailableTransitLineDirections(line);
 
   return (
     <div
@@ -9251,19 +9248,10 @@ function TransitLineMapDetail({
           ariaLabel={t('lineDetail.directionAria')}
           value={direction}
           onChange={onDirectionChange}
-          options={(
-            [
-              { value: 'forward', name: forwardDirectionName },
-              { value: 'reverse', name: reverseDirectionName },
-            ] as const
-          ).map((option) => ({
-            value: option.value,
-            label: (
-              <span className="material-interaction-label">
-                {t('lineDetail.directionTo', { station: formatMarkerDisplayName(option.name) })}
-              </span>
-            ),
-          }))}
+          options={directions.map((value) => {
+            const label = getTransitLineDirectionLabel(line, value, t);
+            return { value, label, title: label };
+          })}
         />
         {line.operationStatus === 'planned' ? (
           <p className="map-line-planned-notice" role="status">
@@ -11684,48 +11672,6 @@ function resolveTransitRealtimeSegmentMinutes(
   });
 }
 
-function getDirectionalLineStops(
-  line: TransitOverviewLine,
-  direction: TransitLineTravelDirection,
-): TransitLineStopForMap[] {
-  const sourceStops: TransitLineStopForMap[] =
-    line.stationStops && line.stationStops.length > 0
-      ? line.stationStops
-      : line.stationNames.map((stationName, sequence) => ({
-          stationName,
-          operationStatus: 'operating' as const,
-          displayStationName: line.displayStationNames?.[sequence],
-          sequence,
-        }));
-
-  const filteredStops = sourceStops
-    .filter((stop) => isTransitLineStopVisibleInDirection(stop, direction))
-    .map((stop) => {
-      const configuredLocationMarkerIds = new Set(
-        (stop.stopLocationRefs ?? []).map((ref) => ref.markerId),
-      );
-      return {
-        ...stop,
-        stationMarkerIds: [
-          ...getTransitStopLocationMarkerIdsForDirection(stop.stopLocationRefs, direction),
-          ...(stop.stationMarkerIds ?? []).filter(
-            (markerId) => !configuredLocationMarkerIds.has(markerId),
-          ),
-        ].filter((markerId, index, markerIds) => markerIds.indexOf(markerId) === index),
-      };
-    });
-
-  const sortedStops = [...filteredStops].sort((left, right) => left.sequence - right.sequence);
-  return direction === 'forward' ? sortedStops : sortedStops.reverse();
-}
-
-function isTransitLineStopVisibleInDirection(
-  stop: TransitLineStopForMap,
-  direction: TransitLineTravelDirection,
-): boolean {
-  return isTransitLineDirectionIncluded(stop.oneWay, direction);
-}
-
 function formatTransitStopOneWayLabel(
   oneWay: TransitLineStopForMap['oneWay'],
   t: Translate,
@@ -11850,9 +11796,10 @@ function TransitStationInfrastructureDetail({
     .flatMap((detail) => {
       const line = lines.find((candidate) => candidate.name === detail.lineName);
       const hasDirectionSpecificLayout = hasDirectionSpecificStationLayout(detail);
-      const directions = hasDirectionSpecificLayout
-        ? (['downwards', 'upwards'] as const)
-        : (['downwards'] as const);
+      const available = getAvailableTransitLineDirections(line ?? {}).map((value) =>
+        value === 'forward' ? ('downwards' as const) : ('upwards' as const),
+      );
+      const directions = hasDirectionSpecificLayout ? available : available.slice(0, 1);
       return directions.map((direction) => ({
         detail,
         direction,
@@ -12160,15 +12107,32 @@ function StationPlatformSchematic({
     detail,
     currentFloor,
   );
-  const firstStation = activeLine?.firstStationName ?? t('map.metroInfrastructure.upwardsTerminus');
-  const lastStation = activeLine?.lastStationName ?? t('map.metroInfrastructure.downwardsTerminus');
-  const leftDirectionStation = isTemplateFlipped ? lastStation : firstStation;
-  const rightDirectionStation = isTemplateFlipped ? firstStation : lastStation;
+  const line = activeLine ?? {};
+  const directions = getAvailableTransitLineDirections(line);
+  const platformLabel = (side: 'left' | 'right') => {
+    const direction = (side === 'left') === isTemplateFlipped ? 'forward' : 'reverse';
+    if (!directions.includes(direction)) return null;
+    const label = getTransitLineDirectionOverride(line, direction, t);
+    if (label) return side === 'left' ? `← ${label}` : `${label} →`;
+    const station =
+      getTransitLineTerminal(line, direction) ??
+      t(
+        direction === 'forward'
+          ? 'map.metroInfrastructure.downwardsTerminus'
+          : 'map.metroInfrastructure.upwardsTerminus',
+      );
+    return t(
+      side === 'left'
+        ? 'map.metroInfrastructure.towardsLeft'
+        : 'map.metroInfrastructure.towardsRight',
+      { station },
+    );
+  };
   return (
     <div className="map-metro-station-platform-schematic">
       <div className="map-metro-station-platform-direction">
-        <span>{t('map.metroInfrastructure.towardsLeft', { station: leftDirectionStation })}</span>
-        <span>{t('map.metroInfrastructure.towardsRight', { station: rightDirectionStation })}</span>
+        <span>{platformLabel('left')}</span>
+        <span>{platformLabel('right')}</span>
       </div>
       {upperFacilities.length > 0 ? (
         <StationFacilityTrack
@@ -12539,10 +12503,16 @@ function formatStationDetailTabLabel(
   if (!includeDirection) {
     return lineName;
   }
+  const travelDirection = direction === 'upwards' ? 'reverse' : 'forward';
+  const label = getTransitLineDirectionOverride(line ?? {}, travelDirection, t);
+  if (label) return `${lineName} · ${label}`;
   const terminal =
-    direction === 'upwards'
-      ? (line?.firstStationName ?? t('map.metroInfrastructure.upwardsTerminus'))
-      : (line?.lastStationName ?? t('map.metroInfrastructure.downwardsTerminus'));
+    getTransitLineTerminal(line ?? {}, travelDirection) ??
+    t(
+      direction === 'upwards'
+        ? 'map.metroInfrastructure.upwardsTerminus'
+        : 'map.metroInfrastructure.downwardsTerminus',
+    );
   return t('map.metroInfrastructure.lineTowards', { lineName, terminal });
 }
 

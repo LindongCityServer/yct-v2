@@ -873,6 +873,10 @@
   background: var(--yct-color-surface-muted);
 }
 
+.line-direction-switch button:only-child {
+  grid-column: 1 / -1;
+}
+
 .line-direction-switch button {
   min-width: 0;
   min-height: 48px;
