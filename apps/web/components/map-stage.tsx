@@ -60,7 +60,10 @@ import {
 } from '../lib/map-history';
 import { buildProgressiveImageOptimizerSrc } from '../lib/progressive-image-source';
 import { buildExploreCandidates, pickExploreCandidate } from '../lib/random-explore';
-import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import {
+  publishAdminDataChanged,
+  subscribeAdminDataChanged,
+} from '../lib/client-admin-data-events';
 import { publishAssistantPageContext } from '../lib/client-assistant-page-context';
 import { publishLoginRequiredForResponse } from '../lib/client-auth-events';
 import { publishGlobalSearchRequested } from '../lib/client-global-search-events';
@@ -266,7 +269,7 @@ import type {
   Map3DViewController,
   Map3DRoutePlanOverlay,
 } from './map-3d-scene';
-import type { MapSignageSnapshot } from '@yct/contracts';
+import type { PublicMapSignageSnapshot } from '@yct/contracts';
 import { Button, ButtonLink, IconButton } from './ui/button';
 import { EmptyState } from './ui/status';
 import { SearchField } from './ui/field';
@@ -280,7 +283,7 @@ interface MarkerResponse {
 
 interface MapSignageResponse {
   meta?: ApiMeta;
-  snapshot?: MapSignageSnapshot;
+  snapshot?: PublicMapSignageSnapshot;
 }
 
 interface PlayerLocationResponse {
@@ -1419,36 +1422,26 @@ export function MapStage() {
       setLoadStatus('loading');
 
       try {
-        const [
-          tileResult,
-          markerResult,
-          categoryResult,
-          spatialProfileResult,
-          areaResult,
-          signageResult,
-        ] = await Promise.all([
-          fetch(appPath('/api/map/tile-providers'), {
-            cache: 'no-store',
-            signal: controller.signal,
-          }),
-          fetch(appPath('/api/map/markers'), { cache: 'no-store', signal: controller.signal }),
-          fetch(appPath('/api/map/poi-categories'), {
-            cache: 'no-store',
-            signal: controller.signal,
-          }),
-          fetch(appPath('/api/map/spatial-profile'), {
-            cache: 'no-store',
-            signal: controller.signal,
-          }).catch(() => null),
-          fetch(appPath('/api/map/administrative-areas'), {
-            cache: 'no-store',
-            signal: controller.signal,
-          }).catch(() => null),
-          fetch(appPath('/api/map/signage'), {
-            cache: 'no-store',
-            signal: controller.signal,
-          }).catch(() => null),
-        ]);
+        const [tileResult, markerResult, categoryResult, spatialProfileResult, areaResult] =
+          await Promise.all([
+            fetch(appPath('/api/map/tile-providers'), {
+              cache: 'no-store',
+              signal: controller.signal,
+            }),
+            fetch(appPath('/api/map/markers'), { cache: 'no-store', signal: controller.signal }),
+            fetch(appPath('/api/map/poi-categories'), {
+              cache: 'no-store',
+              signal: controller.signal,
+            }),
+            fetch(appPath('/api/map/spatial-profile'), {
+              cache: 'no-store',
+              signal: controller.signal,
+            }).catch(() => null),
+            fetch(appPath('/api/map/administrative-areas'), {
+              cache: 'no-store',
+              signal: controller.signal,
+            }).catch(() => null),
+          ]);
 
         const tileData = (await tileResult.json()) as ApiListResponse<TileProviderDescriptor>;
         const markerData = (await markerResult.json()) as MarkerResponse;
@@ -1459,16 +1452,12 @@ export function MapStage() {
         const areaData = areaResult
           ? ((await areaResult.json().catch(() => ({}))) as AdministrativeAreaResponse)
           : {};
-        const signageData = signageResult
-          ? ((await signageResult.json().catch(() => ({}))) as MapSignageResponse)
-          : {};
 
         if (!cancelled) {
           setTileResponse(tileData);
           setMarkerResponse(
             markerResult.ok && Array.isArray(markerData.snapshot?.markers) ? markerData : null,
           );
-          setSignageResponse(signageData.snapshot ? signageData : null);
           setCategoryResponse(categoryData);
           setMapSpatialProfile(spatialProfileData.profile ?? null);
           setAdministrativeAreas(areaData.items ?? []);
@@ -3225,6 +3214,39 @@ export function MapStage() {
   );
   /** 3D 渲染器常驻挂载（平视 2D 也由它渲染），因此不再做挂载/退场切换。 */
   const map3dMounted = webglRenderAvailable;
+  // 设施快照独立加载，不让可选图层阻塞底图或 POI，也不在 2D / 历史模式预取。
+  useEffect(() => {
+    if (!map3dMounted || !map3dActive || !mapSpatialProfile?.worldId) {
+      setSignageResponse(null);
+      return;
+    }
+    let pending: AbortController | undefined;
+    const refresh = () => {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      setSignageResponse(null);
+      void fetch(appPath('/api/map/signage'), { cache: 'no-store', signal: controller.signal })
+        .then(async (response) =>
+          response.ok ? ((await response.json()) as MapSignageResponse) : null,
+        )
+        .then((data) => {
+          if (
+            !controller.signal.aborted &&
+            Array.isArray(data?.snapshot?.placements) &&
+            Array.isArray(data?.snapshot?.assets)
+          )
+            setSignageResponse(data);
+        })
+        .catch(() => undefined);
+    };
+    const unsubscribe = subscribeAdminDataChanged('map-signage', refresh);
+    refresh();
+    return () => {
+      unsubscribe();
+      pending?.abort();
+    };
+  }, [map3dMounted, map3dActive, mapSpatialProfile?.worldId, exploreReload]);
   // 测量工具暂只支持俯视 2D（3D 渲染器的平视模式）；切到 3D 透视时自动退出测量。
   useEffect(() => {
     if (map3dActive && measureMode) {
@@ -7049,6 +7071,7 @@ export function MapStage() {
                 ? null
                 : (signageResponse?.snapshot ?? null)
             }
+            signageWorldId={mapSpatialProfile?.worldId}
             onClose={() => {
               setMap3dEnabled(false);
               setMap3dSuppressed(true);

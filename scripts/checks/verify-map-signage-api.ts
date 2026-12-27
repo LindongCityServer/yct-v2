@@ -16,7 +16,6 @@ import {
 import {
   emptyMapSignageSnapshot,
   filterPublishedMapSignageSnapshot,
-  replaceMapSignageSnapshot,
   resolveMapSignageWriteResult,
 } from '../../apps/web/lib/map-signage-store';
 
@@ -118,11 +117,11 @@ test('update schema does not accept client-created timestamps or trusted image m
       placements: [],
       junctions: [],
     }).success,
-    true,
+    false,
   );
   const parsed = mapSignageUpdateSchema.safeParse({
     baseRevision: 0,
-    assets: [{ ...draftAsset, createdAt: now }],
+    assets: [{ ...draftAsset, id: 'asset-1', createdAt: now }],
     placements: [],
     junctions: [],
   });
@@ -136,6 +135,8 @@ test('empty snapshot schema is explicit and the shared empty value is stable', (
   assert.equal(mapSignageSnapshotSchema.safeParse({ revision: 2 }).success, false);
 });
 
+const registered = { ...emptyMapSignageSnapshot, assets: [{ ...draftAsset, ...stamp('asset-1') }] };
+
 test('placement references require a known asset, junction, and approach', () => {
   const input = {
     baseRevision: 0,
@@ -144,7 +145,7 @@ test('placement references require a known asset, junction, and approach', () =>
     junctions: [{ ...draftJunction, id: 'junction-1' }],
   };
   const success = resolveMapSignageWriteResult({
-    current: emptyMapSignageSnapshot,
+    current: registered,
     update: input,
     actorId: 'admin-a',
     now,
@@ -156,7 +157,7 @@ test('placement references require a known asset, junction, and approach', () =>
   assert.equal(success.snapshot.placements[0]?.assetId, 'asset-1');
   assert.equal(success.snapshot.placements[0]?.approachId, 'approach_northbound');
   const wrongApproach = resolveMapSignageWriteResult({
-    current: emptyMapSignageSnapshot,
+    current: registered,
     update: { ...input, placements: [{ ...draftPlacement, approachId: 'missing' }] },
     actorId: 'admin-a',
     now,
@@ -164,10 +165,10 @@ test('placement references require a known asset, junction, and approach', () =>
   assert.deepEqual(wrongApproach, {
     ok: false,
     reason: 'invalid_reference',
-    snapshot: emptyMapSignageSnapshot,
+    snapshot: registered,
   });
   const wrongAsset = resolveMapSignageWriteResult({
-    current: emptyMapSignageSnapshot,
+    current: registered,
     update: { ...input, placements: [{ ...draftPlacement, assetId: 'missing' }] },
     actorId: 'admin-a',
     now,
@@ -175,7 +176,7 @@ test('placement references require a known asset, junction, and approach', () =>
   assert.deepEqual(wrongAsset, {
     ok: false,
     reason: 'invalid_reference',
-    snapshot: emptyMapSignageSnapshot,
+    snapshot: registered,
   });
 });
 
@@ -184,7 +185,7 @@ test('stale base revision is rejected before constructing or writing new records
   assert.deepEqual(
     resolveMapSignageWriteResult({
       current,
-      update: { baseRevision: 3, assets: [draftAsset], placements: [], junctions: [] },
+      update: { baseRevision: 3, assets: registered.assets, placements: [], junctions: [] },
       actorId: 'admin-a',
       now,
     }),
@@ -243,14 +244,14 @@ test('public snapshot excludes draft and archived assets and orphan placements',
   assert.equal(publicSnapshot.revision, 7);
 });
 
-test('pure update builder rejects duplicate IDs and signs referencing unpublished or missing assets', () => {
+test('pure update builder rejects duplicate IDs for an existing asset', () => {
   const duplicate = resolveMapSignageWriteResult({
-    current: emptyMapSignageSnapshot,
+    current: registered,
     update: {
       baseRevision: 0,
       assets: [
-        { ...draftAsset, id: 'asset-dup' },
-        { ...draftAsset, id: 'asset-dup' },
+        { ...draftAsset, id: 'asset-1' },
+        { ...draftAsset, id: 'asset-1' },
       ],
       placements: [],
       junctions: [],
@@ -261,20 +262,40 @@ test('pure update builder rejects duplicate IDs and signs referencing unpublishe
   assert.deepEqual(duplicate, {
     ok: false,
     reason: 'duplicate_id',
-    snapshot: emptyMapSignageSnapshot,
+    snapshot: registered,
   });
 });
 
-test('pure update builder marks newly created records draft by default and timestamps them server-side', () => {
-  const result = resolveMapSignageWriteResult({
-    current: emptyMapSignageSnapshot,
-    update: { baseRevision: 0, assets: [draftAsset], placements: [], junctions: [] },
-    actorId: 'admin-a',
-    now,
-  });
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.equal(result.snapshot.assets[0]?.status, 'draft');
-  assert.equal(result.snapshot.assets[0]?.createdAt, now);
-  assert.equal(result.snapshot.assets[0]?.updatedBy, 'admin-a');
+test('PUT cannot register an asset or replace a trusted image, and new placements start as drafts', () => {
+  const update = {
+    baseRevision: 0,
+    assets: registered.assets,
+    placements: [
+      { ...draftPlacement, status: undefined, approachId: undefined, junctionId: undefined },
+    ],
+    junctions: [],
+  };
+  const input = { current: registered, update, actorId: 'tester', now };
+  for (const change of [
+    { id: 'fake' },
+    { imageUrl: `/api/map/signage-images/${'b'.repeat(24)}.png` },
+    { sha256: 'b'.repeat(64) },
+    { kind: 'traffic_signal' as const },
+    { pixelWidth: 500 },
+    { pixelHeight: 200 },
+  ]) {
+    assert.equal(
+      resolveMapSignageWriteResult({
+        ...input,
+        update: { ...update, assets: [{ ...registered.assets[0]!, ...change }] },
+      }).ok,
+      false,
+    );
+  }
+  const result = resolveMapSignageWriteResult(input);
+  assert.ok(result.ok);
+  assert.equal(result.snapshot.placements[0]?.status, 'draft');
+  assert.equal(result.snapshot.placements[0]?.createdAt, now);
+  assert.equal(result.snapshot.placements[0]?.updatedBy, 'tester');
+  assert.deepEqual(result.snapshot.assets, registered.assets);
 });

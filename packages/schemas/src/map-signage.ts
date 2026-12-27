@@ -21,10 +21,143 @@ const imageUrlSchema = z
   .string()
   .regex(/^\/api\/map\/signage-images\/[a-f0-9]{24}\.(?:png|jpg|webp)$/);
 
+export const mapSignageKindSchema = z.enum([
+  'place_direction',
+  'exit_direction',
+  'road_guide',
+  'bus_stop',
+  'traffic_signal',
+]);
+
+export const mapSignageLicenseSchema = z.strictObject({
+  licenseName: z.string().trim().min(1).max(120),
+  licenseUrl: z
+    .string()
+    .trim()
+    .max(512)
+    .url()
+    .refine((value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && !url.username && !url.password;
+      } catch {
+        return false;
+      }
+    }),
+  attribution: z.string().trim().min(1).max(240),
+  rightsConfirmed: z.literal(true),
+});
+
+export const ldSignalDevices = [
+  'lds:round',
+  'lds:left',
+  'lds:through',
+  'lds:right',
+  'lds:uturn',
+  'lds:ped',
+  'lds:timer',
+  'lds:bike',
+  'lds:bike_left',
+  'lds:screen',
+  'lds:ped_button',
+  'lds:tram',
+  'lds:led_pole',
+  'lds:led_arm',
+  'lds:led_tile',
+  'lds:road_stud',
+  'lds:ped_column',
+] as const;
+export const ldSignalVersions = z.enum(['1.4.4', '1.6.7']);
+export const ldGuideDepth = z.literal([1, 2, 3, 8, 16]);
+export const ldBusServiceSchema = z.strictObject({
+  routeKey: z.string().regex(/^[0-9a-f]{16}$/),
+  stopIndex: z.number().int().nonnegative(),
+  origin: z.boolean(),
+});
+// LDSign 1.22.14 menu/grid: these are design sizes, not world positions.
+const guideLayouts: Record<string, readonly [number, number]> = Object.create(null);
+for (const [width, height, ids] of [
+  [1, 1, '68 36'],
+  [1, 2, 'F'],
+  [2, 1, '5 26 41'],
+  [3, 1, '6 9 10 11 37 7 AJ'],
+  [2, 3, '53 66 71'],
+  [3, 2, '69'],
+  [3, 3, '42 43 44 45 46 55 56 57 58 59 60 61 70 48 47 50'],
+  [4, 2, '54 旅2 T 33 34 35'],
+  [4, 3, '2 3 旅1 8 38 39 40 29 30 31 32'],
+  [5, 3, '24 51'],
+  [6, 3, '1 4 49 75 76'],
+  [6, 4, 'LD'],
+] as const)
+  for (const id of ids.split(' ')) guideLayouts[id] = [width, height];
+export const ldGuideLayouts = Object.freeze(guideLayouts);
+export const ldGuideTemplate = z
+  .string()
+  .refine((id) => Object.hasOwn(ldGuideLayouts, id), '不支持该 LDSign 版式');
+
+const signSource = mapSignageLicenseSchema.extend({
+  sourceRecordId: idSchema,
+  moduleId: z.literal('LDSign'),
+  moduleVersion: z.literal('1.22.14'),
+  repositoryUrl: z.literal('https://github.com/LindongCityServer/LDSign'),
+});
+export const mapSignageSourceSchema = z
+  .discriminatedUnion('type', [
+    signSource.extend({
+      type: z.literal('guide'),
+      templateId: ldGuideTemplate,
+      depth: ldGuideDepth,
+    }),
+    signSource.extend({
+      type: z.literal('bus'),
+      station: titleSchema,
+      intercity: z.boolean(),
+      services: z.array(ldBusServiceSchema).min(1).max(6),
+    }),
+    mapSignageLicenseSchema.extend({
+      sourceRecordId: idSchema,
+      moduleId: z.literal('LDSignal'),
+      moduleVersion: ldSignalVersions,
+      repositoryUrl: z.literal('https://github.com/LindongCityServer/LDSignal'),
+      type: z.literal('signal'),
+      blockId: z.enum([...ldSignalDevices, 'lds:box', 'lds:large_box', 'lds:solar']),
+      channel: z
+        .string()
+        .regex(/^[A-H]$/)
+        .optional(),
+      pole: z.number().int().min(0).max(99).optional(),
+    }),
+  ])
+  .refine(
+    (s) =>
+      s.type !== 'bus' ||
+      ((!s.intercity || s.services.length <= 2) &&
+        new Set(s.services.map((item) => item.routeKey)).size === s.services.length),
+    '公交方向重复或数量超限',
+  )
+  .refine((source) => {
+    if (source.type !== 'signal') return true;
+    const idx = ldSignalDevices.findIndex((id) => id === source.blockId);
+    if (idx < 0) return source.channel === undefined && source.pole === undefined;
+    if (idx >= 12 && (idx !== 16 || source.moduleVersion !== '1.6.7')) return false;
+    return source.channel !== undefined && source.pole !== undefined;
+  }, '信号设备版本或通道不符');
+
+export function moduleAssetKind(
+  source: NonNullable<MapDirectionSignPlacement['source']>,
+): MapDirectionSignAsset['kind'] {
+  if (source.type === 'signal') return 'traffic_signal';
+  if (source.type === 'bus') return 'bus_stop';
+  if (['33', '34', '35'].includes(source.templateId)) return 'place_direction';
+  if (['43', '45', '47', '48', '51'].includes(source.templateId)) return 'exit_direction';
+  return 'road_guide';
+}
+
 export const mapDirectionSignAssetSchema = z.object({
   id: idSchema,
   title: titleSchema,
-  kind: z.enum(['place_direction', 'exit_direction']),
+  kind: mapSignageKindSchema,
   imageUrl: imageUrlSchema,
   pixelWidth: z.number().int().min(64).max(8192),
   pixelHeight: z.number().int().min(32).max(8192),
@@ -40,6 +173,8 @@ const mapDirectionSignPlacementBaseSchema = z.object({
   id: idSchema,
   title: titleSchema,
   assetId: idSchema,
+  backAssetId: idSchema.optional(),
+  source: mapSignageSourceSchema.optional(),
   worldId: worldIdSchema,
   x: coordinateSchema,
   z: coordinateSchema,
@@ -124,7 +259,7 @@ const editableAssetSchema = mapDirectionSignAssetSchema
     updatedAt: true,
     updatedBy: true,
   })
-  .extend({ id: idSchema.optional(), status: statusSchema.optional() });
+  .extend({ status: statusSchema.optional() });
 const editablePlacementSchema = mapDirectionSignPlacementBaseSchema
   .omit({
     createdAt: true,
@@ -160,5 +295,5 @@ export type MapSignageUpdateInput = z.infer<typeof mapSignageUpdateSchema>;
 
 export const mapSignageAssetUploadSchema = z.object({
   title: titleSchema,
-  kind: z.enum(['place_direction', 'exit_direction']),
+  kind: mapSignageKindSchema,
 });

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import type { MapSignageSnapshot } from '@yct/contracts';
+import type { PublicMapSignageSnapshot } from '@yct/contracts';
 import { createApiMeta } from '../../../../lib/api-meta';
 import { getPublishedMapSignageSnapshot } from '../../../../lib/map-signage-workflow';
 
@@ -11,7 +11,7 @@ export async function GET() {
     return NextResponse.json({
       meta: createApiMeta('ready'),
       snapshot,
-    } satisfies { meta: ReturnType<typeof createApiMeta>; snapshot: MapSignageSnapshot });
+    } satisfies { meta: ReturnType<typeof createApiMeta>; snapshot: PublicMapSignageSnapshot });
   } catch {
     return NextResponse.json(
       {
@@ -21,7 +21,7 @@ export async function GET() {
           assets: [],
           placements: [],
           junctions: [],
-        } satisfies MapSignageSnapshot,
+        } satisfies PublicMapSignageSnapshot,
       },
       { status: 503 },
     );
