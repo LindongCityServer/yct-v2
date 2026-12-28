@@ -112,6 +112,8 @@ pnpm web:artifact
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/web-build-artifact.ps1 -SkipBuild -SkipStaging -ValidateOnly
 ```
 
+复用旧 staging 时注意：如果 `.deploy/web` 是在引入 `vhost\extension\yct.shangxiaoguan.top\*.conf` 与 `apps\web\lib\data\content-image-variants.json` 之前生成的，`-SkipBuild -SkipStaging -ValidateOnly` 会因缺少这些文件直接失败；先重新执行一次 staging（去掉 `-SkipStaging`），再复用。
+
 该校验会检查 staged HTML/RSC 引用的 `_next/static`、图标、manifest 和 service worker 是否存在；当脚本本次重新生成 staging 时，还会检查 `apps/web/public/sw.js` 的 `YCT_SW_VERSION` 是否已经被改写为本次构建号。当 `BasePath` 为 `/v2` 时，也会拦截没有 `/v2` 前缀的同源静态资源链接。
 
 ## 云服务器运行
@@ -264,6 +266,8 @@ pnpm web:player-locations:run
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\deploy-yct-web.ps1 -TargetRoot C:\wwwroot\yct-v2
 ```
+
+`yct-image-variants-cache.conf` 默认只启用根路径那一段 `alias`（`/v2` 段已注释）；它指向 `C:\wwwroot\yct-v2\apps\web\public\legacy-assets\__variants__\`。如果 `-TargetRoot` 不是 `C:\wwwroot\yct-v2`，部署前先同步修改这段 alias；只有 `/v2` 部署并取消注释时，才需要再改第二段。否则首页变体会全部 404。
 
 如果希望部署完成后直接启动：
 
@@ -458,8 +462,10 @@ Invoke-WebRequest -Uri "https://yct.shangxiaoguan.top/api/health?check=$(Get-Dat
 部署包中还会附带一个现成的烟雾检查脚本，可把上面的几步合并成一次检查：
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\check-yct-web-smoke.ps1 -Origin "https://yct.shangxiaoguan.top" -BasePath "v2"
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\check-yct-web-smoke.ps1 -Origin "https://yct.shangxiaoguan.top"
 ```
+
+当前是根路径部署，`/v2` 反代 location 默认是注释状态；只有改用 `/v2` BasePath 且启用对应 location 时，才在命令后追加 `-BasePath "v2"`，避免检查前缀与实际拐点不一致。
 
 它会依次检查：
 
@@ -468,6 +474,41 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\check-yct-web-smoke.ps1 -Origin 
 - `/api/map/markers`
 - `/sw.js` 的首行构建号
 - `/api/auth/ldpass/start` 的 `location` 与 `yct.ldpass_return_origin` cookie（可用 `-SkipLdpass` 跳过）
+
+发布后还必须单独验收首页图片变体缓存。该命令依赖公网域名和 nginx，不在 CI 中执行，必须显式传公网 `--base-url`：
+
+```bash
+# 根路径部署
+pnpm content:images:cache:check --base-url https://yct.shangxiaoguan.top
+
+# /v2 部署
+pnpm content:images:cache:check --base-url https://yct.shangxiaoguan.top --base-path /v2
+```
+
+验收要求：变体 `200` 且带 `public, max-age=31536000, immutable`、不带 `Expires`；缺失变体 `404` 且 `Cache-Control: no-store`、无长缓存。除状态码与响应头外，还会把线上变体原始字节与本地工件做 SHA-256 比对并校验 WebP 魔数，确保 nginx `alias` 指向本次部署根，而不是旧目录或返回 HTML 的兜底路由。`check-yct-web-smoke.ps1` 在服务器上用 staging 里的同一份变体文件做同样的字节比对。
+
+「不带 `Expires`」的前提是变体 location 内 `expires off`（仓库自带配置已加，避免 server 级 `expires` 被继承）。若前置 CDN/反代额外注入 `Expires`，只按变体 location 的 `Cache-Control` 判定，或先关闭上游的 `expires`。
+
+### 首页封面换图流程（必须重新生成变体）
+
+直接在服务器上替换 `apps/web/public/legacy-assets/data/content_banner/` 里的原图不会生效：线上实际请求的是构建期预生成的 WebP 变体，文件名带源图内容哈希并配 `immutable` 一年缓存，旧变体与被缓存的旧图会继续命中。换图必须走完整流程：
+
+1. 把新原图放回仓库 `apps/web/public/legacy-assets/data/content_banner/`（文件名与内容项引用保持一致）。
+2. 运行 `pnpm content:images:variants`，重新生成 `apps/web/public/legacy-assets/__variants__/` 与 `apps/web/lib/data/content-image-variants.json`。
+3. 跑通 `pnpm content:images:check`，再重新打包发布（`web-build-artifact` + 部署），让新哈希文件名与新 manifest 一起上线。
+
+验证办法：`content-image-variants.json` 里该源的 `hash` 必须等于新原图 SHA-256 的前 8 位，且 `__variants__/*/... .<hash>.webp` 文件名带同一哈希：
+
+```bash
+sha256sum apps/web/public/legacy-assets/data/content_banner/yct-v2.jpg | cut -c1-8
+node -e "console.log(require('./apps/web/lib/data/content-image-variants.json').sources['/legacy-assets/data/content_banner/yct-v2.jpg'].hash)"
+```
+
+仓内原图需与生产同名文件逐字节一致，可用生产 `https://<域名>/data/content_banner/<文件名>` 与仓内文件做 SHA-256 比对确认来源。当前 `yct-v2.jpg`（237646 字节）与生产 `/data/content_banner/yct-v2.jpg` 的 SHA-256 均为 `8e963357…`，逐字节一致。
+
+### 首页图片变体已知限制
+
+- `deferForeground` 下非激活轮播项只请求 32px LQIP。正常部署由构建期变体守卫保证 LQIP 存在；若该 LQIP 仍 404，非激活项不会回退整张原图，切换为激活项后直接改请求响应式变体。
 
 ### A+B 公共 AI 入口验收
 

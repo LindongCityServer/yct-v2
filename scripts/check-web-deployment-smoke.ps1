@@ -76,6 +76,18 @@ function Find-YctHeaderValue {
   return $null
 }
 
+function Get-YctStatusCode {
+  param([AllowEmptyCollection()][string[]]$HeaderLines = @())
+
+  foreach ($line in $HeaderLines) {
+    if ($line -match '^HTTP/\S+\s+(\d{3})') {
+      return [int]$Matches[1]
+    }
+  }
+
+  return 0
+}
+
 $normalizedBasePath = Normalize-YctBasePath -Value $BasePath
 $cacheBuster = Get-Date -Format "yyyyMMddHHmmss"
 $healthUrl = Join-YctUrl -OriginValue $Origin -PathValue "$normalizedBasePath/api/health?check=$cacheBuster"
@@ -89,6 +101,31 @@ $llmsUrl = Join-YctUrl -OriginValue $Origin -PathValue "$normalizedBasePath/llms
 $publicApiUrl = Join-YctUrl -OriginValue $Origin -PathValue "$normalizedBasePath/api/v1/public?check=$cacheBuster"
 $publicOpenApiUrl = Join-YctUrl -OriginValue $Origin -PathValue "$normalizedBasePath/api/v1/public/openapi?check=$cacheBuster"
 $publicMarkersUrl = Join-YctUrl -OriginValue $Origin -PathValue "$normalizedBasePath/api/v1/public/map/markers?check=$cacheBuster"
+$variantManifestPath = @(
+  (Join-Path $PSScriptRoot "apps\web\lib\data\content-image-variants.json"),
+  (Join-Path $PSScriptRoot "..\apps\web\lib\data\content-image-variants.json")
+) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $variantManifestPath) {
+  throw "Content image variant manifest is missing (checked deployment root and repository layout)."
+}
+$variantManifest = Get-Content -LiteralPath $variantManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$variantSources = @($variantManifest.sources.PSObject.Properties)
+if ($variantSources.Count -eq 0) {
+  throw "Content image variant manifest contains no sources."
+}
+$variantSource = $variantSources[0]
+$variantWidth = @("720", "768", "1440", "390") |
+  Where-Object { $variantSource.Value.variants.PSObject.Properties.Name -contains $_ } |
+  Select-Object -First 1
+if (-not $variantWidth) {
+  throw "Content image variant manifest has no expected width for $($variantSource.Name)."
+}
+$variantPath = [string]$variantSource.Value.variants.$variantWidth
+$encodedVariantPath = (($variantPath -split "/") | ForEach-Object { [Uri]::EscapeDataString($_) }) -join "/"
+$missingVariantPath = $variantPath -replace "[^/]+$", "__missing__.webp"
+$encodedMissingVariantPath = (($missingVariantPath -split "/") | ForEach-Object { [Uri]::EscapeDataString($_) }) -join "/"
+$variantUrl = Join-YctUrl -OriginValue $Origin -PathValue "$normalizedBasePath$encodedVariantPath"
+$missingVariantUrl = Join-YctUrl -OriginValue $Origin -PathValue "$normalizedBasePath$encodedMissingVariantPath"
 
 $healthResponse = Get-YctResponse -Url $healthUrl
 $healthJson = $healthResponse.Content | ConvertFrom-Json
@@ -104,6 +141,60 @@ $publicOpenApiResponse = Get-YctResponse -Url $publicOpenApiUrl
 $publicOpenApiJson = $publicOpenApiResponse.Content | ConvertFrom-Json
 $publicMarkersResponse = Get-YctResponse -Url $publicMarkersUrl
 $publicMarkersJson = $publicMarkersResponse.Content | ConvertFrom-Json
+$variantHeaderLines = @(Get-YctResponse -Url $variantUrl -AsHead) | Where-Object { $_ -is [string] }
+$variantStatus = Get-YctStatusCode -HeaderLines $variantHeaderLines
+$variantCacheControl = [string](Find-YctHeaderValue -HeaderLines $variantHeaderLines -HeaderName "cache-control")
+$variantExpires = [string](Find-YctHeaderValue -HeaderLines $variantHeaderLines -HeaderName "expires")
+$missingVariantHeaderLines = @(Get-YctResponse -Url $missingVariantUrl -AsHead) | Where-Object { $_ -is [string] }
+$missingVariantStatus = Get-YctStatusCode -HeaderLines $missingVariantHeaderLines
+$missingVariantCacheControl = [string](Find-YctHeaderValue -HeaderLines $missingVariantHeaderLines -HeaderName "cache-control")
+
+if ($variantStatus -ne 200) {
+  throw "Content image variant did not return HTTP 200 (actual: $variantStatus; url: $variantUrl)."
+}
+if ($variantCacheControl -notmatch 'max-age=31536000' -or $variantCacheControl -notmatch 'immutable') {
+  throw "Content image variant is missing immutable cache policy (actual: $variantCacheControl; url: $variantUrl)."
+}
+if ($variantExpires) {
+  throw "Content image variant must not send Expires after removing expires 1y (actual: $variantExpires; url: $variantUrl)."
+}
+if ($missingVariantStatus -ne 404) {
+  throw "Missing content image variant did not return HTTP 404 (actual: $missingVariantStatus; url: $missingVariantUrl)."
+}
+if ($missingVariantCacheControl -notmatch 'no-store') {
+  throw "Missing content image variant is missing Cache-Control: no-store (actual: $missingVariantCacheControl; url: $missingVariantUrl)."
+}
+if ($missingVariantCacheControl -match 'max-age=31536000|immutable') {
+  throw "Missing content image variant must not receive long cache policy (actual: $missingVariantCacheControl; url: $missingVariantUrl)."
+}
+
+# 校验 nginx alias 真正指向本次部署根：线上字节必须与 staging 里的同一份变体文件一致。
+# 仅看 200/缓存头会假通过（alias 指到旧目录或返回 HTML 时也可能 200），因此比对 WebP 魔数与 SHA-256。
+$stagedVariantRelative = $variantPath.TrimStart('/').Replace('/', '\')
+$stagedVariantFile = Join-Path (Join-Path $PSScriptRoot "apps\web\public") $stagedVariantRelative
+if (-not (Test-Path -LiteralPath $stagedVariantFile)) {
+  throw "Staged content image variant is missing; cannot verify nginx alias root (expected: $stagedVariantFile)."
+}
+$stagedVariantHash = (Get-FileHash -LiteralPath $stagedVariantFile -Algorithm SHA256).Hash.ToLowerInvariant()
+$tempVariantFile = [System.IO.Path]::GetTempFileName()
+try {
+  & curl.exe -sS --max-time 30 -o $tempVariantFile $variantUrl
+  if ($LASTEXITCODE -ne 0) {
+    throw "Failed to download content image variant for alias root verification (curl exit $LASTEXITCODE; url: $variantUrl)."
+  }
+  $remoteVariantBytes = [System.IO.File]::ReadAllBytes($tempVariantFile)
+  if ($remoteVariantBytes.Length -lt 12 -or
+    [System.Text.Encoding]::ASCII.GetString($remoteVariantBytes, 0, 4) -ne 'RIFF' -or
+    [System.Text.Encoding]::ASCII.GetString($remoteVariantBytes, 8, 4) -ne 'WEBP') {
+    throw "Content image variant is not a valid WebP; nginx alias likely points to the wrong deploy root (url: $variantUrl)."
+  }
+  $remoteVariantHash = (Get-FileHash -LiteralPath $tempVariantFile -Algorithm SHA256).Hash.ToLowerInvariant()
+} finally {
+  Remove-Item -LiteralPath $tempVariantFile -Force -ErrorAction SilentlyContinue
+}
+if ($remoteVariantHash -ne $stagedVariantHash) {
+  throw "Content image variant bytes do not match the staged file; nginx alias likely points to the wrong deploy root (url: $variantUrl; staged: $stagedVariantHash; remote: $remoteVariantHash)."
+}
 
 if ($robotsResponse.Content -notmatch '/api/v1/public') {
   throw "robots.txt does not advertise the versioned public API allow rule."
@@ -230,6 +321,15 @@ $result = [ordered]@{
     url = $serviceWorkerUrl
     firstLine = $serviceWorkerFirstLine
   }
+  contentVariants = [ordered]@{
+    url = $variantUrl
+    statusCode = $variantStatus
+    cacheControl = $variantCacheControl
+    expires = $variantExpires
+    missingUrl = $missingVariantUrl
+    missingStatusCode = $missingVariantStatus
+    missingCacheControl = $missingVariantCacheControl
+  }
 }
 
 if (-not $SkipLdpass) {
@@ -258,6 +358,8 @@ Write-Output (
 )
 Write-Output ("Map: {0}" -f [string]$result.map.statusCode)
 Write-Output ("Markers: {0}" -f [string]$result.markers.statusCode)
+Write-Output ("Content variant: {0} cache-control={1}" -f [string]$result.contentVariants.statusCode, [string]$result.contentVariants.cacheControl)
+Write-Output ("Missing content variant: {0} cache-control={1}" -f [string]$result.contentVariants.missingStatusCode, [string]$result.contentVariants.missingCacheControl)
 Write-Output (
   "AI access: robots={0} host={1} sitemap={2} llms={3} publicApi={4} openApi={5} markers={6} canonical={7}" -f
   [string]$result.aiAccess.robots.statusCode,
