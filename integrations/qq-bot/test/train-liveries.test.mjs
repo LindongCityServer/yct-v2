@@ -32,6 +32,7 @@ const examples = {
   'CR200J3-B': 'CR200J-4004',
   'LCR200J3-B': 'LCR200J3-B-0401',
   '25T': '25TDC600V',
+  '25T-arknights': '25T-arknights',
   '25K': '25KDC600V',
   '25G': '25GAC380V',
   '25B': '25B',
@@ -68,6 +69,41 @@ test('每张车型 SVG 都能从车次及车组卡的规范化入口渲染，保
       assert.doesNotMatch(svg, /livery-tile-clip/u);
     }
   }
+});
+
+test('明日方舟专列只认明确标识或已配置的 25T 全程、车次和始发日', () => {
+  const stops = [{ station: '广州白云' }, { station: '深圳东' }];
+  const run = { code: 'Y9001', from: '2027-01-07', to: '2027-01-09' };
+  const resolve = (overrides = {}) =>
+    resolveTrainLiveryForCard({
+      carType: '25TDC600V',
+      trainCode: run.code,
+      date: run.from,
+      stops,
+      arknightsRuns: [run],
+      ...overrides,
+    }).liveryId;
+  assert.equal(icon('25T-明日方舟'), '25T-arknights');
+  assert.equal(resolve(), '25T-arknights');
+  assert.equal(resolve({ date: run.to, stops: [...stops].reverse() }), '25T-arknights');
+  for (const overrides of [
+    { date: '2027-01-06' },
+    { date: '2027-01-10' },
+    { date: '2028-01-07' },
+    { date: undefined },
+    { trainCode: 'Y9002' },
+    { stops: [{ station: '长沙' }, ...stops] },
+    { stops: undefined },
+    { arknightsRuns: [] },
+    { arknightsRuns: undefined },
+  ])
+    assert.equal(resolve(overrides), '25T');
+  assert.equal(resolve({ carType: '25G' }), '25G');
+  assert.equal(
+    resolve({ carType: '', trainCode: 'Z1', arknightsRuns: [{ ...run, code: 'Z1' }] }),
+    '25T',
+  );
+  assert.equal(resolve({ unit: 'CRH380A-0251' }), 'CRH380A-MTR');
 });
 
 test('车型共享与十个字头的回退互不覆盖，X 与 G 分别使用 CR450AF 和 CR400AF', () => {

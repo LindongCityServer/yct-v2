@@ -1020,6 +1020,41 @@ test('车次详情：直通/成对车次同时展示两个车次号', async () =
   assert.equal(result.card.icon, 'directions_subway');
 });
 
+test('车次卡使用全程始终点与开行日期匹配主题专列，保留普通 25T 的时刻表配色', async () => {
+  const { fetchImpl } = makeFetch([
+    [
+      'getTrainMain',
+      {
+        success: true,
+        data: {
+          car: '25TDC600V',
+          numberKind: 'Y',
+          timetable: [
+            { station: '广州白云', trainCode: 'Y9001', depart: '08:00', day: 0 },
+            { station: '深圳东', trainCode: 'Y9001', arrive: '10:00', day: 0 },
+          ],
+        },
+      },
+    ],
+    ['getTrainDelayAll', { success: true, data: [] }],
+    ['emu.railgo', { data: [] }],
+  ]);
+  const day = '2027-01-07';
+  const result = await runRailway('/车次 Y9001', {
+    fetchImpl,
+    now: Date.parse(`${day}T08:00:00+08:00`),
+    config: {
+      railway: {
+        provider: 'railgo',
+        trainMedia: false,
+        arknightsRuns: [{ code: 'Y9001', from: day, to: day }],
+      },
+    },
+  });
+  assert.equal(result.card?.liveryId, '25T-arknights');
+  assert.equal(result.card.band, '#db050f');
+});
+
 test('车次卡片涂装色板按车型系列优先、字头兜底', async () => {
   const cases = [
     {

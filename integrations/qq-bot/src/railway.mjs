@@ -1047,6 +1047,7 @@ function resolveRailConfig(config) {
     stationMedia: rail.stationMedia === true,
     stationPhotos: rail.stationPhotos !== false,
     trainMedia: rail.trainMedia !== false,
+    arknightsRuns: rail.arknightsRuns,
     // 每天每站最多缓存/轮换几张照片；1 = 旧版「每日一图」，默认 3。
     stationPhotoDailyCount: clampNumber(rail.stationPhotoDailyCount, 1, 6, 3),
     qiuwenBase: resolveBaseUrl(rail.qiuwenBase, 'https://www.qiuwenbaike.cn'),
@@ -1418,8 +1419,25 @@ function cardModelKey(carType) {
   return textValue(carType).toUpperCase().replace(/\s+/gu, '').split('_', 1)[0];
 }
 
+// 不用经停、查询当天或模糊活动日期推测专列。始发日与首末站均取自整趟车。
+function isArknightsRun(code, date, stops, runs) {
+  if (!runs?.length || !date || !stops?.length) return false;
+  const first = stops[0].station;
+  const last = stops.at(-1).station;
+  const route =
+    (first === '广州白云' && last === '深圳东') || (first === '深圳东' && last === '广州白云');
+  return route && runs.some((run) => run.code === code && run.from <= date && date <= run.to);
+}
+
 /** 车次、车组及漫游统一选图：特殊车组 → 车型 → 字头；色板独立保留。 */
-export function resolveTrainLiveryForCard({ carType = '', trainCode = '', unit = '' } = {}) {
+export function resolveTrainLiveryForCard({
+  carType = '',
+  trainCode = '',
+  unit = '',
+  date,
+  stops,
+  arknightsRuns,
+} = {}) {
   const car = cardModelKey(carType);
   const code = textValue(trainCode).toUpperCase();
   const id = textValue(unit).toUpperCase().replace(/\s+/gu, '');
@@ -1436,8 +1454,16 @@ export function resolveTrainLiveryForCard({ carType = '', trainCode = '', unit =
     byModel = TRAIN_LIVERY_BY_MODEL.find((entry) => entry.pattern.test(model));
   }
   const livery = special ?? byModel ?? TRAIN_LIVERY_BY_PREFIX[code[0]] ?? DEFAULT_TRAIN_LIVERY;
-  const liveryId =
+  let liveryId =
     special?.liveryId ?? modelIcon(model, id, code, byModel) ?? TRAIN_ICON_BY_PREFIX[code[0]];
+  if (
+    byModel?.liveryId === '25T' &&
+    !special &&
+    (/^25T-(?:ARKNIGHTS|明日方舟)$/u.test(model) ||
+      isArknightsRun(code, date, stops, arknightsRuns))
+  ) {
+    liveryId = '25T-arknights';
+  }
   return {
     tile: livery.tile,
     band: livery.band,
@@ -4556,6 +4582,9 @@ async function buildTrainReply(ctx, model, page) {
     carType: model.carType,
     trainCode: model.trainCode,
     unit: model.latestUnit,
+    date: model.date,
+    stops,
+    arknightsRuns: ctx.rail.arknightsRuns,
   });
   // 车型百科封面：按车型匹配求闻百科条目；车组号只用于「CJ1 0302/0502、动感号 0251–0259」
   // 这类明确的覆盖和条目内同车组照片，不会把普通车组号当车型猜。车组卡不调用这里。

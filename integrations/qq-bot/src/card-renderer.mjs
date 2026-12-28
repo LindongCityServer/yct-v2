@@ -3000,6 +3000,7 @@ var liveryIds = /* @__PURE__ */ new Set([
   "CR200J3-B",
   "LCR200J3-B",
   "25T",
+  "25T-arknights",
   "25K",
   "25G",
   "25B"

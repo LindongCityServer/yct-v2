@@ -1478,6 +1478,9 @@ async function buildStatusCard(journey, nowMs, mediaOptions = {}) {
       carType: journey.current.carType,
       trainCode: journey.current.trainCode,
       unit: journey.current.unit,
+      date: journey.current.originDateKey,
+      stops: view.stops,
+      arknightsRuns: mediaOptions.config?.railway?.arknightsRuns,
     });
     // 行程卡也展示当前车次的车型百科封面（按车型匹配；车组号只用于明确的覆盖/同车组照片）。
     const trainMedia = await loadTrainMediaFast({
