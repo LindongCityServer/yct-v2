@@ -72,8 +72,14 @@ export function buildFallbackAnswer(input: {
   references: AssistantReference[];
   locale: LocaleCode;
   channel?: 'qq-group' | 'qq-c2c';
+  lindongOff?: boolean;
 }): string {
   const { references, locale, channel } = input;
+  if (input.lindongOff) {
+    return locale === 'en'
+      ? 'The answer was not completed. Please try again or rephrase your question.'
+      : '这次没有生成完整回答。请再问一次，或换个问法试试。';
+  }
   const titles = references.map((reference) => reference.title).filter(Boolean);
 
   if (channel) {

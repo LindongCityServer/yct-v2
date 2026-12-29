@@ -16,7 +16,13 @@ import { pickReferenceImage } from './images.mjs';
 import { MaterialSourceStore } from './material-sources.mjs';
 import { handleModuleCommand } from './module-command.mjs';
 import { hasPendingMetroChoice } from './metro.mjs';
-import { buildHelpText, commandLabel, moduleById, moduleLabel } from './modules.mjs';
+import {
+  buildHelpText,
+  commandLabel,
+  LINDONG_SCOPE_IDS,
+  moduleById,
+  moduleLabel,
+} from './modules.mjs';
 import { loadGroupNotices, resolveGroupNotice } from './notices.mjs';
 import { AdminActivityNotifier, AdminActivityStore } from './admin-activity.mjs';
 import { OpsRecipientStore, OpsReminder, OpsReminderStore } from './ops-reminder.mjs';
@@ -369,6 +375,14 @@ export class QQBot {
       return;
     }
     this.traceEvent(type, data);
+    // QQ 把戳一戳也推到群 @ 事件；只看顶层消息类型，不能按正文匹配或误伤引用。
+    if (
+      (type === 'GROUP_AT_MESSAGE_CREATE' || type === 'GROUP_MESSAGE_CREATE') &&
+      (data.message_type === 104 || (data.message_type == null && data.nudge?.action))
+    ) {
+      this.logger.debug(`群聊戳一戳，忽略（msg=${data.id ?? '-'}）。`);
+      return;
+    }
     switch (type) {
       case 'GROUP_AT_MESSAGE_CREATE':
         this.recordGroupStats(data, hasMessageReference(data) ? 'reply' : 'at');
@@ -871,7 +885,6 @@ export class QQBot {
           conversationKey,
           maxReplies,
           incoming: batch.fallback.join('\n'),
-          policy: this.policyFor(context),
           startSeq: batch.sent,
         });
       }
@@ -984,7 +997,6 @@ export class QQBot {
       conversationKey,
       maxReplies,
       incoming,
-      policy,
     });
   }
 
@@ -996,7 +1008,6 @@ export class QQBot {
     conversationKey,
     maxReplies,
     incoming,
-    policy,
     startSeq = 0,
   }) {
     const userLimit = this.userLimiter.take(`user:${userId}`);
@@ -1032,7 +1043,6 @@ export class QQBot {
         conversationKey,
         question,
         maxReplies,
-        policy,
         enqueuedAt,
         startSeq,
       }),
@@ -1204,7 +1214,6 @@ export class QQBot {
     conversationKey,
     question,
     maxReplies,
-    policy,
     enqueuedAt,
     startSeq = 0,
   }) {
@@ -1259,7 +1268,12 @@ export class QQBot {
           return false;
         });
     };
-    const activePolicy = policy ?? this.moduleStore.resolve('');
+    // 排队期间管理员也可能改开关，出队时再取本群的有效范围。
+    const activePolicy = this.policyFor({ kind: target.kind, groupId: target.openid });
+    const capabilities = target.kind === 'group' ? this.askCapabilities(activePolicy) : undefined;
+    const lindongOff =
+      target.kind === 'group' &&
+      LINDONG_SCOPE_IDS.every((id) => activePolicy.modules?.[id] === false);
     let seq = startSeq;
     let ackSent = false;
     let ackTask = null;
@@ -1315,16 +1329,20 @@ export class QQBot {
       }
     }
 
-    const history = this.store.get(conversationKey);
+    // 历史中包含旧回答和引用；切换范围后不能把已关闭的资料当作追问上下文。
+    const historyScope = lindongOff ? 'without-lindong' : undefined;
+    const history = this.store.get(conversationKey, historyScope);
     this.logger.info(
       `回答问题（${target.kind}，${question.length} 字，历史 ${history.length} 条，排队 ${queuedMs}ms）。`,
     );
 
-    const accountContext = await this.resolveAccountContext(
-      target,
-      userId,
-      target.kind === 'group' ? target.openid : undefined,
-    );
+    const accountContext = lindongOff
+      ? undefined
+      : await this.resolveAccountContext(
+          target,
+          userId,
+          target.kind === 'group' ? target.openid : undefined,
+        );
 
     let result;
     const assistantStartedAt = Date.now();
@@ -1341,7 +1359,7 @@ export class QQBot {
               ? 'qq-group'
               : 'qq-c2c'
             : undefined,
-        capabilities: target.kind === 'group' ? this.askCapabilities(activePolicy) : undefined,
+        capabilities,
         messages: [...history, { role: 'user', content: question }],
         accountContext,
         accountContextSecret: this.config.link?.contextSecret,
@@ -1459,8 +1477,8 @@ export class QQBot {
     if (segments.length === 0) {
       if (prefixSent) {
         // 首段已经覆盖了全部内容，不必再发“没有可读内容”。
-        this.store.append(conversationKey, 'user', question);
-        this.store.append(conversationKey, 'assistant', streamPrefix);
+        this.store.append(conversationKey, 'user', question, historyScope);
+        this.store.append(conversationKey, 'assistant', streamPrefix, historyScope);
         this.logger.info(
           `回答完成（首段已含全部内容）：${result.text.length} 字，用时 ${Date.now() - startedAt}ms` +
             `（排队 ${queuedMs}ms，问一问 ${timings.assistant}ms，精炼 ${timings.condense}ms，` +
@@ -1505,11 +1523,12 @@ export class QQBot {
     }
 
     if (sent > 0) {
-      this.store.append(conversationKey, 'user', question);
+      this.store.append(conversationKey, 'user', question, historyScope);
       this.store.append(
         conversationKey,
         'assistant',
         prefixSent ? `${streamPrefix}${segments.join('\n')}` : segments.join('\n'),
+        historyScope,
       );
       this.logger.info(
         `回答完成${prefixSent ? '（首段已先发）' : ''}${answerImage ? '（含配图）' : ''}：` +

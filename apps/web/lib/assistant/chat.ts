@@ -201,6 +201,23 @@ export function buildAssistantSystemPrompt(locale: LocaleCode): string {
 
 export type AssistantChannel = 'qq-group' | 'qq-c2c';
 
+/** 整组关闭时直接替换站内和 QQ 提示，而不是在相冲突的站内规则后追加禁令。 */
+export function buildAssistantGroupPromptWithoutSite(
+  locale: LocaleCode,
+  channel?: AssistantChannel,
+): string {
+  return [
+    `你是雨城通「问一问」的 QQ 机器人，使用用户当前语言（${locale}）直接回答问题。`,
+    '只介绍本群已开放的能力。不要主动提及未开放的功能、数据来源或检索状态，不要引导用户去其他页面搜索。用户明确问到未开放的内容时，只说明本群未开启。',
+    '使用说明：在群里 @我 提问，发送 /帮助 看指令，/模块 看本群开关，/新对话 清空上下文。不要编造其他指令。',
+    '仅在通用问答开启时用常识回答一般问题。需要最新数据而没有可靠结果时，直说无法确认。不要猜测或复述群成员的身份、账号和位置。',
+    '不要输出内部推理、工具调用标记、引用编号、网址、卡片或追问建议。',
+    channel ? '用简短的纯文本回答，先给结论，通常用 2-3 句话，不要用 Markdown。' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 /**
  * QQ 聊天场景的回复风格。它追加在站内提示词和工具规则之后，
  * 用来覆盖 Markdown、引用编号、结构化卡片和追问建议等网页专属格式。
@@ -726,6 +743,10 @@ function formatNavigationPositionForPrompt(navigation: AssistantNavigationContex
   return `实时位置 X ${position.x}，Z ${position.z}；更新于 ${position.observedAt}（约 ${Math.round(position.ageSeconds)} 秒前）；玩家状态：${presence}；位置状态：${state}`;
 }
 
+export function buildAssistantTimeContext(): string {
+  return `当前时间是 ${formatBeijingNow()}（北京时间）。`;
+}
+
 /**
  * 易变上下文：当前时间、提问者身份、当前页面与检索资料。
  * 由调用方拼到用户消息末尾，保证系统提示与历史记录构成稳定的可缓存前缀。
@@ -795,7 +816,7 @@ export function buildAssistantContextBlock(input: {
     : '';
 
   return [
-    `当前时间是 ${formatBeijingNow()}（北京时间）。`,
+    buildAssistantTimeContext(),
     viewerPrompt,
     pageBlock,
     navigationBlock,

@@ -28,7 +28,7 @@ import {
   type AssistantToolRunContext,
   type ToolInputSchema,
 } from './types';
-import type { AssistantScope } from '../scope';
+import { isLindongDisabled, type AssistantScope } from '../scope';
 
 export type {
   AssistantStationCard,
@@ -90,6 +90,19 @@ export function getAssistantTool(name: string): AssistantTool<never> | undefined
 const loginRequiredToolMessage =
   '这个工具会调用第三方数据接口，仅登录雨城通（临东通）后可用；请先登录网页版问一问再试。';
 
+function inToolScope(tool: AssistantTool<never>, allowedScopes?: AssistantScope[]) {
+  if (!allowedScopes) return true;
+  // 常开的「使用说明」不等于站内检索权限。整组关闭后，只有现实工具有独立数据源。
+  if (isLindongDisabled(allowedScopes) && tool.scope !== 'reality') return false;
+  return !tool.scope || allowedScopes.includes(tool.scope);
+}
+
+function visibleToolsFor(authenticated: boolean, allowedScopes?: AssistantScope[]) {
+  return assistantTools.filter(
+    (tool) => (authenticated || !tool.requiresAuth) && inToolScope(tool, allowedScopes),
+  );
+}
+
 /** 统一的工具执行入口：校验参数、捕获异常，确保问一问的流不会被打断。 */
 export async function runAssistantTool(
   name: string,
@@ -98,9 +111,12 @@ export async function runAssistantTool(
 ): Promise<AssistantToolRunOutcome> {
   const tool = getAssistantTool(name);
   if (!tool) {
+    const names = visibleToolsFor(context.authenticated, context.allowedScopes).map(
+      (item) => item.name,
+    );
     return {
       tool: unknownTool(name),
-      result: emptyToolResult(`没有名为“${name}”的工具。可用工具：${listToolNames()}。`),
+      result: emptyToolResult(`没有名为“${name}”的工具。可用工具：${names.join('、') || '无'}。`),
       isError: true,
     };
   }
@@ -112,7 +128,7 @@ export async function runAssistantTool(
       isError: true,
     };
   }
-  if (tool.scope && context.allowedScopes && !context.allowedScopes.includes(tool.scope)) {
+  if (!inToolScope(tool, context.allowedScopes)) {
     return {
       tool,
       result: emptyToolResult('本群未开启这个范围的问答，无法调用对应的工具。'),
@@ -175,11 +191,9 @@ export function buildOpenAiToolDefinitions(
   authenticated = true,
 ) {
   const preferred = new Set(preferredNames);
-  const allowed = allowedScopes ? new Set(allowedScopes) : null;
-  const ordered = [...assistantTools]
-    .filter((tool) => !allowed || !tool.scope || allowed.has(tool.scope))
-    .filter((tool) => authenticated || !tool.requiresAuth)
-    .sort((left, right) => Number(preferred.has(right.name)) - Number(preferred.has(left.name)));
+  const ordered = visibleToolsFor(authenticated, allowedScopes).sort(
+    (left, right) => Number(preferred.has(right.name)) - Number(preferred.has(left.name)),
+  );
   return ordered.map((tool) => ({
     type: 'function' as const,
     function: {
@@ -209,20 +223,19 @@ export function buildMcpToolDefinitions(authenticated = true) {
 }
 
 /** 给系统提示词用的工具清单；模型不支持 function calling 时也能看懂有哪些能力。 */
-export function buildAssistantToolPrompt(authenticated = true): string {
-  const visibleTools = assistantTools.filter((tool) => authenticated || !tool.requiresAuth);
+export function buildAssistantToolPrompt(
+  authenticated = true,
+  allowedScopes?: AssistantScope[],
+): string {
+  const visibleTools = visibleToolsFor(authenticated, allowedScopes);
   if (visibleTools.length === 0) {
     return '';
   }
 
   return [
-    '可用工具（站内只读数据）：',
+    '可用工具（只读）：',
     ...visibleTools.map((tool) => `- ${tool.name}：${describeToolForModel(tool)}`),
   ].join('\n');
-}
-
-function listToolNames(): string {
-  return assistantTools.map((tool) => tool.name).join('、');
 }
 
 function unknownTool(name: string): AssistantTool<never> {

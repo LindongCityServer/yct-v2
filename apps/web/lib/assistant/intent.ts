@@ -551,7 +551,11 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
     });
   }
 
-  if (smalltalkPattern.test(spokenQuery)) {
+  // “你有哪些功能”中的“有哪些”不是地点查询，不能因此被群地图开关拦截。
+  if (
+    smalltalkPattern.test(spokenQuery) ||
+    /^(?:你|机器人)(?:有|支持)(?:什么|哪些)功能(?:啊|呢|呀)?$/u.test(spokenQuery)
+  ) {
     return createResult('smalltalk', 'high', 'smalltalk.greeting', {
       toolHints: [],
     });
@@ -574,6 +578,7 @@ export function classifyAssistantIntent(input: AssistantIntentInput): AssistantI
 export function buildAssistantIntentPrecheck(input: {
   result: AssistantIntentResult;
   channel?: 'qq-group' | 'qq-c2c';
+  lindongOff?: boolean;
   hasAccountContext: boolean;
   hasVerifiedAccount?: boolean;
   hasLocation: boolean;
@@ -593,7 +598,9 @@ export function buildAssistantIntentPrecheck(input: {
     return {
       text: [
         `问一问暂未接入账号内的${label}查询，不能读取或代查你的${label}。`,
-        '现在可以查询的是公开的线路、站点、地点、班次和运营公告；账号数据请以站内对应页面为准。',
+        input.lindongOff
+          ? ''
+          : '现在可以查询的是公开的线路、站点、地点、班次和运营公告；账号数据请以站内对应页面为准。',
         channel === 'qq-group' ? '群聊里不会读取账号数据，需要账号数据请私聊机器人。' : '',
         input.hasAccountContext ? '' : '登录或绑定账号不会改变这一点。',
       ]

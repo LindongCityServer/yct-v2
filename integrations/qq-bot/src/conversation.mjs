@@ -12,23 +12,24 @@ export class ConversationStore {
     this.entries = new Map();
   }
 
-  get(key) {
+  get(key, scope) {
     const entry = this.entries.get(key);
     if (!entry) {
       return [];
     }
-    if (Date.now() - entry.updatedAt > this.ttlMs) {
+    if (entry.scope !== scope || Date.now() - entry.updatedAt > this.ttlMs) {
       this.entries.delete(key);
       return [];
     }
     return entry.messages.map((message) => ({ ...message }));
   }
 
-  append(key, role, content) {
+  append(key, role, content, scope) {
     if (!content) {
       return;
     }
-    const entry = this.entries.get(key) ?? { messages: [], updatedAt: Date.now() };
+    const previous = this.entries.get(key);
+    const entry = previous && previous.scope === scope ? previous : { messages: [], scope };
     entry.messages.push({ role, content });
     entry.updatedAt = Date.now();
 

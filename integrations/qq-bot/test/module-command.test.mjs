@@ -32,8 +32,8 @@ function setup(options = {}) {
 test('/模块 无参数时展示本群开关', () => {
   const { run } = setup();
   const reply = run('').reply;
-  assert.match(reply, /使用说明 常开/);
-  assert.match(reply, /公交与线路 开/);
+  assert.match(reply, /使用说明\u3000+常开/u);
+  assert.match(reply, /公交与线路\u3000+开/u);
   assert.match(reply, /群主或管理员/);
 });
 
