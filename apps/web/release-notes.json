@@ -5,7 +5,7 @@
     {
       "version": "2.34.6",
       "releasedAt": "2026-12-29T14:24:49.739Z",
-      "sourceFingerprint": "4ad2fd9673198df9794fdc5e9e0718a300fddc008d08a94f0ceecce5a1d81ce0",
+      "sourceFingerprint": "7c57d58a8d29b67177087b6a150ba8b1158f12f6bb71a4efe6898131703ff028",
       "themes": ["web", "content", "qq-bot", "map", "transit"],
       "changes": [
         {
