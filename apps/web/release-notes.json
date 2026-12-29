@@ -3,15 +3,74 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
-      "version": "2.34.4",
-      "releasedAt": "2026-12-21T02:03:46.455Z",
-      "sourceFingerprint": "28a36744093a34c2ce8abe3f7dbe4a1a12c663cb61bb3fdcb2c2828e9b0d3bbd",
-      "themes": ["qq-bot"],
+      "version": "2.34.5",
+      "releasedAt": "2026-12-29T01:09:25.039Z",
+      "sourceFingerprint": "52ebae69eb5bd623ec434390f5ad1c466ed0e1982808fe624350cee7cd74b554",
+      "themes": ["qq-bot", "assistant"],
       "changes": [
         {
           "category": "fix",
           "breaking": false,
-          "summary": "区分 QQ 消息的 AT 与回复触发，并将回复引用内容带入问答上下文"
+          "summary": "QQ 群里双击头像“戳一戳”不再触发问一问或计入发言统计，正常 @ 提问不受影响"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "本群关闭全部临东服问答后，问一问不再检索或推荐服内服务、线路站点、地图和 Wiki，也不会沿用关闭前的对话；已开启的现实查询和通用问答仍可使用"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "QQ 机器人 /模块 列表用全角空格对齐各组的开关状态，保留锁定、可选和部分关闭标记"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人车次和铁路漫游卡片支持明日方舟 25T 专列图标，仅在有明确专列标识或匹配已配置的全程、车次与始发日时显示"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
+      "version": "2.34.4",
+      "releasedAt": "2026-12-27T15:32:17.911Z",
+      "sourceFingerprint": "64605ab928d9654db0e99c822f62e3c7f7db55be30bd576c5352d1af0a1a4035",
+      "themes": ["map", "navigation", "transit", "qq-bot"],
+      "changes": [
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "较新地图底图会跟随上游图片格式变化，减少因瓦片后缀不匹配而出现的空白"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图和实时导航显示玩家朝向，有朝向数据时约每秒刷新，原地转身也能看到方向变化"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "在 3D 地图上可直接点选路线起终点或投稿地点，选取空地时使用实际地面坐标"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "地图、线路详情与路线规划统一展示内外环和单向运营信息，线路管理员可分别设置两个方向的显示名称"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "编辑线路文案和班次时保留重复经过同一站的限向、停靠位置及原有路径"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "QQ 群里只引用消息而未提及机器人时不再触发回答，引用并提及时会带入被引用的内容"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人车次、车组和铁路漫游卡片按车型和特殊涂装显示图标，X 字头列车没有专图时使用 CR450AF 图标"
         }
       ],
       "bump": "patch"
