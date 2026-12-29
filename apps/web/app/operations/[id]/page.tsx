@@ -12,6 +12,7 @@ import {
   OperationTagList,
 } from '../../../components/operation-detail-localized';
 import { TitleWithBreaks } from '../../../components/title-with-breaks';
+import { IiaRatingTag } from '../../../components/iia-rating-badge';
 import { appPath } from '../../../lib/app-paths';
 import { readOperationDetail } from '../../../lib/operations-content';
 import { publicSiteUrl } from '../../../lib/public-api';
@@ -115,6 +116,7 @@ export default async function OperationDetailPage({ params }: OperationDetailPag
           <div className="feed-item-meta">
             <span>{item.categoryId}</span>
             {item.displayDate ? <span>{item.displayDate}</span> : null}
+            {item.iiiaRating ? <IiaRatingTag rating={item.iiiaRating} /> : null}
           </div>
           <h1>
             <TitleWithBreaks title={item.title} segments={item.titleSegments} />

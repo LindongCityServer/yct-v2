@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { UnminedCustomMarkerProvider } from '@yct/adapters';
 import type { TransitStationDetailUpdateInput } from '@yct/schemas';
-import { optionalHttpUrlSchema } from '@yct/schemas';
+import { optionalHttpUrlSchema, transitLineDraftSchema } from '@yct/schemas';
 import type {
   MapMarkerSnapshot,
   TransitDataRevision,
@@ -73,6 +74,7 @@ export type TransitLineEditableField =
   | 'departureRules'
   | 'departureTimesByDirection'
   | 'departureRulesByDirection'
+  | 'directionLabels'
   | 'tripLabelConfigByDirection'
   | 'tripLabelsByDirection'
   | 'specialTripsByDirection'
@@ -852,6 +854,7 @@ export async function saveTransitLine(input: {
     segmentPaths?: TransitDataRevision['lines'][number]['segmentPaths'];
     operator?: string;
     operatorUrl?: string;
+    directionLabels?: TransitDataRevision['lines'][number]['directionLabels'];
     fare?: string;
     firstBus?: string;
     lastBus?: string;
@@ -883,6 +886,17 @@ export async function saveTransitLine(input: {
       status: 400,
       error: 'invalid_transit_operator_url',
       message: '公司外链：请填写有效的 http/https 完整网址，或留空。',
+    };
+  }
+  const directionLabels = transitLineDraftSchema.shape.directionLabels.safeParse(
+    input.patch.directionLabels,
+  );
+  if (!directionLabels.success) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_transit_direction_labels',
+      message: '方向标签：每个方向请填写不超过 40 个字符的文本，或留空。',
     };
   }
   const revision = await findTransitDataRevision(input.revisionId);
@@ -925,6 +939,7 @@ export async function saveTransitLine(input: {
     stationSourceIdByDraftRef.get(sourceId.trim()) ?? sourceId.trim();
   const resolvedPatch = {
     ...input.patch,
+    directionLabels: directionLabels.data,
     stationSourceIds: input.patch.stationSourceIds.map(resolveStationSourceId),
     routeNodes: input.patch.routeNodes?.map((node) =>
       node.kind === 'station'
@@ -1302,17 +1317,8 @@ export async function updateTransitLineStationOrder(input: {
       color: line.color,
       maxCarCount: line.maxCarCount,
       routeMode: line.routeMode,
-      routeNodes: line.routeNodes,
+      // 只改站序：不要把旧位置的节点和限向作为新站序的显式编辑重新提交。
       stationSourceIds: input.stationSourceIds,
-      oneWayStops: line.stops.map((stop) => ({
-        stationSourceId: stop.stationSourceId,
-        oneWay: stop.oneWay,
-      })),
-      stopDirections: line.stops.map((stop) => ({
-        stationSourceId: stop.stationSourceId,
-        down: stop.stopDirections?.down ?? true,
-        up: stop.stopDirections?.up ?? true,
-      })),
       segmentPaths: line.segmentPaths,
       operator: line.operator,
       operatorUrl: line.operatorUrl,
@@ -1329,6 +1335,16 @@ export async function updateTransitLineStationOrder(input: {
       bookingUrl: line.bookingUrl,
     },
   });
+}
+
+function groupStationVisits<T extends { stationSourceId: string }>(items: T[] = []) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const group = groups.get(item.stationSourceId);
+    if (group) group.push(item);
+    else groups.set(item.stationSourceId, [item]);
+  }
+  return groups;
 }
 
 function buildTransitLineSnapshot(
@@ -1358,6 +1374,7 @@ function buildTransitLineSnapshot(
     segmentPaths?: TransitDataRevision['lines'][number]['segmentPaths'];
     operator?: string;
     operatorUrl?: string;
+    directionLabels?: TransitDataRevision['lines'][number]['directionLabels'];
     fare?: string;
     firstBus?: string;
     lastBus?: string;
@@ -1373,49 +1390,99 @@ function buildTransitLineSnapshot(
   },
   stationSourceIds: string[],
 ): TransitDataRevision['lines'][number] {
-  const previousStopByStationId = new Map(
-    (previous?.stops ?? []).map((stop) => [stop.stationSourceId, stop]),
-  );
-  const oneWayByStationId = new Map(
-    (patch.oneWayStops ?? [])
-      .map((stop) => [stop.stationSourceId.trim(), stop.oneWay ?? undefined] as const)
-      .filter(([stationSourceId]) => Boolean(stationSourceId)),
-  );
-  const stopDirectionsByStationId = new Map(
-    (patch.stopDirections ?? [])
-      .map(
-        (stop) =>
-          [
-            stop.stationSourceId.trim(),
-            { down: stop.down !== false, up: stop.up !== false },
-          ] as const,
-      )
-      .filter(([stationSourceId]) => Boolean(stationSourceId)),
-  );
-  const stopLocationRefsByStationId =
-    patch.stopLocationRefs === undefined
-      ? undefined
-      : new Map(
-          patch.stopLocationRefs.map((item) => [
-            item.stationSourceId.trim(),
-            normalizeTransitLineStopLocationRefs(item.refs),
-          ]),
-        );
+  const previousVisits = groupStationVisits(previous?.stops);
+  const oneWayVisits = groupStationVisits(patch.oneWayStops);
+  const directionVisits = groupStationVisits(patch.stopDirections);
+  const locationVisits = groupStationVisits(patch.stopLocationRefs);
+  const stationNodes = patch.routeNodes?.filter((node) => node.kind === 'station');
+  const hasCompleteNodes =
+    stationNodes?.length === stationSourceIds.length &&
+    stationNodes.every((node, index) => node.stationSourceId === stationSourceIds[index]);
+  const counts = new Map<string, number>();
+  for (const id of stationSourceIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+  // 旧班次工作台只列出有限向或停靠位置的站。若稀疏清单未变，沿用逐次停靠配置。
+  const keepVisitLocations = new Set<string>();
+  for (const [id, count] of counts) {
+    const prior = previousVisits.get(id);
+    if (count < 2 || prior?.length !== count) continue;
+    const restrictions = oneWayVisits.get(id);
+    if (restrictions && restrictions.length < count) {
+      const saved = prior.flatMap((stop) => (stop.oneWay ? [stop.oneWay] : []));
+      const submitted = restrictions.map((item) => item.oneWay);
+      if (isDeepStrictEqual(submitted, saved)) oneWayVisits.delete(id);
+    }
+    const locations = locationVisits.get(id);
+    if (locations && locations.length < count) {
+      const saved = prior.flatMap((stop) =>
+        stop.stopLocationRefs?.length ? [stop.stopLocationRefs] : [],
+      );
+      const submitted = locations.map((item) => item.refs);
+      if (isDeepStrictEqual(submitted, saved)) keepVisitLocations.add(id);
+    }
+  }
+  const visited = new Map<string, number>();
+  const stops = stationSourceIds.map((stationSourceId, index) => {
+    // 调序后仍按同站第几次经过配对，不能按全线下标或同站最后一条记录覆盖。
+    const visit = visited.get(stationSourceId) ?? 0;
+    visited.set(stationSourceId, visit + 1);
+    const count = counts.get(stationSourceId) ?? 1;
+    const stop = previousVisits.get(stationSourceId)?.[visit];
+    const node = hasCompleteNodes ? stationNodes[index] : undefined;
+    const restrictions = oneWayVisits.get(stationSourceId);
+    const restriction = restrictions?.[visit] ?? restrictions?.[0];
+    let oneWay = stop?.oneWay;
+    if (node && (count > 1 || !restriction)) {
+      // 完整节点能区分同站不同次停靠；普通站保留旧客户端显式 oneWayStops 的优先级。
+      oneWay = node.direction === 'both' ? undefined : node.direction;
+    } else if (restriction) {
+      oneWay = restriction.oneWay ?? undefined;
+    }
+    const directions = directionVisits.get(stationSourceId);
+    const flags = directions?.[visit] ?? directions?.[0];
+    const locations = locationVisits.get(stationSourceId);
+    const refs = locations?.[visit] ?? locations?.[0];
+    return {
+      ...stop,
+      stationSourceId,
+      sequence: index + 1,
+      oneWay,
+      stopDirections: flags
+        ? { down: flags.down !== false, up: flags.up !== false }
+        : (stop?.stopDirections ?? { down: true, up: true }),
+      stopLocationRefs:
+        patch.stopLocationRefs === undefined || keepVisitLocations.has(stationSourceId)
+          ? stop?.stopLocationRefs
+          : refs && normalizeTransitLineStopLocationRefs(refs.refs),
+    };
+  });
   const departureTimes = Array.from(
     new Set((patch.departureTimes ?? []).map((item) => item.trim()).filter(Boolean)),
   );
   const departureTimesByDirection = normalizeDepartureTimesByDirection(
     patch.departureTimesByDirection ?? previous?.departureTimesByDirection,
   );
-  const segmentPaths = normalizeTransitLineSegmentPaths(patch.segmentPaths, stationSourceIds);
   const routeMode =
     patch.routeMode ?? previous?.routeMode ?? defaultTransitLineRouteMode(patch.mode);
-  const routeNodes = normalizeTransitLineRouteNodes(
-    patch.routeNodes,
-    stationSourceIds,
-    patch.oneWayStops,
-    segmentPaths,
-  );
+  const canReusePath =
+    previous &&
+    isDeepStrictEqual(previous.stationSourceIds, stationSourceIds) &&
+    (patch.segmentPaths === undefined ||
+      isDeepStrictEqual(patch.segmentPaths, previous.segmentPaths));
+  const segmentPaths = canReusePath
+    ? (previous.segmentPaths ?? [])
+    : normalizeTransitLineSegmentPaths(
+        patch.segmentPaths ?? previous?.segmentPaths,
+        stationSourceIds,
+      );
+  // 仅修改文案或班次时不重建历史路径，避免丢失未反映在站序里的节点。
+  const keepNodes = canReusePath && !patch.routeNodes && !patch.oneWayStops;
+  const routeNodes = keepNodes
+    ? previous.routeNodes
+    : normalizeTransitLineRouteNodes(
+        patch.routeNodes ?? (canReusePath ? previous.routeNodes : undefined),
+        stops,
+        segmentPaths,
+      );
   const departureRules = (patch.departureRules ?? [])
     .map((rule) => ({
       sourceText: rule.sourceText.trim(),
@@ -1436,6 +1503,14 @@ function buildTransitLineSnapshot(
   const specialTripsByDirection = normalizeSpecialTripsByDirection(
     patch.specialTripsByDirection ?? previous?.specialTripsByDirection,
   );
+  // 旧客户端和站序编辑可省略标签；只清除显式提交空字符串的方向。
+  const directionLabels = { ...previous?.directionLabels };
+  for (const direction of ['down', 'up'] as const) {
+    const label = patch.directionLabels?.[direction];
+    if (label === undefined) continue;
+    if (label) directionLabels[direction] = label;
+    else delete directionLabels[direction];
+  }
 
   return {
     sourceId: previous?.sourceId ?? `manual_line_${randomUUID()}`,
@@ -1449,6 +1524,8 @@ function buildTransitLineSnapshot(
     archivedAt: previous?.archivedAt,
     mode: patch.mode,
     name: patch.name.trim(),
+    circularDirection: previous?.circularDirection,
+    directionLabels: directionLabels.down || directionLabels.up ? directionLabels : undefined,
     operationStatus: patch.operationStatus ?? 'operating',
     color: patch.color?.trim() || undefined,
     maxCarCount:
@@ -1458,19 +1535,7 @@ function buildTransitLineSnapshot(
     routeMode,
     routeNodes,
     stationSourceIds,
-    stops: stationSourceIds.map((stationSourceId, index) => ({
-      ...previousStopByStationId.get(stationSourceId),
-      stationSourceId,
-      sequence: index + 1,
-      oneWay: oneWayByStationId.has(stationSourceId)
-        ? oneWayByStationId.get(stationSourceId)
-        : previousStopByStationId.get(stationSourceId)?.oneWay,
-      stopDirections: stopDirectionsByStationId.get(stationSourceId) ??
-        previousStopByStationId.get(stationSourceId)?.stopDirections ?? { down: true, up: true },
-      stopLocationRefs: stopLocationRefsByStationId
-        ? stopLocationRefsByStationId.get(stationSourceId) || undefined
-        : previousStopByStationId.get(stationSourceId)?.stopLocationRefs,
-    })),
+    stops: keepNodes && !patch.stopDirections && !patch.stopLocationRefs ? previous.stops : stops,
     segmentPaths: segmentPaths.length > 0 ? segmentPaths : undefined,
     operator: patch.operator?.trim() || undefined,
     operatorUrl:
@@ -1676,6 +1741,7 @@ function getChangedTransitLineFields(
     'departureRules',
     'departureTimesByDirection',
     'departureRulesByDirection',
+    'directionLabels',
     'tripLabelConfigByDirection',
     'tripLabelsByDirection',
     'specialTripsByDirection',
@@ -1781,6 +1847,8 @@ function normalizeTransitLineSegmentPaths(
         x: point.x,
         z: point.z,
         direction: point.direction,
+        boundPoiMarkerId: point.boundPoiMarkerId?.trim() || undefined,
+        boundPoiLabel: point.boundPoiLabel?.trim() || undefined,
       }));
     const operationStatus = path.operationStatus ?? 'operating';
     const travelMinutes =
@@ -1819,15 +1887,10 @@ function defaultTransitLineRouteMode(
 
 function normalizeTransitLineRouteNodes(
   routeNodes: TransitDataRevision['lines'][number]['routeNodes'] | undefined,
-  stationSourceIds: string[],
-  oneWayStops:
-    | Array<{
-        stationSourceId: string;
-        oneWay?: 'up' | 'down' | null;
-      }>
-    | undefined,
+  stops: TransitDataRevision['lines'][number]['stops'],
   segmentPaths: NonNullable<TransitDataRevision['lines'][number]['segmentPaths']>,
 ): NonNullable<TransitDataRevision['lines'][number]['routeNodes']> {
+  const stationSourceIds = stops.map((stop) => stop.stationSourceId);
   if (routeNodes?.length) {
     const normalized = routeNodes
       .map((node) =>
@@ -1854,14 +1917,15 @@ function normalizeTransitLineRouteNodes(
     const normalizedStationIds = normalized
       .filter((node) => node.kind === 'station')
       .map((node) => node.stationSourceId);
-    if (JSON.stringify(normalizedStationIds) === JSON.stringify(stationSourceIds)) {
+    if (isDeepStrictEqual(normalizedStationIds, stationSourceIds)) {
+      let index = 0;
+      for (const node of normalized) {
+        if (node.kind === 'station') node.direction = stops[index++].oneWay ?? 'both';
+      }
       return normalized;
     }
   }
 
-  const directionByStationId = new Map(
-    (oneWayStops ?? []).map((stop) => [stop.stationSourceId, stop.oneWay ?? 'both'] as const),
-  );
   const pathBySegment = new Map(
     segmentPaths.map((path) => [
       getTransitLineSegmentKey(path.fromStationSourceId, path.toStationSourceId),
@@ -1873,7 +1937,7 @@ function normalizeTransitLineRouteNodes(
     const stationNode = {
       kind: 'station' as const,
       stationSourceId,
-      direction: directionByStationId.get(stationSourceId) ?? 'both',
+      direction: stops[index].oneWay ?? ('both' as const),
     };
     if (!nextStationSourceId) {
       return [stationNode];

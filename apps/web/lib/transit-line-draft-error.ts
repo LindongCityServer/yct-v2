@@ -17,6 +17,7 @@ const transitLineFieldLabels: Record<string, string> = {
   segmentPaths: '站间路径',
   operator: '运营公司',
   operatorUrl: '公司外链',
+  directionLabels: '方向标签',
   fare: '票价',
   firstBus: '首班车',
   lastBus: '末班车',

@@ -71,6 +71,7 @@ import {
   collectMetroWayfindingTexts,
   createMetroWayfindingTextRow,
   isMetroWayfindingExitOnlyTextElement,
+  measureMetroWayfindingMnWordAdvance,
   parseMetroWayfindingLayout,
   resolveMetroWayfindingMnColumnScaleY,
   resolveMetroWayfindingTextMetrics,
@@ -78,8 +79,7 @@ import {
   resolveMetroWayfindingTextRowHeight,
   resolveMetroWayfindingVerticalElementHeight,
   serializeMetroWayfindingLayout,
-  METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR,
-  METRO_WAYFINDING_MN_MIN_SCALE_Y,
+  METRO_WAYFINDING_SECONDARY_TEXT_MAX_HEIGHT,
   METRO_WAYFINDING_TEMPLATE_ID,
   type MetroWayfindingCombinationElement,
   type MetroWayfindingElement,
@@ -1477,8 +1477,11 @@ if (lineExample) {
       )
     : [];
   check(
-    '蒙文行钉在最上（蒙文 / 中文 / 英文）',
-    mnTextElements.length > 0 && mnTextElements.every((element) => element.rows[0]?.kind === 'mn'),
+    '蒙文行排在汉文主行之后、英文副行之前',
+    mnTextElements.length > 0 &&
+      mnTextElements.every(
+        ({ rows }) => rows.map((row) => row.kind).join('/') === 'main/mn/secondary',
+      ),
     mnTextElements.map((element) => element.rows.map((row) => row.kind)),
   );
   check(
@@ -1534,7 +1537,7 @@ if (lineExample) {
       ),
     beijingTowardsTexts.map((element) => element.rows.map((row) => row.kind)),
   );
-  // 竖排（站外线路标识 1×6）：蒙文也是独立一行，位置在最上，由渲染层连写成一列。
+  // 竖排（站外线路标识 1×6）：蒙文仍是独立一行，排在汉文之后，由渲染层连写成一列。
   const verticalMnLayout = mnStationLabel
     ? applyMetroWayfindingLocalStyle(mnStationLabel, METRO_WAYFINDING_HOHHOT_STYLE_ID).project
         .layout
@@ -1548,9 +1551,13 @@ if (lineExample) {
       )
     : [];
   check(
-    '竖排元素也插蒙文行，且仍钉在最上（不并进副文本行）',
+    '竖排元素的蒙文行排在汉文主行之后（不并进副文本行）',
     verticalMnElements.length > 0 &&
-      verticalMnElements.every((element) => element.rows[0]?.kind === 'mn'),
+      verticalMnElements.every((element) => {
+        const mainIndex = element.rows.findIndex((row) => row.kind === 'main');
+        const mnIndex = element.rows.findIndex((row) => row.kind === 'mn');
+        return mainIndex >= 0 && mnIndex === mainIndex + 1;
+      }),
     verticalMnElements.map((element) => element.rows.map((row) => row.kind)),
   );
   // 蒙文词表：每条都要能翻出蒙文；翻不出来的文案返回空串（调用方据此不插行）。
@@ -1562,24 +1569,30 @@ if (lineExample) {
     '翻不出来的文案返回空串（不插假蒙文）',
     resolveMetroWayfindingHohhotMnText('这套文案没有蒙文译法', new Map()) === '',
   );
-  // 度量：蒙文行字号取副文本档、列高 = 主文本行高 × 1.5。
+  // 度量：蒙文行使用主文本字号，列高上限与副文本行高一致。
   const mnRow: MetroWayfindingMnTextRow = { id: 'mn-check-row', kind: 'mn', value: '' };
   const createdMnRow = createMetroWayfindingTextRow('mn');
   check('新建蒙文行：kind = mn、初始为空', createdMnRow.kind === 'mn' && createdMnRow.value === '');
-  const mnMetricsRows = [
-    { ...mnRow, value: 'ᠵᠦᠭ' },
-    createMetroWayfindingTextRow('main'),
-    createMetroWayfindingTextRow('secondary'),
-  ];
-  const mnMetrics = resolveMetroWayfindingTextMetrics(mnMetricsRows);
+  const mainRow = createMetroWayfindingTextRow('main');
+  const secondaryRow = createMetroWayfindingTextRow('secondary');
+  const mnMetrics = resolveMetroWayfindingTextMetrics([mainRow, mnRow, secondaryRow]);
   check(
-    '蒙文行字号 = 主文本档、列高 = 主文本行高 × 1.5',
-    resolveMetroWayfindingTextRowFontSize(mnMetricsRows[0]!, mnMetrics) ===
-      mnMetrics.mainFontSize &&
-      Math.abs(
-        resolveMetroWayfindingTextRowHeight(mnMetricsRows[0]!, mnMetrics) -
-          mnMetrics.mainFontSize * METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR,
-      ) < 0.001,
+    '蒙文沿用主文本字号，与副文本共用行高和高度预算',
+    resolveMetroWayfindingTextRowFontSize(mnRow, mnMetrics) === mnMetrics.mainFontSize &&
+      resolveMetroWayfindingTextRowHeight(mnRow, mnMetrics) ===
+        resolveMetroWayfindingTextRowHeight(secondaryRow, mnMetrics) &&
+      mnMetrics.mainFontSize ===
+        resolveMetroWayfindingTextMetrics([mainRow, secondaryRow, secondaryRow]).mainFontSize,
+  );
+  check(
+    '只有蒙文行时也遵守副文本绝对高度上限并随元素缩放',
+    [0.5, 1, 1.5].every((scale) => {
+      const metrics = resolveMetroWayfindingTextMetrics([mnRow], scale);
+      return (
+        metrics.mnColumnHeight === metrics.secondaryFontSize &&
+        metrics.mnColumnHeight === METRO_WAYFINDING_SECONDARY_TEXT_MAX_HEIGHT * scale
+      );
+    }),
   );
   const heightWithoutMn = resolveMetroWayfindingVerticalElementHeight({
     id: 'mn-h-0',
@@ -1599,7 +1612,7 @@ if (lineExample) {
     heightWithoutMn,
     heightWithMn,
   });
-  // 渲染：横排按词分列（每列 rotate(90)），列宽按 0.9 字号列间距排开。
+  // 渲染：横排按词分列，每列旋转 90°。
   const mnSvg = hohhotBothWaysLayout
     ? renderMetroWayfindingSvg(
         serializeMetroWayfindingLayout(hohhotBothWaysLayout),
@@ -1615,7 +1628,7 @@ if (lineExample) {
       mnSvg.includes('Mongolian Baiti'),
   );
   // 超长词：按 scaleY 压缩，字号不变、词不断开。
-  const longMnWord = `ᠠ${'ᠪ'.repeat(7)}`;
+  const longMnWord = `ᠠ${'ᠪ'.repeat(15)}`;
   const longMnLayout: MetroWayfindingLayout = {
     backgroundColor: '#092F52',
     foregroundColor: '#FFFFFF',
@@ -1657,48 +1670,25 @@ if (lineExample) {
   check(
     '渲染：超长蒙文词按 scaleY 压缩（不改字号、不断词）',
     longMnScales.length === 1 &&
-      longMnScales[0]! >= METRO_WAYFINDING_MN_MIN_SCALE_Y &&
-      longMnScales[0]! < 1 &&
+      Math.abs(
+        longMnScales[0]! -
+          longMnMetrics.secondaryFontSize /
+            measureMetroWayfindingMnWordAdvance(longMnWord, longMnMetrics.mainFontSize),
+      ) < 0.001 &&
+      longMnSvg.includes('lengthAdjust="spacingAndGlyphs"') &&
       longMnSvg.includes(longMnWord) &&
       longMnFontSizes.length === 1 &&
       Math.abs(longMnFontSizes[0]! - longMnMetrics.mainFontSize) < 0.02,
     { scaleY: longMnScales, fontSize: longMnFontSizes, expected: longMnMetrics.mainFontSize },
   );
-  // 阈值：常见短词（3–4 个字母）不该被误判溢出而压扁 —— 推进量按真实连写实测标定过。
   check(
-    '阈值：3–4 个字母的蒙文短词不压缩',
-    resolveMetroWayfindingMnColumnScaleY(
-      'ᠶᠢᠨ',
-      mnMetrics.mainFontSize,
-      mnMetrics.mnColumnHeight,
-    ) === 1 &&
-      resolveMetroWayfindingMnColumnScaleY(
-        'ᠴᠠᠭᠠᠨ',
-        mnMetrics.mainFontSize,
-        mnMetrics.mnColumnHeight,
-      ) === 1 &&
-      resolveMetroWayfindingMnColumnScaleY(
-        'ᠰᠤᠪᠤᠷᠭ᠎ᠠ',
-        mnMetrics.mainFontSize,
-        mnMetrics.mnColumnHeight,
-      ) < 1,
-    {
-      short: resolveMetroWayfindingMnColumnScaleY(
-        'ᠶᠢᠨ',
-        mnMetrics.mainFontSize,
-        mnMetrics.mnColumnHeight,
-      ),
-      medium: resolveMetroWayfindingMnColumnScaleY(
-        'ᠴᠠᠭᠠᠨ',
-        mnMetrics.mainFontSize,
-        mnMetrics.mnColumnHeight,
-      ),
-      long: resolveMetroWayfindingMnColumnScaleY(
-        'ᠰᠤᠪᠤᠷᠭ᠎ᠠ',
-        mnMetrics.mainFontSize,
-        mnMetrics.mnColumnHeight,
-      ),
-    },
+    '短词不拉长，超出副文本行高的蒙文词压至上限（含极长词）',
+    ['ᠤ', 'ᠶᠢᠨ', 'ᠴᠠᠭᠠᠨ', 'ᠰᠤᠪᠤᠷᠭ᠎ᠠ', 'ᠠ'.repeat(20)].every((word) => {
+      const { mainFontSize, mnColumnHeight, secondaryFontSize } = mnMetrics;
+      const natural = measureMetroWayfindingMnWordAdvance(word, mainFontSize);
+      const scale = resolveMetroWayfindingMnColumnScaleY(word, mainFontSize, mnColumnHeight);
+      return Math.abs(natural * scale - Math.min(natural, secondaryFontSize)) < 0.001;
+    }),
   );
   // 竖排渲染单独取一个只有竖排站名文本元素的画布，避免同版式里其它横排元素干扰计数。
   const verticalOnlyLayout: MetroWayfindingLayout | undefined =
@@ -1775,8 +1765,10 @@ if (lineExample) {
       return (
         element?.type === 'text' &&
         element.rows.length === 2 &&
-        element.rows[0]?.kind === 'mn' &&
-        element.rows[1]?.kind === 'main'
+        element.rows[0]?.kind === 'main' &&
+        element.rows[0].id === 'r-main' &&
+        element.rows[1]?.kind === 'mn' &&
+        element.rows[1].value === 'ᠵᠦᠭ'
       );
     })(),
   );

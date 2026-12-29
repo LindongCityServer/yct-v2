@@ -169,8 +169,9 @@ export interface FortuneCard {
   footer?: string;
 }
 
-/** 标题图标块：车身底色 + 底部涂装色带 + 车头图标，车次 / 车组卡共用。 */
+/** 车次 / 车组卡共用：优先本地车型 SVG，其次用色板绘制。 */
 export interface LiveryIconTile {
+  liveryId?: string;
   tile: string;
   band: string;
   glyph: string;
@@ -470,6 +471,8 @@ export interface TrainCard {
   eyebrow?: string;
   /** 卡片底色（浅色晕染/名次圆点等）用的主题色；缺省取 band，band 为纯黑时取 tile。 */
   color?: string;
+  /** 标题图标的本地车型资源标识，不接收外部路径或 SVG 内容。 */
+  liveryId?: string;
   /** 车型图标块的底色（车身主色）。 */
   tile?: string;
   /** 图标块底部的裙边/色带颜色（涂装腰线）。 */
@@ -658,6 +661,13 @@ export type QqBotCard =
   | NoticeCard
   | JourneyCard
   | BoardCard;
+
+/** 仅在机器人本地组合已执行的结果，不作为网页卡片接口的输入。 */
+interface BatchCard {
+  type: 'batch';
+  items: Array<{ label: string; reply: string; card?: QqBotCard }>;
+  footer?: string;
+}
 
 export function parseQqBotCardPayload(payload: string): QqBotCard | null {
   if (!payload || payload.length > 4096) {
@@ -1161,6 +1171,7 @@ export function normalizeCard(input: unknown): QqBotCard | null {
         tile: normalizeColor(card.tile ?? card.color),
         band: normalizeColor(card.band ?? card.tile ?? card.color),
         glyph: normalizeColor(card.glyph ?? '#FFFFFF'),
+        liveryId: normalizeLiveryId(card.liveryId),
         icon: liveryIconPaths24[iconName] ? iconName : 'directions_railway',
         imageDataUri: normalizeInlineImage(card.imageDataUri),
         imageCredit: cleanText(card.imageCredit, 60),
@@ -1356,7 +1367,22 @@ export function normalizeCard(input: unknown): QqBotCard | null {
   }
 }
 
-export function buildQqBotCardSvg(card: QqBotCard): string {
+export function buildQqBotCardSvg(card: QqBotCard | BatchCard): string {
+  if (card.type === 'batch') return buildBatchSvg(card);
+  const frame = buildCardFrame(card);
+  const height = frame.height + 28;
+  return wrapCardSvg(
+    height,
+    [
+      renderPanel(frame.color, height),
+      renderHeader(frame),
+      frame.body,
+      renderFooter(frame.footer, height),
+    ].join(''),
+  );
+}
+
+function buildCardFrame(card: QqBotCard): CardFrame {
   switch (card.type) {
     case 'result':
       return buildResultCard(card);
@@ -1401,7 +1427,7 @@ export function buildQqBotCardSvg(card: QqBotCard): string {
   }
 }
 
-function buildGenericCard(card: QqBotCard): string {
+function buildGenericCard(card: QqBotCard): CardFrame {
   const view = toView(card);
   const descriptionLines = wrapDescription(view.description);
   const meta = layoutMeta(view.meta);
@@ -1431,7 +1457,7 @@ function buildGenericCard(card: QqBotCard): string {
     )
     .join('');
 
-  return buildFrame({
+  return {
     height,
     color: view.color,
     icon: view.icon,
@@ -1440,7 +1466,7 @@ function buildGenericCard(card: QqBotCard): string {
     eyebrow: view.eyebrow,
     footer: view.footer,
     body: [meta.svg, description, rows].join(''),
-  });
+  };
 }
 
 /**
@@ -1493,7 +1519,7 @@ function buildGenericCard(card: QqBotCard): string {
  * 车站大屏卡：仿车站 LED 到发屏——藏蓝色标题栏、深灰/深色交替行、六列
  * （时刻/车次/始发/终到/经停/状态，全部居中）；除状态外文字统一白色。
  */
-function buildBoardCard(card: BoardCard): string {
+function buildBoardCard(card: BoardCard): CardFrame {
   const entries = card.entries.slice(0, 10);
   const directionLabel =
     card.direction === 'arrival' ? '到达' : card.direction === 'all' ? '到发' : '出发';
@@ -1590,7 +1616,7 @@ function buildBoardCard(card: BoardCard): string {
   const footer = `<text x="64" y="${panelBottom - 15}" font-size="11" fill="${muted}">共 ${card.total} 趟 · 第 ${card.page}/${card.totalPages} 页 · ${escapeXml(
     shortText(card.footer || '数据：中国铁路 12306 车站大屏', 56),
   )}</text>`;
-  return buildFrame({
+  return {
     height,
     color: '#168F78',
     icon: 'assignment',
@@ -1598,10 +1624,10 @@ function buildBoardCard(card: BoardCard): string {
     eyebrow: card.eyebrow || `车站大屏 · ${card.dateLabel} · ${card.clock}`,
     footer: '数据：中国铁路 12306 · 状态由实际时刻推算',
     body: [header, rows, footer].join(''),
-  });
+  };
 }
 
-function buildNoticeCard(card: NoticeCard): string {
+function buildNoticeCard(card: NoticeCard): CardFrame {
   const color = normalizeColor(card.color);
   const image = card.imageDataUri;
   const coverHeight = image ? 200 : 0;
@@ -1675,7 +1701,7 @@ function buildNoticeCard(card: NoticeCard): string {
     stopRows,
     stopsNote,
   ].join('');
-  return buildFrame({
+  return {
     height,
     color,
     icon: card.icon || 'train',
@@ -1683,13 +1709,13 @@ function buildNoticeCard(card: NoticeCard): string {
     eyebrow: card.eyebrow || '',
     footer: card.footer || '由雨城通生成',
     body,
-  });
+  };
 }
 
 /**
  * 旅程结算卡：上半部是统计分区（大数字 + 指标 + 说明），下半部列出全部车次的上下车站与时刻。
  */
-function buildJourneyCard(card: JourneyCard): string {
+function buildJourneyCard(card: JourneyCard): CardFrame {
   const color = normalizeColor(card.color);
   const meta = layoutMeta(card.meta ?? []);
   const stats = (card.stats ?? []).slice(0, 6);
@@ -1751,7 +1777,7 @@ function buildJourneyCard(card: JourneyCard): string {
       ].join('');
     })
     .join('');
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'train',
@@ -1759,10 +1785,10 @@ function buildJourneyCard(card: JourneyCard): string {
     eyebrow: card.eyebrow || '旅程结算',
     footer: card.footer || '由雨城通生成',
     body: [meta.svg, statTiles, legs.length > 0 ? legHeader : '', legRows].join(''),
-  });
+  };
 }
 
-function buildStationCard(card: StationCard): string {
+function buildStationCard(card: StationCard): CardFrame {
   const color = normalizeColor(card.color);
   const name = shortText(card.name || '车站', 14);
   const coverImage = card.imageDataUri || getCardTemplateDataUri('station-placeholder.svg') || '';
@@ -1868,7 +1894,7 @@ function buildStationCard(card: StationCard): string {
     )}</text>`,
   ].join('');
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'train',
@@ -1876,14 +1902,14 @@ function buildStationCard(card: StationCard): string {
     eyebrow: card.eyebrow || '车站档案',
     footer: card.footer || '数据：中国铁路 12306 · rail.re',
     body,
-  });
+  };
 }
 
 /**
  * 同城车站卡：城市封面 + 站名/电报码 chip 网格。
  * chip 按内容自适应宽度并自动换行，一次放下全部同城站，不再分页。
  */
-function buildStationListCard(card: StationListCard): string {
+function buildStationListCard(card: StationListCard): CardFrame {
   const color = normalizeColor(card.color);
   const image = card.imageDataUri;
   const coverTop = 150;
@@ -1957,7 +1983,7 @@ function buildStationListCard(card: StationListCard): string {
       ].join('');
     }),
   ].join('');
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'location_on',
@@ -1965,7 +1991,7 @@ function buildStationListCard(card: StationListCard): string {
     eyebrow: card.eyebrow || '同城车站',
     footer: card.footer || '数据：中国铁路 12306 · rail.re',
     body: sections,
-  });
+  };
 }
 
 /** 首班文本：有工作日/休息日或夏/冬季分开时保留标签，否则「首班06:00」。 */
@@ -2013,7 +2039,7 @@ function metroDirectionTitle(direction: MetroTimetableDirection): string {
  * 地铁车站卡：参照铁路车站档案卡版式。
  * 线路色图标块 + 线路色带 + meta chips + 所属线路色点 chips + 两列档案网格 + 首末班方向表。
  */
-function buildMetroStationCard(card: MetroStationCard): string {
+function buildMetroStationCard(card: MetroStationCard): CardFrame {
   const color = normalizeColor(card.color);
   const lines = card.lines.slice(0, 6);
   const transfer = (card.transfer ?? []).slice(0, 6);
@@ -2265,7 +2291,7 @@ function buildMetroStationCard(card: MetroStationCard): string {
   const contentBottom = footerInfoTop + 80;
   const height = Math.max(360, contentBottom + 118);
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'train',
@@ -2283,14 +2309,14 @@ function buildMetroStationCard(card: MetroStationCard): string {
       timetableSvg,
       sourceQrSvg,
     ].join(''),
-  });
+  };
 }
 
 /**
  * 地铁线路卡：参照火车班次卡版式。
  * 线路色带 + meta chips + 完整站序；长线分栏，换乘线路按需换行。
  */
-function buildMetroLineCard(card: MetroLineCard): string {
+function buildMetroLineCard(card: MetroLineCard): CardFrame {
   const color = normalizeColor(card.color);
   const stations = card.stations;
   const isLoop = card.isLoop === true || (card.status || '').includes('环线');
@@ -2528,7 +2554,7 @@ function buildMetroLineCard(card: MetroLineCard): string {
     .join('');
   const height = Math.max(420, notesTop + Math.max(0, notes.length) * 22 + 112);
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'train',
@@ -2536,7 +2562,7 @@ function buildMetroLineCard(card: MetroLineCard): string {
     eyebrow: card.eyebrow || `${card.city} · 地铁线路`,
     footer: card.footer || 'CGo OpenMap · AGPL-3.0 / ODbL',
     body: [...sections, timelineSvg, branchSvg.join(''), notesSvg].join(''),
-  });
+  };
 }
 
 /** 贯通区段左列简称：3号线支线 → 3支、八通线 → 八通，最多 4 字。 */
@@ -2604,7 +2630,7 @@ function wrapStationIntro(value: string, maxChars: number, maxLines: number): st
   return lines;
 }
 
-function buildTrainCard(card: TrainCard): string {
+function buildTrainCard(card: TrainCard): CardFrame {
   const color = normalizeColor(card.color);
   const tile = normalizeColor(card.tile ?? card.color);
   const band = normalizeColor(card.band ?? card.tile ?? card.color);
@@ -2815,19 +2841,19 @@ function buildTrainCard(card: TrainCard): string {
     timeline.join(''),
     recentSvg,
   ].join('');
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'train',
-    iconTile: { tile, band, glyph, icon },
+    iconTile: { tile, band, glyph, icon, liveryId: card.liveryId },
     title: card.title,
     eyebrow: card.eyebrow || '车次时刻',
     footer: card.footer || '由雨城通生成',
     body,
-  });
+  };
 }
 
-function buildResultCard(card: ResultCard): string {
+function buildResultCard(card: ResultCard): CardFrame {
   const color = normalizeColor(card.color);
   const length = Array.from(card.result).length;
   const fontSize =
@@ -2843,7 +2869,7 @@ function buildResultCard(card: ResultCard): string {
       : '',
     '</g>',
   ].join('');
-  return buildFrame({
+  return {
     height: 540,
     color,
     icon: card.icon,
@@ -2851,10 +2877,10 @@ function buildResultCard(card: ResultCard): string {
     eyebrow: card.eyebrow,
     footer: card.footer || '由雨城通生成',
     body,
-  });
+  };
 }
 
-function buildWeatherCard(card: WeatherCard): string {
+function buildWeatherCard(card: WeatherCard): CardFrame {
   const theme = resolveWeatherTheme(card);
   const color = theme.color;
   const details = [
@@ -3076,7 +3102,7 @@ function buildWeatherCard(card: WeatherCard): string {
     forecast,
   ].join('');
 
-  return buildFrame({
+  return {
     height: forecastTop + forecastBlockHeight + 96,
     color,
     icon: card.sun?.phase === 'night' ? 'partly_cloudy_night' : 'partly_cloudy_day',
@@ -3084,7 +3110,7 @@ function buildWeatherCard(card: WeatherCard): string {
     eyebrow: `天气${card.region ? ` · ${card.region}` : ''} · ${displayDate(card.date)}`,
     footer: card.footer || '数据来自公开天气服务',
     body,
-  });
+  };
 }
 
 /** 从「-8」「9°」「--」里取数字；没有数字时返回 null，折线会跳过这一天。 */
@@ -3191,7 +3217,7 @@ function smoothSeriesPath(points: Array<{ x: number; y: number }>): string {
   return path;
 }
 
-function buildStatsCard(card: StatsCard): string {
+function buildStatsCard(card: StatsCard): CardFrame {
   const period = card.days === 1 ? '今天' : `最近 ${card.days} 天`;
   const scope = card.fullMessages ? '群消息' : '互动消息（仅 @机器人 的消息）';
   const metrics = [
@@ -3217,7 +3243,7 @@ function buildStatsCard(card: StatsCard): string {
     `<text x="40" y="424" font-size="13" fill="${colors.textMuted}">按消息 ID 去重，保留 90 天。</text>`,
   ].join('');
 
-  return buildFrame({
+  return {
     height: 540,
     color: colors.secondary,
     icon: 'analytics',
@@ -3225,10 +3251,10 @@ function buildStatsCard(card: StatsCard): string {
     eyebrow: `群活跃 · ${period} · ${displayDate(card.date)}`,
     footer: card.footer || '数据来自本群消息',
     body,
-  });
+  };
 }
 
-function buildTelegraphCard(card: TelegraphCard): string {
+function buildTelegraphCard(card: TelegraphCard): CardFrame {
   const color = '#099A09';
   const template = getCardTemplateDataUri('telegram-row.svg');
   const columns = 6;
@@ -3268,7 +3294,7 @@ function buildTelegraphCard(card: TelegraphCard): string {
   });
   const height = startY + rows * rowStep + rowHeight + 70;
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'morse',
@@ -3276,10 +3302,10 @@ function buildTelegraphCard(card: TelegraphCard): string {
     eyebrow: `电报工具 · ${displayDate(card.date)}`,
     footer: card.footer || '码表来自雨城通',
     body: rowsSvg.join(''),
-  });
+  };
 }
 
-function buildGb2312Card(card: Gb2312Card): string {
+function buildGb2312Card(card: Gb2312Card): CardFrame {
   const color = '#F36852';
   const template = getCardTemplateDataUri('answer-sheet-row.svg');
   const entries = card.entries.slice(0, 6);
@@ -3359,7 +3385,7 @@ function buildGb2312Card(card: Gb2312Card): string {
       : '',
   ].join('');
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'assignment',
@@ -3367,10 +3393,10 @@ function buildGb2312Card(card: Gb2312Card): string {
     eyebrow: `答题卡 · ${displayDate(card.date)}`,
     footer: card.footer || '码表来自雨城通',
     body,
-  });
+  };
 }
 
-function buildFortuneCard(card: FortuneCard): string {
+function buildFortuneCard(card: FortuneCard): CardFrame {
   const tone = fortuneTone(card.score);
   const centerX = 200;
   const centerY = 310;
@@ -3398,7 +3424,7 @@ function buildFortuneCard(card: FortuneCard): string {
     `<text x="40" y="520" font-size="14" fill="${colors.textMuted}">${card.reset ? '已重抽，今日结果已更新。' : '今日结果固定，可发送「重置运势」重抽。'}</text>`,
   ].join('');
 
-  return buildFrame({
+  return {
     height: 620,
     color: tone.color,
     icon: 'auto_awesome',
@@ -3406,7 +3432,7 @@ function buildFortuneCard(card: FortuneCard): string {
     eyebrow: `${card.name} · ${displayDate(card.date)}`,
     footer: card.footer || '仅供娱乐',
     body,
-  });
+  };
 }
 
 /**
@@ -3499,7 +3525,7 @@ function metroExitFacilityIcon(kind: string, x: number, y: number, color: string
   return `<image data-facility-icon="${escapeXml(kind)}" x="${x}" y="${y}" width="20" height="20" href="data:image/svg+xml;base64,${data}"/>`;
 }
 
-function buildMetroExitCard(card: MetroExitCard): string {
+function buildMetroExitCard(card: MetroExitCard): CardFrame {
   const color = '#168F78';
   let y = 180;
   const parts: string[] = [];
@@ -3571,7 +3597,7 @@ function buildMetroExitCard(card: MetroExitCard): string {
   parts.unshift(
     `<g data-exit-badge="true"><rect x="40" y="40" width="88" height="88" rx="16" fill="${color}"/>${metroExitCodeText(card.code, 84, 98, badgeSize, '#FFFFFF', 'middle')}</g>`,
   );
-  return buildFrame({
+  return {
     height: y + 190,
     color,
     icon: 'train',
@@ -3579,7 +3605,7 @@ function buildMetroExitCard(card: MetroExitCard): string {
     eyebrow: `${card.city} · ${card.name}站`,
     footer: card.footer || 'CGo OpenMap · AGPL-3.0 / ODbL',
     body: parts.join(''),
-  });
+  };
 }
 
 function buildShareQrRegion({
@@ -3604,7 +3630,7 @@ function buildShareQrRegion({
   ].join('');
 }
 
-function buildPoiCard(card: PoiCard): string {
+function buildPoiCard(card: PoiCard): CardFrame {
   const color = normalizeSignageColor(card.color) ?? colors.secondary;
   const cover = card.imageDataUri ?? getCardTemplateDataUri('poi-placeholder.svg');
   const hasImage = Boolean(cover);
@@ -3645,7 +3671,7 @@ function buildPoiCard(card: PoiCard): string {
     }),
   ].join('');
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'explore',
@@ -3654,10 +3680,10 @@ function buildPoiCard(card: PoiCard): string {
     eyebrow: `随机地点 · ${displayDate(card.date)}`,
     footer: card.footer || '在雨城通地图查看',
     body,
-  });
+  };
 }
 
-function buildSignageCard(card: SignageCard): string {
+function buildSignageCard(card: SignageCard): CardFrame {
   const color = normalizeSignageColor(card.color) ?? colors.primary;
   const icon = card.icon || 'explore';
   const maxWidth = 640;
@@ -3697,7 +3723,7 @@ function buildSignageCard(card: SignageCard): string {
     }),
   ].join('');
 
-  return buildFrame({
+  return {
     height,
     color,
     icon,
@@ -3705,7 +3731,7 @@ function buildSignageCard(card: SignageCard): string {
     eyebrow: shortText(card.eyebrow || `城市物料 · ${displayDate(card.date)}`, 40),
     footer: card.footer || '雨城通 · 随机生成，非正式物料',
     body,
-  });
+  };
 }
 
 function normalizeSignageColor(value: unknown): string | undefined {
@@ -3713,7 +3739,7 @@ function normalizeSignageColor(value: unknown): string | undefined {
   return /^#[0-9a-fA-F]{6}$/.test(text) ? text : undefined;
 }
 
-function buildDiceCard(card: DiceCard): string {
+function buildDiceCard(card: DiceCard): CardFrame {
   const color = '#168F78';
   const diceSize = card.rolls.length === 1 ? 160 : card.rolls.length <= 3 ? 108 : 84;
   const gap = 16;
@@ -3751,7 +3777,7 @@ function buildDiceCard(card: DiceCard): string {
     )}</text>`,
   ].join('');
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'casino',
@@ -3759,7 +3785,7 @@ function buildDiceCard(card: DiceCard): string {
     eyebrow: `${card.count}d${card.sides}${bonusText} · ${displayDate(card.date)}`,
     footer: card.footer || '由本机随机生成',
     body,
-  });
+  };
 }
 
 function renderDiceFace(input: {
@@ -3899,7 +3925,7 @@ function pointTowards(
   return [from[0] + (dx / length) * distance, from[1] + (dy / length) * distance];
 }
 
-function buildCoupletCard(card: CoupletCard): string {
+function buildCoupletCard(card: CoupletCard): CardFrame {
   const color = '#C64255';
   const upperChars = Array.from(card.upper).slice(0, 12);
   const lowerChars = Array.from(card.lower).slice(0, 12);
@@ -3950,7 +3976,7 @@ function buildCoupletCard(card: CoupletCard): string {
       ].join('')
     : '';
 
-  return buildFrame({
+  return {
     height,
     color,
     icon: 'edit_note',
@@ -3964,52 +3990,113 @@ function buildCoupletCard(card: CoupletCard): string {
       strip(upperX, upperChars),
       strip(lowerX, lowerChars),
     ].join(''),
-  });
+  };
 }
 
-function buildFrame(input: {
+interface CardFrame {
   height: number;
   color: string;
   icon: string;
-  /** 车次卡等自定义车头图标块：底色 + 底部色带 + 图标颜色 + 24 单位图标名。 */
-  iconTile?: { tile: string; band: string; glyph: string; icon: string };
+  /** 车次、车组与漫游共用的标题图标。 */
+  iconTile?: LiveryIconTile;
   /** 有 POI 自己的图标时替代 Material Symbol。 */
   iconDataUri?: string;
   title: string;
   eyebrow: string;
   footer: string;
   body: string;
-}): string {
-  const fullHeight = input.height + 28;
+}
+
+function wrapCardSvg(height: number, content: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="${height}" viewBox="0 0 720 ${height}"><g font-family="${fontFamily}">${content}</g></svg>`;
+}
+
+function renderPanel(color: string, fullHeight: number): string {
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="${fullHeight}" viewBox="0 0 720 ${fullHeight}">`,
     '<defs>',
     `<linearGradient id="share-tint" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${input.color}" stop-opacity="0.14"/>
-      <stop offset="55%" stop-color="${input.color}" stop-opacity="0"/>
-      <stop offset="100%" stop-color="${input.color}" stop-opacity="0.035"/>
+      <stop offset="0%" stop-color="${color}" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="${color}" stop-opacity="0"/>
+      <stop offset="100%" stop-color="${color}" stop-opacity="0.035"/>
     </linearGradient>`,
     '</defs>',
     `<rect width="720" height="${fullHeight}" fill="${colors.surfacePanel}"/>`,
     `<rect width="720" height="${fullHeight}" fill="url(#share-tint)"/>`,
     `<rect x="0.5" y="0.5" width="719" height="${fullHeight - 1}" fill="none" stroke="${colors.borderSubtle}"/>`,
-    `<g font-family="${fontFamily}">`,
-    renderHeader({
-      icon: input.icon,
-      iconTile: input.iconTile,
-      iconDataUri: input.iconDataUri,
-      title: input.title,
-      eyebrow: input.eyebrow,
-      color: input.color,
-    }),
-    input.body,
-    renderFooter(input.footer, fullHeight),
-    '</g>',
-    '</svg>',
   ].join('');
 }
 
-export function renderQqBotCardPng(card: QqBotCard): Buffer {
+/** 保留原卡片正文和各自的来源，整张图只绘制一次品牌、发送人和时间。 */
+function buildBatchSvg(batch: BatchCard): string {
+  const sections: string[] = [];
+  let top = 0;
+  for (const [index, item] of batch.items.entries()) {
+    const { height, content } = buildBatchSection(item);
+    // SVG 的渐变和裁剪路径 ID 在整张图中共享，同类卡片也必须各自引用自己的定义。
+    const scoped = content.replace(/( id="|="url\(#)/g, `$1item${index}-`);
+    sections.push(
+      `<g transform="translate(0,${top})">${scoped}`,
+      `<text x="680" y="57" text-anchor="end" font-size="18" font-weight="600" fill="${colors.textMuted}">${index + 1} / ${batch.items.length}</text>`,
+      '</g>',
+    );
+    top += height;
+  }
+  const height = top + 104;
+  sections.push(
+    `<rect y="${top}" width="720" height="104" fill="${colors.surfacePanel}"/>`,
+    renderFooter(batch.footer || '雨城通 · 问一问', height),
+  );
+  return wrapCardSvg(height, sections.join(''));
+}
+
+function buildBatchSection(item: BatchCard['items'][number]) {
+  if (item.card) {
+    try {
+      const frame = buildCardFrame(item.card);
+      // 单卡页脚分隔线位于 frame.height - 76；在其下仅保留一行来源。
+      const height = frame.height - 28;
+      const content = [
+        renderPanel(frame.color, height),
+        renderHeader(frame, 444),
+        frame.body,
+        `<text x="680" y="${height - 20}" text-anchor="end" font-size="14" fill="${colors.textMuted}">${escapeXml(clipTextToWidth(frame.footer, 640, 14))}</text>`,
+      ].join('');
+      return { height, content };
+    } catch {
+      // 单项模板缺少数据时就地显示这条的文字，不丢掉其他指令的卡片。
+    }
+  }
+  const lines = batchTextLines(item.reply);
+  const height = 92 + lines.length * 30;
+  const content = [
+    renderPanel(colors.accentGray, height),
+    `<text x="40" y="57" font-size="24" font-weight="700" fill="${colors.text}">${escapeXml(item.label)}</text>`,
+    ...lines.map(
+      (line, i) =>
+        `<text x="40" y="${94 + i * 30}" font-size="19" fill="${colors.textSecondary}" xml:space="preserve">${escapeXml(line)}</text>`,
+    ),
+  ].join('');
+  return { height, content };
+}
+
+function batchTextLines(reply: string): string[] {
+  const lines: string[] = [];
+  // 跨城候选等可能有数百行。限制单项画布开销，不让长列表挤掉后面的结果。
+  const maxLines = 120;
+  for (const paragraph of reply.split(/\r\n?|\n/u)) {
+    const chars = Array.from(paragraph.replace(/[\u0000-\u001f\ufffe\uffff]/gu, ' '));
+    for (let start = 0; start < Math.max(1, chars.length); start += 32) {
+      if (lines.length === maxLines) {
+        lines.push('（内容较长，更多结果请查看文字回复）');
+        return lines;
+      }
+      lines.push(chars.slice(start, start + 32).join(''));
+    }
+  }
+  return lines;
+}
+
+export function renderQqBotCardPng(card: QqBotCard | BatchCard): Buffer {
   const fontFiles = resolveCardFontFiles();
   return new Resvg(buildQqBotCardSvg(card), {
     font: {
@@ -4139,20 +4226,11 @@ function toView(card: QqBotCard): CardView {
   }
 }
 
-function renderHeader(header: {
-  icon: string;
-  iconTile?: { tile: string; band: string; glyph: string; icon: string };
-  iconDataUri?: string;
-  title: string;
-  eyebrow: string;
-  color: string;
-  /** 标题图标块的填充（可以是渐变 url），缺省用 color。 */
-  blockFill?: string;
-}): string {
+function renderHeader(header: CardFrame, textWidth = 528): string {
   const iconBlock = header.iconTile
     ? renderLiveryIconTile({ x: 40, y: 40, size: 88, ...header.iconTile })
     : [
-        `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.blockFill ?? header.color}"/>`,
+        `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.color}"/>`,
         header.iconDataUri?.startsWith('data:image/')
           ? `<rect x="50" y="50" width="68" height="68" rx="16" fill="#FFFFFF" fill-opacity="0.94"/>
              <image x="58" y="58" width="52" height="52" href="${header.iconDataUri}" preserveAspectRatio="xMidYMid meet"/>`
@@ -4160,21 +4238,54 @@ function renderHeader(header: {
       ].join('');
   return [
     iconBlock,
-    `<text x="152" y="78" font-size="34" font-weight="700" fill="${colors.text}">${escapeXml(clipTextToWidth(header.title, 528, 34))}</text>`,
-    `<text x="152" y="108" font-size="14" font-weight="600" fill="${colors.textMuted}">${escapeXml(clipTextKeepingTail(header.eyebrow, 528, 14))}</text>`,
+    `<text x="152" y="78" font-size="34" font-weight="700" fill="${colors.text}">${escapeXml(clipTextToWidth(header.title, textWidth, 34))}</text>`,
+    `<text x="152" y="108" font-size="14" font-weight="600" fill="${colors.textMuted}">${escapeXml(clipTextKeepingTail(header.eyebrow, textWidth, 14))}</text>`,
   ].join('');
 }
 
-/** 车头图标块：圆角车身底色 + 底部涂装色带 + 24 单位车头图标。 */
-function renderLiveryIconTile(input: {
-  x: number;
-  y: number;
-  size: number;
-  tile: string;
-  band: string;
-  glyph: string;
-  icon: string;
-}): string {
+// 入口也接受未经过 normalizeCard 的本地卡片，所以读文件前必须重新校验标识。
+const liveryIds = new Set([
+  'CR450AF',
+  'CR450BF',
+  'CR400AF',
+  'CR400AF-Z',
+  'CR400BF',
+  'CR400BF-Z',
+  'CR400BF-C-5162',
+  'CR400BF-Z-0524',
+  'CR300AF',
+  'CR300BF',
+  'CRH380',
+  'CRH380A-MTR',
+  'CRH1',
+  'CRH2A',
+  'CRH6',
+  'CJ1',
+  'CR220J',
+  'CR200J',
+  'CR200JS',
+  'CR200J-C',
+  'CR200J3-B',
+  'LCR200J3-B',
+  '25T',
+  '25T-arknights',
+  '25K',
+  '25G',
+  '25B',
+]);
+
+function normalizeLiveryId(value: unknown): string | undefined {
+  return typeof value === 'string' && liveryIds.has(value) ? value : undefined;
+}
+
+function renderLiveryIconTile(
+  input: LiveryIconTile & { x: number; y: number; size: number },
+): string {
+  const id = normalizeLiveryId(input.liveryId);
+  const svg = id && getCardTemplateDataUri(`train-liveries/${id}.svg`);
+  if (svg) {
+    return `<image x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" href="${svg}"/>`;
+  }
   // 底部色带收细，让圆角把色带两端带出弧度；半径略放大，车身块更接近 App 图标。
   const bandHeight = Math.max(7, Math.round(input.size * 0.09));
   const radius = Math.round(input.size * 0.18);
@@ -5038,7 +5149,9 @@ function normalizeLiveryIconTile(value: unknown): LiveryIconTile | undefined {
   }
   const tile = value as Record<string, unknown>;
   const icon = cleanText(tile.icon, 32);
+  const liveryId = normalizeLiveryId(tile.liveryId);
   return {
+    ...(liveryId ? { liveryId } : {}),
     tile: normalizeColor(tile.tile),
     band: normalizeColor(tile.band),
     glyph: normalizeColor(tile.glyph),

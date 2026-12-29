@@ -24,9 +24,9 @@ import {
   METRO_WAYFINDING_LARGE_TEXT_SUFFIX_FONT_SIZE,
   METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE,
   METRO_WAYFINDING_PADDING,
-  METRO_WAYFINDING_TEXT_HEIGHT,
   estimateMetroWayfindingLargeTextWidth,
   resolveMetroWayfindingLayoutSizing,
+  resolveMetroWayfindingTextBlockHeight,
   resolveMetroWayfindingTextMetrics,
   resolveMetroWayfindingTextRowFontSize,
   resolveMetroWayfindingTextRowHeight,
@@ -113,15 +113,15 @@ function buildTextBands(
   width: number,
   scale: number,
 ): CanvasLineBandGeometry[] {
-  const metrics = resolveMetroWayfindingTextMetrics(element.rows);
-  let rowTop = (METRO_WAYFINDING_HEIGHT - METRO_WAYFINDING_TEXT_HEIGHT) / 2 + metrics.spacing;
-  // 蒙文行钉在最上，命中带也按同一次序排，点哪一行就编辑哪一行。
-  return sortMetroWayfindingTextRowsForLayout(element.rows).map((row, index) => {
+  const rows = sortMetroWayfindingTextRowsForLayout(element.rows);
+  const metrics = resolveMetroWayfindingTextMetrics(rows, element.scale);
+  const blockHeight = resolveMetroWayfindingTextBlockHeight(rows, metrics);
+  let rowTop = Math.max(0, (METRO_WAYFINDING_HEIGHT - blockHeight) / 2);
+  return rows.map((row, index) => {
     const fontSize = resolveMetroWayfindingTextRowFontSize(row, metrics);
     const rowHeight = resolveMetroWayfindingTextRowHeight(row, metrics);
     const band: CanvasLineBandGeometry = {
-      kind:
-        row.kind === 'main' ? 'text-main' : row.kind === 'mn' ? 'text-mn' : 'text-secondary',
+      kind: row.kind === 'main' ? 'text-main' : row.kind === 'mn' ? 'text-mn' : 'text-secondary',
       label: `第 ${index + 1} 行 · ${
         row.kind === 'main' ? '主文本' : row.kind === 'mn' ? '蒙文' : '副文本'
       }`,

@@ -8,6 +8,7 @@ import type {
   ServiceEntry,
   TileProviderDescriptor,
 } from './domain';
+import type { IiiaRating } from './iiia';
 
 export type DataSourceStatus = 'ready' | 'not_configured' | 'unavailable';
 
@@ -42,6 +43,8 @@ export interface OperationsFeedItem extends ContentSummary {
   showInBanner: boolean;
   bannerSortOrder?: number;
   customTags?: string[];
+  /** 可选的运营内容自评 AI 参与指数；留空表示不标注。 */
+  iiiaRating?: IiiaRating;
   tags: OperationsFeedTag[];
   coverColor?: string;
   coverImageUrl?: string;

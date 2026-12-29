@@ -632,6 +632,7 @@ function normalizeCard(input) {
         tile: normalizeColor(card.tile ?? card.color),
         band: normalizeColor(card.band ?? card.tile ?? card.color),
         glyph: normalizeColor(card.glyph ?? "#FFFFFF"),
+        liveryId: normalizeLiveryId(card.liveryId),
         icon: liveryIconPaths24[iconName] ? iconName : "directions_railway",
         imageDataUri: normalizeInlineImage(card.imageDataUri),
         imageCredit: cleanText(card.imageCredit, 60),
@@ -815,6 +816,20 @@ function normalizeCard(input) {
   }
 }
 function buildQqBotCardSvg(card) {
+  if (card.type === "batch") return buildBatchSvg(card);
+  const frame = buildCardFrame(card);
+  const height = frame.height + 28;
+  return wrapCardSvg(
+    height,
+    [
+      renderPanel(frame.color, height),
+      renderHeader(frame),
+      frame.body,
+      renderFooter(frame.footer, height)
+    ].join("")
+  );
+}
+function buildCardFrame(card) {
   switch (card.type) {
     case "result":
       return buildResultCard(card);
@@ -881,7 +896,7 @@ function buildGenericCard(card) {
       color: view.color
     })
   ).join("");
-  return buildFrame({
+  return {
     height,
     color: view.color,
     icon: view.icon,
@@ -890,7 +905,7 @@ function buildGenericCard(card) {
     eyebrow: view.eyebrow,
     footer: view.footer,
     body: [meta.svg, description, rows].join("")
-  });
+  };
 }
 function buildBoardCard(card) {
   const entries = card.entries.slice(0, 10);
@@ -978,7 +993,7 @@ function buildBoardCard(card) {
   const footer = `<text x="64" y="${panelBottom - 15}" font-size="11" fill="${muted}">\u5171 ${card.total} \u8D9F \xB7 \u7B2C ${card.page}/${card.totalPages} \u9875 \xB7 ${escapeXml(
     shortText(card.footer || "\u6570\u636E\uFF1A\u4E2D\u56FD\u94C1\u8DEF 12306 \u8F66\u7AD9\u5927\u5C4F", 56)
   )}</text>`;
-  return buildFrame({
+  return {
     height,
     color: "#168F78",
     icon: "assignment",
@@ -986,7 +1001,7 @@ function buildBoardCard(card) {
     eyebrow: card.eyebrow || `\u8F66\u7AD9\u5927\u5C4F \xB7 ${card.dateLabel} \xB7 ${card.clock}`,
     footer: "\u6570\u636E\uFF1A\u4E2D\u56FD\u94C1\u8DEF 12306 \xB7 \u72B6\u6001\u7531\u5B9E\u9645\u65F6\u523B\u63A8\u7B97",
     body: [header, rows, footer].join("")
-  });
+  };
 }
 function buildNoticeCard(card) {
   const color = normalizeColor(card.color);
@@ -1047,7 +1062,7 @@ function buildNoticeCard(card) {
     stopRows,
     stopsNote
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: card.icon || "train",
@@ -1055,7 +1070,7 @@ function buildNoticeCard(card) {
     eyebrow: card.eyebrow || "",
     footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
     body
-  });
+  };
 }
 function buildJourneyCard(card) {
   const color = normalizeColor(card.color);
@@ -1111,7 +1126,7 @@ function buildJourneyCard(card) {
       `<line x1="40" y1="${y + legRowHeight - 8}" x2="680" y2="${y + legRowHeight - 8}" stroke="${colors.borderSubtle}"/>`
     ].join("");
   }).join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: "train",
@@ -1119,7 +1134,7 @@ function buildJourneyCard(card) {
     eyebrow: card.eyebrow || "\u65C5\u7A0B\u7ED3\u7B97",
     footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
     body: [meta.svg, statTiles, legs.length > 0 ? legHeader : "", legRows].join("")
-  });
+  };
 }
 function buildStationCard(card) {
   const color = normalizeColor(card.color);
@@ -1197,7 +1212,7 @@ function buildStationCard(card) {
       shortText(noteText, 40)
     )}</text>`
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: "train",
@@ -1205,7 +1220,7 @@ function buildStationCard(card) {
     eyebrow: card.eyebrow || "\u8F66\u7AD9\u6863\u6848",
     footer: card.footer || "\u6570\u636E\uFF1A\u4E2D\u56FD\u94C1\u8DEF 12306 \xB7 rail.re",
     body
-  });
+  };
 }
 function buildStationListCard(card) {
   const color = normalizeColor(card.color);
@@ -1267,7 +1282,7 @@ function buildStationListCard(card) {
       ].join("");
     })
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: "location_on",
@@ -1275,7 +1290,7 @@ function buildStationListCard(card) {
     eyebrow: card.eyebrow || "\u540C\u57CE\u8F66\u7AD9",
     footer: card.footer || "\u6570\u636E\uFF1A\u4E2D\u56FD\u94C1\u8DEF 12306 \xB7 rail.re",
     body: sections
-  });
+  };
 }
 function metroFirstText(direction) {
   const workday = direction.firstWorkday ?? "";
@@ -1497,7 +1512,7 @@ function buildMetroStationCard(card) {
   });
   const contentBottom = footerInfoTop + 80;
   const height = Math.max(360, contentBottom + 118);
-  return buildFrame({
+  return {
     height,
     color,
     icon: "train",
@@ -1515,7 +1530,7 @@ function buildMetroStationCard(card) {
       timetableSvg,
       sourceQrSvg
     ].join("")
-  });
+  };
 }
 function buildMetroLineCard(card) {
   const color = normalizeColor(card.color);
@@ -1700,7 +1715,7 @@ function buildMetroLineCard(card) {
     )}</text>`
   ).join("");
   const height = Math.max(420, notesTop + Math.max(0, notes.length) * 22 + 112);
-  return buildFrame({
+  return {
     height,
     color,
     icon: "train",
@@ -1708,7 +1723,7 @@ function buildMetroLineCard(card) {
     eyebrow: card.eyebrow || `${card.city} \xB7 \u5730\u94C1\u7EBF\u8DEF`,
     footer: card.footer || "CGo OpenMap \xB7 AGPL-3.0 / ODbL",
     body: [...sections, timelineSvg, branchSvg.join(""), notesSvg].join("")
-  });
+  };
 }
 function coverageShortLineLabel(lineName) {
   const text = shortText(lineName, 24).replace(/地铁/gu, "").replace(/号线/gu, "").replace(/线/gu, "").trim();
@@ -1906,16 +1921,16 @@ function buildTrainCard(card) {
     timeline.join(""),
     recentSvg
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: "train",
-    iconTile: { tile, band, glyph, icon },
+    iconTile: { tile, band, glyph, icon, liveryId: card.liveryId },
     title: card.title,
     eyebrow: card.eyebrow || "\u8F66\u6B21\u65F6\u523B",
     footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
     body
-  });
+  };
 }
 function buildResultCard(card) {
   const color = normalizeColor(card.color);
@@ -1930,7 +1945,7 @@ function buildResultCard(card) {
     note ? `<text x="32" y="214" font-size="17" fill="${colors.textSecondary}">${escapeXml(note)}</text>` : "",
     "</g>"
   ].join("");
-  return buildFrame({
+  return {
     height: 540,
     color,
     icon: card.icon,
@@ -1938,7 +1953,7 @@ function buildResultCard(card) {
     eyebrow: card.eyebrow,
     footer: card.footer || "\u7531\u96E8\u57CE\u901A\u751F\u6210",
     body
-  });
+  };
 }
 function buildWeatherCard(card) {
   const theme = resolveWeatherTheme(card);
@@ -2096,7 +2111,7 @@ function buildWeatherCard(card) {
     `<text x="40" y="${forecastLabelY}" font-size="13" font-weight="700" letter-spacing="2" fill="${colors.textMuted}">\u5929\u6C14\u9884\u62A5</text>`,
     forecast
   ].join("");
-  return buildFrame({
+  return {
     height: forecastTop + forecastBlockHeight + 96,
     color,
     icon: card.sun?.phase === "night" ? "partly_cloudy_night" : "partly_cloudy_day",
@@ -2104,7 +2119,7 @@ function buildWeatherCard(card) {
     eyebrow: `\u5929\u6C14${card.region ? ` \xB7 ${card.region}` : ""} \xB7 ${displayDate(card.date)}`,
     footer: card.footer || "\u6570\u636E\u6765\u81EA\u516C\u5F00\u5929\u6C14\u670D\u52A1",
     body
-  });
+  };
 }
 function parseForecastTemperature(value) {
   const normalized = String(value ?? "").replace(/[−－]/gu, "-");
@@ -2217,7 +2232,7 @@ function buildStatsCard(card) {
     `<text x="40" y="392" font-size="16" fill="${colors.textSecondary}">\u7EDF\u8BA1\u8303\u56F4\uFF1A${scope}\u3002</text>`,
     `<text x="40" y="424" font-size="13" fill="${colors.textMuted}">\u6309\u6D88\u606F ID \u53BB\u91CD\uFF0C\u4FDD\u7559 90 \u5929\u3002</text>`
   ].join("");
-  return buildFrame({
+  return {
     height: 540,
     color: colors.secondary,
     icon: "analytics",
@@ -2225,7 +2240,7 @@ function buildStatsCard(card) {
     eyebrow: `\u7FA4\u6D3B\u8DC3 \xB7 ${period} \xB7 ${displayDate(card.date)}`,
     footer: card.footer || "\u6570\u636E\u6765\u81EA\u672C\u7FA4\u6D88\u606F",
     body
-  });
+  };
 }
 function buildTelegraphCard(card) {
   const color = "#099A09";
@@ -2264,7 +2279,7 @@ function buildTelegraphCard(card) {
     ].join("");
   });
   const height = startY + rows * rowStep + rowHeight + 70;
-  return buildFrame({
+  return {
     height,
     color,
     icon: "morse",
@@ -2272,7 +2287,7 @@ function buildTelegraphCard(card) {
     eyebrow: `\u7535\u62A5\u5DE5\u5177 \xB7 ${displayDate(card.date)}`,
     footer: card.footer || "\u7801\u8868\u6765\u81EA\u96E8\u57CE\u901A",
     body: rowsSvg.join("")
-  });
+  };
 }
 function buildGb2312Card(card) {
   const color = "#F36852";
@@ -2343,7 +2358,7 @@ function buildGb2312Card(card) {
     sheetSvg.join(""),
     card.entries.length > 6 ? `<text x="680" y="${height - 84}" text-anchor="end" font-size="12" fill="${color}">\u4EC5\u663E\u793A\u524D 6 \u4E2A</text>` : ""
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: "assignment",
@@ -2351,7 +2366,7 @@ function buildGb2312Card(card) {
     eyebrow: `\u7B54\u9898\u5361 \xB7 ${displayDate(card.date)}`,
     footer: card.footer || "\u7801\u8868\u6765\u81EA\u96E8\u57CE\u901A",
     body
-  });
+  };
 }
 function buildFortuneCard(card) {
   const tone = fortuneTone(card.score);
@@ -2379,7 +2394,7 @@ function buildFortuneCard(card) {
     "</g>",
     `<text x="40" y="520" font-size="14" fill="${colors.textMuted}">${card.reset ? "\u5DF2\u91CD\u62BD\uFF0C\u4ECA\u65E5\u7ED3\u679C\u5DF2\u66F4\u65B0\u3002" : "\u4ECA\u65E5\u7ED3\u679C\u56FA\u5B9A\uFF0C\u53EF\u53D1\u9001\u300C\u91CD\u7F6E\u8FD0\u52BF\u300D\u91CD\u62BD\u3002"}</text>`
   ].join("");
-  return buildFrame({
+  return {
     height: 620,
     color: tone.color,
     icon: "auto_awesome",
@@ -2387,7 +2402,7 @@ function buildFortuneCard(card) {
     eyebrow: `${card.name} \xB7 ${displayDate(card.date)}`,
     footer: card.footer || "\u4EC5\u4F9B\u5A31\u4E50",
     body
-  });
+  };
 }
 function renderFortuneSticker(text, lineCount) {
   const fileName = resolveFortuneStickerFile(text);
@@ -2499,7 +2514,7 @@ function buildMetroExitCard(card) {
   parts.unshift(
     `<g data-exit-badge="true"><rect x="40" y="40" width="88" height="88" rx="16" fill="${color}"/>${metroExitCodeText(card.code, 84, 98, badgeSize, "#FFFFFF", "middle")}</g>`
   );
-  return buildFrame({
+  return {
     height: y + 190,
     color,
     icon: "train",
@@ -2507,7 +2522,7 @@ function buildMetroExitCard(card) {
     eyebrow: `${card.city} \xB7 ${card.name}\u7AD9`,
     footer: card.footer || "CGo OpenMap \xB7 AGPL-3.0 / ODbL",
     body: parts.join("")
-  });
+  };
 }
 function buildShareQrRegion({
   y,
@@ -2552,7 +2567,7 @@ function buildPoiCard(card) {
       detail: shortText(card.shareUrl, 64)
     })
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: "explore",
@@ -2561,7 +2576,7 @@ function buildPoiCard(card) {
     eyebrow: `\u968F\u673A\u5730\u70B9 \xB7 ${displayDate(card.date)}`,
     footer: card.footer || "\u5728\u96E8\u57CE\u901A\u5730\u56FE\u67E5\u770B",
     body
-  });
+  };
 }
 function buildSignageCard(card) {
   const color = normalizeSignageColor(card.color) ?? colors.primary;
@@ -2597,7 +2612,7 @@ function buildSignageCard(card) {
       detail: shortText(card.shareUrl || "", 64)
     })
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon,
@@ -2605,7 +2620,7 @@ function buildSignageCard(card) {
     eyebrow: shortText(card.eyebrow || `\u57CE\u5E02\u7269\u6599 \xB7 ${displayDate(card.date)}`, 40),
     footer: card.footer || "\u96E8\u57CE\u901A \xB7 \u968F\u673A\u751F\u6210\uFF0C\u975E\u6B63\u5F0F\u7269\u6599",
     body
-  });
+  };
 }
 function normalizeSignageColor(value) {
   const text = typeof value === "string" ? value.trim() : "";
@@ -2644,7 +2659,7 @@ function buildDiceCard(card) {
       card.rolls.join(" + ") + bonusText
     )}</text>`
   ].join("");
-  return buildFrame({
+  return {
     height,
     color,
     icon: "casino",
@@ -2652,7 +2667,7 @@ function buildDiceCard(card) {
     eyebrow: `${card.count}d${card.sides}${bonusText} \xB7 ${displayDate(card.date)}`,
     footer: card.footer || "\u7531\u672C\u673A\u968F\u673A\u751F\u6210",
     body
-  });
+  };
 }
 function renderDiceFace(input) {
   const { roll, sides, x, y, size, color } = input;
@@ -2804,7 +2819,7 @@ function buildCoupletCard(card) {
     `<text x="150" y="39" text-anchor="middle" font-size="30" font-weight="700" fill="#1D1714">${escapeXml(card.horizontal)}</text>`,
     "</g>"
   ].join("") : "";
-  return buildFrame({
+  return {
     height,
     color,
     icon: "edit_note",
@@ -2818,36 +2833,85 @@ function buildCoupletCard(card) {
       strip(upperX, upperChars),
       strip(lowerX, lowerChars)
     ].join("")
-  });
+  };
 }
-function buildFrame(input) {
-  const fullHeight = input.height + 28;
+function wrapCardSvg(height, content) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="${height}" viewBox="0 0 720 ${height}"><g font-family="${fontFamily}">${content}</g></svg>`;
+}
+function renderPanel(color, fullHeight) {
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="${fullHeight}" viewBox="0 0 720 ${fullHeight}">`,
     "<defs>",
     `<linearGradient id="share-tint" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${input.color}" stop-opacity="0.14"/>
-      <stop offset="55%" stop-color="${input.color}" stop-opacity="0"/>
-      <stop offset="100%" stop-color="${input.color}" stop-opacity="0.035"/>
+      <stop offset="0%" stop-color="${color}" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="${color}" stop-opacity="0"/>
+      <stop offset="100%" stop-color="${color}" stop-opacity="0.035"/>
     </linearGradient>`,
     "</defs>",
     `<rect width="720" height="${fullHeight}" fill="${colors.surfacePanel}"/>`,
     `<rect width="720" height="${fullHeight}" fill="url(#share-tint)"/>`,
-    `<rect x="0.5" y="0.5" width="719" height="${fullHeight - 1}" fill="none" stroke="${colors.borderSubtle}"/>`,
-    `<g font-family="${fontFamily}">`,
-    renderHeader({
-      icon: input.icon,
-      iconTile: input.iconTile,
-      iconDataUri: input.iconDataUri,
-      title: input.title,
-      eyebrow: input.eyebrow,
-      color: input.color
-    }),
-    input.body,
-    renderFooter(input.footer, fullHeight),
-    "</g>",
-    "</svg>"
+    `<rect x="0.5" y="0.5" width="719" height="${fullHeight - 1}" fill="none" stroke="${colors.borderSubtle}"/>`
   ].join("");
+}
+function buildBatchSvg(batch) {
+  const sections = [];
+  let top = 0;
+  for (const [index, item] of batch.items.entries()) {
+    const { height: height2, content } = buildBatchSection(item);
+    const scoped = content.replace(/( id="|="url\(#)/g, `$1item${index}-`);
+    sections.push(
+      `<g transform="translate(0,${top})">${scoped}`,
+      `<text x="680" y="57" text-anchor="end" font-size="18" font-weight="600" fill="${colors.textMuted}">${index + 1} / ${batch.items.length}</text>`,
+      "</g>"
+    );
+    top += height2;
+  }
+  const height = top + 104;
+  sections.push(
+    `<rect y="${top}" width="720" height="104" fill="${colors.surfacePanel}"/>`,
+    renderFooter(batch.footer || "\u96E8\u57CE\u901A \xB7 \u95EE\u4E00\u95EE", height)
+  );
+  return wrapCardSvg(height, sections.join(""));
+}
+function buildBatchSection(item) {
+  if (item.card) {
+    try {
+      const frame = buildCardFrame(item.card);
+      const height2 = frame.height - 28;
+      const content2 = [
+        renderPanel(frame.color, height2),
+        renderHeader(frame, 444),
+        frame.body,
+        `<text x="680" y="${height2 - 20}" text-anchor="end" font-size="14" fill="${colors.textMuted}">${escapeXml(clipTextToWidth(frame.footer, 640, 14))}</text>`
+      ].join("");
+      return { height: height2, content: content2 };
+    } catch {
+    }
+  }
+  const lines = batchTextLines(item.reply);
+  const height = 92 + lines.length * 30;
+  const content = [
+    renderPanel(colors.accentGray, height),
+    `<text x="40" y="57" font-size="24" font-weight="700" fill="${colors.text}">${escapeXml(item.label)}</text>`,
+    ...lines.map(
+      (line, i) => `<text x="40" y="${94 + i * 30}" font-size="19" fill="${colors.textSecondary}" xml:space="preserve">${escapeXml(line)}</text>`
+    )
+  ].join("");
+  return { height, content };
+}
+function batchTextLines(reply) {
+  const lines = [];
+  const maxLines = 120;
+  for (const paragraph of reply.split(/\r\n?|\n/u)) {
+    const chars = Array.from(paragraph.replace(/[\u0000-\u001f\ufffe\uffff]/gu, " "));
+    for (let start = 0; start < Math.max(1, chars.length); start += 32) {
+      if (lines.length === maxLines) {
+        lines.push("\uFF08\u5185\u5BB9\u8F83\u957F\uFF0C\u66F4\u591A\u7ED3\u679C\u8BF7\u67E5\u770B\u6587\u5B57\u56DE\u590D\uFF09");
+        return lines;
+      }
+      lines.push(chars.slice(start, start + 32).join(""));
+    }
+  }
+  return lines;
 }
 function renderQqBotCardPng(card) {
   const fontFiles = resolveCardFontFiles();
@@ -2963,19 +3027,56 @@ function toView(card) {
       };
   }
 }
-function renderHeader(header) {
+function renderHeader(header, textWidth = 528) {
   const iconBlock = header.iconTile ? renderLiveryIconTile({ x: 40, y: 40, size: 88, ...header.iconTile }) : [
-    `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.blockFill ?? header.color}"/>`,
+    `<rect x="40" y="40" width="88" height="88" rx="14" fill="${header.color}"/>`,
     header.iconDataUri?.startsWith("data:image/") ? `<rect x="50" y="50" width="68" height="68" rx="16" fill="#FFFFFF" fill-opacity="0.94"/>
              <image x="58" y="58" width="52" height="52" href="${header.iconDataUri}" preserveAspectRatio="xMidYMid meet"/>` : renderMaterialIcon(header.icon, 40, 40, 88)
   ].join("");
   return [
     iconBlock,
-    `<text x="152" y="78" font-size="34" font-weight="700" fill="${colors.text}">${escapeXml(clipTextToWidth(header.title, 528, 34))}</text>`,
-    `<text x="152" y="108" font-size="14" font-weight="600" fill="${colors.textMuted}">${escapeXml(clipTextKeepingTail(header.eyebrow, 528, 14))}</text>`
+    `<text x="152" y="78" font-size="34" font-weight="700" fill="${colors.text}">${escapeXml(clipTextToWidth(header.title, textWidth, 34))}</text>`,
+    `<text x="152" y="108" font-size="14" font-weight="600" fill="${colors.textMuted}">${escapeXml(clipTextKeepingTail(header.eyebrow, textWidth, 14))}</text>`
   ].join("");
 }
+var liveryIds = /* @__PURE__ */ new Set([
+  "CR450AF",
+  "CR450BF",
+  "CR400AF",
+  "CR400AF-Z",
+  "CR400BF",
+  "CR400BF-Z",
+  "CR400BF-C-5162",
+  "CR400BF-Z-0524",
+  "CR300AF",
+  "CR300BF",
+  "CRH380",
+  "CRH380A-MTR",
+  "CRH1",
+  "CRH2A",
+  "CRH6",
+  "CJ1",
+  "CR220J",
+  "CR200J",
+  "CR200JS",
+  "CR200J-C",
+  "CR200J3-B",
+  "LCR200J3-B",
+  "25T",
+  "25T-arknights",
+  "25K",
+  "25G",
+  "25B"
+]);
+function normalizeLiveryId(value) {
+  return typeof value === "string" && liveryIds.has(value) ? value : void 0;
+}
 function renderLiveryIconTile(input) {
+  const id = normalizeLiveryId(input.liveryId);
+  const svg = id && getCardTemplateDataUri(`train-liveries/${id}.svg`);
+  if (svg) {
+    return `<image x="${input.x}" y="${input.y}" width="${input.size}" height="${input.size}" href="${svg}"/>`;
+  }
   const bandHeight = Math.max(7, Math.round(input.size * 0.09));
   const radius = Math.round(input.size * 0.18);
   const iconSize = Math.round(input.size * 0.54);
@@ -3638,7 +3739,9 @@ function normalizeLiveryIconTile(value) {
   }
   const tile = value;
   const icon = cleanText(tile.icon, 32);
+  const liveryId = normalizeLiveryId(tile.liveryId);
   return {
+    ...liveryId ? { liveryId } : {},
     tile: normalizeColor(tile.tile),
     band: normalizeColor(tile.band),
     glyph: normalizeColor(tile.glyph),

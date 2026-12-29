@@ -3,6 +3,20 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.34.4",
+      "releasedAt": "2026-12-21T02:03:46.455Z",
+      "sourceFingerprint": "28a36744093a34c2ce8abe3f7dbe4a1a12c663cb61bb3fdcb2c2828e9b0d3bbd",
+      "themes": ["qq-bot"],
+      "changes": [
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "区分 QQ 消息的 AT 与回复触发，并将回复引用内容带入问答上下文"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.34.3",
       "releasedAt": "2026-12-20T06:57:20.139Z",
       "sourceFingerprint": "cf3e91bfd3535dd375aeb61191b2b2a75fd2823051ffefc2eda582b6156eb800",

@@ -18,6 +18,7 @@ import {
   type ServerStatusDisplayState,
 } from '../lib/client-server-status';
 import { useI18n, type CommonMessageKey } from '../lib/client-i18n';
+import { IiaRatingTag } from './iia-rating-badge';
 import { ProgressiveImage } from './progressive-image';
 import { TitleWithBreaks } from './title-with-breaks';
 import { Chip } from './ui/chip';
@@ -250,7 +251,10 @@ export function OperationsHome({
                   />
                 ) : null}
                 <div className="hero-copy">
-                  <Eyebrow as="p">{item.categoryId}</Eyebrow>
+                  <div className="hero-meta-row">
+                    <Eyebrow as="p">{item.categoryId}</Eyebrow>
+                    {item.iiiaRating ? <IiaRatingTag rating={item.iiiaRating} /> : null}
+                  </div>
                   <h1 id={isActive ? 'operations-title' : undefined} className="hero-title">
                     <TitleWithBreaks title={item.title} segments={item.titleSegments} />
                   </h1>
@@ -608,6 +612,7 @@ function FeedList({ items, t }: Readonly<{ items: OperationsFeedItem[]; t: Trans
             <div className="feed-item-meta">
               <span>{formatOperationsCategoryLabel(item.categoryId, t)}</span>
               {item.displayDate ? <span>{item.displayDate}</span> : null}
+              {item.iiiaRating ? <IiaRatingTag rating={item.iiiaRating} /> : null}
               {item.displayExpireDate ? (
                 <span>{t('operations.validUntil', { date: item.displayExpireDate })}</span>
               ) : null}

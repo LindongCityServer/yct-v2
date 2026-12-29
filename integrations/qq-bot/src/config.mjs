@@ -56,6 +56,7 @@ const defaults = {
   QQ_BOT_RAIL_STATION_PHOTOS: '1',
   QQ_BOT_RAIL_STATION_PHOTO_DAILY_COUNT: '3',
   QQ_BOT_RAIL_TRAIN_MEDIA: '1',
+  QQ_BOT_RAIL_ARKNIGHTS_RUNS: '',
   QQ_BOT_RAIL_CACHE_STATION_MEDIA_MS: '604800000',
   QQ_BOT_RAIL_QIUWEN_BASE: 'https://www.qiuwenbaike.cn',
   QQ_BOT_RAIL_JOURNEY_STATE_PATH: 'state/railway-journeys.json',
@@ -226,6 +227,25 @@ function normalizeRailwayProvider(raw, problems) {
     return 'auto';
   }
   return value;
+}
+
+// 只接受已确认的车次和始发日期，不将临时活动设成每年循环的区间规则。
+function parseArknightsRuns(raw, warnings) {
+  const runs = [];
+  const validDate = (day) => {
+    const date = new Date(`${day}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+  };
+  for (const item of splitList(raw.toUpperCase())) {
+    const match = /^([A-Z]?\d{1,5})@(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?$/u.exec(item);
+    const [, code, from, to = from] = match ?? [];
+    if (!match || !validDate(from) || !validDate(to) || from > to) {
+      warnings.push(`QQ_BOT_RAIL_ARKNIGHTS_RUNS 忽略无效项「${item}」，请用 车次@始发日..末班日。`);
+      continue;
+    }
+    runs.push({ code, from, to });
+  }
+  return runs;
 }
 
 /**
@@ -459,6 +479,7 @@ export function loadConfig({ env = process.env, envPath = defaultEnvPath } = {})
       stationMedia: toBoolean(read, 'QQ_BOT_RAIL_STATION_MEDIA', true),
       stationPhotos: toBoolean(read, 'QQ_BOT_RAIL_STATION_PHOTOS', true),
       trainMedia: toBoolean(read, 'QQ_BOT_RAIL_TRAIN_MEDIA', true),
+      arknightsRuns: parseArknightsRuns(read('QQ_BOT_RAIL_ARKNIGHTS_RUNS'), warnings),
       stationPhotoDailyCount: toInteger(
         read,
         'QQ_BOT_RAIL_STATION_PHOTO_DAILY_COUNT',

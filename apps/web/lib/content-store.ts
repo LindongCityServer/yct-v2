@@ -1,7 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { ContentRevision, ContentRevisionStatus, ISODateTimeString } from '@yct/contracts';
+import type {
+  ContentRevision,
+  ContentRevisionStatus,
+  IiiaRating,
+  ISODateTimeString,
+} from '@yct/contracts';
 import { readRuntimeConfig } from './runtime-config';
 
 export interface StoredContentMetadata {
@@ -9,6 +14,7 @@ export interface StoredContentMetadata {
   showInBanner: boolean;
   bannerSortOrder?: number;
   customTags?: string[];
+  iiiaRating?: IiiaRating;
   coverColor?: string;
   coverImageUrl?: string;
   expiresAt?: ISODateTimeString;

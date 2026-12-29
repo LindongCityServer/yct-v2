@@ -4,7 +4,9 @@ import {
   AssistantProviderError,
   buildAssistantChannelPrompt,
   buildAssistantContextBlock,
+  buildAssistantGroupPromptWithoutSite,
   buildAssistantSystemPrompt,
+  buildAssistantTimeContext,
   normalizeAssistantPageContext,
   resolveAssistantNavigationContext,
   streamAssistantReply,
@@ -47,6 +49,7 @@ import {
   allowedScopesFor,
   buildAssistantScopePrecheck,
   buildAssistantScopePrompt,
+  isLindongDisabled,
   normalizeAssistantCapabilities,
 } from '../../../../lib/assistant/scope';
 import { buildViewerPrompt, resolveViewerProfile } from '../../../../lib/assistant/viewer-role';
@@ -198,15 +201,21 @@ export async function POST(request: NextRequest) {
   }
 
   const locale = normalizeLocale(body.locale);
+  // QQ 的完整回答模式也传能力位，但没有 channel。未传能力位的请求沿用站内问答。
+  const capabilities = normalizeAssistantCapabilities(body.capabilities);
+  const allowedScopes = capabilities ? allowedScopesFor(capabilities) : undefined;
+  const lindongOff = isLindongDisabled(allowedScopes);
   const messages = normalizeMessages(body.messages);
-  const previousReferences = normalizePreviousReferences(body.previousReferences);
+  const previousReferences = lindongOff ? [] : normalizePreviousReferences(body.previousReferences);
   const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
   if (!latestUserMessage) {
     return errorResponse(400, 'invalid_request', '请先输入问题。');
   }
 
   // 页面上下文严格白名单归一；page.navigation 只在网页 /map/navigate 保留，QQ 渠道不接入。
-  const page = normalizePageContext(body.page, { allowNavigation: !isBotChannel });
+  const page = lindongOff
+    ? undefined
+    : normalizePageContext(body.page, { allowNavigation: !isBotChannel });
   // 导航页问一问只用于即时语音短答：走快答预算与快答模型（强制思考的 GLM 会回退到 glm-4-flash）。
   const fastNavigation = page ? isAssistantNavigationPagePath(page.pathname) : false;
   const effectiveModel = resolveFastNavigationModel({
@@ -215,12 +224,9 @@ export async function POST(request: NextRequest) {
     fastNavigation,
   });
   const channel = gateChannel;
-  // 按群范围只来自 QQ 机器人；网页端不传，等于所有范围开启。
-  const capabilities = normalizeAssistantCapabilities(body.capabilities);
-  const allowedScopes = capabilities ? allowedScopesFor(capabilities) : undefined;
   const isGroupChannel = channel === 'qq-group';
   // 群聊和单聊都可以带账号上下文；但 scope 必须和渠道一致，防止把单聊身份带进群聊。
-  const rawAccountContext = channel ? readQqAccountContext(request) : undefined;
+  const rawAccountContext = channel && !lindongOff ? readQqAccountContext(request) : undefined;
   const accountContext =
     channel === 'qq-group'
       ? rawAccountContext?.scope === 'group'
@@ -235,12 +241,13 @@ export async function POST(request: NextRequest) {
   // 也不能调用需要登录的工具（天气等第三方工具仍仅登录用户可用）。
   const authenticated = isBotChannel || signedIn;
   const anonymousWeb = !isBotChannel && !signedIn;
-  const [currentLocation, viewer] = anonymousWeb
-    ? [undefined, { role: 'guest' as const }]
-    : await Promise.all([
-        resolveCurrentPlayerLocation(request, accountContext),
-        resolveViewerProfile(request, accountContext),
-      ]);
+  const [currentLocation, viewer] =
+    anonymousWeb || lindongOff
+      ? [undefined, { role: 'guest' as const }]
+      : await Promise.all([
+          resolveCurrentPlayerLocation(request, accountContext),
+          resolveViewerProfile(request, accountContext),
+        ]);
   const hasVerifiedAccount = viewer.role !== 'guest';
   const hasAccountContext = Boolean(accountContext) || hasVerifiedAccount;
   // 第 0 轮意图分类：只读当前问题，不读历史、不读账号对象，也不用于授权。
@@ -257,9 +264,19 @@ export async function POST(request: NextRequest) {
       .map((message) => message.content),
     hasLocation: Boolean(currentLocation),
   });
+  // 先判断范围，关闭的玩家位置/身份查询不能触发绑定提示或地图引导。
+  const scopePrecheck = buildAssistantScopePrecheck({
+    result: intent,
+    capabilities,
+    hasHistory: messages.filter((message) => message.role === 'user').length > 1,
+  });
+  if (scopePrecheck) {
+    return buildDirectAssistantReply(scopePrecheck.text, [], scopePrecheck.reasonCode);
+  }
   const precheck = buildAssistantIntentPrecheck({
     result: intent,
     channel,
+    lindongOff,
     hasAccountContext,
     hasVerifiedAccount,
     hasLocation: Boolean(currentLocation),
@@ -273,24 +290,16 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 按群范围：在检索和模型之前拦截，不产生检索和 token 成本。
-  const scopePrecheck = buildAssistantScopePrecheck({
-    result: intent,
-    capabilities,
-    hasHistory: messages.filter((message) => message.role === 'user').length > 1,
-  });
-  if (scopePrecheck) {
-    return buildDirectAssistantReply(scopePrecheck.text, [], scopePrecheck.reasonCode);
-  }
-
-  // 页面标题只用于提示词，不参与检索，避免“这个页面怎么用”召回同名的无关地点。
-  const retrievalQuery = buildGroundedRetrievalQuery(messages, previousReferences);
-  const scheduleIntent = detectScheduleIntent(latestUserMessage.content, { previousReferences });
+  // 这里的班次槽位只适用于临东服，不能把现实地铁的首末班强制送去查服内时刻表。
+  const scheduleIntent =
+    capabilities?.transit === false
+      ? undefined
+      : detectScheduleIntent(latestUserMessage.content, { previousReferences });
   // 只有关键槽位（起终点/班次号/线路）确定时才把结构化槽位写进提示词与强制调用；
   // 只命中“机场/船票”等泛词时交给模型正常判断，避免抢答成班次查询。
   const actionableScheduleIntent = scheduleIntent?.actionable ? scheduleIntent : undefined;
-  const includeCurrentLocation = shouldInjectCurrentLocation(intent);
-  const includePageContext = shouldInjectPageContext(intent);
+  const includeCurrentLocation = !lindongOff && shouldInjectCurrentLocation(intent);
+  const includePageContext = !lindongOff && shouldInjectPageContext(intent);
   // 只有本意图会注入页面上下文时，才把归一后的导航快照交给检索与只读工具；
   // 寒暄/服务器状态等不拿导航资料，QQ 渠道的 page.navigation 已在归一阶段丢弃。
   const navigationContext = includePageContext
@@ -299,29 +308,36 @@ export async function POST(request: NextRequest) {
   const locationPrivacy = isGroupChannel ? 'fuzzy' : 'exact';
   // 寒暄、服务器状态和身份问题不检索；彩蛋问法例外，保留原有的彩蛋资料。
   const runRetrieval =
-    shouldRunAssistantRetrieval(intent) || isEasterEggQuery(latestUserMessage.content);
+    !lindongOff &&
+    (shouldRunAssistantRetrieval(intent) || isEasterEggQuery(latestUserMessage.content));
   const retrievalStartedAt = Date.now();
   const retrieval = runRetrieval
-    ? await buildAssistantRetrieval(retrievalQuery, locale, {
-        pathname: includePageContext ? page?.pathname : undefined,
-        highlights: includePageContext ? page?.highlights : undefined,
-        currentLocation: includeCurrentLocation ? currentLocation : undefined,
-        currentLocationIntent: includeCurrentLocation,
-        locationPrivacy,
-        nearbyIntent: isNearbyIntent(intent),
-        nearbyAnchor: resolveAssistantNearbyAnchor(intent),
-        navigation: navigationContext,
-        scheduleIntent,
-      })
+    ? await buildAssistantRetrieval(
+        buildGroundedRetrievalQuery(messages, previousReferences),
+        locale,
+        {
+          pathname: includePageContext ? page?.pathname : undefined,
+          highlights: includePageContext ? page?.highlights : undefined,
+          currentLocation: includeCurrentLocation ? currentLocation : undefined,
+          currentLocationIntent: includeCurrentLocation,
+          locationPrivacy,
+          nearbyIntent: isNearbyIntent(intent),
+          nearbyAnchor: resolveAssistantNearbyAnchor(intent),
+          navigation: navigationContext,
+          scheduleIntent,
+        },
+      )
     : createEmptyAssistantRetrieval();
   const retrievalMs = Date.now() - retrievalStartedAt;
-  const baseSystemPrompt = buildAssistantSystemPrompt(locale);
+  const baseSystemPrompt = lindongOff
+    ? buildAssistantGroupPromptWithoutSite(locale, channel)
+    : buildAssistantSystemPrompt(locale);
   // 导航页问一问只用于即时语音短答：明确要求一句话结论，避免模型展示思考过程。
   const fastNavigationPrompt = fastNavigation
     ? '这是导航页的即时语音问答：直接输出最终的一句话短答（约 60–80 字），不要展示思考/推理过程，不要分点或展开解释；只依据当前导航上下文与资料。'
     : '';
   // 渠道提示放在工具规则之后，用来覆盖网页专属的 Markdown、引用编号和卡片格式。
-  const channelPrompt = channel ? buildAssistantChannelPrompt(channel) : '';
+  const channelPrompt = channel && !lindongOff ? buildAssistantChannelPrompt(channel) : '';
   const scopePrompt = buildAssistantScopePrompt(capabilities);
   const plainSystemPrompt = [baseSystemPrompt, fastNavigationPrompt, channelPrompt, scopePrompt]
     .filter(Boolean)
@@ -335,10 +351,14 @@ export async function POST(request: NextRequest) {
     fastNavigationPrompt,
     '',
     '工具使用规则：',
-    '1. 站内资料不足以回答，或需要精确的距离、时刻、班次、公告原文时，调用工具获取，不要猜测。',
-    '2. 资料已经能回答时不要调用工具；每轮最多调用 3 个工具。',
-    '3. 工具结果会附带引用编号，回答时继续用 [编号] 引用；不要编造编号。',
-    buildAssistantToolPrompt(authenticated),
+    ...(lindongOff
+      ? ['查询实时信息时只使用下列现实工具，每轮最多调用 3 个；未查到就说明无法确认，不要猜测。']
+      : [
+          '1. 站内资料不足以回答，或需要精确的距离、时刻、班次、公告原文时，调用工具获取，不要猜测。',
+          '2. 资料已经能回答时不要调用工具；每轮最多调用 3 个工具。',
+          '3. 工具结果会附带引用编号，回答时继续用 [编号] 引用；不要编造编号。',
+        ]),
+    buildAssistantToolPrompt(authenticated, allowedScopes),
     authPrompt,
     channelPrompt,
     scopePrompt,
@@ -348,19 +368,20 @@ export async function POST(request: NextRequest) {
     .trimEnd();
   // 时间、身份、页面与检索资料都属于会变化的内容，只拼进最后一条用户消息，
   // 系统提示与历史记录保持不变，模型的前缀缓存才能持续命中。
-  const viewerPrompt = shouldInjectViewerProfile(intent)
-    ? buildViewerPrompt(viewer, { channel })
-    : '';
+  const viewerPrompt =
+    !lindongOff && shouldInjectViewerProfile(intent) ? buildViewerPrompt(viewer, { channel }) : '';
   const currentLocationPrompt = includeCurrentLocation
     ? buildCurrentLocationPrompt(currentLocation, { fuzzy: isGroupChannel })
     : '';
-  const contextBlock = buildAssistantContextBlock({
-    retrieval,
-    page: includePageContext ? page : undefined,
-    viewerPrompt: [viewerPrompt, currentLocationPrompt].filter(Boolean).join('\n'),
-    previousReferences,
-    scheduleIntent: actionableScheduleIntent,
-  });
+  const contextBlock = lindongOff
+    ? buildAssistantTimeContext()
+    : buildAssistantContextBlock({
+        retrieval,
+        page: includePageContext ? page : undefined,
+        viewerPrompt: [viewerPrompt, currentLocationPrompt].filter(Boolean).join('\n'),
+        previousReferences,
+        scheduleIntent: actionableScheduleIntent,
+      });
   const encoder = new TextEncoder();
   const abortController = new AbortController();
   const abortFromClient = () => abortController.abort();
@@ -440,7 +461,7 @@ export async function POST(request: NextRequest) {
         allowedScopes,
         authenticated,
       );
-      let toolsEnabled = shouldEnableTools(intent);
+      let toolsEnabled = toolDefinitions.length > 0 && shouldEnableTools(intent);
       let round = 0;
       let toolRounds = 0;
       let firstTokenMs: number | undefined;
@@ -640,7 +661,12 @@ export async function POST(request: NextRequest) {
             }
             send('reset', { reason: 'answer_fallback' });
             send('delta', {
-              text: buildFallbackAnswer({ references: mergedReferences, locale, channel }),
+              text: buildFallbackAnswer({
+                references: mergedReferences,
+                locale,
+                channel,
+                lindongOff,
+              }),
             });
             finalFollowUps = buildFallbackFollowUps(locale, channel);
             usedDeterministicFallback = true;

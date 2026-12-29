@@ -30,6 +30,8 @@ interface LegacyLineRecord {
   maxCarCount?: number;
   operator?: string | string[];
   operatorUrl?: string;
+  circularDirection?: string;
+  directionLabels?: LegacyTransitLineImportItemInput['directionLabels'];
   fare?: string | number;
   firstLastBus?: {
     first?: string;
@@ -230,6 +232,13 @@ export function parseLegacyTransitSource(input: {
       sourceId: buildLegacySourceId(input.sourcePrefix, line.name ?? 'unnamed-line', index),
       mode: input.mode,
       name: line.name ?? `未命名线路 ${index + 1}`,
+      circularDirection:
+        line.circularDirection === 'clockwise' || line.circularDirection === 'counterclockwise'
+          ? line.circularDirection
+          : undefined,
+      directionLabels: legacyTransitLineImportItemSchema.shape.directionLabels.safeParse(
+        line.directionLabels,
+      ).data,
       stationSourceIds,
       stops,
       color: normalizeColor(line.color),

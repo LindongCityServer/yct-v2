@@ -8,14 +8,6 @@ export const METRO_WAYFINDING_HEIGHT = 128;
 export const METRO_WAYFINDING_TEXT_HEIGHT = 85;
 export const METRO_WAYFINDING_SECONDARY_TEXT_MAX_HEIGHT = 28;
 /**
- * 蒙文竖排行（`kind: 'mn'`）的列高：主文本行高的 1.5 倍。
- *
- * 口径直接沿用 CGo `city/hohhot/modules/hohhot_mongolian.js` 的「1.5 个汉字高」
- * （站名 11.5px → 蒙文列 17.25px）：它同时是列长的上限，超出时按 scaleY 上下压缩，
- * 不改字号、不断词。
- */
-export const METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR = 1.5;
-/**
  * 一列蒙文的墨迹宽度（竖排旋转后成为列宽）≈ 0.75 个字号；
  * 列间距 ≈ 0.54 个字号（原口径 0.9 的 60%，实测够用且不再把列拉散），
  * 故列距（pitch）= 1.29 个字号。
@@ -24,15 +16,6 @@ export const METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR = 1.5;
  */
 export const METRO_WAYFINDING_MN_COLUMN_INK_RATIO = 0.75;
 export const METRO_WAYFINDING_MN_COLUMN_GAP_RATIO = 0.54;
-/** 压缩比下限：再长的词也最多压到 0.25，避免糊成一条线（同 CGo fitVertical）。 */
-export const METRO_WAYFINDING_MN_MIN_SCALE_Y = 0.25;
-/**
- * 列长超出列高多少以内**不压缩**（相对比例）。
- *
- * 1.5 倍主行高的列高对 4 个字母以上的词天然不够，差一点点就压会把字白白压扁；
- * 8% ≈ 1–2px 的溢出，肉眼看不出来（行间还有 spacing），故留作容差。
- */
-export const METRO_WAYFINDING_MN_COMPRESS_TOLERANCE = 0.08;
 export const METRO_WAYFINDING_DIVIDER_WIDTH = 4;
 export const METRO_WAYFINDING_LARGE_TEXT_FRAMED_FONT_SIZE = 78;
 export const METRO_WAYFINDING_LARGE_TEXT_UNFRAMED_FONT_SIZE = 85;
@@ -791,13 +774,10 @@ export interface MetroWayfindingSecondaryTextRow {
 /**
  * 传统蒙古文（胡都木文）竖排行，**只用在呼和浩特本地样式**。
  *
- * - 位置：始终排在最上（蒙文 / 中文 / 英文），归一化时会被提到行首；
- * - 字号：取**主文本字号**档（`mainFontSize`），比中文行更醒目；
- * - 版式：按词分列、列自左向右、列间距约 0.9 个字号；每列整体旋转 90°；
- * - 列高：主文本行高的 1.5 倍，超出按 scaleY 上下压缩，最多 3 轮收敛。
- *
- * 竖排（`writingMode: 'vertical'`）文本元素不单独占一列，蒙文会并进副文本行
- * （见 `applyMetroWayfindingLocalStyle`）。
+ * - 位置：汉文主行之后，排在副文本行之前；
+ * - 字号：取**主文本字号**档；
+ * - 横排：按词分列，自左向右排列；各列旋转 90°，超出副文本行高的词沿书写方向压缩；
+ * - 竖排：整句连写成一列，超出牌面高度时再压缩。
  */
 export interface MetroWayfindingMnTextRow {
   id: string;
@@ -832,17 +812,19 @@ export function hasMetroWayfindingTextRowContent(row: MetroWayfindingTextRow): b
     : row.value.trim().length > 0;
 }
 
-/** 行的排版次序：蒙文钉在最上，其余保持各自相对顺序。 */
+/** 行的排版次序：蒙文紧随首个主文本行；没有主文本时放在最前。 */
 export function sortMetroWayfindingTextRowsForLayout(
   rows: readonly MetroWayfindingTextRow[],
 ): MetroWayfindingTextRow[] {
-  const mn = rows.filter(isMetroWayfindingMnTextRow);
-  return mn.length === rows.length || mn.length === 0
-    ? [...rows]
-    : [...mn, ...rows.filter((row) => row.kind !== 'mn')];
+  const mnRows = rows.filter(isMetroWayfindingMnTextRow);
+  if (mnRows.length === 0) return [...rows];
+
+  const ordered = rows.filter((row) => !isMetroWayfindingMnTextRow(row));
+  const insertAt = ordered.findIndex(isMetroWayfindingMainTextRow) + 1;
+  return [...ordered.slice(0, insertAt), ...mnRows, ...ordered.slice(insertAt)];
 }
 
-/** 行用的字号：蒙文取**主文本字号**（比中文更醒目，Hohhot 实际牌面同口径）。 */
+/** 蒙文保留主文本字号，沿书写方向单独限制列高。 */
 export function resolveMetroWayfindingTextRowFontSize(
   row: MetroWayfindingTextRow,
   metrics: Pick<MetroWayfindingTextMetrics, 'mainFontSize' | 'secondaryFontSize'>,
@@ -850,7 +832,7 @@ export function resolveMetroWayfindingTextRowFontSize(
   return row.kind === 'secondary' ? metrics.secondaryFontSize : metrics.mainFontSize;
 }
 
-/** 行占用的高度：蒙文行取 1.5 倍主文本行高（= 列高上限）。 */
+/** 行占用的高度：蒙文列高上限与副文本行高一致。 */
 export function resolveMetroWayfindingTextRowHeight(
   row: MetroWayfindingTextRow,
   metrics: Pick<
@@ -861,6 +843,20 @@ export function resolveMetroWayfindingTextRowHeight(
   if (row.kind === 'main') return metrics.mainFontSize;
   if (row.kind === 'mn') return metrics.mnColumnHeight;
   return metrics.secondaryFontSize;
+}
+
+/** 画布命中带和 SVG 共用实际行高，包含行间距，不含上下留白。 */
+export function resolveMetroWayfindingTextBlockHeight(
+  rows: readonly MetroWayfindingTextRow[],
+  metrics: MetroWayfindingTextMetrics,
+): number {
+  return rows.reduce(
+    (height, row, index) =>
+      height +
+      resolveMetroWayfindingTextRowHeight(row, metrics) +
+      (index > 0 ? metrics.spacing : 0),
+    0,
+  );
 }
 
 /**
@@ -1006,7 +1002,7 @@ export interface MetroWayfindingTextMetrics {
   secondaryFontSize: number;
   spacing: number;
   contentHeight: number;
-  /** 蒙文竖排一列的高度上限（主文本行高 × 1.5）；没有蒙文行时仅作参考值。 */
+  /** 蒙文竖排一列的高度上限，与副文本行高一致；没有蒙文行时仅作参考值。 */
   mnColumnHeight: number;
 }
 
@@ -1758,7 +1754,7 @@ export function createMetroWayfindingTextRow(
 }
 
 /**
- * 给文本元素写入蒙文行（钉在最上）。
+ * 给文本元素写入蒙文行，按版面顺序插入。
  *
  * - `mnValue` 为空 → 不插行；元素里原有的蒙文行也会被去掉（幂等，可反复套样式）；
  * - 已有蒙文行 → 复用其 id 只改文案，避免每次重画换 id。
@@ -1778,16 +1774,9 @@ export function withMetroWayfindingMnTextRow(
     kind: 'mn',
     value,
   };
-  return { ...element, rows: [row, ...otherRows] };
+  return { ...element, rows: sortMetroWayfindingTextRowsForLayout([...otherRows, row]) };
 }
 
-/**
- * 蒙文行在两种版式下的排法不同，渲染层按 `writingMode` 分支处理：
- * - 横排（`horizontal`）：按词分列、列自左向右、列高 = 主文本行高 × 1.5；
- * - 竖排（`vertical`）：整句连写成**一根竖列**（竖排元素里每行就是一列，
- *   「一词一列」放到 128px 宽的竖向牌面会把整块挤到不及一半），超出牌面高度按 scaleY 压缩。
- * 两者共用同一个 `kind: 'mn'` 行，不另建一套数据。
- */
 export function duplicateMetroWayfindingElement(
   element: MetroWayfindingElement,
 ): MetroWayfindingElement {
@@ -1828,25 +1817,20 @@ export function resolveMetroWayfindingTextMetrics(
 ): MetroWayfindingTextMetrics {
   const factor = normalizeMetroWayfindingTextScale(scale);
   const mainRowCount = rows.filter(isMetroWayfindingMainTextRow).length;
-  const mnRowCount = rows.filter(isMetroWayfindingMnTextRow).length;
-  const secondaryRowCount = rows.length - mainRowCount - mnRowCount;
-  // 高度预算按「主行 1 + 副行 2/3 + 蒙文行 1.5」累加：蒙文行是竖排列，占高固定为主行 1.5 倍，
-  // 不随字数变化，与 CGo hohhot 的固定 1.5 汉字高一致。
-  const heightFactor =
-    mainRowCount +
-    (secondaryRowCount * 2) / 3 +
-    mnRowCount * METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR +
-    (Math.max(rows.length, 1) + 1) / 6;
+  // 蒙文和副文本共用一档行高，预留空间时也按同一比例计算。
+  const smallRowCount = rows.length - mainRowCount;
+  const heightFactor = mainRowCount + (smallRowCount * 2) / 3 + (Math.max(rows.length, 1) + 1) / 6;
   const mainFontSize = (METRO_WAYFINDING_TEXT_HEIGHT / Math.max(heightFactor, 1 / 3)) * factor;
+  const secondaryFontSize = Math.min(
+    METRO_WAYFINDING_SECONDARY_TEXT_MAX_HEIGHT * factor,
+    (mainFontSize * 2) / 3,
+  );
   return {
     mainFontSize,
-    secondaryFontSize: Math.min(
-      METRO_WAYFINDING_SECONDARY_TEXT_MAX_HEIGHT * factor,
-      (mainFontSize * 2) / 3,
-    ),
-    spacing: (mainFontSize / 6) * 1,
+    secondaryFontSize,
+    spacing: mainFontSize / 6,
     contentHeight: METRO_WAYFINDING_TEXT_HEIGHT * factor,
-    mnColumnHeight: mainFontSize * METRO_WAYFINDING_MN_COLUMN_HEIGHT_FACTOR,
+    mnColumnHeight: secondaryFontSize,
   };
 }
 
@@ -2025,15 +2009,7 @@ export function resolveMetroWayfindingVerticalElementHeight(
   }
   const metrics = resolveMetroWayfindingTextMetrics(rows, element.scale);
   if (element.writingMode !== 'vertical') {
-    // 蒙文行钉在最上：高度按行的实际类型累加（蒙文行 = 1.5 倍主文本行高）。
-    const layoutRows = sortMetroWayfindingTextRowsForLayout(rows);
-    return layoutRows.reduce(
-      (height, row, index) =>
-        height +
-        resolveMetroWayfindingTextRowHeight(row, metrics) +
-        (index < layoutRows.length - 1 ? metrics.spacing : 0),
-      0,
-    );
+    return resolveMetroWayfindingTextBlockHeight(rows, metrics);
   }
   const rowHeights = rows.map((row) =>
     isMetroWayfindingMnTextRow(row)
@@ -2451,11 +2427,8 @@ export function measureMetroWayfindingMnRowWidth(value: string, fontSize: number
  * - Mongolian Baiti（Windows 首选字体）中位 **0.260 em**；
  * - Noto Sans Mongolian 中位 **0.473 em**（约 1.8 倍）。
  *
- * 这里取 **0.30**：以 Baiti 为主并留 ~15% 余量。原先按 0.52 估是**高估近 2 倍**，
- * 于是 4–5 个字母的常见词被误判溢出、白压一道 —— 用户实测反馈「压缩阈值还差些」即此。
- *
- * ⚠️ 非 Windows 回退到 Noto 时实际推进量接近 2 倍，本估算会偏短（列会被略微高估为「放得下」）；
- * 真要跨平台精确，得按当前可用字体给两套系数。
+ * 取 **0.30**，按 Baiti 留约 15% 余量。横排时 SVG 用 textLength 将不同字体的
+ * 书写长度统一到这个估值，再按副文本行高压缩。
  */
 export const METRO_WAYFINDING_MN_ADVANCE_PER_GLYPH = 0.3;
 
@@ -2503,36 +2476,14 @@ export function measureMetroWayfindingMnLineAdvance(value: string, fontSize: num
   return advance * fontSize;
 }
 
-/**
- * 蒙文列超出列高时的纵向压缩比（最多 3 轮收敛，口径同 CGo `fitVertical`）。
- *
- * 与参考实现同一套闭环：先按「列高上限 / 自然长度」压一次，再按实测回算一次比值，
- * 把首量偏大带来的误差收敛掉。**不改字号、不断词**；下限 0.25 避免糊成一条线。
- */
+/** 横排牌面上的蒙文按词压缩，短词保持原长，长词不越过副文本行高。 */
 export function resolveMetroWayfindingMnColumnScaleY(
   value: string,
   fontSize: number,
   columnHeight: number,
 ): number {
   const natural = measureMetroWayfindingMnWordAdvance(value, fontSize);
-  if (!(columnHeight > 0) || !(natural > columnHeight)) return 1;
-  // 差一点点就压会把字白白压扁：容差内的溢出直接放过（行间还有 spacing 兜着）。
-  if (natural <= columnHeight * (1 + METRO_WAYFINDING_MN_COMPRESS_TOLERANCE)) return 1;
-  let ratio = Math.max(
-    METRO_WAYFINDING_MN_MIN_SCALE_Y,
-    Math.min(1, columnHeight / Math.max(natural, Number.EPSILON)),
-  );
-  for (let round = 0; round < 3; round += 1) {
-    const measured = natural * ratio;
-    if (Math.abs(measured - columnHeight) <= 0.5) return ratio;
-    const next = Math.min(
-      1,
-      Math.max(METRO_WAYFINDING_MN_MIN_SCALE_Y, ratio * (columnHeight / measured)),
-    );
-    if (next >= 0.999) return 1;
-    ratio = next;
-  }
-  return ratio;
+  return columnHeight > 0 && natural > columnHeight ? columnHeight / natural : 1;
 }
 
 export function estimateMetroWayfindingLargeTextWidth(value: string, fontSize: number): number {
@@ -3598,7 +3549,7 @@ function normalizeTextRows(value: unknown[], elementId: string): MetroWayfinding
       },
     ];
   }
-  // 蒙文行一律钉在最上（蒙文 / 中文 / 英文），旧工程没有 mn 行时顺序原样不变。
+  // 旧工程中排在行首的蒙文也移到汉文主行之后；没有蒙文时不改顺序。
   return sortMetroWayfindingTextRowsForLayout(rows);
 }
 

@@ -123,10 +123,10 @@ test('/模块 列表按临东服、现实、通用问答分组展示', () => {
     locked: new Set(),
   };
   const text = describePolicy(policy);
-  assert.match(text, /问一问\n {2}· 使用说明 常开/u);
-  assert.match(text, /临东服\n {2}· 临东服资料 开/u);
-  assert.match(text, /现实\n {2}· 现实查询 开/u);
-  assert.match(text, /通用问答\n {2}· 通用问答 开/u);
+  assert.match(text, /问一问\n {2}· 使用说明\u3000+常开/u);
+  assert.match(text, /临东服\n {2}· 临东服资料\u3000+开/u);
+  assert.match(text, /现实\n {2}· 现实查询\u3000+开/u);
+  assert.match(text, /通用问答\n {2}· 通用问答\u3000+开/u);
   assert.match(text, /全关/);
 });
 
@@ -176,20 +176,31 @@ test('物料盲盒模块注册了全部物料指令并默认开启', () => {
   assert.match(helped, /本群未开启：物料盲盒/);
 });
 
-test('/模块 列表默认展示常开和已开启项', () => {
+test('/模块 列表所有分组使用全角空格对齐状态，保留常开、锁定、可选和部分提示', () => {
   const policy = {
-    modules: Object.fromEntries([...moduleById.keys()].map((id) => [id, true])),
-    commands: { weather: true },
-    locked: new Set(),
+    modules: Object.fromEntries([...moduleById].map(([id, item]) => [id, item.defaultEnabled])),
+    commands: { weather: false },
+    locked: new Set(['ask.server']),
   };
   const text = describePolicy(policy);
-  assert.match(text, /使用说明 常开/);
-  assert.match(text, /临东服资料 开/);
-  assert.match(text, /实用工具 开/);
-  assert.match(text, /进退群提示 开/);
-  assert.match(text, /玩家进出播报 开/);
-  assert.match(text, /服务器消息 开/);
-  assert.doesNotMatch(text, /锁定/);
+  const rows = text.split('\n').filter((line) => line.startsWith('  · '));
+  assert.equal(rows.length, moduleById.size);
+  const columns = rows.map((row) => {
+    assert.match(row, /^  · \S+\u3000+(常开|开|关)/u);
+    return row.search(/常开|开|关/u);
+  });
+  assert.equal(new Set(columns).size, 1, text);
+  assert.match(text, /使用说明\u3000+常开/u);
+  assert.match(text, /临东服资料\u3000+开（锁定）/u);
+  assert.match(text, /实用工具\u3000+开（部分）/u);
+  assert.match(text, /玩家进出播报\u3000+关（可选）/u);
+  assert.ok(text.length < 800, '列表不应被机器人截断');
+});
+
+test('新群帮助不再把临东服资料当作可用能力介绍', () => {
+  const text = buildHelpText({ modules: newGroupModuleDefaults }, helpText);
+  assert.doesNotMatch(text, /可以回答临东市服务器|Wiki|回答由站内资料整理/iu);
+  assert.match(text, /本群未开启：临东服资料/u);
 });
 
 test('有功能关闭时帮助追加本群未开启项', () => {

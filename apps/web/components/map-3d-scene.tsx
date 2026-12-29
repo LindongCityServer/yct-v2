@@ -59,8 +59,6 @@ const cameraFov = 50;
 const minPitch = 12;
 const maxPitch = 88;
 const maxTileCountPerAxis = 15;
-/** 3D 视图里的高度夸张系数；真实 1 格高度在俯视城市尺度下太薄。 */
-const volumeHeightScale = 1.9;
 /** 道路最小世界宽度（1 单位≈1 米）：近景按真实路宽绘制，远景再退回最小屏幕像素宽度。 */
 const minRoadWorldWidth = 10;
 
@@ -1242,6 +1240,11 @@ interface Map3DViewProps {
   hoveredMarkerId?: string | null;
   /** 光标在 3D 画布上移动时回报地面坐标（X/Z）；移出画布回报 null。 */
   onCursorWorldChange?: (point: { x: number; z: number } | null) => void;
+  /** 仅选点时开启轻点：路线优先拾取标记，投稿穿透标记直接取地面坐标。 */
+  coordinatePick?: {
+    mode: 'marker-first' | 'ground-only';
+    onPick: (coordinates: [number, number]) => void;
+  };
   initialCenterX: number;
   initialCenterZ: number;
   initialZoom: number;
@@ -1369,7 +1372,8 @@ function buildVolumeMesh(shape: Map3DShape): THREE.Mesh | null {
   if (!outer || outer.length < 3) return null;
   const positions: number[] = [];
   const colors: number[] = [];
-  const height = shape.height * volumeHeightScale;
+  // 楼高与 X/Z 共用方块单位，直接使用体块高度。
+  const height = shape.height;
   const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
 
   if (height <= 0.01) {
@@ -1490,6 +1494,7 @@ export function Map3DView({
   focusedTransitLineInfo = null,
   hoveredMarkerId = null,
   onCursorWorldChange,
+  coordinatePick,
   initialCenterX,
   initialCenterZ,
   initialZoom,
@@ -1541,6 +1546,8 @@ export function Map3DView({
   hoveredMarkerIdRef.current = hoveredMarkerId;
   const onCursorWorldChangeRef = useRef(onCursorWorldChange);
   onCursorWorldChangeRef.current = onCursorWorldChange;
+  const coordinatePickRef = useRef(coordinatePick);
+  coordinatePickRef.current = coordinatePick;
   onViewChangeRef.current = onViewChange;
   const apiRef = useRef<{
     rebuildVolumes: () => void;
@@ -2725,7 +2732,7 @@ export function Map3DView({
           if (z < minZ) minZ = z;
           if (z > maxZ) maxZ = z;
         }
-        const topY = Math.max(4, shape.height * volumeHeightScale + 4);
+        const topY = Math.max(4, shape.height + 4);
         framingProbes.push(
           [minX, topY, minZ],
           [maxX, topY, minZ],
@@ -4084,12 +4091,12 @@ export function Map3DView({
         // 拍平模式/远视图：标签直接贴地，不再按体块高度抬升。
         const labelFlat = flatMode || farOutMode;
         const areaCourtyard = shape.height <= 0.01;
-        const labelY = labelFlat ? 3 : Math.max(8, shape.height * volumeHeightScale + 8);
+        const labelY = labelFlat ? 3 : Math.max(8, shape.height + 8);
         const textFits =
           !icon ||
           isAreaLabelTextFits(
             rings,
-            labelFlat ? 0.1 : Math.max(0.1, shape.height * volumeHeightScale),
+            labelFlat ? 0.1 : Math.max(0.1, shape.height),
             labelWidthPx,
             labelHeightPx,
             shape.center[0],
@@ -5660,29 +5667,34 @@ export function Map3DView({
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    const setPointerFromEvent = (clientX: number, clientY: number) => {
+    const setPointerRay = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
       pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      if (Math.abs(pointer.x) > 1 || Math.abs(pointer.y) > 1) return false;
+      raycaster.setFromCamera(pointer, camera);
+      return true;
     };
 
-    // 光标处的地面坐标：3D 渲染器接管指针事件后，页面 HUD 的「查看坐标」chip 依赖这里回报。
+    // HUD 与选点共用当前相机的射线，但选点不复用节流后的光标坐标。
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const cursorWorldPoint = new THREE.Vector3();
+    const getGroundPoint = () => {
+      const point = raycaster.ray.intersectPlane(groundPlane, cursorWorldPoint);
+      if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.z)) return null;
+      // 低俯仰角下靠近地平线的交点可能远在相机裁剪范围外。
+      const depth = viewDepth(point.x, 0, point.z);
+      return depth >= camera.near && depth <= camera.far ? { x: point.x, z: point.z } : null;
+    };
     let lastCursorReportAt = 0;
-    const reportCursorWorld = (clientX: number, clientY: number) => {
+    const reportCursorWorld = () => {
       const report = onCursorWorldChangeRef.current;
       if (!report) return;
       const now = performance.now();
       if (now - lastCursorReportAt < 60) return;
       lastCursorReportAt = now;
-      setPointerFromEvent(clientX, clientY);
-      raycaster.setFromCamera(pointer, camera);
-      if (raycaster.ray.intersectPlane(groundPlane, cursorWorldPoint)) {
-        report({ x: cursorWorldPoint.x, z: cursorWorldPoint.z });
-      } else {
-        report(null);
-      }
+      report(getGroundPoint());
     };
 
     const meshesForMarker = (markerId: string): THREE.Mesh[] => {
@@ -5814,65 +5826,42 @@ export function Map3DView({
     };
     const pickableLabelSprites = () => labelGroup.children.filter(isLabelSpritePickable);
 
-    const updateHover = (clientX: number, clientY: number) => {
-      setPointerFromEvent(clientX, clientY);
-      raycaster.setFromCamera(pointer, camera);
+    const getPointerMarker = () => {
+      if (coordinatePickRef.current?.mode === 'ground-only') return undefined;
       const labelHit = raycaster.intersectObjects(pickableLabelSprites(), false)[0];
-      const volumeHit = raycaster.intersectObjects(volumeGroup.children, false)[0];
-      let markerId =
-        (labelHit?.object.userData.markerId as string | undefined) ??
-        (volumeHit?.object.userData.markerId as string | undefined) ??
-        null;
-      if (!markerId && !volumeHit) {
-        const groundHits = raycaster.intersectObjects(
-          groundGroup.children.filter((child) => Boolean(child.userData.markerId)),
-          false,
-        );
-        markerId = (groundHits[0]?.object.userData.markerId as string | undefined) ?? null;
+      if (labelHit) return markerByIdRef.current.get(labelHit.object.userData.markerId);
+      // Raycaster 不检查 visible；拍平或远景隐藏的体块不能挡住空地选点。
+      for (const group of [volumeGroup, groundGroup]) {
+        if (!group.visible) continue;
+        const meshes = group.children.filter((child) => child.visible && child.userData.markerId);
+        const hit = raycaster.intersectObjects(meshes, false)[0];
+        if (hit) return markerByIdRef.current.get(hit.object.userData.markerId);
       }
-      // 页面侧列表悬停优先，避免画布 hover 把列表悬停的高亮清掉。
-      highlightMarker(hoveredMarkerIdRef.current ?? markerId);
+      return undefined;
     };
 
     const pick = (clientX: number, clientY: number) => {
       picks += 1;
       lastPickId = null;
-      setPointerFromEvent(clientX, clientY);
-      raycaster.setFromCamera(pointer, camera);
-      const labelHit = raycaster.intersectObjects(pickableLabelSprites(), false)[0];
-      if (labelHit) {
-        const labelMarkerId = labelHit.object.userData.markerId as string | undefined;
-        const labelMarker = labelMarkerId ? markerByIdRef.current.get(labelMarkerId) : undefined;
-        if (labelMarker) {
-          lastPickId = labelMarker.id;
-          const [x, z] = getMap3DMarkerCenter(labelMarker);
-          targetRef.current = { x, z };
-          onSelectMarkerRef.current(labelMarker);
-        }
+      if (!setPointerRay(clientX, clientY)) return;
+      const marker = getPointerMarker();
+      if (marker) {
+        lastPickId = marker.id;
+        const [x, z] = getMap3DMarkerCenter(marker);
+        targetRef.current = { x, z };
+        onSelectMarkerRef.current(marker);
         return;
       }
-      const hits = raycaster.intersectObjects(volumeGroup.children, false);
-      let markerId = hits[0]?.object.userData.markerId as string | undefined;
-      if (!markerId) {
-        // 路网模式下的平面区域在 groundGroup 里，也要能点选。
-        const groundHits = raycaster.intersectObjects(
-          groundGroup.children.filter((child) => Boolean(child.userData.markerId)),
-          false,
-        );
-        markerId = groundHits[0]?.object.userData.markerId as string | undefined;
-      }
-      if (!markerId) return;
-      const marker = markerByIdRef.current.get(markerId);
-      if (!marker) return;
-      lastPickId = marker.id;
-      const [x, z] = getMap3DMarkerCenter(marker);
-      targetRef.current = { x, z };
-      onSelectMarkerRef.current(marker);
+      const selection = coordinatePickRef.current;
+      if (!selection) return;
+      const point = getGroundPoint();
+      if (point) selection.onPick([point.x, point.z]);
     };
 
     // ------------------------- 指针 / 触摸 / 滚轮交互 -------------------------
 
-    let dragging = false;
+    let dragPointerId: number | null = null;
+    let pickModeOnDown = coordinatePickRef.current?.mode;
     let orbiting = false;
     let moved = 0;
     let lastX = 0;
@@ -5905,11 +5894,11 @@ export function Map3DView({
 
     /**
      * 长按屏幕问一问真正成立时，地图立刻结束这次拖拽/环绕并释放指针捕获。
-     * 否则地图内部 dragging 会残留，松手后鼠标移动仍会平移/旋转地图（虚空拖动）。
+     * 否则拖拽状态会残留，松手后鼠标移动仍会平移/旋转地图（虚空拖动）。
      */
     const cancelDragForAskGesture = () => {
       cancelLongPress();
-      dragging = false;
+      dragPointerId = null;
       orbiting = false;
       twoFingerState = null;
       moved = 0;
@@ -5938,7 +5927,7 @@ export function Map3DView({
         angle: Math.atan2(second.y - first.y, second.x - first.x),
         distance: Math.hypot(second.x - first.x, second.y - first.y),
       };
-      dragging = false;
+      dragPointerId = null;
       orbiting = false;
       cancelLongPress();
     };
@@ -5973,32 +5962,28 @@ export function Map3DView({
         }
         orbiting = true;
       } else if (event.button === 0) {
-        dragging = true;
+        dragPointerId = event.pointerId;
       } else {
         return;
       }
+      pickModeOnDown = coordinatePickRef.current?.mode;
       moved = 0;
       lastX = event.clientX;
       lastY = event.clientY;
       canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
-      // 触屏：单指长按 500ms 才触发 POI 详情，避免拖动/误触选中。
-      // 2D 平视模式同样由这个渲染器接管指针事件，不能排除 flatMode，
-      // 否则触屏长按在 2D 模式下永远不响应。
-      if (event.pointerType === 'touch' && !orbiting) {
+      // 平视和透视都在选点时等单指松手再拾取；普通浏览仍需长按进入详情。
+      if (event.pointerType === 'touch' && !orbiting && !pickModeOnDown) {
         cancelLongPress();
         longPressFired = false;
         longPressPointerId = event.pointerId;
-        // 必须记录按下位置：pointermove 用它判断手指是否移动超过阈值。
-        // 之前只存了局部变量 pressX/pressY，longPressStartX/Y 一直是 0，
-        // 触屏上第一次 pointermove 就会被误判成「移动过远」而取消长按。
         longPressStartX = event.clientX;
         longPressStartY = event.clientY;
         const pressX = longPressStartX;
         const pressY = longPressStartY;
         longPressTimer = window.setTimeout(() => {
           longPressTimer = null;
-          if (longPressPointerId !== event.pointerId) return;
+          if (longPressPointerId !== event.pointerId || coordinatePickRef.current) return;
           // 正在长按屏幕问一问：这次触摸归问一问，不触发 POI 详情。
           if (isNavigationAskGesturePending()) return;
           // 长按期间手指移动超过阈值就当作拖动，不进入详情。
@@ -6054,9 +6039,11 @@ export function Map3DView({
         event.preventDefault();
         return;
       }
-      if (!dragging && !orbiting) {
-        if (event.pointerType === 'mouse') reportCursorWorld(event.clientX, event.clientY);
-        updateHover(event.clientX, event.clientY);
+      if (dragPointerId === null && !orbiting) {
+        if (!setPointerRay(event.clientX, event.clientY)) return;
+        if (event.pointerType === 'mouse') reportCursorWorld();
+        // 列表悬停优先于画布，光标和点击使用相同的命中规则。
+        highlightMarker(hoveredMarkerIdRef.current ?? getPointerMarker()?.id ?? null);
         return;
       }
       const dx = event.clientX - lastX;
@@ -6100,9 +6087,17 @@ export function Map3DView({
         (item) => item.pointerType === 'touch',
       ).length;
       if (remainingTouches < 2) twoFingerState = null;
-      // 触屏只认单指长按；鼠标保留点击选中。
+      // 双指手势和问一问会清掉 dragPointerId；取消或中途退出选点也不能触发点击。
       const wasTouch = event.pointerType === 'touch';
-      const wasClick = !orbiting && !wasTouch && moved < 5 && !longPressFired;
+      const wasClick =
+        event.type === 'pointerup' &&
+        event.button === 0 &&
+        dragPointerId === event.pointerId &&
+        !orbiting &&
+        !longPressFired &&
+        pickModeOnDown === coordinatePickRef.current?.mode &&
+        (!wasTouch || (pickModeOnDown && !isNavigationAskGesturePending())) &&
+        moved + Math.hypot(event.clientX - lastX, event.clientY - lastY) < (wasTouch ? 9 : 5);
       if (wasTouch) {
         cancelLongPress();
         if (longPressFired) {
@@ -6110,12 +6105,12 @@ export function Map3DView({
           event.preventDefault();
         }
       }
-      dragging = false;
+      dragPointerId = null;
       orbiting = false;
       if (canvas.hasPointerCapture(event.pointerId)) {
         canvas.releasePointerCapture(event.pointerId);
       }
-      if (wasClick && event.button === 0) pick(event.clientX, event.clientY);
+      if (wasClick) pick(event.clientX, event.clientY);
     };
 
     const onWheel = (event: WheelEvent) => {
@@ -6537,7 +6532,7 @@ export function Map3DView({
         // 体块/院落：把体块高度也算进取景范围，避免高层体块顶面超出安全区。
         const markerHeight = shapesRef.current
           .filter((shape) => shape.markerId === marker.id)
-          .reduce((max, shape) => Math.max(max, shape.height * volumeHeightScale), 0);
+          .reduce((max, shape) => Math.max(max, shape.height), 0);
         if (flatMode) {
           const distance = fitDistanceForGroundBounds(
             bounds.minX,
@@ -7050,6 +7045,7 @@ export function Map3DView({
 
     return () => {
       cancelAnimationFrame(frame);
+      cancelLongPress();
       playerDirectionLayer.dispose();
       observer.disconnect();
       themeObserver.disconnect();
@@ -7324,6 +7320,7 @@ export function Map3DView({
       className={['map-3d-view', leaving ? 'is-leaving' : ''].filter(Boolean).join(' ')}
       aria-busy={!ready}
       aria-label={t('map.3d.title')}
+      style={coordinatePick ? { cursor: 'crosshair' } : undefined}
       ref={containerRef}
     >
       <canvas className="map-3d-canvas" ref={canvasRef} />

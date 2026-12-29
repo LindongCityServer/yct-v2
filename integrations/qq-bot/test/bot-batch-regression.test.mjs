@@ -119,6 +119,33 @@ for (const kind of ['group', 'c2c']) {
     }
   });
 
+  test(`${kind}：首尾及中间的纯文字与重复指令按原位置出现在同一张图`, async () => {
+    const state = setup({ cards: true });
+    await state.run(kind, '/新对话；/算 1+2；/关于；/算 1+2；/新对话');
+    assert.deepEqual(state.commandCalls, ['/算 1+2', '/关于', '/算 1+2']);
+    assert.equal(state.renderedCards.length, 1);
+    const [batch] = state.renderedCards;
+    assert.equal(batch.type, 'batch');
+    assert.deepEqual(
+      batch.items.map((item) => item.card?.result ?? item.label),
+      ['新对话', '3', '关于', '3', '新对话'],
+    );
+    assert.match(batch.items[2].reply, /雨城通/);
+    assert.equal(state.sends.filter((item) => item.kind === 'image').length, 1);
+    assert.equal(
+      state.sends.find((item) => item.kind === 'text').content,
+      batch.items.map((item) => item.reply).join('\n\n'),
+    );
+  });
+
+  test(`${kind}：全是文字时不额外发图`, async () => {
+    const state = setup({ cards: true });
+    await state.run(kind, '/新对话；/关于');
+    assert.deepEqual(state.renderedCards, []);
+    assert.equal(state.sends.length, 1);
+    assert.match(state.sends[0].content, /上下文已清空[\s\S]*雨城通/);
+  });
+
   test(`${kind}：批量新对话清空当前会话，未知段不携带旧上下文`, async () => {
     for (const reset of ['/新对话', '/new', '新对话']) {
       const state = setup();
@@ -173,6 +200,10 @@ test('私聊批量的卡片接续文字序号，未知段继续问答且不重�
   assert.deepEqual(state.commandCalls, ['/算 1+2', '/算 3+4']);
   assert.equal(state.renderedCards.length, 1);
   assert.deepEqual(
+    state.renderedCards[0].items.map((item) => item.card.result),
+    ['3', '7'],
+  );
+  assert.deepEqual(
     state.sends.map((item) => item.kind),
     ['text', 'image', 'text'],
   );
@@ -202,6 +233,17 @@ test('私聊长批量保留问答回复预算，总数不超过四次', async ()
   assert.match(state.sends[2].content, /已截断/);
   assert.equal(state.sends[3].content, '问答结果。');
   assert.equal(state.renderedCards.length, 0);
+});
+
+test('群聊批量将模块操作、禁用提示和后续正常卡片依次放入长图', async () => {
+  const state = setup({ cards: true });
+  await state.run('group', '/算 1+2；/模块 关 计算；/算 3+4；/骰子', 'admin');
+  assert.deepEqual(state.commandCalls, ['/算 1+2', '/骰子']);
+  const [first, toggle, disabled, last] = state.renderedCards[0].items;
+  assert.equal(first.card.result, '3');
+  assert.match(toggle.reply, /已关闭/);
+  assert.match(disabled.reply, /未开启/);
+  assert.equal(last.card.type, 'dice');
 });
 
 test('群聊批量重新读取模块策略，新对话常开且不绕过管理员权限', async () => {

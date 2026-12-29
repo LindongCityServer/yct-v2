@@ -38,6 +38,7 @@ import { ProgressiveImage } from './progressive-image';
 import { AssistantEntryButton } from './assistant-entry-button';
 import { ServerStatusPill, ServerStatusRailIcon, serverStatusPillText } from './server-status-pill';
 import { SmartQaGlyph } from './smart-qa-icon';
+import { IiaRatingBadge } from './iia-rating-badge';
 import { IconButton } from './ui/button';
 import {
   MobileActionRailProvider,
@@ -812,6 +813,7 @@ function SiteLegal({ className = '' }: Readonly<{ className?: string }>) {
         <Link href={appPath('/services/changelog')} className="site-legal-version">
           {t('siteLegal.version', { version: releaseVersion })}
         </Link>
+        <IiaRatingBadge rating="IIIA4" label={t('siteLegal.iiaRating')} />
       </p>
     </footer>
   );

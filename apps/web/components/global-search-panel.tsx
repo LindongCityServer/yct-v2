@@ -100,6 +100,7 @@ import type { AssistantToolCard } from '../lib/assistant/tools/types';
 import { MaterialSymbol } from './material-symbol';
 import { SmartQaGlyph } from './smart-qa-icon';
 import { TitleWithBreaks } from './title-with-breaks';
+import { IiaRatingTag } from './iia-rating-badge';
 import { EmptyState, StatusText } from './ui/status';
 import { Chip, FilterStrip } from './ui/chip';
 
@@ -2934,6 +2935,9 @@ export function GlobalSearchPanel({
                                           {item.categoryId}
                                           {item.displayDate ? ` · ${item.displayDate}` : ''}
                                         </span>
+                                        {item.iiiaRating ? (
+                                          <IiaRatingTag rating={item.iiiaRating} />
+                                        ) : null}
                                       </span>
                                       {cover ? (
                                         <img

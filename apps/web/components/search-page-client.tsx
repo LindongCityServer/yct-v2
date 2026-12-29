@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import { MaterialSymbol } from './material-symbol';
+import { IiaRatingTag } from './iia-rating-badge';
 import {
   readAssistantEntryPreference,
   subscribeAssistantEntryPreferenceChanged,
@@ -362,6 +363,7 @@ export function SearchPageClient({
                               {item.categoryId}
                               {item.displayDate ? ` · ${item.displayDate}` : ''}
                             </span>
+                            {item.iiiaRating ? <IiaRatingTag rating={item.iiiaRating} /> : null}
                           </span>
                           {cover ? (
                             <img

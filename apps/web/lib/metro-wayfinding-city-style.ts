@@ -5,6 +5,7 @@ import {
   isMetroWayfindingMnTextRow,
   METRO_WAYFINDING_BACKGROUND,
   METRO_WAYFINDING_TEMPLATE_ID,
+  sortMetroWayfindingTextRowsForLayout,
   summarizeMetroWayfindingLayout,
   withMetroWayfindingMnTextRow,
   type MetroWayfindingCombinationChild,
@@ -1122,7 +1123,7 @@ function resolveSingleLineColor(
  *
  * - 只处理**顶层文本元素**：组合框（线路徽标）里的文字一旦多一行会把固定尺寸的框撑破，
  *   大文本是编号 / 字母（没有可翻译的中文），两者都跳过；
- * - 竖排（`writingMode: 'vertical'`）元素不单独占一列，蒙文并进副文本行；
+ * - 竖排（`writingMode: 'vertical'`）元素将整句蒙文连写成一列；
  * - 查不到译法（词表没有、专名也没匹配上）就**不插行** —— 宁可留白，也不给假蒙文。
  *
  * `lineNumber` 是同一行里推断出的线路编号：模板把「1 / 2」画成相邻的大文本徽标，
@@ -1136,8 +1137,10 @@ function withHohhotMnTextRow(
 ): MetroWayfindingElement {
   if (element.type !== 'text') return element;
   const existing = element.rows.find(isMetroWayfindingMnTextRow);
-  // 已经有蒙文行：保持原样（重复套样式不会把文案再翻一遍）。
-  if (existing?.value.trim()) return element;
+  // 已有蒙文只调整行序，不覆盖用户填写的译文。
+  if (existing?.value.trim()) {
+    return { ...element, rows: sortMetroWayfindingTextRowsForLayout(element.rows) };
+  }
   const main = element.rows.find((row) => row.kind === 'main');
   let source = (
     main
@@ -1618,7 +1621,7 @@ export function applyMetroWayfindingLocalStyle(
       }
       if (element.type === 'divider') {
         // 呼和浩特「双向线路标识」：两侧都是「开往 …」，中间那条分割线换成
-        // 线路编号方框 + 「号线 / Line N」（蒙文行接入后再补第三行）。
+        // 线路编号方框 + 「号线 / Line N」（稍后在两行之间补蒙文）。
         if (isHohhot && example.source.remark === '双向线路标识') {
           const lineNumber = example.lineName
             ? extractMetroWayfindingLineNumber(example.lineName)
@@ -1690,7 +1693,7 @@ export function applyMetroWayfindingLocalStyle(
     // 大连：实拍口径下「开往 X」同样写成「X 方向」（只改文案，其它版式仍是北京经典）。
     if (isDalian) return renameTowardsLabels(accented);
     // 呼和浩特：先按实拍做版式微调（略去多余出口图标 / 开往→方向 / 乘车→To Metro 并挪位），
-    // 再给每个顶层文本元素补一行蒙文（位置在中文之上；竖排元素并进副文本行）。
+    // 再给每个顶层文本元素在汉文主行后补一行蒙文。
     if (!isHohhot) return accented;
     const adjusted = applyHohhotRowLayoutRules(accented);
     return adjusted.map((element, index) =>

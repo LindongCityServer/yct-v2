@@ -13,6 +13,15 @@ import type {
   OperationsStrongReminderRule,
   PushDelivery,
 } from '@yct/contracts';
+import {
+  IIIA_BASE_RATINGS,
+  buildIiiaRating,
+  describeIiiaRating,
+  getIiiaBaseRating,
+  isIiiaAiTheme,
+  type IiiaBaseRating,
+  type IiiaRating,
+} from '@yct/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import {
@@ -47,6 +56,7 @@ interface AdminContentMetadata {
   showInBanner: boolean;
   bannerSortOrder?: number;
   customTags?: string[];
+  iiiaRating?: IiiaRating;
   coverColor?: string;
   coverImageUrl?: string;
   expiresAt?: string;
@@ -259,6 +269,8 @@ export function AdminOperationsPanel({
   const [markdown, setMarkdown] = useState('');
   const [bannerSortOrderValue, setBannerSortOrderValue] = useState('');
   const [customTagsText, setCustomTagsText] = useState('');
+  const [iiiaBaseRating, setIiiaBaseRating] = useState<IiiaBaseRating | ''>('');
+  const [iiiaAiTheme, setIiiaAiTheme] = useState(false);
   const [coverColor, setCoverColor] = useState('');
   const [coverImageUrl, setCoverImageUrl] = useState('');
   const [expiresAtValue, setExpiresAtValue] = useState('');
@@ -855,6 +867,8 @@ export function AdminOperationsPanel({
     setMarkdown('');
     setBannerSortOrderValue('');
     setCustomTagsText('');
+    setIiiaBaseRating('');
+    setIiiaAiTheme(false);
     setCoverColor('');
     setCoverImageUrl('');
     setExpiresAtValue('');
@@ -893,6 +907,10 @@ export function AdminOperationsPanel({
       record.metadata.bannerSortOrder !== undefined ? String(record.metadata.bannerSortOrder) : '',
     );
     setCustomTagsText((record.metadata.customTags ?? []).join('\n'));
+    setIiiaBaseRating(
+      record.metadata.iiiaRating ? getIiiaBaseRating(record.metadata.iiiaRating) : '',
+    );
+    setIiiaAiTheme(isIiiaAiTheme(record.metadata.iiiaRating));
     setCoverColor(record.metadata.coverColor ?? '');
     setCoverImageUrl(record.metadata.coverImageUrl ?? '');
     setExpiresAtValue(toDateTimeLocalInput(record.metadata.expiresAt));
@@ -1025,6 +1043,7 @@ export function AdminOperationsPanel({
           showInBanner,
           bannerSortOrder,
           customTags,
+          iiiaRating: buildIiiaRating(iiiaBaseRating, iiiaAiTheme),
           coverColor: coverColor.trim() || undefined,
           coverImageUrl: coverImageUrl.trim() || undefined,
           expiresAt,
@@ -1750,6 +1769,36 @@ export function AdminOperationsPanel({
               placeholder="每行一个标签，或用逗号分隔"
             />
           </label>
+          <label>
+            <span>AI 参与指数（IIIA，选填）</span>
+            <select
+              value={iiiaBaseRating}
+              onChange={(event) => {
+                const nextRating = event.currentTarget.value as IiiaBaseRating | '';
+                setIiiaBaseRating(nextRating);
+                if (!nextRating) {
+                  setIiiaAiTheme(false);
+                }
+              }}
+            >
+              <option value="">不标注</option>
+              {IIIA_BASE_RATINGS.map((rating) => (
+                <option key={rating} value={rating}>
+                  {`${rating} · ${describeIiiaRating(rating)}`}
+                </option>
+              ))}
+            </select>
+            <small className="muted">
+              留空表示不标注；选中后会在运营消息页面显示对应的 IIIA 标签。
+            </small>
+          </label>
+          {iiiaBaseRating ? (
+            <CheckboxRow
+              checked={iiiaAiTheme}
+              onChange={(event) => setIiiaAiTheme(event.currentTarget.checked)}
+              label="作品主题围绕 AI（标签加 *）"
+            />
+          ) : null}
           <div className="admin-content-actions">
             <Button
               variant="primary"
@@ -2590,6 +2639,7 @@ export function AdminOperationsPanel({
                       {record.metadata.customTags?.length
                         ? ` · 标签 ${record.metadata.customTags.join(' / ')}`
                         : ''}
+                      {record.metadata.iiiaRating ? ` · ${record.metadata.iiiaRating}` : ''}
                       {record.metadata.relatedPoiMarkerIds?.length
                         ? ` · 关联 POI ${record.metadata.relatedPoiMarkerIds.length}`
                         : ''}
@@ -3221,6 +3271,10 @@ function ContentPublishDialog({
           <dd>{record.revision.categoryId}</dd>
         </div>
         <div>
+          <dt>AI 参与指数</dt>
+          <dd>{record.metadata.iiiaRating ?? '不标注'}</dd>
+        </div>
+        <div>
           <dt>首页重点位</dt>
           <dd>
             {record.metadata.showInBanner
@@ -3819,6 +3873,11 @@ function buildContentMetadataDiffs(
   }
   if ((baseline.coverColor ?? '') !== (current.coverColor ?? '')) {
     diffs.push('封面色已变化');
+  }
+  if ((baseline.iiiaRating ?? '') !== (current.iiiaRating ?? '')) {
+    diffs.push(
+      `AI 参与指数：${baseline.iiiaRating ?? '不标注'} -> ${current.iiiaRating ?? '不标注'}`,
+    );
   }
   if ((baseline.coverImageUrl ?? '') !== (current.coverImageUrl ?? '')) {
     diffs.push('封面图已变化');

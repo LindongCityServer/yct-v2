@@ -7,7 +7,7 @@ import {
 import { orderMapRoadCoordinates } from '../map-road-geometry';
 import { getTransitStopLocationMarkerIdsForDirection } from '../transit-stop-location';
 import {
-  isTransitLineDirectionIncluded,
+  isTransitLineStopInDirection,
   type TransitLineTravelDirection,
 } from '../transit-line-direction';
 import { getTransitStationNameMatchKeys } from '../transit-station-detail-match';
@@ -118,7 +118,7 @@ export function getDirectionalLineStops(
         }));
 
   const filteredStops = sourceStops
-    .filter((stop) => isTransitLineStopVisibleInDirection(stop, direction))
+    .filter((stop) => isTransitLineStopInDirection(stop, direction))
     .map((stop) => {
       const configuredLocationMarkerIds = new Set(
         (stop.stopLocationRefs ?? []).map((ref) => ref.markerId),
@@ -136,13 +136,6 @@ export function getDirectionalLineStops(
 
   const sortedStops = [...filteredStops].sort((left, right) => left.sequence - right.sequence);
   return direction === 'forward' ? sortedStops : sortedStops.reverse();
-}
-
-function isTransitLineStopVisibleInDirection(
-  stop: TransitLineStopForMap,
-  direction: TransitLineTravelDirection,
-): boolean {
-  return isTransitLineDirectionIncluded(stop.oneWay, direction);
 }
 
 export function isTransitStationPoi(marker: MapMarkerSnapshot['markers'][number]): boolean {

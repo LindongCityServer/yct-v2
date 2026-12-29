@@ -44,6 +44,7 @@ import {
   resolveMetroWayfindingLayoutSizing,
   resolveMetroWayfindingMnColumnPitch,
   resolveMetroWayfindingMnColumnScaleY,
+  resolveMetroWayfindingTextBlockHeight,
   resolveMetroWayfindingTextMetrics,
   resolveMetroWayfindingTextRowFontSize,
   resolveMetroWayfindingTextRowHeight,
@@ -644,13 +645,10 @@ function renderMetroVerticalTextRows(
 ): string {
   // 竖排元素的行 = 列。蒙文行在这里排成**一根竖列**（整句连写），不按词分列：
   // 128px 宽的竖向牌面放不下「一词一列」的蒙文块。
-  // 竖排列自左向右：数组顺序即「右 → 左」的落列顺序，故蒙文行放到数组末尾 = 最左一列
-  //（传统蒙文行文即列自左向右，蒙文排在中 / 英文左侧才符合阅读方向）。
-  const orderedRows = [
-    ...element.rows.filter((row) => row.kind !== 'mn'),
-    ...element.rows.filter((row) => row.kind === 'mn'),
-  ];
-  const rows = orderedRows.filter(hasMetroWayfindingTextRowContent);
+  // 从右向左落列，顺序与横排及编辑器一致。
+  const rows = sortMetroWayfindingTextRowsForLayout(
+    element.rows.filter(hasMetroWayfindingTextRowContent),
+  );
   if (rows.length === 0) {
     return '';
   }
@@ -796,7 +794,7 @@ function renderMetroTextRows(
   const sourceRows = topAligned
     ? element.rows.filter(hasMetroWayfindingTextRowContent)
     : element.rows;
-  // 蒙文行钉在最上（蒙文 / 中文 / 英文）；旧工程没有蒙文行时顺序不变。
+  // 蒙文行排在主文本行之后，旧工程没有蒙文行时顺序不变。
   const rows = sortMetroWayfindingTextRowsForLayout(sourceRows);
   if (rows.length === 0) {
     return '';
@@ -831,13 +829,7 @@ function renderMetroTextRows(
     });
     return (flexible > 0 ? Math.max(0, Math.min(1, (width - fixed) / flexible)) : 1) * serifScaleX;
   });
-  const blockHeight = rows.reduce(
-    (height, row, index) =>
-      height +
-      resolveMetroWayfindingTextRowHeight(row, metrics) +
-      (index < rows.length - 1 ? metrics.spacing : 0),
-    0,
-  );
+  const blockHeight = resolveMetroWayfindingTextBlockHeight(rows, metrics);
   let rowTop = topAligned ? 0 : Math.max(0, (elementHeight - blockHeight) / 2);
   return rows
     .map((row, index) => {
@@ -891,11 +883,7 @@ function renderMetroTextRows(
 /**
  * 蒙文竖排列：**按词分列、列自左向右**，每列整体旋转 90° 自上而下书写。
  *
- * 几何口径（与已确认样张 `tmp/mn-sample.mjs` 一致）：
- * - 列距 pitch =（列墨迹宽 0.75 + 列间距 0.9）× 字号；
- * - 每列基线贴在列左缘，旋转后字身向右展开；
- * - 列的自然长度（词的书写长度）超过 `columnHeight` 时，以**列顶为基准**做 `scaleY`
- *   上下压缩，最多 3 轮收敛，不改字号、不断词。
+ * 每列基线贴在列左缘，旋转后字身向右展开。短词居中，长词沿书写方向压到副文本行高。
  */
 function renderMetroMnColumns(
   value: string,
@@ -922,12 +910,10 @@ function renderMetroMnColumns(
     .map((word, index) => {
       const columnX = startX + index * pitch;
       const scaleY = resolveMetroWayfindingMnColumnScaleY(word, fontSize, columnHeight);
-      // 列比上限短时在列高内**居中**（同 CGo hohhot：列短时盒内居中，行距预算统一），
-      // 压到上限的列 offset 自然为 0。
-      const visibleLength = measureMetroWayfindingMnWordAdvance(word, fontSize) * scaleY;
-      const offsetY = Math.max(0, (columnHeight - visibleLength) / 2);
-      // 先 rotate(90) 把这一列转成竖排，再用 scaleY 以列顶为锚点压短列长。
-      return `<g transform="translate(${formatNumber(columnX)} ${formatNumber(top + offsetY)}) scale(1 ${formatNumber(scaleY)}) rotate(90)" data-metro-mn-column="${index}"><text x="0" y="0" fill="${color}" font-family="${METRO_WAYFINDING_MN_FONT_FAMILY}" font-size="${formatNumber(fontSize)}" font-weight="400">${escapeXml(word)}</text></g>`;
+      // textLength 统一不同字体的书写长度，避免回退到 Noto 时长词伸进英文行。
+      const advance = measureMetroWayfindingMnWordAdvance(word, fontSize);
+      const offsetY = Math.max(0, (columnHeight - advance * scaleY) / 2);
+      return `<g transform="translate(${formatNumber(columnX)} ${formatNumber(top + offsetY)}) scale(1 ${formatNumber(scaleY)}) rotate(90)" data-metro-mn-column="${index}"><text x="0" y="0" fill="${color}" font-family="${METRO_WAYFINDING_MN_FONT_FAMILY}" font-size="${formatNumber(fontSize)}" font-weight="400" textLength="${formatNumber(advance)}" lengthAdjust="spacingAndGlyphs">${escapeXml(word)}</text></g>`;
     })
     .join('');
 }

@@ -649,6 +649,47 @@ test('机器人在本地渲染卡片 PNG', async () => {
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
 });
 
+test('批量卡片按序绘制各段，转义多行文字，隔离渐变并共用页脚', async () => {
+  const result = (title, value, color) => ({
+    label: '计算',
+    reply: `= ${value}`,
+    card: { type: 'result', icon: 'calculate', title, result: value, color, eyebrow: '算式' },
+  });
+  const batch = {
+    type: 'batch',
+    items: [
+      result('第一次计算', '123', '#168F78'),
+      { label: '纯文字', reply: '中间 <文本> & 提示\n' + '长'.repeat(80) + '尾字' },
+      result('第二次计算', '456', '#2584E8'),
+    ],
+    footer: '测试来源｜小明｜12-29 08:00',
+  };
+  const svg = buildQqBotCardSvg(batch);
+  assert.match(svg, />123<[\s\S]*中间 &lt;文本&gt; &amp; 提示<[\s\S]*尾字<[\s\S]*>456</u);
+  assert.doesNotMatch(svg, /长{40}/u);
+  assert.equal(svg.match(/>测试来源</gu).length, 1);
+  assert.match(svg, /小明 · 12-29 08:00/u);
+  const ids = Array.from(svg.matchAll(/ id="([^"]+)"/gu), (match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [, id] of svg.matchAll(/url\(#([^)]+)\)/gu)) assert.ok(ids.includes(id));
+  const png = await renderCardPng(batch);
+  assert.equal(png.readUInt32BE(16), 720);
+  assert.equal(png.readUInt32BE(20), Number(svg.match(/^<svg [^>]*height="(\d+)"/u)[1]));
+  assert.ok(png.readUInt32BE(20) > 2 * 500);
+});
+
+test('批量内单项模板出错时就地展示文字，超长候选后仍保留下一张卡', () => {
+  const svg = buildQqBotCardSvg({
+    type: 'batch',
+    items: [
+      { label: '骰子', reply: '本次掷出 2 点', card: { type: 'dice' } },
+      { label: '地铁查询', reply: '候选站\n'.repeat(500) },
+      { label: '骰子', card: { type: 'dice', count: 1, sides: 6, bonus: 0, rolls: [5], total: 5 } },
+    ],
+  });
+  assert.match(svg, /本次掷出 2 点[\s\S]*候选站[\s\S]*请查看文字回复[\s\S]*掷骰子[\s\S]*>5</u);
+});
+
 test('本地 POI 卡片会生成二维码，不依赖网页卡片路由', async () => {
   const png = await renderCardPng({
     type: 'poi',

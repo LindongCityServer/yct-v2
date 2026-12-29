@@ -30,9 +30,13 @@ import {
 import { readRuntimeConfig, type RuntimeConfig } from './runtime-config';
 import { createTimedCache } from './server-cache';
 import { resolveDirectionalDepartureTimes } from './transit-departure-editor';
+import { resolveTransitCircularDirection } from './transit-line-direction';
 import type { TransitTripInstance } from './transit-realtime';
 
-export interface TransitLineSummary {
+export interface TransitLineSummary extends Pick<
+  TransitLineSnapshot,
+  'circularDirection' | 'directionLabels'
+> {
   id: string;
   mode: LegacyTransitMode;
   name: string;
@@ -280,6 +284,8 @@ async function readLegacyTransitSnapshotUncached(
         sourceId: line.sourceId,
         mode: line.mode,
         name: line.name,
+        circularDirection: line.circularDirection,
+        directionLabels: line.directionLabels,
         stationSourceIds: line.stationSourceIds,
         stops: line.stops ?? [],
         color: line.color,
@@ -435,6 +441,8 @@ export function buildTransitOverview(
       id: line.sourceId,
       mode: line.mode,
       name: line.name,
+      circularDirection: resolveTransitCircularDirection({ ...line, stationNames }),
+      directionLabels: line.directionLabels,
       operationStatus: line.operationStatus ?? 'operating',
       maxCarCount: line.maxCarCount,
       color: line.color,

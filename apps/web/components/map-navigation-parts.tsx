@@ -13,6 +13,7 @@ import {
   type NavigationVoiceMode,
 } from '../lib/map-navigation/voice';
 import { Button, ButtonLink, IconButton } from './ui/button';
+import { IiaRatingBadge } from './iia-rating-badge';
 import { Modal } from './ui/modal';
 import { SegmentedControl } from './ui/segmented-control';
 import { SwitchControl } from './ui/switch';
@@ -326,6 +327,7 @@ export function NavigationMoreModal({
   voiceMode,
 }: NavigationMoreModalProps) {
   const { locale, t } = useI18n();
+  const releaseVersion = process.env.NEXT_PUBLIC_YCT_RELEASE_VERSION ?? '2.0.0';
   if (!open) return null;
   // 中文界面展示“跟随 + 中文变体”；英文界面明确列出“普通话（默认，拼音地名更准）+ 英语变体”，
   // 不再用“跟随”隐式强制普通话，也不再给 DeepSeek/MiMo 展示粤语。
@@ -635,7 +637,7 @@ export function NavigationMoreModal({
       <footer className="map-navigation-legal" aria-label={t('siteLegal.aria')}>
         <h3>{t('map.navigation.legal')}</h3>
         <p>{t('siteLegal.disclaimer')}</p>
-        <p>
+        <p className="map-navigation-legal-links">
           <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">
             {t('siteLegal.icp')}
           </a>
@@ -646,6 +648,10 @@ export function NavigationMoreModal({
           >
             {t('siteLegal.police')}
           </a>
+        </p>
+        <p className="map-navigation-legal-version">
+          <span>{t('siteLegal.version', { version: releaseVersion })}</span>
+          <IiaRatingBadge rating="IIIA4" label={t('siteLegal.iiaRating')} />
         </p>
       </footer>
     </Modal>

@@ -203,6 +203,11 @@ export const travelScheduleRevisionImportSchema = z.object({
   sourceProviderId: idSchema.default('runtime-travel-schedules'),
 });
 
+export const transitLineDirectionLabelsSchema = z.object({
+  down: z.string().trim().max(40).optional(),
+  up: z.string().trim().max(40).optional(),
+});
+
 export const transitLineDraftSchema = z.object({
   mode: transitModeSchema,
   name: z.string().trim().min(1).max(120),
@@ -243,6 +248,7 @@ export const transitLineDraftSchema = z.object({
   segmentPaths: z.array(transitLineSegmentPathSchema).max(255).optional(),
   operator: z.string().trim().max(120).optional(),
   operatorUrl: optionalHttpUrlSchema,
+  directionLabels: transitLineDirectionLabelsSchema.optional(),
   fare: z.string().trim().max(80).optional(),
   firstBus: z.string().trim().max(40).optional(),
   lastBus: z.string().trim().max(40).optional(),

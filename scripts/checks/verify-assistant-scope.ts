@@ -3,9 +3,11 @@
  *
  * 运行：pnpm assistant:scope:check（也会被 pnpm assistant:check 调用）
  *
- * 只测纯函数：意图 → 范围映射、预检拦截、工具过滤。
+ * 验证意图、预检、工具过滤，并用模拟上游核对群聊实际提交给模型的内容。
  * 不读数据库、不发网络请求。
  */
+import { POST as chatRoute } from '../../apps/web/app/api/assistant/chat/route';
+import { createQqBotSignature } from '../../apps/web/lib/qq-bot-signature';
 import {
   classifyAssistantIntent,
   type AssistantIntentResult,
@@ -22,12 +24,22 @@ import {
 } from '../../apps/web/lib/assistant/scope';
 import {
   assistantTools,
+  buildAssistantToolPrompt,
   buildOpenAiToolDefinitions,
   runAssistantTool,
 } from '../../apps/web/lib/assistant/tools';
 
 let passed = 0;
 let failed = 0;
+
+const lindongOff = {
+  server: false,
+  transit: false,
+  operations: false,
+  map: false,
+  reality: true,
+  general: true,
+};
 
 function check(name: string, ok: boolean, detail?: string) {
   if (ok) {
@@ -326,21 +338,155 @@ console.log('── 5. 提示词与允许范围 ──────────�
     realityOnlyOff,
   );
 
-  const lindongOffPrompt = buildAssistantScopePrompt(
-    normalizeAssistantCapabilities({
-      server: false,
-      transit: false,
-      operations: false,
-      map: false,
-      reality: true,
-      general: true,
-    }),
-  );
+  const lindongOffPrompt = buildAssistantScopePrompt(lindongOff);
   check(
     '临东服整组关闭时提示词点明分组',
     lindongOffPrompt.includes('「临东服」整组范围') && !lindongOffPrompt.includes('「现实」整组'),
     lindongOffPrompt,
   );
+}
+
+console.log('── 6. 临东服关闭：实际工具、群聊请求与兜底 ────────────────');
+
+{
+  const allowedScopes = allowedScopesFor(lindongOff);
+  const visible = buildOpenAiToolDefinitions([], allowedScopes).map((tool) => tool.function.name);
+  const toolPrompt = buildAssistantToolPrompt(true, allowedScopes);
+  check(
+    '仅保留现实查询工具',
+    visible.includes('metro_line') &&
+      visible.includes('weather_current') &&
+      visible.includes('railway_train') &&
+      assistantTools.every((tool) => visible.includes(tool.name) === (tool.scope === 'reality')),
+  );
+  check(
+    '工具提示与实际声明一致',
+    assistantTools.every(
+      (tool) => toolPrompt.includes(`- ${tool.name}：`) === visible.includes(tool.name),
+    ),
+  );
+  const context = { locale: 'zh-CN' as const, allowedScopes, authenticated: true };
+  for (const name of [
+    'search_site_content',
+    'list_material_templates',
+    'search_release_notes',
+    'search_wiki',
+  ]) {
+    const outcome = await runAssistantTool(name, { query: '入口' }, context);
+    check(
+      `${name} 不能通过直接调用读取站内资料`,
+      outcome.isError && outcome.result.summary.includes('未开启'),
+    );
+  }
+  const unknown = await runAssistantTool('unknown', {}, context);
+  check(
+    '未知工具只提示已开启工具',
+    unknown.result.summary.includes('metro_line') &&
+      !unknown.result.summary.includes('search_site_content'),
+  );
+  check(
+    '现实也关闭时不提交任何工具',
+    buildOpenAiToolDefinitions([], ['basics', 'general']).length === 0,
+  );
+  check(
+    '仍有临东服模块开启时保留站内工具',
+    buildOpenAiToolDefinitions([], ['basics', 'server']).some(
+      (tool) => tool.function.name === 'search_site_content',
+    ),
+  );
+
+  const oldFetch = globalThis.fetch;
+  const oldSecret = process.env.YCT_QQ_MATERIAL_SECRET;
+  const secret = 'scope-check-only';
+  const requests: string[] = [];
+  let reply = '这是模拟回答。';
+  process.env.YCT_QQ_MATERIAL_SECRET = secret;
+  globalThis.fetch = async (_input, init) => {
+    requests.push(String(init?.body));
+    const chunk = JSON.stringify({ choices: [{ delta: { content: reply } }] });
+    return new Response(`data: ${chunk}\n\ndata: [DONE]\n\n`, {
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  };
+  async function ask(content: string, capabilities = lindongOff) {
+    requests.length = 0;
+    const body = JSON.stringify({
+      channel: 'qq-group',
+      capabilities,
+      locale: 'zh-CN',
+      providerId: 'deepseek',
+      model: 'deepseek-v4-flash',
+      messages: [{ role: 'user', content }],
+      page: { pathname: '/map', title: '临东地图' },
+      previousReferences: [{ source: 'Wiki', title: '旧引用' }],
+    });
+    const response = await chatRoute(
+      new Request('http://localhost/api/assistant/chat', {
+        method: 'POST',
+        body,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-yct-provider-key': 'sk-scope-check',
+          'x-yct-bot-signature': createQqBotSignature({ secret, body }),
+        },
+      }) as Parameters<typeof chatRoute>[0],
+    );
+    const text = await response.text();
+    check(
+      `${content} 返回正常 SSE`,
+      response.ok && text.includes('event: done') && !text.includes('event: error'),
+    );
+    return text;
+  }
+  try {
+    const siteDetails =
+      /站内资料|服务入口|临东地图|旧引用|彩蛋资料|地图与地点|在雨城通里搜|Wiki|search_site_content|search_transit|search_places|line_timetable|班次槽位/iu;
+    for (const query of [
+      '你是谁',
+      '你能做什么',
+      '你有哪些功能',
+      '帮我写一首诗',
+      '问一问怎么用',
+      '上海地铁1号线末班几点',
+    ]) {
+      const text = await ask(query);
+      check(
+        `${query} 不带站内提示、引用、槽位或查询结果`,
+        requests.length === 1 &&
+          !siteDetails.test(requests[0]!) &&
+          requests[0]!.includes('当前时间') &&
+          text.includes('"references":[]') &&
+          !siteDetails.test(text),
+      );
+    }
+    check('现实地铁首末班仍能使用现实工具', requests[0]?.includes('metro_line') === true);
+    for (const query of ['我在哪', '附近有什么', '从我这里到临东站怎么走', '我是谁', '我的订单']) {
+      const text = await ask(query);
+      check(
+        `${query} 不触发绑定、不推荐服内数据`,
+        requests.length === 0 &&
+          /未开启|暂未接入/u.test(text) &&
+          !/bind_qq|临东站|公开的线路|\/map/u.test(text),
+      );
+    }
+    await ask('帮我写一首诗', { ...lindongOff, reality: false });
+    check(
+      '仅有通用问答时不宣称可以查询现实数据',
+      requests.length === 1 && !/"tools"|metro_line|weather_current/u.test(requests[0]!),
+    );
+    reply = '';
+    const fallback = await ask('请解释光合作用');
+    check(
+      '空回答重试后不推荐站内搜索',
+      requests.length === 2 &&
+        fallback.includes('没有生成完整回答') &&
+        !/雨城通|地点|线路/u.test(fallback),
+    );
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldSecret === undefined) delete process.env.YCT_QQ_MATERIAL_SECRET;
+    else process.env.YCT_QQ_MATERIAL_SECRET = oldSecret;
+  }
 }
 
 console.log('');

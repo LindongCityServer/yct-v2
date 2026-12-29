@@ -1,6 +1,14 @@
 'use client';
 
 import type { ContentAsset } from '@yct/contracts';
+import {
+  IIIA_BASE_RATINGS,
+  buildIiiaRating,
+  describeIiiaRating,
+  getIiiaBaseRating,
+  isIiiaAiTheme,
+  type IiiaBaseRating,
+} from '@yct/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import { uploadContentAsset } from '../lib/content-assets-client';
@@ -49,6 +57,10 @@ export function MarkdownDocumentInspector({
 
   const tagsValue = (draft.metadata.customTags ?? []).join('\n');
   const tagsField = useEditorFieldDraft(tagsValue);
+  const iiiaBaseRating = draft.metadata.iiiaRating
+    ? getIiiaBaseRating(draft.metadata.iiiaRating)
+    : '';
+  const iiiaAiTheme = isIiiaAiTheme(draft.metadata.iiiaRating);
 
   const expiresValue = toDateTimeLocalInput(draft.metadata.expiresAt);
   const expiresField = useEditorFieldDraft(expiresValue);
@@ -164,6 +176,40 @@ export function MarkdownDocumentInspector({
             onFocus={tagsField.handleFocus}
           />
         </Field>
+        <Field
+          label="AI 参与指数（IIIA，选填）"
+          hint="留空表示不标注；选中后会在运营消息卡片、详情页和搜索结果中显示对应的 IIIA 标签。"
+        >
+          <Select
+            disabled={disabled}
+            value={iiiaBaseRating}
+            onChange={(event) => {
+              const nextBase = event.currentTarget.value as IiiaBaseRating | '';
+              updateMetadata({
+                iiiaRating: buildIiiaRating(nextBase, nextBase ? iiiaAiTheme : false),
+              });
+            }}
+          >
+            <option value="">不标注</option>
+            {IIIA_BASE_RATINGS.map((rating) => (
+              <option key={rating} value={rating}>
+                {`${rating} · ${describeIiiaRating(rating)}`}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {iiiaBaseRating ? (
+          <CheckboxRow
+            checked={iiiaAiTheme}
+            disabled={disabled}
+            onChange={(event) =>
+              updateMetadata({
+                iiiaRating: buildIiiaRating(iiiaBaseRating, event.currentTarget.checked),
+              })
+            }
+            label="作品主题围绕 AI（标签加 *）"
+          />
+        ) : null}
         <p className="poi-visual-panel-empty">
           状态流转（提交审核 / 发布 / 归档）仍在内容列表完成，工作台只负责正文与元数据。
         </p>

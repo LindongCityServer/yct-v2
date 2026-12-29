@@ -16,7 +16,13 @@ import { pickReferenceImage } from './images.mjs';
 import { MaterialSourceStore } from './material-sources.mjs';
 import { handleModuleCommand } from './module-command.mjs';
 import { hasPendingMetroChoice } from './metro.mjs';
-import { buildHelpText, commandLabel, moduleById, moduleLabel } from './modules.mjs';
+import {
+  buildHelpText,
+  commandLabel,
+  LINDONG_SCOPE_IDS,
+  moduleById,
+  moduleLabel,
+} from './modules.mjs';
 import { loadGroupNotices, resolveGroupNotice } from './notices.mjs';
 import { AdminActivityNotifier, AdminActivityStore } from './admin-activity.mjs';
 import { OpsRecipientStore, OpsReminder, OpsReminderStore } from './ops-reminder.mjs';
@@ -369,6 +375,14 @@ export class QQBot {
       return;
     }
     this.traceEvent(type, data);
+    // QQ 把戳一戳也推到群 @ 事件；只看顶层消息类型，不能按正文匹配或误伤引用。
+    if (
+      (type === 'GROUP_AT_MESSAGE_CREATE' || type === 'GROUP_MESSAGE_CREATE') &&
+      (data.message_type === 104 || (data.message_type == null && data.nudge?.action))
+    ) {
+      this.logger.debug(`群聊戳一戳，忽略（msg=${data.id ?? '-'}）。`);
+      return;
+    }
     switch (type) {
       case 'GROUP_AT_MESSAGE_CREATE':
         this.recordGroupStats(data, hasMessageReference(data) ? 'reply' : 'at');
@@ -871,7 +885,6 @@ export class QQBot {
           conversationKey,
           maxReplies,
           incoming: batch.fallback.join('\n'),
-          policy: this.policyFor(context),
           startSeq: batch.sent,
         });
       }
@@ -984,7 +997,6 @@ export class QQBot {
       conversationKey,
       maxReplies,
       incoming,
-      policy,
     });
   }
 
@@ -996,7 +1008,6 @@ export class QQBot {
     conversationKey,
     maxReplies,
     incoming,
-    policy,
     startSeq = 0,
   }) {
     const userLimit = this.userLimiter.take(`user:${userId}`);
@@ -1032,7 +1043,6 @@ export class QQBot {
         conversationKey,
         question,
         maxReplies,
-        policy,
         enqueuedAt,
         startSeq,
       }),
@@ -1069,7 +1079,7 @@ export class QQBot {
 
   /**
    * 一条消息多个指令：按顺序执行，每条都重新读取本群策略，结果合并成一条回复。
-   * 超过被动回复上限时按现有分段机制截断并说明；多条指令卡片只发第一张，避免刷屏。
+   * 文字和长图共用同一份有序结果；未知段仍在本地指令完成后单独问答。
    */
   async handleMultiCommands({ segments, target, messageId, context, conversationKey, maxReplies }) {
     if (segments.length > MAX_MULTI_COMMANDS) {
@@ -1083,14 +1093,13 @@ export class QQBot {
     }
 
     const startedAt = Date.now();
-    const replies = [];
-    const cards = [];
+    const results = [];
     const fallback = [];
     let hasMetroCandidates = false;
     for (const segment of segments) {
       if (classifyCommand(normalizeQuestion({ content: segment })) === 'reset') {
         this.store.reset(conversationKey);
-        replies.push('上下文已清空，可以开始新问题了。');
+        results.push({ label: commandLabel('reset'), reply: '上下文已清空，可以开始新问题了。' });
         continue;
       }
       const numericMetroChoice = /^\d+$/u.test(segment.trim()) && hasPendingMetroChoice(context);
@@ -1103,8 +1112,9 @@ export class QQBot {
       }
       // 每条指令都重新取一次策略：前一条可能刚用 /模块 改了本群开关。
       const policy = this.policyFor(context);
+      const label = commandLabel(parsed.command);
       if (parsed.command === 'help') {
-        replies.push(buildHelpText(policy, commandHelpText()));
+        results.push({ label, reply: buildHelpText(policy, commandHelpText()) });
         continue;
       }
       if (parsed.command === 'modules') {
@@ -1115,13 +1125,14 @@ export class QQBot {
           config: this.config,
           limiter: this.toggleLimiter,
         });
-        replies.push(clipCommandReply(result.reply));
+        results.push({ label, reply: clipCommandReply(result.reply) });
         continue;
       }
       if (!this.canUseCommand(policy, parsed.command)) {
-        replies.push(
-          `「${commandLabel(parsed.command)}」在本群未开启。群主或管理员可以 @我 发送 /模块 开启。`,
-        );
+        results.push({
+          label,
+          reply: `「${label}」在本群未开启。群主或管理员可以 @我 发送 /模块 开启。`,
+        });
         continue;
       }
       const local = await this.runLocalCommand(
@@ -1135,23 +1146,25 @@ export class QQBot {
       }
       const completeCandidates = local.replyMode === 'metro-candidates';
       hasMetroCandidates ||= completeCandidates;
-      replies.push(
-        completeCandidates ? String(local.reply ?? '').trim() : clipCommandReply(local.reply),
-      );
-      if (local.card && cards.length === 0) {
-        cards.push(local.card);
-      }
+      results.push({
+        label,
+        reply: completeCandidates
+          ? String(local.reply ?? '').trim()
+          : clipCommandReply(local.reply),
+        card: local.card,
+      });
     }
 
-    if (replies.length === 0) {
+    if (results.length === 0) {
       return { fallback, sent: 0 };
     }
     // 为兜底至少保留一个被动回复序号，已执行结果不能挤掉问答。
     const replyBudget = fallback.length ? Math.max(1, maxReplies - 1) : maxReplies;
     const segmentChars = this.config.reply.segmentChars ?? 900;
+    const text = results.map((result) => result.reply).join('\n\n');
     let outSegments = hasMetroCandidates
-      ? splitMetroCandidateReply(replies.join('\n\n'), segmentChars, replyBudget)
-      : splitText(replies.join('\n\n'), segmentChars);
+      ? splitMetroCandidateReply(text, segmentChars, replyBudget)
+      : splitText(text, segmentChars);
     if (outSegments.length > replyBudget) {
       // 与 composeAnswer 一致：超出被动回复次数时保留前面的段，并在末段说明已截断。
       const note = '（回答较长，已截断）';
@@ -1165,7 +1178,12 @@ export class QQBot {
       outSegments[lastIndex] = `${head}${note}`;
     }
 
-    const card = cards[0] ? decorateCommandCard(cards[0], context, target) : null;
+    // 纯文字批次不额外发图；只有一个本地结果（其余为问答）时沿用单卡。
+    let card = null;
+    if (results.some((result) => result.card)) {
+      const image = results.length === 1 ? results[0].card : { type: 'batch', items: results };
+      card = decorateCommandCard(image, context, target);
+    }
     let activeCardSent = false;
     if (card && target.kind === 'group') {
       activeCardSent = await this.sendCommandCard({
@@ -1191,7 +1209,7 @@ export class QQBot {
       if (cardSent) sent += 1;
     }
     this.logger.info(
-      `批量指令完成：${replies.length} 条，合并 ${outSegments.length} 段，发送 ${sent} 段，` +
+      `批量指令完成：${results.length} 条，合并 ${outSegments.length} 段，发送 ${sent} 段，` +
         `用时 ${Date.now() - startedAt}ms${card ? '（含卡片）' : ''}。`,
     );
     return { fallback, sent };
@@ -1204,7 +1222,6 @@ export class QQBot {
     conversationKey,
     question,
     maxReplies,
-    policy,
     enqueuedAt,
     startSeq = 0,
   }) {
@@ -1259,7 +1276,12 @@ export class QQBot {
           return false;
         });
     };
-    const activePolicy = policy ?? this.moduleStore.resolve('');
+    // 排队期间管理员也可能改开关，出队时再取本群的有效范围。
+    const activePolicy = this.policyFor({ kind: target.kind, groupId: target.openid });
+    const capabilities = target.kind === 'group' ? this.askCapabilities(activePolicy) : undefined;
+    const lindongOff =
+      target.kind === 'group' &&
+      LINDONG_SCOPE_IDS.every((id) => activePolicy.modules?.[id] === false);
     let seq = startSeq;
     let ackSent = false;
     let ackTask = null;
@@ -1315,16 +1337,20 @@ export class QQBot {
       }
     }
 
-    const history = this.store.get(conversationKey);
+    // 历史中包含旧回答和引用；切换范围后不能把已关闭的资料当作追问上下文。
+    const historyScope = lindongOff ? 'without-lindong' : undefined;
+    const history = this.store.get(conversationKey, historyScope);
     this.logger.info(
       `回答问题（${target.kind}，${question.length} 字，历史 ${history.length} 条，排队 ${queuedMs}ms）。`,
     );
 
-    const accountContext = await this.resolveAccountContext(
-      target,
-      userId,
-      target.kind === 'group' ? target.openid : undefined,
-    );
+    const accountContext = lindongOff
+      ? undefined
+      : await this.resolveAccountContext(
+          target,
+          userId,
+          target.kind === 'group' ? target.openid : undefined,
+        );
 
     let result;
     const assistantStartedAt = Date.now();
@@ -1341,7 +1367,7 @@ export class QQBot {
               ? 'qq-group'
               : 'qq-c2c'
             : undefined,
-        capabilities: target.kind === 'group' ? this.askCapabilities(activePolicy) : undefined,
+        capabilities,
         messages: [...history, { role: 'user', content: question }],
         accountContext,
         accountContextSecret: this.config.link?.contextSecret,
@@ -1459,8 +1485,8 @@ export class QQBot {
     if (segments.length === 0) {
       if (prefixSent) {
         // 首段已经覆盖了全部内容，不必再发“没有可读内容”。
-        this.store.append(conversationKey, 'user', question);
-        this.store.append(conversationKey, 'assistant', streamPrefix);
+        this.store.append(conversationKey, 'user', question, historyScope);
+        this.store.append(conversationKey, 'assistant', streamPrefix, historyScope);
         this.logger.info(
           `回答完成（首段已含全部内容）：${result.text.length} 字，用时 ${Date.now() - startedAt}ms` +
             `（排队 ${queuedMs}ms，问一问 ${timings.assistant}ms，精炼 ${timings.condense}ms，` +
@@ -1505,11 +1531,12 @@ export class QQBot {
     }
 
     if (sent > 0) {
-      this.store.append(conversationKey, 'user', question);
+      this.store.append(conversationKey, 'user', question, historyScope);
       this.store.append(
         conversationKey,
         'assistant',
         prefixSent ? `${streamPrefix}${segments.join('\n')}` : segments.join('\n'),
+        historyScope,
       );
       this.logger.info(
         `回答完成${prefixSent ? '（首段已先发）' : ''}${answerImage ? '（含配图）' : ''}：` +

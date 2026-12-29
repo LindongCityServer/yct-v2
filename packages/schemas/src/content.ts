@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isIiiaRating, normalizeIiiaRating, type IiiaRating } from '@yct/contracts';
 import {
   idSchema,
   isoDateTimeSchema,
@@ -24,6 +25,31 @@ export const contentAssetStatusSchema = z.enum([
 ]);
 export const contentAssetKindSchema = z.enum(['image', 'attachment']);
 export const contentPublishModeSchema = z.enum(['immediate', 'scheduled']);
+
+/**
+ * 运营内容元数据中的可选自评指数。接受 IIIA4、4、IIIA-4 等输入并统一为规范标签；
+ * 空字符串和 null 按未填写处理，非法档位直接拒绝。
+ */
+export const iiiaRatingSchema = z.preprocess(
+  (value) => {
+    if (value === undefined || value === null) {
+      return undefined;
+    }
+    if (typeof value === 'string') {
+      if (value.trim() === '') {
+        return undefined;
+      }
+      // 非法档位保留原值交给 custom 拒绝，不能归一化成 undefined 后被当作“未填写”。
+      return normalizeIiiaRating(value) ?? value;
+    }
+    return value;
+  },
+  z
+    .custom<IiiaRating>((value) => isIiiaRating(value), {
+      message: 'AI 参与指数必须是有效的 IIIA 档位，例如 IIIA4、IIIA13 或 IIIA4*。',
+    })
+    .optional(),
+);
 
 export const contentRevisionDraftSchema = z.object({
   title: nonEmptyTextSchema,

@@ -475,6 +475,16 @@
   align-items: flex-start;
 }
 
+.map-poi-operations-list a > span:nth-child(2) > .map-poi-operation-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .map-poi-operations-status {
   padding: 18px 0;
 }

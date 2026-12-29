@@ -122,6 +122,7 @@ async function readLocalOperationsDetails(): Promise<ApiListResponse<OperationsC
         showInBanner: record.metadata.showInBanner,
         bannerSortOrder: record.metadata.bannerSortOrder,
         customTags: record.metadata.customTags,
+        iiiaRating: record.metadata.iiiaRating,
         tags: inferTags(
           [title, record.metadata.excerpt, record.revision.categoryId].filter(Boolean).join(' '),
         ),

@@ -297,6 +297,8 @@ test('自然触发词命中本地指令', async () => {
 
   const about = await handleCommand({ ...base, text: '关于机器人' });
   assert.match(about.reply, /QQ 机器人/);
+  assert.match(about.reply, /IIIA4（AI 主导，人打下手）/);
+  assert.match(about.reply, /https:\/\/ersansan233\.github\.io\/IIIA\//);
 });
 
 test('无斜线裸词兼容物料、数据源和模块', () => {

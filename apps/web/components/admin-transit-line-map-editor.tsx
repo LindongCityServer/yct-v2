@@ -2721,10 +2721,13 @@ function buildInitialEditorNodes(line: TransitLine, stations: TransitStation[]):
     ]),
   );
   return line.stationSourceIds.flatMap((stationSourceId, index) => {
+    const stop = line.stops[index];
+    const visit =
+      stop?.stationSourceId === stationSourceId ? stop : stopByStationId.get(stationSourceId);
     const stationNode = createExistingStationNode(stationById.get(stationSourceId), index, {
       kind: 'station',
       stationSourceId,
-      direction: stopByStationId.get(stationSourceId)?.oneWay ?? 'both',
+      direction: visit?.oneWay ?? 'both',
     });
     const nextStationSourceId = line.stationSourceIds[index + 1];
     if (!nextStationSourceId) {

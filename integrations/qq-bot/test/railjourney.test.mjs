@@ -195,6 +195,41 @@ test('上车：选出 10 分钟后最早的一班，并写入状态', async () =
   assert.equal(journey.legs.length, 0);
 });
 
+test('铁路漫游从中途站上车也按完整路线、始发日选取主题图标', async () => {
+  const cfg = config();
+  cfg.railway.trainMedia = false;
+  cfg.railway.arknightsRuns = [{ code: 'Y9001', from: '2027-01-07', to: '2027-01-07' }];
+  const { fetchImpl } = makeFetch((url, options) => {
+    if (url.includes('bigScreen/queryTrainByStation')) {
+      if (!String(options.body).includes('train_station_code=RTQ')) return boardRows([]);
+      return boardRows([
+        {
+          ...departure('Y9001', '10:20', '深圳东', '广州白云'),
+          train_style: '25T',
+          start_train_date: '20270107',
+        },
+      ]);
+    }
+    if (url.includes('getTrainMain'))
+      return response(
+        timetable('25T', [
+          ['广州白云', 'GBA', '09:20', '09:20'],
+          ['东莞', 'RTQ', '10:18', '10:20'],
+          ['深圳东', 'BJQ', '11:00', '11:00'],
+        ]),
+      );
+  });
+  const opts = {
+    config: cfg,
+    baseCity: '东莞',
+    now: Date.parse('2027-01-07T10:00:00+08:00'),
+    fetchImpl,
+  };
+  await run('journeyStart', opts);
+  const result = await run('journeyStatus', { ...opts, now: opts.now + 30 * 60_000 });
+  assert.equal(result.card?.liveryId, '25T-arknights', result.reply);
+});
+
 test('上车卡保留车站封面图，并标注求闻百科图片更新时间', async () => {
   const { fetchImpl: baseFetch } = makeFetch();
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
@@ -338,6 +373,7 @@ test('行程卡：显示车型百科封面（按车型匹配，不按车组号�
   assert.match(result.card.imageCredit ?? '', /N509FZ/u);
   assert.match(result.card.imageCredit ?? '', /CC BY-SA 4\.0/u);
   assert.match(result.card.imageCaption ?? '', /复兴号CR400BF型电力动车组/u);
+  assert.equal(result.card.liveryId, 'CR400BF');
 });
 
 test('漫游介绍：解释玩法、指令和计分公式', async () => {

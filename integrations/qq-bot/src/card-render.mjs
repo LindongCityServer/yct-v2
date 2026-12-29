@@ -13,6 +13,16 @@ export async function renderCardPng(card, { allowedImageHosts = [] } = {}) {
 }
 
 async function enrichCard(card, allowedImageHosts) {
+  if (card?.type === 'batch') {
+    // 并行预取各地点的封面、图标和二维码，按输入顺序交给渲染器。
+    const items = await Promise.all(
+      card.items.map(async (item) => ({
+        ...item,
+        card: await enrichCard(item.card, allowedImageHosts),
+      })),
+    );
+    return { ...card, items };
+  }
   if (!card || card.type !== 'poi') {
     return card;
   }

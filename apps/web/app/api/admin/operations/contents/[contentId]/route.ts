@@ -43,6 +43,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
       showInBanner: parsed.data.showInBanner,
       bannerSortOrder: parsed.data.bannerSortOrder,
       customTags: parsed.data.customTags,
+      iiiaRating: parsed.data.iiiaRating,
       coverColor: parsed.data.coverColor,
       coverImageUrl: parsed.data.coverImageUrl,
       expiresAt: parsed.data.expiresAt,

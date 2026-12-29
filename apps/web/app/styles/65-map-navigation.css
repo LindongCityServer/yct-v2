@@ -1061,10 +1061,16 @@
   margin: 0;
 }
 
-.map-navigation-legal p:last-child {
+.map-navigation-legal .map-navigation-legal-links,
+.map-navigation-legal .map-navigation-legal-version {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
+}
+
+.map-navigation-legal .map-navigation-legal-version {
+  align-items: center;
+  gap: 4px 8px;
 }
 
 .map-navigation-legal a {

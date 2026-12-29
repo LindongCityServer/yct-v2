@@ -85,6 +85,23 @@ test('解析白名单和数值参数', () => {
   assert.equal(config.yct.providerId, 'glm');
 });
 
+test('主题专列默认不开启，车次可配置单日或闭区间，跳过错误日期', () => {
+  const read = (raw) =>
+    loadConfig({
+      env: { ...completeEnv, QQ_BOT_RAIL_ARKNIGHTS_RUNS: raw },
+      envPath: join(tmpdir(), 'no-such-qq-bot.env'),
+    });
+  assert.deepEqual(read('').config.railway.arknightsRuns, []);
+  const { config, warnings } = read(
+    'y9001@2027-01-07..2027-01-09,Y9002@2027-01-08;Y9003@2027-02-29 Y9004@2027-01-09..2027-01-08',
+  );
+  assert.deepEqual(config.railway.arknightsRuns, [
+    { code: 'Y9001', from: '2027-01-07', to: '2027-01-09' },
+    { code: 'Y9002', from: '2027-01-08', to: '2027-01-08' },
+  ]);
+  assert.equal(warnings.filter((w) => w.includes('ARKNIGHTS_RUNS')).length, 2);
+});
+
 test('问一问并发默认 3，可配置且拒绝越界值', () => {
   const fallback = loadConfig({
     env: completeEnv,

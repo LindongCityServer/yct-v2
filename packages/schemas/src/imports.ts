@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { idSchema, isoDateTimeSchema, nonEmptyTextSchema, optionalHttpUrlSchema } from './common';
+import { transitLineDirectionLabelsSchema } from './transit';
 
 export const legacyImportKindSchema = z.enum([
   'content',
@@ -34,6 +35,8 @@ export const legacyTransitLineImportItemSchema = z.object({
   sourceId: idSchema,
   mode: z.enum(['metro', 'tram', 'bus', 'coach', 'ferry', 'railway', 'custom']),
   name: nonEmptyTextSchema,
+  circularDirection: z.enum(['clockwise', 'counterclockwise']).optional(),
+  directionLabels: transitLineDirectionLabelsSchema.optional(),
   stationSourceIds: z.array(idSchema).min(1).max(500),
   stops: z
     .array(

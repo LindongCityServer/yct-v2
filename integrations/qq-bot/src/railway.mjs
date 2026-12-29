@@ -139,6 +139,11 @@ const trainModelUnitImageInflight = new Map();
 const QIUWEN_TRAIN_MODEL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const QIUWEN_TRAIN_MODEL_NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
 const QIUWEN_TRAIN_UPSTREAM = 'qiuwen-train-media';
+// RailGo 和 rail.re 分别可能给出带连字符或紧凑的车组号，封面与图标共用车号边界。
+const CJ1_UNIT_PATTERN = /^CRH3A-?0(?:302|502)$/u;
+const VIBRANT_EXPRESS_PATTERN = /^CRH380A-?025[1-9]$/u;
+const LANCANG_PATTERN = /^(?:LCR200J3-?B(?:-?\d{4})?|L?CR200J-?040[1-5])$/u;
+const CROSS_BORDER_UNIT_PATTERN = /^CR200J(?:3-?B)?-?400[45]$/u;
 /**
  * 车组号 → 车型百科页面覆盖：车组号与车型条目对不上、但有明确对应关系时才加。
  * - CRH3A-0302 / CRH3A-0502 是唯二 CJ1 车组（用户确认）；
@@ -146,15 +151,14 @@ const QIUWEN_TRAIN_UPSTREAM = 'qiuwen-train-media';
  * - 中老铁路澜沧号（LCR200J3-B）是 CR200J 平台的另一涂装，有独立条目。
  */
 const TRAIN_COVER_UNIT_PAGE_OVERRIDES = [
-  { pattern: /^CRH3A-0(?:302|502)$/u, pageTitle: '和谐号CJ1型电力动车组' },
-  { pattern: /^CRH380A-025[1-9]$/u, pageTitle: '港鐵動感號高速電動列車' },
-  // 澜沧号车组号也可能带 L 前缀；车型栏缺失时仍能对到独立条目。
-  { pattern: /^L?CR200J3-B(?:-|$)/u, pageTitle: '磨万铁路澜沧号电力动车组' },
+  { pattern: CJ1_UNIT_PATTERN, pageTitle: '和谐号CJ1型电力动车组' },
+  { pattern: VIBRANT_EXPRESS_PATTERN, pageTitle: '港鐵動感號高速電動列車' },
+  { pattern: LANCANG_PATTERN, pageTitle: '磨万铁路澜沧号电力动车组' },
 ];
 /** 车型字符串 → 页面覆盖（同平台不同涂装/子系列有独立条目时用）。 */
 const TRAIN_COVER_MODEL_PAGE_OVERRIDES = [
   // 中老铁路澜沧号：白底 + 老挝国旗红蓝带，与国槐绿 CR200J 是两个条目。
-  { pattern: /^L?CR200J3-B/u, pageTitle: '磨万铁路澜沧号电力动车组' },
+  { pattern: LANCANG_PATTERN, pageTitle: '磨万铁路澜沧号电力动车组' },
 ];
 /** 普速客车车型：车次卡也能加车型封面（25T/25K/25G/25B/22/19T…）。 */
 const TRAIN_COVER_COACH_PATTERN = /^(25T|25K|25G|25B|22B|22|19T|18)(?:$|[^0-9A-Z])/u;
@@ -294,23 +298,6 @@ export async function handleRailwayCommand({
     logger?.warn?.('铁路指令执行失败：', error?.message ?? error);
     return { handled: true, reply: '铁路查询暂时出错了，稍后再试。' };
   }
-}
-
-/** 测试辅助：清空网络缓存、熔断、限流与本地快照缓存。 */
-/**
- * 给铁路漫游等外部模块用的车次涂装：车型优先、有车组号时再套特殊涂装。
- * 返回卡片需要的 tile/band/glyph/icon 和晕染色。
- */
-export function resolveTrainLiveryForCard({ carType = '', trainCode = '', unit = '' } = {}) {
-  const base = resolveTrainLivery({ carType, trainCode });
-  const livery = unit ? resolveUnitLivery(unit, base) : base;
-  return {
-    tile: livery.tile,
-    band: livery.band,
-    glyph: livery.glyph,
-    icon: livery.icon,
-    color: railCardTint(livery),
-  };
 }
 
 /**
@@ -1060,6 +1047,7 @@ function resolveRailConfig(config) {
     stationMedia: rail.stationMedia === true,
     stationPhotos: rail.stationPhotos !== false,
     trainMedia: rail.trainMedia !== false,
+    arknightsRuns: rail.arknightsRuns,
     // 每天每站最多缓存/轮换几张照片；1 = 旧版「每日一图」，默认 3。
     stationPhotoDailyCount: clampNumber(rail.stationPhotoDailyCount, 1, 6, 3),
     qiuwenBase: resolveBaseUrl(rail.qiuwenBase, 'https://www.qiuwenbaike.cn'),
@@ -1140,11 +1128,12 @@ function finishReply(result) {
 }
 
 // 车型涂装色板：车身底色 tile + 裙边/腰带 band + 车头图标色 glyph + 图标名。
-// 颜色按车迷常用涂装描述设定（25T 白皮、25K 蓝皮、25G 红皮、绿皮等），只取颜色值，不复制图片素材。
+// liveryId 选择标题 SVG。原色板继续用于时间轴、晕染和素材缺失时的车头。
 // 图标用 Material Symbols（Apache-2.0）：X/G/T 用 directions_railway_2，K/C/S/D 用 directions_railway，其余用 directions_subway。
 const TRAIN_LIVERY_BY_MODEL = [
   {
     name: 'CR450AF',
+    liveryId: 'CR450AF',
     pattern: /^CR450AF/u,
     tile: '#cd0f1b',
     band: '#ff6118',
@@ -1153,6 +1142,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CR450BF',
+    liveryId: 'CR450BF',
     pattern: /^CR450BF/u,
     tile: '#cd0f1b',
     band: '#000000',
@@ -1162,7 +1152,8 @@ const TRAIN_LIVERY_BY_MODEL = [
   {
     // 复兴号智能动车组「瑞龙智行」：银灰底、朱红飘带、金色标识。
     name: 'CR400AF-Z 瑞龙智行',
-    pattern: /^CR400AF-?B?Z/u,
+    liveryId: 'CR400AF-Z',
+    pattern: /^CR400AF-?[ABG]?Z/u,
     tile: '#d6d9dc',
     band: '#d21f2e',
     glyph: '#d4af37',
@@ -1171,7 +1162,8 @@ const TRAIN_LIVERY_BY_MODEL = [
   {
     // 复兴号智能动车组「龙凤呈祥」：银灰底、故宫红、祥龙黄；与普通 CR400BF 金凤凰区分。
     name: 'CR400BF-Z 龙凤呈祥',
-    pattern: /^CR400BF-?B?Z/u,
+    liveryId: 'CR400BF-Z',
+    pattern: /^CR400BF-?[ABG]?Z/u,
     tile: '#d9dde0',
     band: '#b01c2e',
     glyph: '#d4af37',
@@ -1179,6 +1171,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CR400AF',
+    liveryId: 'CR400AF',
     pattern: /^CR400AF/u,
     tile: '#dbdee1',
     band: '#cd0f1b',
@@ -1187,6 +1180,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CR400BF',
+    liveryId: 'CR400BF',
     pattern: /^CR400BF/u,
     tile: '#f4f4f4',
     band: '#ac710a',
@@ -1195,6 +1189,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CR300AF',
+    liveryId: 'CR300AF',
     pattern: /^CR300AF/u,
     tile: '#d0e4fb',
     band: '#cd0f1b',
@@ -1203,6 +1198,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CR300BF',
+    liveryId: 'CR300BF',
     pattern: /^CR300BF/u,
     tile: '#d0e4fb',
     band: '#ac710a',
@@ -1211,6 +1207,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CRH380',
+    liveryId: 'CRH380',
     pattern: /^CRH380/u,
     tile: '#dbe0e1',
     band: '#013e97',
@@ -1219,7 +1216,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CRH3A / CJ6',
-    pattern: /^(?:CRH3A|CJ6)/u,
+    pattern: /^(?:CRH3A|CJ[16](?!\d)|CRH6)/u,
     tile: '#f4f4f4',
     band: '#3db7f0',
     glyph: '#0530a8',
@@ -1234,9 +1231,10 @@ const TRAIN_LIVERY_BY_MODEL = [
     icon: 'directions_railway',
   },
   {
-    // 中老铁路「澜沧号」：白底 + 老挝国旗红蓝带；车型号可能带 L 前缀（LCR200J3-B）。
+    // 老中铁路澜沧号；不带 L 的 CR200J3-B 还包括大量国内车组。
     name: '澜沧号 LCR200J3-B',
-    pattern: /^L?CR200J3-B/u,
+    liveryId: 'LCR200J3-B',
+    pattern: LANCANG_PATTERN,
     tile: '#f4f4f4',
     band: '#ce1126',
     glyph: '#002868',
@@ -1244,6 +1242,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CR220J',
+    liveryId: 'CR220J',
     pattern: /^CR220J/u,
     tile: '#f4f4f4',
     band: '#000000',
@@ -1253,7 +1252,8 @@ const TRAIN_LIVERY_BY_MODEL = [
   {
     // CR200J 1/2/3 型的 -C/-D 改进型：绿底 + 红裙 + 白车标。
     name: 'CR200J C/D 型',
-    pattern: /^CR200J[0-9]?-[CD]/u,
+    liveryId: 'CR200J-C',
+    pattern: /^CR200J[0-9]?-?[CD]/u,
     tile: '#08803e',
     band: '#cd0f1b',
     glyph: '#ffffff',
@@ -1261,6 +1261,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: 'CR200J',
+    liveryId: 'CR200J',
     pattern: /^CR200J/u,
     tile: '#12a719',
     band: '#000000',
@@ -1269,6 +1270,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: '25T 白皮',
+    liveryId: '25T',
     pattern: /^25T/u,
     tile: '#f4f4f4',
     band: '#db050f',
@@ -1277,6 +1279,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: '25K 蓝皮',
+    liveryId: '25K',
     pattern: /^25K/u,
     tile: '#195cc1',
     band: '#db050f',
@@ -1285,6 +1288,7 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: '25G 红皮',
+    liveryId: '25G',
     pattern: /^25G/u,
     tile: '#f4f4f4',
     band: '#ec6941',
@@ -1293,7 +1297,8 @@ const TRAIN_LIVERY_BY_MODEL = [
   },
   {
     name: '绿皮',
-    pattern: /^(?:22|25B|18|19)/u,
+    liveryId: '25B',
+    pattern: /^(?:25B|19T|22B|(?:18|22)(?![0-9A-Z]))/u,
     tile: '#035e2c',
     band: '#91949b',
     glyph: '#f5d000',
@@ -1314,19 +1319,21 @@ const TRAIN_LIVERY_BY_PREFIX = {
   V: liveryByName.get('25G 红皮'),
 };
 // 特殊涂装无法只靠车型字符串区分时，按车组号白名单覆盖（数据核对自 china-emu.cn 车型页与公开资料）。
-// 目前只用于 /车组 卡片（有车组号）；/车次 卡片拿不到车组号，暂不区分。
+// 车次、车组、铁路漫游共用；兼容 rail.re 省略连字符的车组号。
 const SPECIAL_LIVERY_BY_UNIT = {
   // 京张高铁冬奥「瑞雪迎春」：共 1 列；同型 CR400BF-C-5144/5145 仍是金凤凰。
-  'CR400BF-C-5162': {
+  CR400BFC5162: {
     name: '瑞雪迎春 冬奥',
+    liveryId: 'CR400BF-C-5162',
     tile: '#f4f4f4',
     band: '#4fa8d8',
     glyph: '#1f6fa8',
     icon: 'directions_railway',
   },
   // 杭州亚运「润泽江南」：CR400BF-Z-0524，共 1 列，虹韵紫底 + 深紫裙 + 白车标。
-  'CR400BF-Z-0524': {
+  CR400BFZ0524: {
     name: '虹韵紫 亚运',
+    liveryId: 'CR400BF-Z-0524',
     tile: '#7b4fa8',
     band: '#5e3a8c',
     glyph: '#ffffff',
@@ -1336,12 +1343,12 @@ const SPECIAL_LIVERY_BY_UNIT = {
 // 港铁「动感号」：CRH380A-0251~0259（9 列），银色底 + 红头橙波浪。按车号段匹配。
 const VIBRANT_EXPRESS_LIVERY = {
   name: '动感号',
+  liveryId: 'CRH380A-MTR',
   tile: '#d9dde0',
   band: '#e4572e',
   glyph: '#000000',
   icon: 'directions_railway_2',
 };
-const VIBRANT_EXPRESS_PATTERN = /^CRH380A-025[1-9]$/u;
 const DEFAULT_TRAIN_LIVERY = {
   name: '雨城通',
   tile: '#f4f4f4',
@@ -1350,32 +1357,142 @@ const DEFAULT_TRAIN_LIVERY = {
   icon: 'directions_subway',
 };
 
-function resolveTrainLivery({ carType = '', trainCode = '' } = {}) {
-  const car = textValue(carType).toUpperCase();
-  for (const entry of TRAIN_LIVERY_BY_MODEL) {
-    if (entry.pattern.test(car)) {
-      return entry;
-    }
+// 只在没有专属图标时按实际车次字头回退，不把车次等级当作实测速度。
+const TRAIN_ICON_BY_PREFIX = {
+  X: 'CR450AF',
+  G: 'CR400AF',
+  T: 'CRH1',
+  K: 'CRH1',
+  C: 'CRH2A',
+  S: 'CRH6',
+  D: 'CR200J',
+  Z: '25T',
+  N: '25K',
+  V: '25G',
+};
+
+// RailGo 配属库 2026-12-27：交路常写 CR200J-xxxx，不含厂型与代号。
+// 仅使用档案中能唯一确定涂装的短号；7001 / 8001 在 A、C 间重号，不能推断。
+const CR200J_IMPROVED_SERIALS = [
+  [501, 504],
+  [1087, 1092],
+  [1111, 1144],
+  [2085, 2127],
+  [2801, 2838],
+  [5019, 5079],
+  [6022, 6075],
+  [7002, 7002],
+  [8002, 8002],
+];
+
+function cr200jIcon(model, unit, trainCode) {
+  // 没有交路时，只有 3-B 且为 D87/D88 才按跨国版处理。
+  const id = unit || model;
+  if (/^CR200J3-?B$/u.test(model) && /^D8[78]$/u.test(trainCode) && !unit) return 'CR200J3-B';
+  const serial = /^CR200J-?(\d{4})$/u.exec(id)?.[1];
+  const explicitModel = /^CR200J(?:S|[1-3]?-?[A-Z])/u;
+  const type = explicitModel.test(model) ? model : unit;
+  if (/^CR200JS/u.test(type)) return 'CR200JS';
+  if (/^CR200J[1-3]?-?[CD]/u.test(type)) return 'CR200J-C';
+  if (serial && !explicitModel.test(type)) {
+    const number = Number(serial);
+    if (number >= 2901 && number <= 2903) return 'CR200JS';
+    if (CR200J_IMPROVED_SERIALS.some(([lo, hi]) => number >= lo && number <= hi)) return 'CR200J-C';
   }
-  const prefix = /^[A-Z]/u.exec(textValue(trainCode).toUpperCase())?.[0] ?? '';
-  return TRAIN_LIVERY_BY_PREFIX[prefix] ?? DEFAULT_TRAIN_LIVERY;
+  return 'CR200J';
 }
 
-/** 卡片晕染/名次圆点用色：优先涂装色带，纯黑色带改用车身底色。 */
-function railCardTint(livery) {
-  return livery.band === '#000000' ? livery.tile : livery.band;
+function modelIcon(model, unit, trainCode, livery) {
+  // 昆明配属的 4004/4005 是跨国版，不能将所有国铁 3-B 都视为跨国版。
+  if (CROSS_BORDER_UNIT_PATTERN.test(unit || model)) return 'CR200J3-B';
+  if (CJ1_UNIT_PATTERN.test(unit || model) || /^CJ1(?!\d)/u.test(model)) return 'CJ1';
+  if (LANCANG_PATTERN.test(model)) return 'LCR200J3-B';
+  if (/^CR200J/u.test(model)) return cr200jIcon(model, unit, trainCode);
+  if (/^(?:CRH6|CJ6(?!\d))/u.test(model)) return 'CRH6';
+  if (/^CRH(?:1|2[GE]|3[AC]|5E)/u.test(model)) return 'CRH1';
+  if (/^CRH(?:2[AC]|5[AG])/u.test(model)) return 'CRH2A';
+  return livery?.liveryId;
 }
 
-/** 有车组号时优先匹配特殊涂装白名单（冬奥 5162、亚运 0524、动感号车号段等）。 */
-function resolveUnitLivery(unitId, fallback) {
-  const unit = textValue(unitId).toUpperCase();
-  if (SPECIAL_LIVERY_BY_UNIT[unit]) {
-    return SPECIAL_LIVERY_BY_UNIT[unit];
+// 12306 的 train_style 可能含附加信息（如 CRH2E_642），选图只看前面的车型。
+function cardModelKey(carType) {
+  return textValue(carType).toUpperCase().replace(/\s+/gu, '').split('_', 1)[0];
+}
+
+// 复兴号智能动车组不只以 Z 结尾：S 为智能 2.0，X 为智能 3.0，另有 AX/AS/BS/GS/GX/EX/AE 等编组或卧铺型。
+// 按车型族归到 AF-Z / BF-Z 的智能涂装；C 型普通车组（5144/5145 金凤凰）和 J 型检测车保留原回退。
+const CR400_INTELLIGENT_SUFFIXES = new Map([
+  ['AF', new Set(['C', 'Z', 'AZ', 'BZ', 'S', 'AS', 'BS', 'AE', 'X', 'AX', 'EX'])],
+  ['BF', new Set(['Z', 'AZ', 'BZ', 'GZ', 'S', 'AS', 'BS', 'GS', 'X', 'AX', 'GX', 'BX'])],
+]);
+
+function cr400IntelligentFamily(model) {
+  // 兼容 CR400BF-GX-5464、CR400BFGX5464 和 12306 的附加后缀；去掉连字符后提取车型字母段。
+  const compact = textValue(model).toUpperCase().replaceAll('-', '');
+  const match = /^CR400(AF|BF)([A-Z]+)(?:\d.*)?$/u.exec(compact);
+  return match && CR400_INTELLIGENT_SUFFIXES.get(match[1])?.has(match[2]) ? match[1] : '';
+}
+
+// 不用经停、查询当天或模糊活动日期推测专列。始发日与首末站均取自整趟车。
+function isArknightsRun(code, date, stops, runs) {
+  if (!runs?.length || !date || !stops?.length) return false;
+  const first = stops[0].station;
+  const last = stops.at(-1).station;
+  const route =
+    (first === '广州白云' && last === '深圳东') || (first === '深圳东' && last === '广州白云');
+  return route && runs.some((run) => run.code === code && run.from <= date && date <= run.to);
+}
+
+/** 车次、车组及漫游统一选图：特殊车组 → 车型 → 字头；色板独立保留。 */
+export function resolveTrainLiveryForCard({
+  carType = '',
+  trainCode = '',
+  unit = '',
+  date,
+  stops,
+  arknightsRuns,
+} = {}) {
+  const car = cardModelKey(carType);
+  const code = textValue(trainCode).toUpperCase();
+  const id = textValue(unit).toUpperCase().replace(/\s+/gu, '');
+  const unitKey = id || car;
+  const special =
+    SPECIAL_LIVERY_BY_UNIT[unitKey.replaceAll('-', '')] ??
+    (VIBRANT_EXPRESS_PATTERN.test(unitKey) ? VIBRANT_EXPRESS_LIVERY : undefined);
+  // 车型栏缺失或只有系列名时，用交路补全子型；不让短号盖过明确的 A/B/C/D 等型号。
+  let model = car;
+  let byModel = TRAIN_LIVERY_BY_MODEL.find((entry) => entry.pattern.test(model));
+  const hasSubseries = /^CR400[AB]F$/u.test(car) && id.startsWith(car);
+  if (id && (!byModel || LANCANG_PATTERN.test(id) || hasSubseries)) {
+    model = id;
+    byModel = TRAIN_LIVERY_BY_MODEL.find((entry) => entry.pattern.test(model));
   }
-  if (VIBRANT_EXPRESS_PATTERN.test(unit)) {
-    return VIBRANT_EXPRESS_LIVERY;
+  const intelligentFamily = cr400IntelligentFamily(model);
+  const modelLivery =
+    intelligentFamily === 'AF'
+      ? liveryByName.get('CR400AF-Z 瑞龙智行')
+      : intelligentFamily === 'BF'
+        ? liveryByName.get('CR400BF-Z 龙凤呈祥')
+        : byModel;
+  const livery = special ?? modelLivery ?? TRAIN_LIVERY_BY_PREFIX[code[0]] ?? DEFAULT_TRAIN_LIVERY;
+  let liveryId =
+    special?.liveryId ?? modelIcon(model, id, code, modelLivery) ?? TRAIN_ICON_BY_PREFIX[code[0]];
+  if (
+    byModel?.liveryId === '25T' &&
+    !special &&
+    (/^25T-(?:ARKNIGHTS|明日方舟)$/u.test(model) ||
+      isArknightsRun(code, date, stops, arknightsRuns))
+  ) {
+    liveryId = '25T-arknights';
   }
-  return fallback;
+  return {
+    tile: livery.tile,
+    band: livery.band,
+    glyph: livery.glyph,
+    icon: livery.icon,
+    ...(liveryId ? { liveryId } : {}),
+    color: livery.band === '#000000' ? livery.tile : livery.band,
+  };
 }
 
 function railwayCard({
@@ -1414,6 +1531,7 @@ function railwayCard({
             band: iconTile.band,
             glyph: iconTile.glyph,
             icon: iconTile.icon,
+            ...(iconTile.liveryId ? { liveryId: iconTile.liveryId } : {}),
           },
         }
       : {}),
@@ -2411,7 +2529,7 @@ export function resolveTrainCoverTarget(carType, unit = '') {
       };
     }
   }
-  const typeText = textValue(carType).toUpperCase().replace(/\s+/gu, '');
+  const typeText = cardModelKey(carType);
   for (const override of TRAIN_COVER_MODEL_PAGE_OVERRIDES) {
     if (override.pattern.test(typeText)) {
       return {
@@ -4481,8 +4599,14 @@ async function buildTrainReply(ctx, model, page) {
 
   const sourceLabel = model.source === 'railgo' ? 'RailGo' : '中国铁路 12306';
   // 涂装颜色优先按最新担当车组号匹配（可识别冬奥/亚运等特殊涂装），没有交路再按车型。
-  const baseLivery = resolveTrainLivery({ carType: model.carType, trainCode: model.trainCode });
-  const livery = model.latestUnit ? resolveUnitLivery(model.latestUnit, baseLivery) : baseLivery;
+  const livery = resolveTrainLiveryForCard({
+    carType: model.carType,
+    trainCode: model.trainCode,
+    unit: model.latestUnit,
+    date: model.date,
+    stops,
+    arknightsRuns: ctx.rail.arknightsRuns,
+  });
   // 车型百科封面：按车型匹配求闻百科条目；车组号只用于「CJ1 0302/0502、动感号 0251–0259」
   // 这类明确的覆盖和条目内同车组照片，不会把普通车组号当车型猜。车组卡不调用这里。
   const trainModelMedia = await loadTrainModelMedia(
@@ -4516,11 +4640,7 @@ async function buildTrainReply(ctx, model, page) {
     type: 'train',
     title: `${displayCode} ${firstStation} → ${lastStation}`,
     eyebrow: `车次时刻 · ${model.date}${pairedCodes.length > 1 ? ' · 直通' : ''} · 共 ${stops.length} 站`,
-    color: railCardTint(livery),
-    tile: livery.tile,
-    band: livery.band,
-    glyph: livery.glyph,
-    icon: livery.icon,
+    ...livery,
     ...(trainModelMedia?.imageDataUri
       ? {
           imageDataUri: trainModelMedia.imageDataUri,
@@ -4782,10 +4902,11 @@ function buildEmuReply(ctx, parsed, report) {
   const pageRows = rows.slice(startIndex, startIndex + NETWORK_PAGE_SIZE);
   const displayId = report.displayId || parsed.input;
   const sourceLabel = report.source === 'RailGo' ? 'RailGo' : 'rail.re';
-  const livery = resolveUnitLivery(
-    displayId,
-    resolveTrainLivery({ carType: report.car?.model || displayId }),
-  );
+  const livery = resolveTrainLiveryForCard({
+    carType: report.car?.model,
+    unit: displayId,
+    trainCode: rows[0]?.trainNum,
+  });
   const lines = [`${displayId} 运用（${sourceLabel}）`, ...buildEmuCarLines(report.car)];
   for (const row of pageRows) {
     lines.push(`${row.date}  ${row.trainNum}${row.coupling ? '（重联）' : ''}`);
@@ -4795,11 +4916,11 @@ function buildEmuReply(ctx, parsed, report) {
   }
   const card = railwayCard({
     icon: 'restart_alt',
-    // 与 /车次 卡片一致：标题图标用涂装色块（车身底色 + 底部色带 + 车头图标）。
+    // 与 /车次 一样，优先使用车型 SVG，资源缺失时用程序绘制的涂装色块。
     iconTile: livery,
     title: `${displayId} 运用`,
     eyebrow: `车组运用 · ${contextDateLabel(ctx.context, ctx.clock())}`,
-    color: railCardTint(livery),
+    color: livery.color,
     meta: [
       report.car?.bureau ? `配属 ${report.car.bureau}` : '',
       report.car?.depot,
@@ -4830,10 +4951,7 @@ async function handleEmu(ctx) {
   if (report.rows.length === 0) {
     if (report.car) {
       const displayId = report.displayId || parsed.input;
-      const livery = resolveUnitLivery(
-        displayId,
-        resolveTrainLivery({ carType: report.car.model || displayId }),
-      );
+      const livery = resolveTrainLiveryForCard({ carType: report.car.model, unit: displayId });
       const lines = [
         `${displayId} 运用（${report.source || 'RailGo'}）`,
         ...buildEmuCarLines(report.car),
@@ -4844,7 +4962,7 @@ async function handleEmu(ctx) {
         iconTile: livery,
         title: `${displayId} 运用`,
         eyebrow: `车组运用 · ${contextDateLabel(ctx.context, ctx.clock())}`,
-        color: railCardTint(livery),
+        color: livery.color,
         meta: [
           report.car.bureau ? `配属 ${report.car.bureau}` : '',
           report.car.depot,

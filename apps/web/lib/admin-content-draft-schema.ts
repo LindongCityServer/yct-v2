@@ -1,4 +1,4 @@
-import { contentRevisionDraftSchema } from '@yct/schemas';
+import { contentRevisionDraftSchema, iiiaRatingSchema } from '@yct/schemas';
 import { z } from 'zod';
 
 const contentCoverImageUrlSchema = z
@@ -13,6 +13,7 @@ export const adminContentDraftSchema = contentRevisionDraftSchema.extend({
   showInBanner: z.boolean().default(false),
   bannerSortOrder: z.number().int().min(-9999).max(9999).optional(),
   customTags: z.array(z.string().trim().min(1).max(24)).max(16).optional(),
+  iiiaRating: iiiaRatingSchema,
   coverColor: z.string().trim().max(120).optional(),
   coverImageUrl: contentCoverImageUrlSchema.optional(),
   expiresAt: z.string().datetime({ offset: true }).optional(),

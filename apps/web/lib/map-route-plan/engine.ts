@@ -12,6 +12,8 @@ import { quoteTaxiFare, quoteTransitRouteFare } from '@yct/domain';
 import { collectMapRoadConnectionProjections } from '../map-road-geometry';
 import { getCoordinateChainDistance, getCoordinateDistance, squaredDistance } from '../map-spatial';
 import {
+  getAvailableTransitLineDirections,
+  getTransitLineDirectionOverride,
   isTransitLineDirectionIncluded,
   type TransitLineTravelDirection,
 } from '../transit-line-direction';
@@ -907,14 +909,14 @@ function mergeEquivalentTransitRouteOptions(options: RoutePlanOption[]): RoutePl
       continue;
     }
 
+    // 自定义方向也可能包含“ · ”，只替换已知的服务名，不拆分用户文案。
+    const previousLabel = formatMergedRouteServiceLabels(existing.serviceLabels ?? []);
+    const summaryDetail = existing.summary.slice(previousLabel.length);
     existing.serviceLabels = dedupeValues([
       ...(existing.serviceLabels ?? []),
       ...option.serviceLabels,
     ]);
-    const summaryDetail = existing.summary.split(' · ').slice(1).join(' · ');
-    existing.summary = `${formatMergedRouteServiceLabels(existing.serviceLabels)}${
-      summaryDetail ? ` · ${summaryDetail}` : ''
-    }`;
+    existing.summary = `${formatMergedRouteServiceLabels(existing.serviceLabels)}${summaryDetail}`;
   }
 
   return result;
@@ -4232,7 +4234,9 @@ interface TransitLineDirectionCandidate {
   /** 该方向的班次时刻表（实例优先、线路时刻表兜底）。 */
   schedule: TransitLineDirectionSchedules;
   stops: TransitRouteStop[];
-  terminalName: string;
+  /** 自定义文案或环向同时出现在摘要和乘车步骤，普通线路仅在步骤展示终点。 */
+  serviceLabel: string;
+  rideService: string;
 }
 
 function buildTransitRoutePlanOptions(input: {
@@ -4270,7 +4274,7 @@ function buildTransitRoutePlanOptions(input: {
       if ((line.operationStatus ?? 'operating') !== 'operating') {
         continue;
       }
-      for (const direction of ['forward', 'reverse'] as const) {
+      for (const direction of getAvailableTransitLineDirections(line)) {
         const directionalStops = getDirectionalLineStops(line, direction);
         // marker 缺失的站点不丢弃站序：sourceIndex 保留原始方向序号，
         // 保证站数与区间状态按完整站表计算，避免压缩后漏掉 closed 区间。
@@ -4292,7 +4296,12 @@ function buildTransitRoutePlanOptions(input: {
           continue;
         }
 
+        // 终点取当前方向完整站序的末站，而非正向终点或最后一个有地图标记的站。
         const terminalStop = directionalStops.at(-1);
+        const label = getTransitLineDirectionOverride(line, direction, input.t);
+        const serviceLabel = label
+          ? input.t('map.route.serviceDirection', { line: line.name, direction: label })
+          : line.name;
         lineCandidates.push({
           color: line.color ?? profile?.color ?? mode.color,
           direction,
@@ -4317,11 +4326,15 @@ function buildTransitRoutePlanOptions(input: {
             },
           }),
           stops,
-          // 方向终点必须取当前候选方向的最后一站；不能回退到线路的正向终点，
-          // 否则中文界面缺少 displayStationName 时，反向方案会被标成相反方向。
-          terminalName: formatMarkerDisplayName(
-            terminalStop?.displayStationName ?? terminalStop?.stationName ?? line.name,
-          ),
+          serviceLabel,
+          rideService: label
+            ? serviceLabel
+            : input.t('map.route.serviceTo', {
+                line: line.name,
+                station: formatMarkerDisplayName(
+                  terminalStop?.displayStationName ?? terminalStop?.stationName ?? line.name,
+                ),
+              }),
         });
       }
     }
@@ -5031,7 +5044,7 @@ function buildDirectTransitLineOptionForStops(
         ? t('map.route.directTitle', { mode: candidate.modeLabel })
         : `${candidate.modeLabel}直达`
       : candidate.line.name,
-    summary: `${candidate.line.name} · ${
+    summary: `${candidate.serviceLabel} · ${
       t ? t('map.route.stationCount', { count: stationSpan }) : `${stationSpan}站`
     } · ${formatRoutePlanDistance(
       endpointAccessDistance + accessDistance + egressDistance,
@@ -5049,7 +5062,7 @@ function buildDirectTransitLineOptionForStops(
       ...(egressRoute.markerIds ?? []),
     ]),
     modes: [candidate.mode.mode],
-    serviceLabels: [candidate.line.name],
+    serviceLabels: [candidate.serviceLabel],
     labelMarkerIds,
     suppressLabelMarkerIds,
     estimatedDistance: endpointAccessDistance + accessDistance + egressDistance + transitDistance,
@@ -5080,16 +5093,11 @@ function buildDirectTransitLineOptionForStops(
       ),
       createRouteTransitStep(
         formatTransitRideStepLabel(
-          t
-            ? t('map.route.ride', {
-                line: candidate.line.name,
-                direction: candidate.terminalName,
-                stops: stationSpan,
-                duration: formatRouteStepMinutes(transitMinutes, t),
-              })
-            : `乘坐 ${candidate.line.name}（${candidate.terminalName}方向） ${stationSpan}站 ${formatRouteStepMinutes(
-                transitMinutes,
-              )}`,
+          t('map.route.ride', {
+            service: candidate.rideService,
+            stops: stationSpan,
+            duration: formatRouteStepMinutes(transitMinutes, t),
+          }),
           rideTiming,
           t,
         ),
@@ -5480,13 +5488,14 @@ function buildTransferTransitLineOptions(
         createRouteRoadLabelsFromSegments(egressRoute.roadSegments),
       );
 
+      const serviceLabel = `${originCandidate.candidate.serviceLabel} → ${destinationCandidate.candidate.serviceLabel}`;
       options.push({
-        id: `transfer-${originCandidate.candidate.line.id}-${destinationCandidate.candidate.line.id}-${originCandidate.originStop.marker.id}-${transfer.fromStop.marker.id}-${destinationCandidate.destinationStop.marker.id}`,
+        id: `transfer-${originCandidate.candidate.line.id}-${originCandidate.candidate.direction}-${destinationCandidate.candidate.line.id}-${destinationCandidate.candidate.direction}-${originCandidate.originStop.marker.id}-${transfer.fromStop.marker.id}-${destinationCandidate.destinationStop.marker.id}`,
         title: t('map.route.transferTitle', {
           firstMode: originCandidate.candidate.modeLabel,
           secondMode: destinationCandidate.candidate.modeLabel,
         }),
-        summary: `${originCandidate.candidate.line.name} → ${destinationCandidate.candidate.line.name} · ${formatRoutePlanDistance(
+        summary: `${serviceLabel} · ${formatRoutePlanDistance(
           endpointAccessDistance + accessDistance + egressDistance + transferDistance,
           t,
         )}${t('map.route.summary.walking')}`,
@@ -5506,9 +5515,7 @@ function buildTransferTransitLineOptions(
           originCandidate.candidate.mode.mode,
           destinationCandidate.candidate.mode.mode,
         ]),
-        serviceLabels: [
-          `${originCandidate.candidate.line.name} → ${destinationCandidate.candidate.line.name}`,
-        ],
+        serviceLabels: [serviceLabel],
         labelMarkerIds,
         suppressLabelMarkerIds,
         estimatedDistance:
@@ -5544,8 +5551,7 @@ function buildTransferTransitLineOptions(
           createRouteTransitStep(
             formatTransitRideStepLabel(
               t('map.route.ride', {
-                line: originCandidate.candidate.line.name,
-                direction: originCandidate.candidate.terminalName,
+                service: originCandidate.candidate.rideService,
                 stops: firstStationSpan,
                 duration: formatRouteStepMinutes(firstTransitMinutes, t),
               }),
@@ -5586,8 +5592,7 @@ function buildTransferTransitLineOptions(
           createRouteTransitStep(
             formatTransitRideStepLabel(
               t('map.route.ride', {
-                line: destinationCandidate.candidate.line.name,
-                direction: destinationCandidate.candidate.terminalName,
+                service: destinationCandidate.candidate.rideService,
                 stops: secondStationSpan,
                 duration: formatRouteStepMinutes(secondTransitMinutes, t),
               }),

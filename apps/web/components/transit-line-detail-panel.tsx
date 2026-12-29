@@ -11,7 +11,9 @@ import { useI18n } from '../lib/client-i18n';
 import { formatFareTextWithoutCurrencyUnit } from '../lib/fare-display';
 import type { TransitLineStopSummary, TransitLineSummary } from '../lib/legacy-transit';
 import {
-  isTransitLineDirectionIncluded,
+  getAvailableTransitLineDirections,
+  getTransitLineDirectionLabel,
+  isTransitLineStopInDirection,
   type TransitLineTravelDirection,
 } from '../lib/transit-line-direction';
 import { TitleWithBreaks } from './title-with-breaks';
@@ -98,11 +100,12 @@ export function TransitLineDetailPanel({
   stationDetails?: TransitStationDetailSnapshot[];
 }>) {
   const { t } = useI18n();
-  const [direction, setDirection] = useState<DirectionKey>('forward');
+  const directions = getAvailableTransitLineDirections(line);
+  const [selection, setDirection] = useState<DirectionKey>('forward');
+  const direction = directions.includes(selection) ? selection : (directions[0] ?? 'forward');
   const modeProfileByMode = useMemo(() => buildModeProfileMap(modeProfiles), [modeProfiles]);
   const lineProfile = modeProfileByMode.get(line.mode);
   const lineColor = line.color ?? lineProfile?.color ?? fallbackModeProfile(line.mode).color;
-  const directionLabels = getDirectionLabels(line, t);
   const detailByStationName = useMemo(
     () => new Map(stationDetails.map((detail) => [detail.stationName, detail])),
     [stationDetails],
@@ -158,24 +161,18 @@ export function TransitLineDetailPanel({
           role="tablist"
           aria-label={t('lineDetail.directionAria')}
         >
-          <button
-            className={direction === 'forward' ? 'is-active' : ''}
-            type="button"
-            role="tab"
-            aria-selected={direction === 'forward'}
-            onClick={() => setDirection('forward')}
-          >
-            {directionLabels.forward}
-          </button>
-          <button
-            className={direction === 'reverse' ? 'is-active' : ''}
-            type="button"
-            role="tab"
-            aria-selected={direction === 'reverse'}
-            onClick={() => setDirection('reverse')}
-          >
-            {directionLabels.reverse}
-          </button>
+          {directions.map((value) => (
+            <button
+              key={value}
+              className={direction === value ? 'is-active' : ''}
+              type="button"
+              role="tab"
+              aria-selected={direction === value}
+              onClick={() => setDirection(value)}
+            >
+              {getTransitLineDirectionLabel(line, value, t)}
+            </button>
+          ))}
         </div>
         <h2 id="station-sequence-title" className="sr-only">
           {t('lineDetail.stationList')}
@@ -305,16 +302,6 @@ function LineBadge({
   );
 }
 
-function getDirectionLabels(line: TransitLineSummary, t: Translate): Record<DirectionKey, string> {
-  const first = line.firstStationName ?? t('lineDetail.firstStation');
-  const last = line.lastStationName ?? t('lineDetail.lastStation');
-
-  return {
-    forward: t('lineDetail.directionTo', { station: formatDirectionTerminalName(last) }),
-    reverse: t('lineDetail.directionTo', { station: formatDirectionTerminalName(first) }),
-  };
-}
-
 function getDirectionalStationStops(
   line: TransitLineSummary,
   direction: DirectionKey,
@@ -327,19 +314,10 @@ function getDirectionalStationStops(
           operationStatus: 'operating',
           sequence,
         }));
-  const filteredStops = sourceStops.filter((stop) =>
-    isStationStopVisibleInDirection(stop, direction),
-  );
+  const filteredStops = sourceStops.filter((stop) => isTransitLineStopInDirection(stop, direction));
   const sortedStops = [...filteredStops].sort((left, right) => left.sequence - right.sequence);
 
   return direction === 'forward' ? sortedStops : sortedStops.reverse();
-}
-
-function isStationStopVisibleInDirection(
-  stop: TransitLineStopSummary,
-  direction: DirectionKey,
-): boolean {
-  return isTransitLineDirectionIncluded(stop.oneWay, direction);
 }
 
 function formatTransitStopOneWayLabel(
@@ -348,10 +326,6 @@ function formatTransitStopOneWayLabel(
 ): string {
   // 旧版 YCT 数据中 down 表示和数据记录方向相同，up 表示反向。
   return oneWay === 'down' ? t('lineDetail.oneWay.forward') : t('lineDetail.oneWay.reverse');
-}
-
-function formatDirectionTerminalName(name: string): string {
-  return name.replace(/\s+/g, '').replace(/\|/g, '');
 }
 
 function formatFirstLastBus(line: TransitLineSummary, t: Translate): string {

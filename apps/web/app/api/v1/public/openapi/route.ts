@@ -285,6 +285,11 @@ function buildOpenApiDocument() {
             publishedAt: { type: 'string', format: 'date-time' },
             canonicalUrl: { type: 'string', format: 'uri' },
             tags: { type: 'array', items: { type: 'string' } },
+            iiiaRating: {
+              type: 'string',
+              description: '可选的运营内容自评 AI 参与指数（IIIA 1.1），如 IIIA4、IIIA13 或 IIIA4*。',
+              example: 'IIIA4',
+            },
           },
           additionalProperties: true,
         },

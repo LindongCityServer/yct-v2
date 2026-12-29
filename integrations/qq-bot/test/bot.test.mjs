@@ -186,6 +186,36 @@ test('群消息先发提示，再按被动回复序号发送答案', async () =>
   assert.equal(sends[1].payload.msg_seq, 2);
 });
 
+test('群聊戳一戳不发提示、不问答、不计发言，普通 @ 手打相同文案仍能提问', async () => {
+  const { bot, sends, queue, getCalls, getLastOptions } = createSetup();
+  const content = '小华戳了戳你';
+  const nudge = { from: groupEvent.author, to: { bot: true, is_you: true }, action: '戳一戳' };
+  for (const type of ['GROUP_AT_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE']) {
+    await bot.handleEvent(type, { ...groupEvent, id: type, content, message_type: 104, nudge });
+  }
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'type-only',
+    content: '<@!bot1> /帮助',
+    message_type: 104,
+  });
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', { ...groupEvent, id: 'nudge-only', nudge });
+  await queue.settle();
+  assert.equal(getCalls(), 0);
+  assert.equal(sends.length, 0);
+
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'stats',
+    content: '发言统计',
+  });
+  assert.match(sends[0].payload.content, /共 1 条/);
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', { ...groupEvent, message_type: 0, content });
+  await queue.settle();
+  assert.equal(getCalls(), 1);
+  assert.deepEqual(getLastOptions().messages, [{ role: 'user', content }]);
+});
+
 test('群聊只引用回复、没有 @ 机器人时不触发回答', async () => {
   const { bot, sends, queue, getCalls } = createSetup();
   await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
@@ -1168,7 +1198,7 @@ test('群成员可以查看 /模块 列表', async () => {
     content: '/模块',
   });
 
-  assert.match(sends.at(-1).payload.content, /使用说明 常开/);
+  assert.match(sends.at(-1).payload.content, /使用说明\u3000+常开/u);
   assert.match(sends.at(-1).payload.content, /问一问/);
 });
 
@@ -1186,6 +1216,37 @@ test('帮助按本群开关显示未开启项', async () => {
   const reply = sends.at(-1).payload.content;
   assert.notEqual(reply, commandHelpText());
   assert.match(reply, /本群未开启：实用工具/);
+});
+
+test('关闭临东服不再携带旧引用或反查玩家身份，同范围内仍可连续追问', async () => {
+  const { bot, queue, getLastOptions } = createSetup();
+  let lookups = 0;
+  bot.resolveAccountContext = async () => {
+    lookups += 1;
+    return { serverAccountName: '玩家甲' };
+  };
+  const ask = async (id, content) => {
+    await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', { ...groupEvent, id, content });
+    await queue.settle();
+    return getLastOptions();
+  };
+  await ask('old', '临东站有哪些公交');
+  await bot.handleEvent('GROUP_AT_MESSAGE_CREATE', {
+    ...groupEvent,
+    id: 'close',
+    author: { member_openid: 'admin', member_role: 'admin' },
+    content: '/模块 关 临东服',
+  });
+  const current = await ask('new', '你会什么');
+  assert.deepEqual(current.messages, [{ role: 'user', content: '你会什么' }]);
+  assert.equal(current.accountContext, undefined);
+  assert.equal(current.capabilities.server, false);
+  assert.equal(current.capabilities.reality, true);
+  assert.equal(current.capabilities.general, true);
+  const followUp = await ask('follow', '还有呢');
+  assert.equal(followUp.messages.length, 3);
+  assert.equal(followUp.messages[0].content, '你会什么');
+  assert.equal(lookups, 1);
 });
 
 test('关闭问一问范围后请求带能力位，提示走本地文案并节流', async () => {
@@ -1609,7 +1670,7 @@ test('批量兜底限流提示接续 msg_seq，模型异常由现有 catch 处�
   }
 });
 
-test('多指令结果只发第一张卡片，文字合并为一条', async () => {
+test('多指令结果按顺序合成一张图，文字仍合并为一条', async () => {
   const { bot, sends, renderedCards } = createSetup({
     config: createConfig({ reply: { ack: false, cards: true } }),
   });
@@ -1621,6 +1682,13 @@ test('多指令结果只发第一张卡片，文字合并为一条', async () =>
   });
 
   assert.equal(renderedCards.length, 1);
+  const [batch] = renderedCards;
+  assert.equal(batch.type, 'batch');
+  assert.deepEqual(
+    batch.items.map((item) => item.card.count),
+    [1, 2],
+  );
+  assert.equal(sends[1].payload.content, batch.items.map((item) => item.reply).join('\n\n'));
   assert.equal(sends.filter((item) => item.kind === 'image').length, 1);
   assert.equal(sends.filter((item) => item.kind === 'group').length, 1);
 });

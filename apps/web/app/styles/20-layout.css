@@ -1053,8 +1053,13 @@
   background: var(--yct-color-surface-muted);
 }
 
+.map-line-direction-switch button:only-child {
+  grid-column: 1 / -1;
+}
+
 .map-line-direction-switch button {
   min-width: 0;
+  overflow-wrap: anywhere;
   min-height: 30px;
   border: 0;
   border-radius: var(--yct-radius-pill);

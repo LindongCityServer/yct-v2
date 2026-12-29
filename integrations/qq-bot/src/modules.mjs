@@ -90,7 +90,7 @@ const askScopeDefinitions = [
     label: '使用说明',
     editable: false,
     defaultEnabled: true,
-    description: '机器人怎么用、怎么绑定、站内服务和 FAQ',
+    description: '机器人怎么用、如何查看指令和本群开关',
     aliases: ['使用说明', '基础', '说明', 'basics', 'usage'],
   },
   {
@@ -453,6 +453,15 @@ export function isEditableModule(moduleId) {
   return Boolean(definition) && definition.editable !== false;
 }
 
+// 所有分组共用同一列；模块名均为全角中文，最长项后也至少留一个全角空格。
+const stateColumn = Math.max(...moduleDefinitions.map(({ label }) => label.length)) + 1;
+
+function moduleRow(policy, definition) {
+  const { id, label, commands } = definition;
+  const partial = commands?.some((commandId) => policy.commands?.[commandId] === false);
+  return `  · ${label.padEnd(stateColumn, '\u3000')}${stateText(policy, id, policy.locked)}${partial ? '（部分）' : ''}`;
+}
+
 /**
  * 按群策略生成 /模块 的展示文本；
  * policy 由 GroupModuleStore.resolve() 返回。
@@ -466,19 +475,12 @@ export function describePolicy(policy) {
       if (!scope) {
         continue;
       }
-      lines.push(`  · ${scope.label} ${stateText(policy, scope.id, policy.locked)}`);
+      lines.push(moduleRow(policy, scope));
     }
   }
   lines.push('指令');
   for (const definition of moduleDefinitions.filter((item) => item.group === 'commands')) {
-    const partiallyClosed = (definition.commands ?? []).some(
-      (commandId) => policy.commands?.[commandId] === false,
-    );
-    lines.push(
-      `  · ${definition.label} ${stateText(policy, definition.id, policy.locked)}${
-        partiallyClosed ? '（部分）' : ''
-      }`,
-    );
+    lines.push(moduleRow(policy, definition));
   }
   lines.push('群主或管理员可发送「/模块 关 天气」「/模块 开 公交」调整；');
   lines.push(

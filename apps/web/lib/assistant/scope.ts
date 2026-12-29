@@ -108,6 +108,13 @@ export function allowedScopesFor(capabilities: AssistantCapabilities): Assistant
   return ['basics', ...assistantCapabilityKeys.filter((key) => capabilities[key] === true)];
 }
 
+/** 未传范围（网页、私聊、MCP）和只关部分临东服模块都保留原有站内能力。 */
+export function isLindongDisabled(allowedScopes?: readonly AssistantScope[]): boolean {
+  return Boolean(
+    allowedScopes && !lindongAssistantScopes.some((key) => allowedScopes.includes(key)),
+  );
+}
+
 /**
  * 意图 → 范围。返回 undefined 表示不参与范围控制（例如账号类问题交给原有预检）。
  */
@@ -176,7 +183,15 @@ export function buildAssistantScopePrecheck({
   if (!capabilities) {
     return null;
   }
-  const scope = scopeForIntent(result);
+  let scope = scopeForIntent(result);
+  // 通常由账号预检处理；整组关闭时不应再引导绑定、定位或查询玩家身份。
+  if (!scope && isLindongDisabled(allowedScopesFor(capabilities))) {
+    if (result.intent === 'identity') scope = 'server';
+    if (result.intent === 'nearby' || result.intent === 'self_location') scope = 'map';
+    if (result.intent === 'route' || result.reasonCode === 'public_info.ticket_purchase') {
+      scope = 'transit';
+    }
+  }
   if (!scope || scope === 'basics') {
     return null;
   }
@@ -217,11 +232,17 @@ export function buildAssistantScopePrompt(capabilities?: AssistantCapabilities):
     return '';
   }
   const enabledLabels = allowedScopesFor(capabilities).map((scope) => assistantScopeLabels[scope]);
-  const disabledLabels = disabled.map((key) => assistantScopeLabels[key]);
   const fullyClosedGroups = findFullyClosedScopeGroups(capabilities);
+  // 整组关闭时不逐一列出子能力，避免模型在自我介绍里复述它们。
+  const disabledLabels = disabled
+    .filter((key) => !fullyClosedGroups.some((group) => group.scopes.includes(key)))
+    .map((key) => assistantScopeLabels[key]);
   return [
     `本群只开放以下问一问范围：${enabledLabels.join('、')}。`,
-    `${disabledLabels.join('、')}在本群未开启。`,
+    fullyClosedGroups.length && capabilities.reality
+      ? '现实查询包括中国铁路、真实城市天气和地铁信息。'
+      : '',
+    disabledLabels.length ? `${disabledLabels.join('、')}在本群未开启。` : '',
     fullyClosedGroups.length > 0
       ? `${fullyClosedGroups.map((group) => `「${group.label}」`).join('、')}整组范围在本群都未开启。`
       : '',
