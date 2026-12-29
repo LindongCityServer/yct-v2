@@ -1183,6 +1183,14 @@ if ($SkipStaging) {
   New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
 
   Repair-YctStandaloneJunctions -Root $standaloneRoot
+  # Next 16 的 tracing exclude 在 Windows 下用反斜杠路径交给 picomatch，命中不了；
+  # 兜底从 standalone 构建产物中剔除运行时数据目录，绝不带进部署包。
+  foreach ($runtimeRelative in @('.yct-data', 'apps\web\.yct-data', 'runtime-assets', 'apps\web\runtime-assets')) {
+    $runtimePath = Join-Path $standaloneRoot $runtimeRelative
+    if (Test-Path -LiteralPath $runtimePath) {
+      Remove-YctDirectoryTree -Path $runtimePath
+    }
+  }
   Copy-YctDirectoryChildren -Source $standaloneRoot -Destination $stageRoot -ExcludeJunctionChildren @('apps')
 
   $standaloneWebRoot = Join-Path $stageRoot "apps\web"
