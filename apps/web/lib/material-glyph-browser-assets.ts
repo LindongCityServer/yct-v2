@@ -1,11 +1,84 @@
-import type {
-  MetroArrowIconAssetName,
-  MetroFacilityIconAssetName,
-} from './metro-wayfinding';
+import type { MetroArrowIconAssetName, MetroFacilityIconAssetName } from './metro-wayfinding';
 import type { MetroWayfindingSvgAssets, MetroWayfindingSvgMarkup } from './metro-wayfinding-svg';
 import type { MaterialGlyphAssets } from './material-glyph-assets';
 
 let measureContext: CanvasRenderingContext2D | null | undefined;
+
+const HARMONY_FONT_FAMILY = 'HarmonyOS Sans SC';
+/** 物料工作台只用 HarmonyOS Bold（@font-face 里映射 700–900），度量口径与服务端 Bold 一致。 */
+const HARMONY_MEASURE_WEIGHT = 700;
+const HARMONY_FONT_SPEC = `${HARMONY_MEASURE_WEIGHT} 100px "${HARMONY_FONT_FAMILY}"`;
+
+/** 首帧测量时对应 woff2 分片还没到位的字符，等分片加载后再让调用方重算一次。 */
+const pendingCharacters = new Set<string>();
+/** 源字体 cmap 里没有的字符：子集化无法解决，统一用回退字体度量并登记。 */
+const unresolvedCharacters = new Set<string>();
+
+export interface MaterialGlyphFallbackEntry {
+  character: string;
+  codepoint: string;
+  reason: 'not-in-cmap';
+}
+
+const fallbackRegistry = new Map<string, MaterialGlyphFallbackEntry>();
+
+/**
+ * 查一次浏览器字体状态：`document.fonts.check` 只回答「该字重下这个字符能否用已加载的字体渲染」，
+ * 不会触发下载，因此分片未命中时返回 false。没有 FontFaceSet 的环境按可用处理。
+ */
+function isHarmonyGlyphLoaded(character: string): boolean {
+  if (typeof document === 'undefined' || !document.fonts) {
+    return true;
+  }
+  return document.fonts.check(HARMONY_FONT_SPEC, character);
+}
+
+/** 取出首帧测量时尚未命中分片的字符（取出即清空，避免重复加载）。 */
+export function takePendingHarmonyCharacters(): string[] {
+  const characters = [...pendingCharacters];
+  pendingCharacters.clear();
+  return characters;
+}
+
+/**
+ * 统一口径：对每个待测字符先 `await document.fonts.load('<weight> 100px "HarmonyOS Sans SC"', char)`，
+ * 再让调用方在同一字重下重新测量。加载后仍不可用的字符说明源字体没有该字形（not-in-cmap），
+ * 登记后继续用回退字体度量——不另立第二套服务端度量口径。
+ */
+export async function ensureMaterialGlyphFonts(
+  characters: readonly string[],
+): Promise<{ loaded: number; unresolved: string[] }> {
+  if (typeof document === 'undefined' || !document.fonts || characters.length === 0) {
+    return { loaded: 0, unresolved: [] };
+  }
+  const candidates = [...new Set(characters)].filter(
+    (character) => !unresolvedCharacters.has(character),
+  );
+  if (candidates.length === 0) {
+    return { loaded: 0, unresolved: [] };
+  }
+  try {
+    await document.fonts.load(HARMONY_FONT_SPEC, candidates.join(''));
+  } catch {
+    return { loaded: 0, unresolved: [] };
+  }
+  const loaded = candidates.filter((character) => isHarmonyGlyphLoaded(character));
+  const unresolved = candidates.filter((character) => !isHarmonyGlyphLoaded(character));
+  for (const character of unresolved) {
+    unresolvedCharacters.add(character);
+    fallbackRegistry.set(character, {
+      character,
+      codepoint: `U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`,
+      reason: 'not-in-cmap',
+    });
+  }
+  return { loaded: loaded.length, unresolved };
+}
+
+/** 缺字登记表：源字体无此字形、按回退字体度量的字符（供排障与发布校验读取）。 */
+export function getMaterialGlyphFallbackRegistry(): MaterialGlyphFallbackEntry[] {
+  return [...fallbackRegistry.values()];
+}
 
 function getMeasureContext(): CanvasRenderingContext2D | null {
   if (measureContext !== undefined) {
@@ -48,7 +121,14 @@ export function createBrowserMaterialGlyphAssets(): MaterialGlyphAssets {
       if (!context) {
         return { advance: fallbackCharacterWidthFactor(character), supported: true };
       }
-      context.font = '700 100px "HarmonyOS Sans SC", Arial, sans-serif';
+      if (!isHarmonyGlyphLoaded(character)) {
+        // 分片还没命中：先用与服务端一致的近似系数，等 ensureMaterialGlyphFonts 加载完再重算。
+        if (!unresolvedCharacters.has(character)) {
+          pendingCharacters.add(character);
+        }
+        return { advance: fallbackCharacterWidthFactor(character), supported: true };
+      }
+      context.font = `${HARMONY_MEASURE_WEIGHT} 100px "${HARMONY_FONT_FAMILY}", Arial, sans-serif`;
       const width = context.measureText(character).width;
       return {
         advance: width > 0 ? width / 100 : fallbackCharacterWidthFactor(character),

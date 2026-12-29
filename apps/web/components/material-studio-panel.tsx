@@ -109,7 +109,11 @@ import {
   resolveMetroSignTextRegions,
   resolveTransitHorizontalStationRegions,
 } from '../lib/material-glyphs';
-import { createBrowserMaterialGlyphAssets } from '../lib/material-glyph-browser-assets';
+import {
+  createBrowserMaterialGlyphAssets,
+  ensureMaterialGlyphFonts,
+  takePendingHarmonyCharacters,
+} from '../lib/material-glyph-browser-assets';
 import {
   resolveMaterialCanvasLocks,
   resolveMaterialMaxPxPerMeter,
@@ -814,6 +818,24 @@ export function MaterialStudioPanel({
   useEffect(() => {
     void document.fonts?.ready.then(() => setPreviewFontEpoch((current) => current + 1));
   }, []);
+  // 字体已按 unicode-range 分片：document.fonts.ready 不会替某个生僻字触发它所在分片的下载，
+  // 因此每次渲染后把「本轮测量未命中分片」的字符增量取走，await 加载完再重算一次版面。
+  // 不设依赖数组：数据来源异步到达（站点/线路名后到）时，新字符也能在下一轮渲染被派发。
+  useEffect(() => {
+    let cancelled = false;
+    const pending = takePendingHarmonyCharacters();
+    if (pending.length === 0) {
+      return;
+    }
+    void ensureMaterialGlyphFonts(pending).then(({ loaded }) => {
+      if (!cancelled && loaded > 0) {
+        setPreviewFontEpoch((current) => current + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
   const localPreview = useMemo<{
     svg: string;
     error: string;
