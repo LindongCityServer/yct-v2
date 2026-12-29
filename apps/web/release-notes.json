@@ -3,6 +3,40 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.34.6",
+      "releasedAt": "2026-12-29T14:24:49.739Z",
+      "sourceFingerprint": "36f39fc9d552c8caaf266b775bbeabc92f83ac6684d6c2d72b2217d5c2dab6e7",
+      "themes": ["web", "content", "qq-bot", "map", "transit"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "雨城通、临东通免责声明与 QQ 机器人关于部分增加基于 IIIA 的 AI 参与指数标签"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "运营消息支持选填的 IIIA 自评指数，并在首页重点卡、信息流、详情页、地图关联消息和搜索结果展示对应标签"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "QQ 机器人一条消息包含多条指令时，将全部本地结果按顺序合成一张长图"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "3D 地图楼高改按真实方块单位显示，屋顶标签、标签容纳与自动取景同步调整"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "呼和浩特导视牌蒙文改为排在中文主行之后，并修正横竖排压缩、行高、画布命中带与牌面高度"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.34.5",
       "releasedAt": "2026-12-29T01:09:25.039Z",
       "sourceFingerprint": "52ebae69eb5bd623ec434390f5ad1c466ed0e1982808fe624350cee7cd74b554",
