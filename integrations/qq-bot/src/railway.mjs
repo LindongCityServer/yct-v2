@@ -1419,6 +1419,20 @@ function cardModelKey(carType) {
   return textValue(carType).toUpperCase().replace(/\s+/gu, '').split('_', 1)[0];
 }
 
+// 复兴号智能动车组不只以 Z 结尾：S 为智能 2.0，X 为智能 3.0，另有 AX/AS/BS/GS/GX/EX/AE 等编组或卧铺型。
+// 按车型族归到 AF-Z / BF-Z 的智能涂装；C 型普通车组（5144/5145 金凤凰）和 J 型检测车保留原回退。
+const CR400_INTELLIGENT_SUFFIXES = new Map([
+  ['AF', new Set(['C', 'Z', 'AZ', 'BZ', 'S', 'AS', 'BS', 'AE', 'X', 'AX', 'EX'])],
+  ['BF', new Set(['Z', 'AZ', 'BZ', 'GZ', 'S', 'AS', 'BS', 'GS', 'X', 'AX', 'GX', 'BX'])],
+]);
+
+function cr400IntelligentFamily(model) {
+  // 兼容 CR400BF-GX-5464、CR400BFGX5464 和 12306 的附加后缀；去掉连字符后提取车型字母段。
+  const compact = textValue(model).toUpperCase().replaceAll('-', '');
+  const match = /^CR400(AF|BF)([A-Z]+)(?:\d.*)?$/u.exec(compact);
+  return match && CR400_INTELLIGENT_SUFFIXES.get(match[1])?.has(match[2]) ? match[1] : '';
+}
+
 // 不用经停、查询当天或模糊活动日期推测专列。始发日与首末站均取自整趟车。
 function isArknightsRun(code, date, stops, runs) {
   if (!runs?.length || !date || !stops?.length) return false;
@@ -1453,9 +1467,16 @@ export function resolveTrainLiveryForCard({
     model = id;
     byModel = TRAIN_LIVERY_BY_MODEL.find((entry) => entry.pattern.test(model));
   }
-  const livery = special ?? byModel ?? TRAIN_LIVERY_BY_PREFIX[code[0]] ?? DEFAULT_TRAIN_LIVERY;
+  const intelligentFamily = cr400IntelligentFamily(model);
+  const modelLivery =
+    intelligentFamily === 'AF'
+      ? liveryByName.get('CR400AF-Z 瑞龙智行')
+      : intelligentFamily === 'BF'
+        ? liveryByName.get('CR400BF-Z 龙凤呈祥')
+        : byModel;
+  const livery = special ?? modelLivery ?? TRAIN_LIVERY_BY_PREFIX[code[0]] ?? DEFAULT_TRAIN_LIVERY;
   let liveryId =
-    special?.liveryId ?? modelIcon(model, id, code, byModel) ?? TRAIN_ICON_BY_PREFIX[code[0]];
+    special?.liveryId ?? modelIcon(model, id, code, modelLivery) ?? TRAIN_ICON_BY_PREFIX[code[0]];
   if (
     byModel?.liveryId === '25T' &&
     !special &&

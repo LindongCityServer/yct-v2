@@ -52,7 +52,7 @@ const railgoMain = {
     numberKind: 'G',
     runner: '上海客运段',
     carOwner: '上海动车段',
-    car: 'CR400BF-S',
+    car: 'CR400BF-A',
     timetable: [
       {
         trainCode: 'G1',
@@ -1076,7 +1076,7 @@ test('车次卡片涂装色板按车型系列优先、字头兜底', async () =>
       tint: '#cd0f1b',
     },
     {
-      car: 'CR400AF-BS',
+      car: 'CR400AF-B',
       code: 'G7',
       tile: '#dbdee1',
       band: '#cd0f1b',
@@ -1105,6 +1105,24 @@ test('车次卡片涂装色板按车型系列优先、字头兜底', async () =>
     {
       car: 'CR400BF-BZ',
       code: 'G1966',
+      tile: '#d9dde0',
+      band: '#b01c2e',
+      glyph: '#d4af37',
+      icon: 'directions_railway_2',
+      tint: '#b01c2e',
+    },
+    {
+      car: 'CR400AF-S',
+      code: 'G7',
+      tile: '#d6d9dc',
+      band: '#d21f2e',
+      glyph: '#d4af37',
+      icon: 'directions_railway_2',
+      tint: '#d21f2e',
+    },
+    {
+      car: 'CR400BF-GX',
+      code: 'G7',
       tile: '#d9dde0',
       band: '#b01c2e',
       glyph: '#d4af37',

@@ -11,7 +11,7 @@ const icon = (carType, unit = '', trainCode = '') =>
 const examples = {
   CR450AF: 'CR450AF',
   CR450BF: 'CR450BF',
-  CR400AF: 'CR400AF-BS',
+  CR400AF: 'CR400AF-A',
   CR400BF: 'CR400BF-A',
   'CR400AF-Z': 'CR400AF-AZ',
   'CR400BF-Z': 'CR400BF-BZ',
@@ -141,6 +141,50 @@ test('车型共享与十个字头的回退互不覆盖，X 与 G 分别使用 CR
   assert.equal(icon('CRH3A', 'CRH3A-0503', 'G1'), 'CRH1');
   assert.equal(icon('', 'CR400BF-A-5057', 'G1'), 'CR400BF');
   assert.equal(icon('', '', 'Y1'), undefined);
+});
+
+test('复兴号智能动车按完整智能子型选图，S/X/编组/卧铺不漏判', () => {
+  for (const suffix of ['C', 'Z', 'AZ', 'BZ', 'S', 'AS', 'BS', 'AE', 'X', 'AX', 'EX']) {
+    for (const model of [`CR400AF-${suffix}`, `CR400AF${suffix}`]) {
+      const tile = resolveTrainLiveryForCard({ carType: model });
+      assert.equal(tile.liveryId, 'CR400AF-Z', model);
+      assert.equal(tile.color, '#d21f2e', model);
+      assert.equal(tile.glyph, '#d4af37', model);
+    }
+  }
+  for (const suffix of ['Z', 'AZ', 'BZ', 'GZ', 'S', 'AS', 'BS', 'GS', 'X', 'AX', 'GX', 'BX']) {
+    for (const model of [`CR400BF-${suffix}`, `CR400BF${suffix}`]) {
+      const tile = resolveTrainLiveryForCard({ carType: model });
+      assert.equal(tile.liveryId, 'CR400BF-Z', model);
+      assert.equal(tile.color, '#b01c2e', model);
+      assert.equal(tile.glyph, '#d4af37', model);
+    }
+  }
+  // 交路车组号可补全车型族的基础系列，或带 12306 的 _720 附加后缀。
+  for (const unit of ['CR400BF-GX-5464', 'CR400BFGX5464']) {
+    assert.equal(icon('CR400BF', unit, 'G1'), 'CR400BF-Z', unit);
+  }
+  assert.equal(icon('CR400BF-S_720'), 'CR400BF-Z');
+  assert.equal(icon('CR400AF', 'CR400AF-S-2341', 'G1'), 'CR400AF-Z');
+});
+
+test('普通复兴号、金凤凰 BF-C 和检测车不被智能型规则误伤，特殊涂装优先', () => {
+  for (const model of ['CR400AF', 'CR400AF-A', 'CR400AF-B', 'CR400AF-G'])
+    assert.equal(icon(model), 'CR400AF', model);
+  for (const model of [
+    'CR400BF',
+    'CR400BF-A',
+    'CR400BF-B',
+    'CR400BF-G',
+    'CR400BF-C',
+    'CR400BF-J',
+    'CR400BF-J-0001',
+    'CR400BF-J-0003',
+  ])
+    assert.equal(icon(model), 'CR400BF', model);
+  assert.equal(icon('CR400BF-C', 'CR400BF-C-5162', 'G2456'), 'CR400BF-C-5162');
+  assert.equal(icon('CR400BF-GZ', 'CR400BF-Z-0524', 'G1'), 'CR400BF-Z-0524');
+  assert.equal(icon('CR400AF', 'CR400AWrong-X', 'G1'), 'CR400AF');
 });
 
 test('动感号只匹配 CRH380A 的 0251 至 0259，紧凑写法与封面共用车号边界', () => {
