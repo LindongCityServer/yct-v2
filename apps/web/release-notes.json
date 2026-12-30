@@ -3,6 +3,85 @@
   "historyCutoffSha": "f978651b1697436cf4a866334c06e9119a61457c",
   "releases": [
     {
+      "version": "2.34.7",
+      "releasedAt": "2026-12-30T17:53:40.582Z",
+      "sourceFingerprint": "eefda0cd3bddc89e91725f619c4d4ad2f076525ad6e7b0fc36253dc03986f094",
+      "themes": ["web", "admin", "content", "map", "transit"],
+      "changes": [
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "运营内容定时发布支持“提前显示入口”：到点前首页展示与正式卡片同款的“未发布”入口，不泄露标题、摘要、封面、正文、分类或标签；直接访问详情仅显示通用倒计时页"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "开启提前入口的运营内容到点后，首页、详情页与公开接口自动切换为正式内容；未开启的定时内容仍保持完全隐藏"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "后台物料草稿支持渲染预览与单条或批量通过、驳回，内容素材支持筛选、分批加载、大图预览与批量审核；批量驳回需填写统一理由，失败项逐条反馈且不影响其他记录"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "后台地点编辑支持维护上级地点与区域绑定、拦截循环归属，并对同名相近地点给出疑似重复提示；地图详情展示归属的子地点与所属区域"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "线路地图编辑器支持为站点绑定已有 POI 或随线路新建 POI 草稿，并可随线路同步保存、送审和发布；新建线路可从表单暂存后直接进入地图工作台"
+        },
+        {
+          "category": "feat",
+          "breaking": false,
+          "summary": "公交沿路走向按行驶方向选用站点绑定的出入口，站点 POI 的子出入口同样生效"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "沿路走向仅使用站点附近的可通行道路；无法接入或路网不通的区间在编辑器中以红色虚线标示并阻止保存，公交与客运规划不把直线回退段视为可达路线"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "运营内容到点后及时公开，首页、详情页与公开接口不再被缓存中的旧状态拖延"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "内容草稿按封面、正文和附件实际引用核对素材，代码片段中的路径不再误判；仍在待审核的素材可以暂存但不能发布"
+        },
+        {
+          "category": "perf",
+          "breaking": false,
+          "summary": "首页首屏优先展示本地已发布内容，较慢的旧站消息、强提醒和服务器状态不再阻塞首屏，数据到达后自动补齐；离线缓存写入也不再拖慢首次打开"
+        },
+        {
+          "category": "perf",
+          "breaking": false,
+          "summary": "线路编辑器分层加载线路、标记、底图与站点 POI，地图暂不可用时仍可进入工作台，失败项可分别重试；切换线路或离开页面会取消在途请求"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "运营消息的 IIIA 标签改为六档规范色阶，两位档取较高的一维，星号不改变配色"
+        },
+        {
+          "category": "style",
+          "breaking": false,
+          "summary": "按钮、工具栏与移动端操作栏统一加载反馈，防止重复点击并只显示一个进度指示；多条提示并存时各自保留消失计时"
+        },
+        {
+          "category": "fix",
+          "breaking": false,
+          "summary": "修复内容编辑器素材面板中图片库与封面相关图标显示为文字的问题"
+        }
+      ],
+      "bump": "patch"
+    },
+    {
       "version": "2.34.6",
       "releasedAt": "2026-12-29T14:24:49.739Z",
       "sourceFingerprint": "7c57d58a8d29b67177087b6a150ba8b1158f12f6bb71a4efe6898131703ff028",
