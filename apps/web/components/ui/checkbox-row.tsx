@@ -20,6 +20,8 @@ export interface CheckboxRowProps extends Omit<
   'type' | 'children'
 > {
   label: ReactNode;
+  /** 全选框部分选中；这是 DOM 属性，不是 HTML 属性。 */
+  indeterminate?: boolean;
   /** row -> .checkbox-row（默认）；material -> .material-checkbox-row（工作台字段）。 */
   variant?: CheckboxRowVariant;
   /** 行内前置图形（色块/图标）。 */
@@ -28,6 +30,7 @@ export interface CheckboxRowProps extends Omit<
 
 export function CheckboxRow({
   label,
+  indeterminate = false,
   variant = 'row',
   icon,
   className,
@@ -39,7 +42,13 @@ export function CheckboxRow({
         .filter(Boolean)
         .join(' ')}
     >
-      <input {...rest} type="checkbox" />
+      <input
+        {...rest}
+        type="checkbox"
+        ref={(input) => {
+          if (input) input.indeterminate = indeterminate;
+        }}
+      />
       {icon}
       <span>{label}</span>
     </label>

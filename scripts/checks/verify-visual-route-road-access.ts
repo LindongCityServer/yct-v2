@@ -12,6 +12,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { MapMarkerSnapshot } from '@yct/contracts';
 import {
+  buildBusEntranceIndex,
+  findBusEntrance,
+  getBusStopBindingIds,
+} from '../../apps/web/lib/transit-bus-entrance';
+import {
   buildVisualRoadGraph,
   resolveVisualRoute,
 } from '../../apps/web/lib/transit-line-visual-routing';
@@ -127,8 +132,168 @@ check('吸附半径内（59 格）仍沿道路解析', () => {
     resolution.coordinates.some((coordinate) => coordinate[0] === 59),
     '应包含道路上的接入点',
   );
-  assert.deepEqual(resolution.coordinates[0], stations[0]);
-  assert.deepEqual(resolution.coordinates.at(-1), stations[1]);
+  assert.deepEqual(resolution.coordinates, [
+    [59, -10],
+    [59, 10],
+  ]);
+});
+
+const road = buildGraph([
+  roadMarker('road', [
+    [0, 0],
+    [300, 0],
+  ]),
+]);
+check('公交、客运只经过投影，折线和步行换乘仍保留原始坐标', () => {
+  const controls: Coordinate[] = [
+    [0, 5],
+    [150, 60],
+    [300, -8],
+  ];
+  for (const mode of ['bus', 'coach'] as const) {
+    const result = resolveVisualRoute(controls, 'road', road, mode);
+    assert.deepEqual(result.coordinates, [
+      [0, 0],
+      [150, 0],
+      [300, 0],
+    ]);
+    assert.equal(result.unresolvedSegmentCount, 0);
+  }
+  assert.deepEqual(resolveVisualRoute(controls, 'straight', road).coordinates, controls);
+  assert.deepEqual(resolveVisualRoute(controls.slice(0, 2), 'road', road, 'walk').coordinates, [
+    [0, 5],
+    [0, 0],
+    [150, 0],
+    [150, 60],
+  ]);
+});
+
+check('中间站无可用投影时标出两段，不跳站或污染其他路段', () => {
+  const result = resolveVisualRoute(
+    [
+      [0, 5],
+      [75, 5],
+      [150, 61],
+      [225, 5],
+      [300, 5],
+    ],
+    'road',
+    road,
+  );
+  assert.deepEqual(result.missingAccessIndices, [2]);
+  assert.deepEqual(
+    result.segments.map((s) => s.resolved),
+    [true, false, false, true],
+  );
+  assert.deepEqual(result.coordinates, [
+    [0, 0],
+    [75, 0],
+    [150, 61],
+    [225, 0],
+    [300, 0],
+  ]);
+});
+
+check('单行道路口的共用投影允许顺向通过，逆向仍不可通行', () => {
+  const marker = roadMarker('one-way', [
+    [0, 0],
+    [150, 0],
+    [300, 0],
+  ]);
+  const graph = buildGraph([{ ...marker, spatial: { ...marker.spatial, direction: 'forward' } }]);
+  const controls: Coordinate[] = [
+    [0, 5],
+    [150, 5],
+    [300, 5],
+  ];
+  const result = resolveVisualRoute(controls, 'road', graph);
+  assert.equal(result.unresolvedSegmentCount, 0);
+  assert.deepEqual(result.coordinates, [
+    [0, 0],
+    [150, 0],
+    [300, 0],
+  ]);
+  assert.equal(resolveVisualRoute(controls.reverse(), 'road', graph).unresolvedSegmentCount, 2);
+});
+
+check('两条平行道路之间不能在中间站跨路拼接', () => {
+  const graph = buildGraph([
+    roadMarker('a', [
+      [0, 0],
+      [300, 0],
+    ]),
+    roadMarker('b', [
+      [0, 50],
+      [300, 50],
+    ]),
+  ]);
+  const result = resolveVisualRoute(
+    [
+      [0, 0],
+      [150, 25],
+      [300, 50],
+    ],
+    'road',
+    graph,
+  );
+  assert.equal(result.unresolvedSegmentCount, 0);
+  assert.equal(new Set(result.coordinates.map((p) => p[1])).size, 1);
+  assert.deepEqual(result.segments[0]?.coordinates.at(-1), result.segments[1]?.coordinates[0]);
+});
+
+check('优先匹配当前方向的出入口，经过其原坐标而非站中心；无绑定不猜测', () => {
+  const index = buildBusEntranceIndex([
+    {
+      id: 'east',
+      label: '东门',
+      categoryId: 'bus-stop',
+      geometry: { type: 'Point', coordinates: [150, 80] },
+    },
+    {
+      id: 'other',
+      parentMarkerId: 'east',
+      label: '便利店',
+      geometry: { type: 'Point', coordinates: [160, 80] },
+    },
+    {
+      id: 'gate',
+      parentMarkerId: 'east',
+      label: '站口',
+      iconFileName: 'way-in.png',
+      geometry: { type: 'Point', coordinates: [150, 8] },
+    },
+    { id: 'west', label: '出入口', geometry: { type: 'Point', coordinates: [130, 5] } },
+  ]);
+  const stop = {
+    stopLocationRefs: [
+      { markerId: 'east', label: '东门', scope: 'down' as const },
+      { markerId: 'west', label: '出入口', scope: 'up' as const },
+    ],
+  };
+  const center: Coordinate = [150, 80];
+  const entrance = findBusEntrance(index, getBusStopBindingIds(stop, 'forward'), center);
+  assert.deepEqual(entrance, [150, 8]);
+  assert.deepEqual(findBusEntrance(index, getBusStopBindingIds(stop, 'reverse'), center), [130, 5]);
+  assert.equal(findBusEntrance(index, ['unrelated'], center), undefined);
+  const points: Coordinate[] = [[0, 5], center, [300, 5]];
+  const entrances = new Map([[1, entrance!]]);
+  const result = resolveVisualRoute(points, 'road', road, 'bus', entrances);
+  assert.deepEqual(result.coordinates, [
+    [0, 0],
+    [150, 0],
+    [150, 8],
+    [150, 0],
+    [300, 0],
+  ]);
+  assert.equal(result.unresolvedSegmentCount, 0);
+  assert.deepEqual(
+    resolveVisualRoute(points, 'straight', road, 'bus', entrances).coordinates,
+    points,
+  );
+  assert.deepEqual(
+    resolveVisualRoute(points, 'road', road, 'coach', entrances).missingAccessIndices,
+    [1],
+  );
 });
 
 // 3. 刚好超出吸附半径（61 格）回退直线，避免把阈值改成“无限远”。

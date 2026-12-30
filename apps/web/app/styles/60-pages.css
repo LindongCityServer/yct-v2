@@ -2146,7 +2146,7 @@ button.material-studio-review-badge {
 }
 
 .material-studio-topbar-actions .icon-button:disabled {
-  cursor: progress;
+  cursor: not-allowed;
   opacity: 0.45;
 }
 

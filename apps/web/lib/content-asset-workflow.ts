@@ -220,6 +220,10 @@ export async function reviewContentAsset(input: {
   if (!record) {
     return notFound();
   }
+  // 同状态转换在领域层是幂等的，审核不能因此覆盖其他管理员的审核人和理由。
+  if (record.asset.status !== 'pending_review') {
+    return invalidTransition('该素材已不在待审核列表中。');
+  }
 
   const nextStatus: ContentAssetStatus = input.decision === 'approved' ? 'approved' : 'rejected';
   const transition = transitionContentAssetStatus(record.asset.status, nextStatus);
@@ -245,7 +249,7 @@ export async function reviewContentAsset(input: {
     });
   }
 
-  return { ok: true, record: updated };
+  return updated ? { ok: true, record: updated } : notFound();
 }
 
 function validateUploadedAsset(input: {

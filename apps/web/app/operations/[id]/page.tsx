@@ -14,7 +14,7 @@ import {
 import { TitleWithBreaks } from '../../../components/title-with-breaks';
 import { IiaRatingTag } from '../../../components/iia-rating-badge';
 import { appPath } from '../../../lib/app-paths';
-import { readOperationDetail } from '../../../lib/operations-content';
+import { readOperationEntry } from '../../../lib/operations-content';
 import { publicSiteUrl } from '../../../lib/public-api';
 import {
   createPageMetadata,
@@ -24,6 +24,7 @@ import {
   resolveRequestLocale,
   serializeJsonLd,
 } from '../../../lib/site-metadata';
+import { OperationReleaseGate } from '../../../components/operations-release-countdown';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,14 +32,14 @@ type OperationDetailPageProps = Readonly<{
   params: Promise<{ id: string }>;
 }>;
 
-const readOperationPageDetail = cache(readOperationDetail);
+const readOperationPageEntry = cache(readOperationEntry);
 
 export async function generateMetadata({ params }: OperationDetailPageProps): Promise<Metadata> {
   const { id } = await params;
   const locale = await resolveRequestLocale();
-  const { item } = await readOperationPageDetail(decodeSegment(id));
+  const { entry } = await readOperationPageEntry(decodeSegment(id));
 
-  if (!item) {
+  if (!entry) {
     return createPageMetadata({
       title: pageMetadata.operations.title[locale],
       description: pageMetadata.operations.description[locale],
@@ -47,6 +48,16 @@ export async function generateMetadata({ params }: OperationDetailPageProps): Pr
     });
   }
 
+  if (entry.kind === 'countdown') {
+    return createPageMetadata({
+      title: pageMetadata.operationsEarlyEntry.title[locale],
+      description: pageMetadata.operationsEarlyEntry.description[locale],
+      locale,
+      noIndex: true,
+    });
+  }
+
+  const item = entry.item;
   return {
     ...createPageMetadata({
       title: item.title,
@@ -66,12 +77,22 @@ export default async function OperationDetailPage({ params }: OperationDetailPag
   const { id } = await params;
   const decodedId = decodeSegment(id);
   const locale = await resolveRequestLocale();
-  const { item } = await readOperationPageDetail(decodedId);
+  const { entry, meta } = await readOperationPageEntry(decodedId);
 
-  if (!item) {
+  if (!entry) {
     notFound();
   }
 
+  if (entry.kind === 'countdown') {
+    // 倒计时分支只向客户端传入口 id 与发布时间，不渲染标题、摘要、封面、正文或 JSON-LD。
+    return (
+      <SecondaryShell title="运营信息" titleKey="page.operations">
+        <OperationReleaseGate entry={entry.earlyEntry} serverNow={meta.generatedAt} />
+      </SecondaryShell>
+    );
+  }
+
+  const item = entry.item;
   const headings = item.markdown.trim() ? extractMarkdownHeadings(item.markdown) : [];
 
   return (
@@ -128,13 +149,12 @@ export default async function OperationDetailPage({ params }: OperationDetailPag
         {item.coverColor || item.coverImageUrl || item.legacyImagePath ? (
           <div
             className="operation-detail-cover"
-            style={
-              item.coverColor
-                ? { backgroundColor: item.coverColor }
-                : item.coverImageUrl
-                  ? { backgroundImage: `url("${appPath(item.coverImageUrl)}")` }
-                  : undefined
-            }
+            style={{
+              backgroundColor: item.coverColor || undefined,
+              backgroundImage: item.coverImageUrl
+                ? `url("${appPath(item.coverImageUrl)}")`
+                : undefined,
+            }}
           >
             {item.coverImageUrl ? null : (
               <span className="material-symbols-outlined" aria-hidden="true">

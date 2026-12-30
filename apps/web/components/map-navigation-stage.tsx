@@ -4301,6 +4301,7 @@ function NavigationSimulationStage({
                   type="button"
                   className="map-navigation-live-banner-action is-primary"
                   disabled={liveReplanStatus === 'replanning'}
+                  aria-busy={liveReplanStatus === 'replanning' || undefined}
                   onClick={handleManualLiveReplan}
                 >
                   {t('map.navigation.live.replan')}

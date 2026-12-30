@@ -10,6 +10,7 @@ import type {
   YctEventType,
 } from '@yct/contracts';
 import type {
+  MaterialBatchReviewInput,
   MaterialDraftInput,
   MaterialExportRequestInput,
   MaterialPreviewRequestInput,
@@ -69,7 +70,7 @@ interface MaterialWorkflowSuccess {
   updated?: boolean;
 }
 
-interface MaterialWorkflowFailure {
+export interface MaterialWorkflowFailure {
   ok: false;
   status?: number;
   error?: string;
@@ -394,6 +395,63 @@ export async function reviewManualMaterialDraft(input: {
   return { ok: true, draft: nextDraft };
 }
 
+export interface MaterialBatchReviewFailureItem {
+  draftId: string;
+  message: string;
+}
+
+export interface MaterialBatchReviewResult {
+  ok: true;
+  decision: 'approved' | 'rejected';
+  reviewed: MaterialDraft[];
+  failed: MaterialBatchReviewFailureItem[];
+}
+
+/**
+ * 批量审核物料草稿。
+ *
+ * 逐条顺序复用 `reviewManualMaterialDraft`，因此状态校验、写入与 `MaterialDraftReviewed`
+ * 事件的口径和单条审核完全一致。单条草稿不存在或已不在待审核状态时只记入 `failed`，
+ * 不影响其余草稿继续审核；返回的 `reviewed` 按去重后的提交顺序排列。
+ */
+export async function reviewManualMaterialDrafts(
+  input: MaterialBatchReviewInput & { actorId: string },
+): Promise<MaterialBatchReviewResult> {
+  const reviewed: MaterialDraft[] = [];
+  const failed: MaterialBatchReviewFailureItem[] = [];
+  const seenDraftIds = new Set<string>();
+  for (const draftId of input.draftIds) {
+    if (seenDraftIds.has(draftId)) {
+      continue;
+    }
+    seenDraftIds.add(draftId);
+    try {
+      const result = await reviewManualMaterialDraft({
+        draftId,
+        actorId: input.actorId,
+        decision: input.decision,
+        reason: input.reason,
+      });
+      if (!result.ok) {
+        failed.push({ draftId, message: result.message ?? '物料草稿审核失败。' });
+        continue;
+      }
+      if (!result.draft) {
+        failed.push({ draftId, message: '物料草稿审核结果不可用。' });
+        continue;
+      }
+      reviewed.push(result.draft);
+    } catch (error) {
+      // 批量审核按草稿隔离失败：单条异常只报告该条，不中断整批。
+      failed.push({
+        draftId,
+        message: error instanceof Error ? error.message : '物料草稿审核失败。',
+      });
+    }
+  }
+  return { ok: true, decision: input.decision, reviewed, failed };
+}
+
 export async function prepareMaterialExport(input: {
   request: MaterialExportRequestInput;
   actorId: string;
@@ -614,6 +672,52 @@ export async function prepareMaterialPreview(input: {
       previewId,
       contentSummary,
     };
+  } catch (error) {
+    return invalidInput(error);
+  }
+}
+
+export type AdminMaterialDraftPreviewResult =
+  { ok: true; png: Buffer; widthPx: number; heightPx: number } | MaterialWorkflowFailure;
+
+/**
+ * 后台审核用的草稿预览图。
+ *
+ * 草稿可能引用尚未发布的模板版本，因此按 `publishedOnly: false` 解析模板；
+ * 这是管理员审核视图，不加用户水印、不写导出审计，也不发事件。
+ * 画布与字段仍按导出同一口径复核，避免审核时看到的图与用户最终导出的不一致。
+ */
+export async function prepareAdminMaterialDraftPreview(input: {
+  draftId: string;
+}): Promise<AdminMaterialDraftPreviewResult> {
+  const draft = await findMaterialDraft(input.draftId);
+  if (!draft) {
+    return notFound('物料草稿不存在。');
+  }
+  const template = await resolveTemplateVersion({
+    templateId: draft.templateId,
+    version: draft.templateVersion,
+    publishedOnly: false,
+  });
+  if (!template.ok) {
+    return template;
+  }
+  const canvasError = describeMaterialCanvasExportError({
+    templateId: draft.templateId,
+    defaultCanvas: template.template.defaultCanvas,
+    canvas: draft.canvas,
+    layout: draft.input.layout,
+  });
+  if (canvasError) {
+    return invalidInputMessage(canvasError);
+  }
+  try {
+    const rendered = await renderMaterialTemplateToPng({
+      template: template.template,
+      values: validateMaterialInput(template.template.fields, draft.input),
+      canvas: draft.canvas,
+    });
+    return { ok: true, png: rendered.png, widthPx: rendered.widthPx, heightPx: rendered.heightPx };
   } catch (error) {
     return invalidInput(error);
   }

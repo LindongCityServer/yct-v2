@@ -11,6 +11,7 @@ const contentCoverImageUrlSchema = z
 export const adminContentDraftSchema = contentRevisionDraftSchema.extend({
   excerpt: z.string().trim().max(500).optional(),
   showInBanner: z.boolean().default(false),
+  showEarlyEntry: z.boolean().default(false),
   bannerSortOrder: z.number().int().min(-9999).max(9999).optional(),
   customTags: z.array(z.string().trim().min(1).max(24)).max(16).optional(),
   iiiaRating: iiiaRatingSchema,

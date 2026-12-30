@@ -631,9 +631,12 @@
 
 /* 结构操作固定在面板底部，不随控制点列表滚动。 */
 .poi-visual-workspace .poi-visual-layer-panel,
-.transit-visual-workspace .poi-visual-layer-panel,
-.markdown-visual-workspace .poi-visual-layer-panel {
+.transit-visual-workspace .poi-visual-layer-panel {
   grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.markdown-visual-workspace .poi-visual-layer-panel {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .poi-visual-inspector {
@@ -3527,24 +3530,6 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-/* 移动端工具栏里的预览 / 源码分段切换：融进工具胶囊，不再套第二层底色。 */
-.markdown-view-switch {
-  margin: 0;
-}
-
-.editor-toolbar .markdown-view-switch > div {
-  min-height: 34px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.editor-toolbar .markdown-view-switch button {
-  padding: 0 var(--yct-space-3);
-  font-size: var(--yct-font-size-12);
-  white-space: nowrap;
-}
-
 .markdown-canvas-source-heading {
   display: flex;
   align-items: baseline;
@@ -3643,6 +3628,17 @@
 
 .markdown-visual-header:hover {
   outline-color: color-mix(in srgb, var(--yct-color-primary) 35%, transparent);
+}
+
+.markdown-add-cover {
+  justify-self: start;
+}
+
+.markdown-inline-cover-editor,
+.markdown-inline-cover-editor .material-field,
+.markdown-cover-picker-actions .material-field {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .markdown-visual-header.is-active {
@@ -4041,34 +4037,6 @@
   color: var(--yct-color-text-muted);
 }
 
-.markdown-add-block-label {
-  width: 100%;
-  color: var(--yct-color-text-muted);
-  font-size: var(--yct-font-size-11);
-  font-weight: 650;
-}
-
-.markdown-add-block-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  width: 100%;
-}
-
-.markdown-add-block-bar .icon-action-button {
-  width: var(--yct-control-height-sm);
-  height: var(--yct-control-height-sm);
-  background: transparent;
-}
-
-.markdown-add-block-bar .icon-action-button:hover {
-  background: var(--yct-color-surface-muted);
-}
-
-.markdown-add-block-bar .material-symbols-outlined {
-  font-size: var(--yct-font-size-18);
-}
-
 .markdown-outline-tree .poi-visual-layer-group {
   justify-content: flex-start;
 }
@@ -4134,23 +4102,41 @@
   background: var(--yct-color-surface-muted);
 }
 
-/* 素材区：检查器宽度有限，按缩略图 + 信息 + 图标操作三列排布。 */
-.markdown-asset-heading-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--yct-space-1);
-  color: var(--yct-color-text-muted);
-  font-size: var(--yct-font-size-11);
-  font-variant-numeric: tabular-nums;
+/* 本文关联和全库共用素材弹窗。 */
+.markdown-asset-section,
+.markdown-asset-list {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.markdown-asset-heading-actions .icon-action-button {
-  width: 28px;
-  height: var(--yct-chip-height);
+.markdown-asset-missing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--yct-space-1);
+  overflow-wrap: anywhere;
+}
+
+.markdown-asset-filters .segmented-control {
+  margin: 0;
+  min-width: 0;
+}
+
+.markdown-asset-filters .segmented-control > div {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.markdown-asset-section .markdown-asset-warning {
+  color: var(--yct-color-error);
+  overflow-wrap: anywhere;
 }
 
 .markdown-asset-upload {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: var(--yct-space-2);
 }
 
@@ -4213,11 +4199,9 @@
 }
 
 .markdown-asset-info small {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--yct-color-text-muted);
   font-size: var(--yct-font-size-11);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .markdown-asset-actions {
@@ -4333,11 +4317,6 @@
     padding: calc(var(--editor-top-inset) + 72px) var(--yct-space-3) calc(var(--yct-space-3) + 72px);
   }
 
-  .editor-toolbar .markdown-view-switch button {
-    min-width: 64px;
-    min-height: var(--yct-tap-target-min);
-  }
-
   .markdown-visual-canvas.is-mode-split .markdown-canvas-source {
     display: none;
   }
@@ -4356,9 +4335,24 @@
     font-size: var(--yct-font-size-30);
   }
 
-  .markdown-add-block-bar .icon-action-button {
-    width: var(--yct-tap-target-min);
-    height: var(--yct-tap-target-min);
+  .markdown-asset-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .markdown-asset-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .markdown-asset-filters .segmented-control > div {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .markdown-asset-filters .segmented-control button {
+    white-space: normal;
+    min-width: 0;
   }
 
   .markdown-editor-dialog {
@@ -4377,19 +4371,18 @@
     height: var(--yct-tap-target-min);
   }
 
-  .markdown-visual-workspace .poi-visual-layer-footer button,
   .markdown-visual-workspace .poi-visual-inspector-actions button,
   .markdown-visual-workspace .poi-visual-coordinate-panel-body .secondary-action-button,
   .markdown-visual-workspace .admin-cover-color-picker button,
   .markdown-visual-workspace .poi-visual-panel-heading .transit-visual-segmented button,
   .markdown-visual-workspace .markdown-inspector-field .segmented-control button,
-  .markdown-visual-workspace .markdown-asset-actions .icon-action-button,
-  .markdown-visual-workspace .markdown-asset-heading-actions .icon-action-button {
+  .markdown-editor-dialog .markdown-asset-actions .icon-action-button,
+  .markdown-editor-dialog .markdown-asset-filters .icon-action-button {
     min-height: var(--yct-tap-target-min);
   }
 
-  .markdown-visual-workspace .markdown-asset-actions .icon-action-button,
-  .markdown-visual-workspace .markdown-asset-heading-actions .icon-action-button,
+  .markdown-editor-dialog .markdown-asset-actions .icon-action-button,
+  .markdown-editor-dialog .markdown-asset-filters .icon-action-button,
   .markdown-visual-workspace .editor-inspector-entry {
     width: var(--yct-tap-target-min);
     height: var(--yct-tap-target-min);
@@ -4416,14 +4409,6 @@
     .markdown-canvas-preview {
     padding-right: calc(var(--yct-mobile-action-rail-width) + var(--yct-space-3));
   }
-}
-
-.secondary-action-button[aria-busy='true']:disabled {
-  cursor: default;
-}
-
-.secondary-action-button[aria-busy='true'] .material-symbols-outlined {
-  animation: route-plan-loading-spin var(--yct-motion-duration-spinner) linear infinite;
 }
 
 .secondary-action-button[aria-disabled='true'] {

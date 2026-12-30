@@ -22,7 +22,8 @@ export default async function SearchPage({
   return (
     <SecondaryShell title="搜索" titleKey="page.search">
       <SearchPageClient
-        feed={feed}
+        // 搜索只使用当前已公开内容；提前入口仅属于首页预告，不进入搜索 RSC payload。
+        feed={{ meta: feed.meta, items: feed.items }}
         initialQuery={initialQuery}
         serviceGroups={serviceGroups.items}
       />

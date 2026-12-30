@@ -9,6 +9,7 @@ export interface EditorToolbarOverflowItem {
   /** 右下角叠加的小标记图标，例如「更多」省略号。 */
   badgeIcon?: string;
   disabled?: boolean;
+  busy?: boolean;
   icon: string;
   id: string;
   label: string;
@@ -132,7 +133,8 @@ export function EditorToolbarOverflowMenu({
                     <button
                       aria-pressed={item.active}
                       className={item.active ? 'is-active' : ''}
-                      disabled={item.disabled}
+                      disabled={item.disabled || item.busy}
+                      aria-busy={item.busy || undefined}
                       key={item.id}
                       role="menuitem"
                       type="button"

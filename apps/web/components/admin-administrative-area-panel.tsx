@@ -9,6 +9,7 @@ import {
 } from '../lib/administrative-area-form';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { AdminRefreshButton } from './admin-refresh-button';
 import { ButtonLink } from './ui/button';
 
@@ -21,7 +22,8 @@ export function AdminAdministrativeAreaPanel({
 }: Readonly<{ initialAreaId?: string }> = {}) {
   const [areas, setAreas] = useState<AdministrativeArea[]>([]);
   const [status, setStatus] = useState('正在读取行政区划');
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const busy = busyAction !== null;
   const highlightedAreaRef = useRef<HTMLElement | null>(null);
 
   const load = async () => {
@@ -57,7 +59,7 @@ export function AdminAdministrativeAreaPanel({
     area: AdministrativeArea,
     action: 'publish' | 'archive' | 'restore',
   ) => {
-    setBusy(true);
+    setBusyAction(`${action}:${area.id}`);
     try {
       const response = await fetch(
         appPath(`/api/admin/map/administrative-areas/${encodeURIComponent(area.id)}/status`),
@@ -68,7 +70,10 @@ export function AdminAdministrativeAreaPanel({
         },
       );
       const data = (await response.json()) as { message?: string };
-      setStatus(response.ok ? '行政区划状态已更新' : (data.message ?? '状态更新失败'));
+      publishToastRequested({
+        message: response.ok ? '行政区划状态已更新' : (data.message ?? '状态更新失败'),
+        tone: response.ok ? 'success' : 'error',
+      });
       if (response.ok) {
         publishAdminDataChanged({
           resource: 'administrative-areas',
@@ -78,9 +83,9 @@ export function AdminAdministrativeAreaPanel({
         await load();
       }
     } catch {
-      setStatus('行政区划状态更新失败，请检查网络后重试');
+      publishToastRequested({ message: '行政区划状态更新失败，请检查网络后重试', tone: 'error' });
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -135,6 +140,7 @@ export function AdminAdministrativeAreaPanel({
                   <button
                     type="button"
                     onClick={() => void changeStatus(area, 'publish')}
+                    aria-busy={busyAction === `publish:${area.id}`}
                     disabled={busy}
                   >
                     发布
@@ -144,6 +150,7 @@ export function AdminAdministrativeAreaPanel({
                   <button
                     type="button"
                     onClick={() => void changeStatus(area, 'restore')}
+                    aria-busy={busyAction === `restore:${area.id}`}
                     disabled={busy}
                   >
                     恢复草稿
@@ -152,6 +159,7 @@ export function AdminAdministrativeAreaPanel({
                   <button
                     type="button"
                     onClick={() => void changeStatus(area, 'archive')}
+                    aria-busy={busyAction === `archive:${area.id}`}
                     disabled={busy}
                   >
                     归档

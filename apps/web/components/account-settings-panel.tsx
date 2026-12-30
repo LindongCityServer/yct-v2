@@ -2149,7 +2149,8 @@ function AccountAuthPanel({
                 variant="primary"
                 type="submit"
                 icon="key"
-                disabled={tokenLoginSubmitting || !tokenLoginValue.trim()}
+                loading={tokenLoginSubmitting}
+                disabled={!tokenLoginValue.trim()}
               >
                 {tokenLoginSubmitting
                   ? t('account.auth.localAdminTokenSubmitting')

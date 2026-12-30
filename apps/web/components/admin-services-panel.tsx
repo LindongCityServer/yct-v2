@@ -5,6 +5,7 @@ import { requestConfirmation } from '../lib/client-dialog-events';
 import { useEffect, useMemo, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { AdminRefreshButton } from './admin-refresh-button';
 import { MaterialSymbol } from './material-symbol';
 import { SegmentedControl, SegmentedTabs } from './ui/segmented-control';
@@ -68,7 +69,8 @@ const emptyEditorState: ServiceEntryEditorState = {
 export function AdminServicesPanel() {
   const [entries, setEntries] = useState<AdminServiceEntry[]>([]);
   const [statusText, setStatusText] = useState('正在读取服务入口');
-  const [isBusy, setIsBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const isBusy = busyAction !== null;
   const [categoryFilter, setCategoryFilter] = useState<ServiceCategoryFilter>('all');
   const [statusFilter, setStatusFilter] = useState<ServiceStatusFilter>('all');
   const [query, setQuery] = useState('');
@@ -78,16 +80,20 @@ export function AdminServicesPanel() {
   const [editorError, setEditorError] = useState('');
 
   const loadEntries = async () => {
-    const response = await fetch(appPath('/api/admin/services/entries'), { cache: 'no-store' });
-    const data = (await response.json()) as { items?: AdminServiceEntry[]; message?: string };
-    if (!response.ok) {
-      setStatusText(data.message ?? '服务入口后台暂不可用');
-      return;
-    }
+    try {
+      const response = await fetch(appPath('/api/admin/services/entries'), { cache: 'no-store' });
+      const data = (await response.json()) as { items?: AdminServiceEntry[]; message?: string };
+      if (!response.ok) {
+        setStatusText(data.message ?? '服务入口后台暂不可用');
+        return;
+      }
 
-    const items = data.items ?? [];
-    setEntries(items);
-    setStatusText(items.length ? `已读取 ${items.length} 个服务入口` : '暂无服务入口');
+      const items = data.items ?? [];
+      setEntries(items);
+      setStatusText(items.length ? `已读取 ${items.length} 个服务入口` : '暂无服务入口');
+    } catch {
+      setStatusText('服务入口读取失败，请检查网络后重试。');
+    }
   };
 
   useEffect(() => {
@@ -212,7 +218,7 @@ export function AdminServicesPanel() {
       return;
     }
 
-    setIsBusy(true);
+    setBusyAction('save');
     try {
       const assetResponse = await fetch(appPath('/api/admin/material-symbols/assets'), {
         method: 'POST',
@@ -247,7 +253,10 @@ export function AdminServicesPanel() {
         return;
       }
 
-      setStatusText(editingEntry ? '服务入口已更新。' : '服务入口草稿已创建。');
+      publishToastRequested({
+        message: editingEntry ? '服务入口已更新。' : '服务入口草稿已创建。',
+        tone: 'success',
+      });
       closeEditor();
       publishAdminDataChanged({
         resource: 'services',
@@ -255,8 +264,10 @@ export function AdminServicesPanel() {
         occurredAt: new Date().toISOString(),
       });
       await loadEntries();
+    } catch {
+      setEditorError('服务入口保存失败，请检查网络后重试。');
     } finally {
-      setIsBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -264,7 +275,7 @@ export function AdminServicesPanel() {
     entryId: string,
     action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive',
   ) => {
-    setIsBusy(true);
+    setBusyAction(`${action}:${entryId}`);
     try {
       const endpoint =
         action === 'submit'
@@ -287,24 +298,29 @@ export function AdminServicesPanel() {
       });
       const data = (await response.json()) as { message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? '操作失败');
+        publishToastRequested({ message: data.message ?? '操作失败', tone: 'error' });
         return;
       }
 
-      setStatusText(action === 'archive' ? '服务入口已移除出公开列表。' : '服务入口状态已更新。');
+      publishToastRequested({
+        message: action === 'archive' ? '服务入口已移除出公开列表。' : '服务入口状态已更新。',
+        tone: 'success',
+      });
       publishAdminDataChanged({
         resource: 'services',
         reason: action === 'archive' ? 'record_archived' : 'status_changed',
         occurredAt: new Date().toISOString(),
       });
       await loadEntries();
+    } catch {
+      publishToastRequested({ message: '服务入口状态更新失败，请检查网络后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction(null);
     }
   };
 
   const deleteEntry = async (entry: AdminServiceEntry) => {
-    setIsBusy(true);
+    setBusyAction(`delete:${entry.id}`);
     try {
       const deleteDirectly = isDefaultEntry(entry) || entry.status !== 'published';
       const response = !deleteDirectly
@@ -321,25 +337,28 @@ export function AdminServicesPanel() {
           });
       const data = (await response.json()) as { message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? '移除服务入口失败');
+        publishToastRequested({ message: data.message ?? '移除服务入口失败', tone: 'error' });
         return;
       }
 
-      setStatusText(
-        isDefaultEntry(entry)
+      publishToastRequested({
+        message: isDefaultEntry(entry)
           ? '系统默认入口已删除，并保留本地覆盖记录。'
           : entry.status === 'published'
             ? '服务入口已从公开列表移除。'
             : '服务入口已删除。',
-      );
+        tone: 'success',
+      });
       publishAdminDataChanged({
         resource: 'services',
         reason: 'record_archived',
         occurredAt: new Date().toISOString(),
       });
       await loadEntries();
+    } catch {
+      publishToastRequested({ message: '移除服务入口失败，请检查网络后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -460,6 +479,7 @@ export function AdminServicesPanel() {
                     <button
                       type="button"
                       disabled={isBusy || entry.status !== 'draft'}
+                      aria-busy={busyAction === `submit:${entry.id}`}
                       onClick={() => void runAction(entry.id, 'submit')}
                     >
                       提交
@@ -467,6 +487,7 @@ export function AdminServicesPanel() {
                     <button
                       type="button"
                       disabled={isBusy || entry.status !== 'pending_review'}
+                      aria-busy={busyAction === `approve:${entry.id}`}
                       onClick={() => void runAction(entry.id, 'approve')}
                     >
                       通过
@@ -474,6 +495,7 @@ export function AdminServicesPanel() {
                     <button
                       type="button"
                       disabled={isBusy || entry.status !== 'pending_review'}
+                      aria-busy={busyAction === `reject:${entry.id}`}
                       onClick={() => void runAction(entry.id, 'reject')}
                     >
                       驳回
@@ -481,6 +503,7 @@ export function AdminServicesPanel() {
                     <button
                       type="button"
                       disabled={isBusy || entry.status !== 'approved'}
+                      aria-busy={busyAction === `publish:${entry.id}`}
                       onClick={() => void runAction(entry.id, 'publish')}
                     >
                       发布
@@ -490,6 +513,7 @@ export function AdminServicesPanel() {
                 <button
                   type="button"
                   disabled={isBusy || entry.status === 'archived'}
+                  aria-busy={busyAction === `delete:${entry.id}`}
                   onClick={async () => {
                     if (
                       !(await requestConfirmation(
@@ -633,7 +657,7 @@ export function AdminServicesPanel() {
             <button type="button" onClick={closeEditor} disabled={isBusy}>
               取消
             </button>
-            <button type="submit" disabled={isBusy}>
+            <button type="submit" disabled={isBusy} aria-busy={busyAction === 'save'}>
               {editingEntry ? '保存修改' : '创建草稿'}
             </button>
           </div>

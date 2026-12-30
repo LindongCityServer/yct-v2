@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import type { TransitDataRevision, TransitDataRevisionStatus } from '@yct/contracts';
 import type { LegacyTransitSnapshot } from './legacy-transit';
-import { readRuntimeConfig } from './runtime-config';
+import { createTransitPoiStore } from './transit-poi-transaction';
 
 interface TransitDataStoreSnapshot {
   version: 1;
@@ -12,13 +10,15 @@ interface TransitDataStoreSnapshot {
 
 const datasetId = 'default-transit';
 
-const emptySnapshot: TransitDataStoreSnapshot = {
-  version: 1,
-  revisions: [],
-};
+const store = createTransitPoiStore<TransitDataStoreSnapshot>('transit', (source) => {
+  if (source === null) return { version: 1, revisions: [] };
+  const parsed = JSON.parse(source) as TransitDataStoreSnapshot;
+  if (!Array.isArray(parsed.revisions)) throw new Error('交通数据仓储格式错误。');
+  return { version: 1, revisions: parsed.revisions };
+});
 
 export async function listTransitDataRevisions(): Promise<TransitDataRevision[]> {
-  const snapshot = await readSnapshot();
+  const snapshot = await store.read();
   return [...snapshot.revisions].sort((left, right) =>
     right.importedAt.localeCompare(left.importedAt),
   );
@@ -41,7 +41,6 @@ export async function createTransitDataRevision(input: {
   actorId: string;
   validation: TransitDataRevision['validation'];
 }): Promise<TransitDataRevision> {
-  const storeSnapshot = await readSnapshot();
   const now = new Date().toISOString();
   const revision: TransitDataRevision = {
     revisionId: `transit_revision_${randomUUID()}`,
@@ -60,48 +59,42 @@ export async function createTransitDataRevision(input: {
     importedAt: now,
   };
 
-  await writeSnapshot({
-    ...storeSnapshot,
-    revisions: [revision, ...storeSnapshot.revisions],
-  });
-  return revision;
+  return store.update((snapshot) => ({
+    next: { ...snapshot, revisions: [revision, ...snapshot.revisions] },
+    result: revision,
+  }));
 }
 
 export async function updateTransitDataRevision(
   revisionId: string,
   updater: (revision: TransitDataRevision) => TransitDataRevision,
 ): Promise<TransitDataRevision | undefined> {
-  const snapshot = await readSnapshot();
-  const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
-  if (!existing) {
-    return undefined;
-  }
-
-  const updated = updater(existing);
-  await writeSnapshot({
-    ...snapshot,
-    revisions: snapshot.revisions.map((revision) =>
-      revision.revisionId === revisionId ? updated : revision,
-    ),
+  return store.update((snapshot) => {
+    const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
+    if (!existing) return { result: undefined };
+    const updated = updater(existing);
+    return {
+      next: {
+        ...snapshot,
+        revisions: snapshot.revisions.map((revision) =>
+          revision.revisionId === revisionId ? updated : revision,
+        ),
+      },
+      result: updated,
+    };
   });
-  return updated;
 }
 
 export async function publishTransitDataRevisionAtomically(
   revisionId: string,
   updater: (revision: TransitDataRevision) => TransitDataRevision,
 ): Promise<TransitDataRevision | undefined> {
-  const snapshot = await readSnapshot();
-  const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
-  if (!existing) {
-    return undefined;
-  }
-
-  const updated = updater(existing);
-  const supersededAt = updated.publishedAt ?? new Date().toISOString();
-  await writeSnapshot({
-    ...snapshot,
-    revisions: snapshot.revisions.map((revision) => {
+  return store.update((snapshot) => {
+    const existing = snapshot.revisions.find((revision) => revision.revisionId === revisionId);
+    if (!existing) return { result: undefined };
+    const updated = updater(existing);
+    const supersededAt = updated.publishedAt ?? new Date().toISOString();
+    const revisions = snapshot.revisions.map((revision) => {
       if (revision.revisionId === revisionId) {
         return updated;
       }
@@ -111,9 +104,9 @@ export async function publishTransitDataRevisionAtomically(
       }
 
       return revision;
-    }),
+    });
+    return { next: { ...snapshot, revisions }, result: updated };
   });
-  return updated;
 }
 
 export function withTransitDataRevisionStatus(
@@ -126,32 +119,4 @@ export function withTransitDataRevisionStatus(
     ...patch,
     status,
   };
-}
-
-async function readSnapshot(): Promise<TransitDataStoreSnapshot> {
-  const storePath = resolveStorePath();
-
-  try {
-    const source = await readFile(storePath, 'utf8');
-    const parsed = JSON.parse(source) as TransitDataStoreSnapshot;
-    return {
-      version: 1,
-      revisions: Array.isArray(parsed.revisions) ? parsed.revisions : [],
-    };
-  } catch {
-    return emptySnapshot;
-  }
-}
-
-async function writeSnapshot(snapshot: TransitDataStoreSnapshot): Promise<void> {
-  const storePath = resolveStorePath();
-  await mkdir(path.dirname(storePath), { recursive: true });
-  await writeFile(storePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
-}
-
-function resolveStorePath(): string {
-  const config = readRuntimeConfig();
-  return path.isAbsolute(config.transitDataStorePath)
-    ? config.transitDataStorePath
-    : path.join(/*turbopackIgnore: true*/ process.cwd(), config.transitDataStorePath);
 }

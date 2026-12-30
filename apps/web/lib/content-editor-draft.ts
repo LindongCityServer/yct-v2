@@ -21,6 +21,7 @@ export function createContentEditorDraft(record: AdminContentRecord): ContentEdi
     metadata: {
       excerpt: record.metadata.excerpt,
       showInBanner: record.metadata.showInBanner,
+      showEarlyEntry: record.metadata.showEarlyEntry ?? false,
       bannerSortOrder: record.metadata.bannerSortOrder,
       customTags: record.metadata.customTags ? [...record.metadata.customTags] : undefined,
       iiiaRating: record.metadata.iiiaRating,
@@ -43,6 +44,7 @@ export function toContentDraftPayload(draft: ContentEditorDraft) {
     scheduledAt: draft.scheduledAt,
     excerpt: draft.metadata.excerpt?.trim() || undefined,
     showInBanner: draft.metadata.showInBanner,
+    showEarlyEntry: draft.metadata.showEarlyEntry ?? false,
     bannerSortOrder: draft.metadata.bannerSortOrder,
     customTags: draft.metadata.customTags,
     iiiaRating: draft.metadata.iiiaRating,

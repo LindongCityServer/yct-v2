@@ -33,10 +33,19 @@ export async function GET(request: Request, { params }: OperationDetailRouteProp
       message: response.meta.message ?? '内容不存在或当前未公开。',
       meta,
       status: 404,
+      cacheSeconds: 0,
+      staleWhileRevalidateSeconds: 0,
     });
   }
 
-  return createPublicJsonResponse({ data: item, meta });
+  return createPublicJsonResponse(
+    { data: item, meta },
+    {
+      // 发布前返回 404、到点后返回正式内容，必须逐次校验，不能缓存旧状态。
+      cacheSeconds: 0,
+      staleWhileRevalidateSeconds: 0,
+    },
+  );
 }
 
 export function OPTIONS() {

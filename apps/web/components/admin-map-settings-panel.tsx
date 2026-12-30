@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { MapSpatialProfile } from '@yct/contracts';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { AdminRefreshButton } from './admin-refresh-button';
 import { Button } from './ui/button';
 
@@ -34,6 +35,7 @@ export function AdminMapSettingsPanel() {
   const [draft, setDraft] = useState<MapSpatialProfileDraft | null>(null);
   const [status, setStatus] = useState('正在读取地图空间设置');
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const load = async () => {
     try {
@@ -50,6 +52,7 @@ export function AdminMapSettingsPanel() {
       setProfile(data.profile);
       setDraft(profileToDraft(data.profile));
       setStatus('地图空间设置已读取');
+      setSaveError('');
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '地图空间设置读取失败');
     }
@@ -65,7 +68,7 @@ export function AdminMapSettingsPanel() {
       return;
     }
     setBusy(true);
-    setStatus('正在保存地图空间设置');
+    setSaveError('');
     try {
       const response = await fetch(appPath('/api/admin/map/spatial-profile'), {
         method: 'PUT',
@@ -106,19 +109,19 @@ export function AdminMapSettingsPanel() {
         message?: string;
       };
       if (!response.ok || !data.profile) {
-        setStatus(data.message ?? '地图空间设置保存失败');
+        setSaveError(data.message ?? '地图空间设置保存失败');
         return;
       }
       setProfile(data.profile);
       setDraft(profileToDraft(data.profile));
-      setStatus('地图空间设置已保存');
+      publishToastRequested({ message: '地图空间设置已保存', tone: 'success' });
       publishAdminDataChanged({
         resource: 'map-settings',
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : '地图空间设置保存失败');
+      setSaveError(error instanceof Error ? error.message : '地图空间设置保存失败');
     } finally {
       setBusy(false);
     }
@@ -130,7 +133,7 @@ export function AdminMapSettingsPanel() {
         <h1 id="map-settings-title">地图设置</h1>
         <div className="admin-content-actions">
           <span className="muted" role="status">
-            {status}
+            {busy ? '正在保存地图空间设置' : status}
           </span>
           <AdminRefreshButton
             disabled={busy}
@@ -426,6 +429,7 @@ export function AdminMapSettingsPanel() {
             <Button type="submit" variant="primary" icon="save" loading={busy}>
               保存地图设置
             </Button>
+            {saveError ? <span role="alert">{saveError}</span> : null}
           </div>
         </form>
       ) : null}

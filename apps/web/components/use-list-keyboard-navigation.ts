@@ -38,7 +38,7 @@ export function useListKeyboardNavigation({
       }
 
       // 弹窗（批量确认、详情等）打开时，列表快捷键让位给弹窗内的交互。
-      if (document.querySelector('.modal-backdrop')) {
+      if (document.querySelector('.modal-backdrop, dialog[open]')) {
         return;
       }
 
@@ -91,7 +91,7 @@ export function useListKeyboardNavigation({
         return;
       }
 
-      if (event.key === 'Enter') {
+      if (event.key === 'Enter' && !items[currentIndex]?.querySelector('button:focus, a:focus')) {
         const openTarget = items[currentIndex]?.querySelector<HTMLElement>('[data-keyboard-open]');
         if (!openTarget) {
           return;
@@ -102,9 +102,8 @@ export function useListKeyboardNavigation({
       }
 
       if (event.key === ' ' && event.shiftKey) {
-        const selectTarget = items[currentIndex]?.querySelector<HTMLElement>(
-          '[data-keyboard-select]',
-        );
+        const selectTarget =
+          items[currentIndex]?.querySelector<HTMLElement>('[data-keyboard-select]');
         if (!selectTarget) {
           return;
         }

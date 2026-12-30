@@ -886,6 +886,8 @@ body .material-symbols-outlined {
 }
 
 .iia-rating-badge {
+  /* 默认值对应 4 级（规范页 --c4）；具体档位由 data-iiia-level 覆盖。 */
+  --iia-rating-accent: #8e61e5;
   display: inline-flex;
   align-items: center;
   align-self: center;
@@ -893,10 +895,10 @@ body .material-symbols-outlined {
   min-height: 20px;
   width: fit-content;
   padding: 0 7px;
-  border: 1px solid color-mix(in srgb, #8e61e5 52%, var(--yct-color-border));
+  border: 1px solid color-mix(in srgb, var(--iia-rating-accent) 60%, var(--yct-color-border));
   border-radius: var(--yct-radius-pill);
-  background: color-mix(in srgb, #8e61e5 11%, var(--yct-color-surface-panel));
-  color: var(--yct-color-text-secondary);
+  background: color-mix(in srgb, var(--iia-rating-accent) 14%, var(--yct-color-surface-panel));
+  color: color-mix(in srgb, var(--iia-rating-accent) 48%, var(--yct-color-text));
   font-size: 11px;
   font-weight: 700;
   line-height: 1.45;
@@ -906,24 +908,53 @@ body .material-symbols-outlined {
   white-space: nowrap;
 }
 
+/*
+ * IIIA 1.1 六档色阶，与规范页 --c0..--c5 一致：
+ * 一位档取该数字，两位档取「主旨思路 / 实现过程」中较高的一维（与 getIiiaLevel 对齐）。
+ * 文本色只混入 48% 档位色，保证浅色 / 深色主题下小字号仍然清晰。
+ */
+.iia-rating-badge[data-iiia-level='0'] {
+  --iia-rating-accent: #fbb47e;
+}
+
+.iia-rating-badge[data-iiia-level='1'] {
+  --iia-rating-accent: #d39390;
+}
+
+.iia-rating-badge[data-iiia-level='2'] {
+  --iia-rating-accent: #b660a8;
+}
+
+.iia-rating-badge[data-iiia-level='3'] {
+  --iia-rating-accent: #b84ccc;
+}
+
+.iia-rating-badge[data-iiia-level='4'] {
+  --iia-rating-accent: #8e61e5;
+}
+
+.iia-rating-badge[data-iiia-level='5'] {
+  --iia-rating-accent: #4d6bfe;
+}
+
 .site-legal .iia-rating-badge,
 .map-legal .iia-rating-badge,
 .map-navigation-legal .iia-rating-badge {
-  color: var(--yct-color-text-secondary);
+  color: color-mix(in srgb, var(--iia-rating-accent) 48%, var(--yct-color-text));
   text-decoration: none;
 }
 
 .site-legal .iia-rating-badge:hover,
 .map-legal .iia-rating-badge:hover,
 .map-navigation-legal .iia-rating-badge:hover {
-  border-color: #8e61e5;
+  border-color: var(--iia-rating-accent);
   color: var(--yct-color-text);
 }
 
 .site-legal .iia-rating-badge:focus-visible,
 .map-legal .iia-rating-badge:focus-visible,
 .map-navigation-legal .iia-rating-badge:focus-visible {
-  outline: 2px solid #8e61e5;
+  outline: 2px solid var(--iia-rating-accent);
   outline-offset: 2px;
 }
 

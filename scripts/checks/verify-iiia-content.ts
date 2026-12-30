@@ -3,22 +3,25 @@
  *
  * 覆盖：
  * - IIIA 1.1 合法档位（含两位档与 AI 主题星号）及输入归一化；
+ * - 标签配色级别按规范取较高一维，并覆盖组件与 CSS 的六档色阶；
  * - 后台草稿 schema 允许省略该字段，并拒绝非法档位；
  * - 编辑器草稿与保存 payload 的双向映射保留/清空该字段。
  *
  * 运行：pnpm operations:iiia:check
  */
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
   IIIA_BASE_RATINGS,
+  IIIA_LEVELS,
   IIIA_RATINGS,
   buildIiiaRating,
   describeIiiaRating,
   getIiiaBaseRating,
+  getIiiaLevel,
   isIiiaAiTheme,
   normalizeIiiaRating,
 } from '../../packages/contracts/src';
@@ -69,6 +72,50 @@ test('档位文案与星号拆分', () => {
   assert.equal(isIiiaAiTheme('IIIA4'), false);
   assert.equal(buildIiiaRating('IIIA13', true), 'IIIA13*');
   assert.equal(buildIiiaRating('', true), undefined);
+});
+
+test('配色级别按规范取较高一维，星号不改变级别', () => {
+  assert.deepEqual([...IIIA_LEVELS], [0, 1, 2, 3, 4, 5]);
+  assert.equal(getIiiaLevel('IIIA0'), 0);
+  assert.equal(getIiiaLevel('IIIA1'), 1);
+  assert.equal(getIiiaLevel('IIIA3'), 3);
+  assert.equal(getIiiaLevel('IIIA4'), 4);
+  assert.equal(getIiiaLevel('IIIA5'), 5);
+  // 两位档取主旨思路 / 实现过程中较大的一维，与 IIIA 规范页取色一致。
+  assert.equal(getIiiaLevel('IIIA20'), 2);
+  assert.equal(getIiiaLevel('IIIA24'), 4);
+  assert.equal(getIiiaLevel('IIIA24*'), 4);
+  assert.equal(getIiiaLevel('IIIA05'), 5);
+  assert.equal(getIiiaLevel('IIIA13*'), 3);
+  assert.equal(getIiiaLevel('IIIA52'), 5);
+  for (const rating of IIIA_RATINGS) {
+    assert.ok(IIIA_LEVELS.includes(getIiiaLevel(rating)), rating);
+  }
+});
+
+test('IIIA 标签组件与样式覆盖六档配色', async () => {
+  const badgeSource = await readFile(
+    path.join(process.cwd(), 'apps/web/components/iia-rating-badge.tsx'),
+    'utf8',
+  );
+  assert.equal(badgeSource.match(/data-iiia-level=\{getIiiaLevel\(rating\)\}/g)?.length, 2);
+
+  const css = await readFile(path.join(process.cwd(), 'apps/web/app/styles/10-base.css'), 'utf8');
+  // 与 IIIA 规范页 --c0..--c5 对齐；任意一档都不能回退成统一的 4 级紫色。
+  const palette: Record<string, string> = {
+    '0': '#fbb47e',
+    '1': '#d39390',
+    '2': '#b660a8',
+    '3': '#b84ccc',
+    '4': '#8e61e5',
+    '5': '#4d6bfe',
+  };
+  for (const [level, color] of Object.entries(palette)) {
+    const rule = new RegExp(
+      `\\.iia-rating-badge\\[data-iiia-level='${level}'\\]\\s*\\{\\s*--iia-rating-accent:\\s*${color};\\s*\\}`,
+    );
+    assert.match(css, rule, `缺少 ${level} 级配色`);
+  }
 });
 
 test('后台 schema 中 IIIA 字段可选、归一化并拒绝非法值', () => {

@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
 import { requestConfirmation } from '../lib/client-dialog-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { resolveDirectionalDepartureTimes } from '../lib/transit-departure-editor';
 import { collectStopTravelTimes } from '../lib/transit-segment-minutes';
 import {
@@ -978,7 +979,10 @@ export function AdminTransitTripWorkbench({
     );
     setSelectedId(clientId);
     setSelectedStopIndex(edge === 'start' ? 0 : stopIndex);
-    setStatus(edge === 'start' ? '已将选中站设为交路起点' : '已将选中站设为交路终点');
+    publishToastRequested({
+      message: edge === 'start' ? '已将选中站设为交路起点' : '已将选中站设为交路终点',
+      tone: 'info',
+    });
   };
 
   /** 删除整条班次：真实班次在保存时调用 DELETE，规则展开项随线路发车规则一起移除。 */
@@ -1011,9 +1015,10 @@ export function AdminTransitTripWorkbench({
     // 若删到一条不剩，也就没有标签可重排，避免保存被卡住。
     setDirty(true);
     setError('');
-    setStatus(
-      `已删除 ${formatWorkbenchMinutes(firstDepartureOrUndefined(entry.stops))} 的班次，保存后生效`,
-    );
+    publishToastRequested({
+      message: `已删除 ${formatWorkbenchMinutes(firstDepartureOrUndefined(entry.stops))} 的班次，保存后生效`,
+      tone: 'info',
+    });
   };
 
   const handleResizeRange = (clientId: string, startName: string, endName: string) => {
@@ -1190,7 +1195,7 @@ export function AdminTransitTripWorkbench({
     }
     setRuleText('');
     setDirty(true);
-    setStatus(`已追加 ${nextEntries.length} 个班次草稿`);
+    publishToastRequested({ message: `已追加 ${nextEntries.length} 个班次草稿`, tone: 'info' });
   };
 
   /** 编辑已有批量规则：保留仍命中的班次，移除被删时刻，补齐新增时刻。 */
@@ -1273,7 +1278,10 @@ export function AdminTransitTripWorkbench({
     setRuleText('');
     setDirty(true);
     setError('');
-    setStatus(`规则已更新为 ${item.departureTimes.length} 个时刻`);
+    publishToastRequested({
+      message: `规则已更新为 ${item.departureTimes.length} 个时刻`,
+      tone: 'info',
+    });
   };
 
   /** 删除规则；未被手工脱钩的班次一并移除，保存时同步删除真实班次。 */
@@ -1292,7 +1300,10 @@ export function AdminTransitTripWorkbench({
     setRuleDeleteTarget(null);
     setDirty(true);
     setError('');
-    setStatus(`已删除规则，并移除其生成的 ${removedCount} 个班次，保存后生效`);
+    publishToastRequested({
+      message: `已删除规则，并移除其生成的 ${removedCount} 个班次，保存后生效`,
+      tone: 'info',
+    });
   };
 
   const cancelRuleEdit = () => {
@@ -1372,11 +1383,13 @@ export function AdminTransitTripWorkbench({
     setSyncDialogOpen(false);
     setDirty(true);
     setError('');
-    setStatus(
-      mode === 'replace'
-        ? `已用正向 ${downTimes.length} 个时刻覆盖反向`
-        : `已补齐反向缺少的 ${addedCount} 个发车时刻`,
-    );
+    publishToastRequested({
+      message:
+        mode === 'replace'
+          ? `已用正向 ${downTimes.length} 个时刻覆盖反向`
+          : `已补齐反向缺少的 ${addedCount} 个发车时刻`,
+      tone: 'info',
+    });
   };
 
   const updateDeparture = (entry: WorkbenchEntry, value: string) => {
@@ -1628,7 +1641,10 @@ export function AdminTransitTripWorkbench({
     expandTrip(clone.clientId);
     setDirty(true);
     setError('');
-    setStatus(`已创建 ${toClockTime(nextDeparture) ?? ''} 的班次副本，标签需重新分配`);
+    publishToastRequested({
+      message: `已创建 ${toClockTime(nextDeparture) ?? ''} 的班次副本，标签需重新分配`,
+      tone: 'info',
+    });
   };
 
   /** 上移/下移：与同方向相邻班次交换发车时刻，交换后两者都脱离原批量规则。 */
@@ -1698,7 +1714,10 @@ export function AdminTransitTripWorkbench({
     setSelectedStopIndex(null);
     setDirty(true);
     setError('');
-    setStatus(`已与 ${toClockTime(targetDeparture) ?? ''} 的班次交换发车时刻`);
+    publishToastRequested({
+      message: `已与 ${toClockTime(targetDeparture) ?? ''} 的班次交换发车时刻`,
+      tone: 'info',
+    });
   };
 
   /** 延长交路：只给新增站补时刻，已有站保持不动。 */
@@ -1747,7 +1766,7 @@ export function AdminTransitTripWorkbench({
         }),
         false,
       );
-      setStatus(`已将交路向前延长一站：${stationName}`);
+      publishToastRequested({ message: `已将交路向前延长一站：${stationName}`, tone: 'info' });
       return;
     }
     if (lastIndex < 0 || lastIndex >= names.length - 1) {
@@ -1771,7 +1790,7 @@ export function AdminTransitTripWorkbench({
       }),
       false,
     );
-    setStatus(`已将交路向后延长一站：${stationName}`);
+    publishToastRequested({ message: `已将交路向后延长一站：${stationName}`, tone: 'info' });
   };
 
   const selectedTripDirection = selectedEntry
@@ -1837,7 +1856,10 @@ export function AdminTransitTripWorkbench({
       });
       return { ...entry, stops };
     });
-    setStatus('已把该班次的区间用时与停站用时恢复为自动推算');
+    publishToastRequested({
+      message: '已把该班次的区间用时与停站用时恢复为自动推算',
+      tone: 'info',
+    });
   };
 
   const prefillLabels = () => {
@@ -2037,7 +2059,7 @@ export function AdminTransitTripWorkbench({
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
-      setStatus('已保存班次工作台的全部改动');
+      publishToastRequested({ message: '已保存班次工作台的全部改动', tone: 'success' });
       return true;
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : '保存失败。');

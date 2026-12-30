@@ -22,7 +22,7 @@ import {
   type IiiaBaseRating,
   type IiiaRating,
 } from '@yct/contracts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import {
   markdownImageSnippet,
@@ -30,6 +30,11 @@ import {
   parseAssetIds,
   type AdminContentAssetRecord,
 } from '../lib/content-assets-client';
+import {
+  buildContentAssetIndex,
+  resolveContentAssetUsage,
+  type ContentAssetIndex,
+} from '../lib/content-asset-usage';
 import { CONTENT_CATEGORIES } from '../lib/content-categories';
 import {
   formatDateTimeLocalPreview,
@@ -40,7 +45,10 @@ import {
 } from '../lib/content-metadata';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
 import { requestConfirmation } from '../lib/client-dialog-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { AdminRefreshButton } from './admin-refresh-button';
+import { AdminReviewList } from './admin-review-list';
+import { EditorDialogPortal } from './editor/editor-dialog-portal';
 import { ContentCoverColorPicker } from './content-cover-color-picker';
 import { ContentPoiBindingEditor } from './content-poi-binding-editor';
 import { SegmentedControl } from './segmented-control';
@@ -48,12 +56,13 @@ import { SegmentedTabs } from './ui/segmented-control';
 import { StatusChip } from './ui/chip';
 import { CheckboxRow } from './ui/checkbox-row';
 import { Button, ButtonLink, IconButton } from './ui/button';
-import { useListKeyboardNavigation } from './use-list-keyboard-navigation';
 import { Modal } from './ui/modal';
+import { useListKeyboardNavigation } from './use-list-keyboard-navigation';
 
 interface AdminContentMetadata {
   excerpt?: string;
   showInBanner: boolean;
+  showEarlyEntry?: boolean;
   bannerSortOrder?: number;
   customTags?: string[];
   iiiaRating?: IiiaRating;
@@ -99,6 +108,7 @@ interface AdminContentActionOptions {
   mode?: 'immediate' | 'scheduled';
   reason?: string;
   scheduledAt?: string;
+  showEarlyEntry?: boolean;
 }
 
 interface LegacyAssetDownloadReportForAdmin {
@@ -252,7 +262,13 @@ export function AdminOperationsPanel({
   const [assetSourceFilter, setAssetSourceFilter] = useState<AdminAssetSourceFilter>('all');
   const [assetSearchText, setAssetSearchText] = useState('');
   const [visibleAssetCount, setVisibleAssetCount] = useState(12);
-  const [isBusy, setIsBusy] = useState(false);
+  const [assetPreview, setAssetPreview] = useState<ContentAsset | null>(null);
+  const assetPreviewTriggerRef = useRef<HTMLElement | null>(null);
+  const [busyAction, setBusyAction] = useState('');
+  const isBusy = Boolean(busyAction);
+  const [contentEditorHint, setContentEditorHint] = useState('');
+  const [contentEditorError, setContentEditorError] = useState('');
+  const [reminderEditorError, setReminderEditorError] = useState('');
   const [activeSection, setActiveSection] = useState<AdminOperationsSection>('contents');
   const [isContentEditorOpen, setIsContentEditorOpen] = useState(false);
   const [isReminderEditorOpen, setIsReminderEditorOpen] = useState(false);
@@ -278,6 +294,7 @@ export function AdminOperationsPanel({
   const [assetIdsText, setAssetIdsText] = useState('');
   const [relatedPoiMarkerIds, setRelatedPoiMarkerIds] = useState<string[]>([]);
   const [showInBanner, setShowInBanner] = useState(false);
+  const [showEarlyEntry, setShowEarlyEntry] = useState(false);
   const [isContentEditorDirty, setIsContentEditorDirty] = useState(false);
   const [selectedAssetFile, setSelectedAssetFile] = useState<File | null>(null);
   const [recentUploadedAsset, setRecentUploadedAsset] = useState<AdminContentAssetRecord | null>(
@@ -308,8 +325,8 @@ export function AdminOperationsPanel({
       Array.from(new Set([...categories, ...records.map((record) => record.revision.categoryId)])),
     [records],
   );
-  const assetRecordById = useMemo(
-    () => new Map(assetRecords.map((record) => [record.asset.id, record] as const)),
+  const assetIndex = useMemo(
+    () => buildContentAssetIndex(assetRecords.map(({ asset }) => asset)),
     [assetRecords],
   );
   const contentTitleById = useMemo(
@@ -329,12 +346,12 @@ export function AdminOperationsPanel({
       new Map(
         records.map((record) => [
           record.contentId,
-          buildContentPublishPreview(record, assetRecordById, {
+          buildContentPublishPreview(record, assetIndex, {
             includeStatusBlocker: false,
           }),
         ]),
       ),
-    [assetRecordById, records],
+    [assetIndex, records],
   );
   const contentStatusCounts = useMemo(
     () =>
@@ -629,18 +646,30 @@ export function AdminOperationsPanel({
   ]);
 
   const loadRecords = async () => {
-    const response = await fetch(appPath('/api/admin/operations/contents'), { cache: 'no-store' });
-    const data = (await response.json()) as { items?: AdminContentRecord[]; message?: string };
-    if (!response.ok) {
-      setStatusText(data.message ?? '内容后台暂不可用');
+    try {
+      const response = await fetch(appPath('/api/admin/operations/contents'), {
+        cache: 'no-store',
+      });
+      const data = (await response.json()) as { items?: AdminContentRecord[]; message?: string };
+      if (!response.ok) {
+        setStatusText(data.message ?? '内容后台暂不可用');
+        return;
+      }
+      setRecords(data.items ?? []);
+      setStatusText(
+        data.items?.length ? `已读取 ${data.items.length} 条内容记录` : '暂无后台内容记录',
+      );
+    } catch {
+      setStatusText('内容列表读取失败，请手动刷新。');
+    } finally {
       setRecordsLoaded(true);
-      return;
     }
+  };
 
-    setRecords(data.items ?? []);
-    setRecordsLoaded(true);
-    setStatusText(
-      data.items?.length ? `已读取 ${data.items.length} 条内容记录` : '暂无后台内容记录',
+  const updateReminderRules = (rules: OperationsStrongReminderRule[]) => {
+    setReminderRules(rules);
+    setReminderStatusText(
+      rules.length ? `已读取 ${rules.length} 条首页强提醒规则` : '暂无首页强提醒规则',
     );
   };
 
@@ -657,10 +686,7 @@ export function AdminOperationsPanel({
       return;
     }
 
-    setReminderRules(data.items ?? []);
-    setReminderStatusText(
-      data.items?.length ? `已读取 ${data.items.length} 条首页强提醒规则` : '暂无首页强提醒规则',
-    );
+    updateReminderRules(data.items ?? []);
   };
 
   const loadUserDirectory = async () => {
@@ -676,16 +702,7 @@ export function AdminOperationsPanel({
     }
   };
 
-  const loadReminderPreview = async () => {
-    const response = await fetch(appPath('/api/admin/operations/reminder-preview'), {
-      cache: 'no-store',
-    });
-    const data = (await response.json()) as ReminderPreviewResponse & { message?: string };
-    if (!response.ok) {
-      setReminderPreviewStatusText(data.message ?? '运营提醒投递预览暂不可用');
-      return;
-    }
-
+  const updateReminderPreview = (data: ReminderPreviewResponse) => {
     setReminderPreview(data);
     setReminderPreviewStatusText(
       data.candidates.length > 0
@@ -694,8 +711,27 @@ export function AdminOperationsPanel({
     );
   };
 
+  const loadReminderPreview = async (manual = false) => {
+    if (manual) setBusyAction('preview');
+    try {
+      const response = await fetch(appPath('/api/admin/operations/reminder-preview'), {
+        cache: 'no-store',
+      });
+      const data = (await response.json()) as ReminderPreviewResponse & { message?: string };
+      if (!response.ok) {
+        setReminderPreviewStatusText(data.message ?? '运营提醒投递预览暂不可用');
+        return;
+      }
+      updateReminderPreview(data);
+    } catch {
+      setReminderPreviewStatusText('运营提醒投递预览暂时无法连接。');
+    } finally {
+      if (manual) setBusyAction('');
+    }
+  };
+
   const syncReminderSources = async (forceRefresh = false) => {
-    setIsBusy(true);
+    setBusyAction(forceRefresh ? 'force-sync' : 'sync');
     try {
       const response = await fetch(appPath('/api/admin/operations/reminder-preview/sync'), {
         method: 'POST',
@@ -704,27 +740,37 @@ export function AdminOperationsPanel({
       });
       const data = (await response.json()) as ReminderPreviewResponse & { message?: string };
       if (!response.ok) {
-        setReminderPreviewStatusText(data.message ?? '公告源同步失败');
+        publishToastRequested({ message: data.message ?? '公告源同步失败', tone: 'error' });
         return;
       }
 
-      setReminderPreview(data);
-      setReminderPreviewStatusText(
-        data.syncResult?.message ??
-          (forceRefresh ? '已强制同步公告源并尝试重算运营提醒。' : '已同步公告源。'),
-      );
+      updateReminderPreview(data);
+      const status = data.syncResult?.status;
+      const unavailable = status === 'not_configured' || status === 'unavailable';
+      publishToastRequested({
+        message:
+          data.syncResult?.message ??
+          (unavailable
+            ? '公告源暂不可用。'
+            : forceRefresh
+              ? '已强制同步公告源并尝试重算运营提醒。'
+              : '已同步公告源。'),
+        tone: unavailable ? 'warning' : 'success',
+      });
       publishAdminDataChanged({
         resource: 'operations',
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
+    } catch {
+      publishToastRequested({ message: '公告源同步失败，请稍后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const runReminderTasks = async () => {
-    setIsBusy(true);
+    setBusyAction('tasks');
     try {
       const response = await fetch(appPath('/api/admin/operations/reminder-preview/run-tasks'), {
         method: 'POST',
@@ -733,66 +779,84 @@ export function AdminOperationsPanel({
       });
       const data = (await response.json()) as ReminderPreviewResponse & { message?: string };
       if (!response.ok) {
-        setReminderPreviewStatusText(data.message ?? '运行统一内部任务失败');
+        publishToastRequested({ message: data.message ?? '运行统一内部任务失败', tone: 'error' });
         return;
       }
 
-      setReminderPreview(data);
-      setReminderPreviewStatusText(
-        data.taskRun
+      updateReminderPreview(data);
+      publishToastRequested({
+        message: data.taskRun
           ? `统一任务已运行：事件 ${data.taskRun.events.dispatched} 条，通知处理 ${data.taskRun.notifications.processed} 条`
           : '统一任务已运行。',
-      );
+        tone: data.taskRun?.status === 'warning' ? 'warning' : 'success',
+      });
       publishAdminDataChanged({
         resource: 'operations',
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
+    } catch {
+      publishToastRequested({ message: '运行统一内部任务失败，请稍后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const refreshReminderDeliveries = async () => {
-    setIsBusy(true);
+    setBusyAction('deliveries');
     try {
       const response = await fetch(appPath('/api/admin/operations/reminder-preview/refresh'), {
         method: 'POST',
       });
       const data = (await response.json()) as ReminderPreviewResponse & { message?: string };
       if (!response.ok) {
-        setReminderPreviewStatusText(data.message ?? '手动重算运营提醒投递失败');
+        publishToastRequested({
+          message: data.message ?? '手动重算运营提醒投递失败',
+          tone: 'error',
+        });
         return;
       }
 
-      setReminderPreview(data);
-      setReminderPreviewStatusText(
-        data.candidates.length > 0
-          ? `已手动重算 ${data.candidates.length} 条提醒候选与 ${data.deliveries.length} 条投递记录`
-          : '已手动重算，但当前没有运营提醒候选或投递记录',
-      );
+      updateReminderPreview(data);
+      publishToastRequested({
+        message:
+          data.candidates.length > 0
+            ? `已手动重算 ${data.candidates.length} 条提醒候选与 ${data.deliveries.length} 条投递记录`
+            : '已手动重算，但当前没有运营提醒候选或投递记录',
+        tone: 'success',
+      });
       publishAdminDataChanged({
         resource: 'operations',
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
+    } catch {
+      publishToastRequested({ message: '手动重算运营提醒投递失败，请稍后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const loadContentAssets = async () => {
-    const response = await fetch(appPath('/api/admin/operations/assets'), { cache: 'no-store' });
-    const data = (await response.json()) as { items?: AdminContentAssetRecord[]; message?: string };
-    if (!response.ok) {
-      setAssetStatusText(data.message ?? '内容素材暂不可用');
-      return;
+    try {
+      const response = await fetch(appPath('/api/admin/operations/assets'), { cache: 'no-store' });
+      const data = (await response.json()) as {
+        items?: AdminContentAssetRecord[];
+        message?: string;
+      };
+      if (!response.ok) {
+        setAssetStatusText(data.message ?? '内容素材暂不可用');
+        return false;
+      }
+      setAssetRecords(data.items ?? []);
+      setAssetStatusText(
+        data.items?.length ? `已读取 ${data.items.length} 条素材记录` : '暂无内容素材记录',
+      );
+      return true;
+    } catch {
+      setAssetStatusText('素材列表读取失败，请手动刷新。');
+      return false;
     }
-
-    setAssetRecords(data.items ?? []);
-    setAssetStatusText(
-      data.items?.length ? `已读取 ${data.items.length} 条素材记录` : '暂无内容素材记录',
-    );
   };
 
   const loadLegacyAssetReport = async () => {
@@ -836,11 +900,11 @@ export function AdminOperationsPanel({
     Promise.all([
       loadUserDirectory(),
       loadRecords(),
-      loadReminderRules(),
+      loadReminderRules().catch(() => setReminderStatusText('首页强提醒规则读取失败。')),
       loadReminderPreview(),
       loadContentAssets(),
-      loadLegacyAssetReport(),
-      loadLegacyHtmlPreview(),
+      loadLegacyAssetReport().catch(() => setLegacyAssetStatusText('旧资源差异报告读取失败。')),
+      loadLegacyHtmlPreview().catch(() => setLegacyHtmlStatusText('旧专题页面读取失败。')),
     ]);
 
   useEffect(() => {
@@ -860,6 +924,8 @@ export function AdminOperationsPanel({
   };
 
   const resetEditor = () => {
+    setContentEditorHint('');
+    setContentEditorError('');
     setEditingContentId(null);
     setTitle('');
     setCategoryId(categories[0] ?? '运营信息');
@@ -876,11 +942,13 @@ export function AdminOperationsPanel({
     setAssetIdsText('');
     setRelatedPoiMarkerIds([]);
     setShowInBanner(false);
+    setShowEarlyEntry(false);
     setIsContentEditorOpen(false);
     setContentEditorClean();
   };
 
   const resetReminderEditor = () => {
+    setReminderEditorError('');
     setEditingReminderId(null);
     setReminderSourceKind('manual');
     setReminderEnabled(true);
@@ -918,8 +986,9 @@ export function AdminOperationsPanel({
     setAssetIdsText(record.revision.assetIds.join('\n'));
     setRelatedPoiMarkerIds(record.metadata.relatedPoiMarkerIds ?? []);
     setShowInBanner(record.metadata.showInBanner);
+    setShowEarlyEntry(record.metadata.showEarlyEntry === true);
     setContentEditorClean();
-    setStatusText(
+    setContentEditorHint(
       record.revision.status === 'rejected'
         ? '已载入已驳回内容，修改后保存会回到草稿状态。'
         : record.revision.status === 'pending_review'
@@ -932,8 +1001,12 @@ export function AdminOperationsPanel({
     );
   };
 
-  const adoptLegacyRecordToEditor = async (record: AdminContentRecord) => {
-    setIsBusy(true);
+  const adoptLegacyRecordToEditor = async (record: AdminContentRecord, initial = false) => {
+    const reportError = (message: string) => {
+      if (initial) setStatusText(message);
+      else publishToastRequested({ message, tone: 'error' });
+    };
+    setBusyAction(`adopt:${record.contentId}`);
     try {
       const response = await fetch(appPath('/api/admin/operations/contents/adopt-legacy'), {
         method: 'POST',
@@ -942,7 +1015,7 @@ export function AdminOperationsPanel({
       });
       const data = (await response.json()) as AdminContentRecord & { message?: string };
       if (!response.ok || !data.contentId) {
-        setStatusText(data.message ?? '接管旧消息失败。');
+        reportError(data.message ?? '接管旧消息失败。');
         return;
       }
 
@@ -956,9 +1029,12 @@ export function AdminOperationsPanel({
         occurredAt: new Date().toISOString(),
       });
       loadRecordToEditor({ ...data, sourceKind: 'local_content_store' });
-      setStatusText('旧消息已接管为本地草稿。公开页会继续显示旧版本，待新草稿发布后替换。');
+      setContentEditorHint('公开页会继续显示旧版本，待新草稿发布后替换。');
+      if (!initial) publishToastRequested({ message: '旧消息已接管为本地草稿。', tone: 'success' });
+    } catch {
+      reportError('接管旧消息失败，请稍后重试。');
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
@@ -977,7 +1053,7 @@ export function AdminOperationsPanel({
       return;
     }
     if (record.sourceKind === 'legacy_content_data') {
-      void adoptLegacyRecordToEditor(record);
+      void adoptLegacyRecordToEditor(record, true);
     } else {
       loadRecordToEditor(record);
     }
@@ -1004,31 +1080,31 @@ export function AdminOperationsPanel({
     setReminderStartsAtValue(toDateTimeLocalInput(rule.startsAt));
     setReminderEndsAtValue(toDateTimeLocalInput(rule.endsAt));
     setReminderSortOrderValue(String(rule.sortOrder ?? 0));
-    setReminderStatusText('已载入首页强提醒规则，可继续修改。');
   };
 
   const saveDraft = async () => {
     const previousEditingStatus = currentEditingContentRecord?.revision.status ?? null;
-    setIsBusy(true);
+    setBusyAction('save-content');
+    setContentEditorError('');
     try {
       const endpoint = editingContentId
         ? appPath(`/api/admin/operations/contents/${encodeURIComponent(editingContentId)}`)
         : appPath('/api/admin/operations/contents');
       const expiresAt = expiresAtValue.trim() ? parseDateTimeLocalInput(expiresAtValue) : undefined;
       if (expiresAtValue.trim() && !expiresAt) {
-        setStatusText('有效期格式无效。');
+        setContentEditorError('有效期格式无效。');
         return;
       }
       const scheduledAt = scheduledAtValue.trim()
         ? parseDateTimeLocalInput(scheduledAtValue)
         : undefined;
       if (editingPublishedScheduledContent && !scheduledAt) {
-        setStatusText('已发布的定时内容必须填写有效的定时发布时间。');
+        setContentEditorError('已发布的定时内容必须填写有效的定时发布时间。');
         return;
       }
       const bannerSortOrder = parseBannerSortOrderInput(bannerSortOrderValue);
       if (bannerSortOrderValue.trim() && bannerSortOrder === undefined) {
-        setStatusText('重点排序必须是整数。');
+        setContentEditorError('重点排序必须是整数。');
         return;
       }
       const customTags = parseCustomTagsInput(customTagsText);
@@ -1041,6 +1117,7 @@ export function AdminOperationsPanel({
           excerpt: excerpt.trim() || undefined,
           markdown,
           showInBanner,
+          showEarlyEntry,
           bannerSortOrder,
           customTags,
           iiiaRating: buildIiiaRating(iiiaBaseRating, iiiaAiTheme),
@@ -1054,7 +1131,7 @@ export function AdminOperationsPanel({
       });
       const data = (await response.json()) as { contentId?: string; message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? (editingContentId ? '更新草稿失败' : '创建草稿失败'));
+        setContentEditorError(data.message ?? (editingContentId ? '更新草稿失败' : '创建草稿失败'));
         return;
       }
 
@@ -1069,18 +1146,21 @@ export function AdminOperationsPanel({
         openContentEditorPage(createdContentId);
         return;
       }
-      setStatusText(
-        editingContentId
+      publishToastRequested({
+        message: editingContentId
           ? previousEditingStatus === 'published'
             ? '内容已更新，当前公开内容已同步刷新。'
             : previousEditingStatus === 'pending_review' || previousEditingStatus === 'approved'
               ? '内容已保存，并已回到草稿状态，可再次提交审核。'
               : '草稿已更新，可在下方提交审核。'
           : '草稿已创建',
-      );
+        tone: 'success',
+      });
       await loadRecords();
+    } catch {
+      setContentEditorError('保存草稿失败，请稍后重试。');
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
@@ -1108,6 +1188,7 @@ export function AdminOperationsPanel({
             ? {
                 mode: options.mode ?? 'immediate',
                 scheduledAt: options.mode === 'scheduled' ? options.scheduledAt : undefined,
+                showEarlyEntry: options.mode === 'scheduled' && options.showEarlyEntry === true,
               }
             : action === 'archive'
               ? {}
@@ -1130,11 +1211,11 @@ export function AdminOperationsPanel({
     action: AdminContentAction,
     options: AdminContentActionOptions = {},
   ) => {
-    setIsBusy(true);
+    setBusyAction(`${action}:${contentId}`);
     try {
       const result = await sendContentAction(contentId, action, options);
       if (!result.ok) {
-        setStatusText(result.message ?? '操作失败');
+        publishToastRequested({ message: result.message ?? '操作失败', tone: 'error' });
         return false;
       }
 
@@ -1146,11 +1227,22 @@ export function AdminOperationsPanel({
         reason: 'status_changed',
         occurredAt: new Date().toISOString(),
       });
-      setStatusText('操作已完成');
+      const messages = {
+        restore: '内容已恢复为草稿。',
+        submit: '内容已提交审核。',
+        approve: '内容已通过审核。',
+        reject: '内容已驳回。',
+        publish: options.mode === 'scheduled' ? '内容已安排定时发布。' : '内容已发布。',
+        archive: '内容已归档。',
+      };
+      publishToastRequested({ message: messages[action], tone: 'success' });
       await loadRecords();
       return true;
+    } catch {
+      publishToastRequested({ message: '操作结果未确认，请刷新后核对。', tone: 'error' });
+      return false;
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
@@ -1159,17 +1251,19 @@ export function AdminOperationsPanel({
     action: Extract<AdminContentAction, 'restore' | 'submit' | 'archive'>,
   ) => {
     if (targetRecords.length === 0) {
-      setStatusText(
-        action === 'restore'
-          ? '没有可恢复的归档内容。'
-          : action === 'submit'
-            ? '没有可提交审核的草稿。'
-            : '没有可归档的内容。',
-      );
+      publishToastRequested({
+        message:
+          action === 'restore'
+            ? '没有可恢复的归档内容。'
+            : action === 'submit'
+              ? '没有可提交审核的草稿。'
+              : '没有可归档的内容。',
+        tone: 'warning',
+      });
       return false;
     }
 
-    setIsBusy(true);
+    setBusyAction(`batch:${action}`);
     try {
       const failedTitles: string[] = [];
       for (const record of targetRecords) {
@@ -1190,7 +1284,11 @@ export function AdminOperationsPanel({
       }
 
       if (failedTitles.length > 0) {
-        setStatusText(`批量操作部分失败：${failedTitles.slice(0, 2).join('；')}`);
+        const allFailed = failedTitles.length === targetRecords.length;
+        publishToastRequested({
+          message: `批量操作${allFailed ? '' : '部分'}失败：${failedTitles.slice(0, 2).join('；')}`,
+          tone: allFailed ? 'error' : 'warning',
+        });
         return false;
       }
 
@@ -1201,22 +1299,27 @@ export function AdminOperationsPanel({
           return next;
         });
       }
-      setStatusText(
-        action === 'restore'
-          ? `已将 ${targetRecords.length} 条归档内容恢复为草稿，可继续编辑或提交审核。`
-          : action === 'submit'
-            ? `已提交 ${targetRecords.length} 条内容进入审核。`
-            : `已归档 ${targetRecords.length} 条内容。`,
-      );
+      publishToastRequested({
+        message:
+          action === 'restore'
+            ? `已将 ${targetRecords.length} 条归档内容恢复为草稿，可继续编辑或提交审核。`
+            : action === 'submit'
+              ? `已提交 ${targetRecords.length} 条内容进入审核。`
+              : `已归档 ${targetRecords.length} 条内容。`,
+        tone: 'success',
+      });
       return true;
+    } catch {
+      publishToastRequested({ message: '批量操作结果未确认，请刷新后核对。', tone: 'error' });
+      return false;
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const contentListRef = useRef<HTMLDivElement | null>(null);
   const runBulkSubmitShortcut = () => {
-    if (batchSubmitContentRecords.length === 0) {
+    if (isBusy || batchSubmitContentRecords.length === 0) {
       return;
     }
     void (async () => {
@@ -1294,6 +1397,7 @@ export function AdminOperationsPanel({
     setAssetIdsText('');
     setRelatedPoiMarkerIds([]);
     setShowInBanner(false);
+    setShowEarlyEntry(false);
     setContentEditorClean();
     setIsContentEditorOpen(true);
   };
@@ -1328,12 +1432,21 @@ export function AdminOperationsPanel({
     setAssetSearchText('');
   };
 
+  const openAssetPreview = (asset: ContentAsset, trigger?: HTMLElement | null) => {
+    assetPreviewTriggerRef.current =
+      trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setAssetPreview(asset);
+  };
+  const closeAssetPreview = useCallback(() => setAssetPreview(null), []);
+
   const reloadLegacyAssetWorkspace = async () => {
-    setIsBusy(true);
+    setBusyAction('legacy-report');
     try {
       await Promise.all([loadLegacyAssetReport(), loadLegacyHtmlPreview()]);
+    } catch {
+      publishToastRequested({ message: '旧资源报告刷新失败，请稍后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
@@ -1356,12 +1469,14 @@ export function AdminOperationsPanel({
       message?: string;
     };
     if (!response.ok) {
-      setReminderStatusText(data.message ?? '保存首页强提醒规则失败');
+      const message = data.message ?? '保存首页强提醒规则失败';
+      if (isReminderEditorOpen) setReminderEditorError(message);
+      else publishToastRequested({ message, tone: 'error' });
       return false;
     }
 
-    setReminderRules(data.items ?? []);
-    setReminderStatusText(successMessage);
+    updateReminderRules(data.items ?? []);
+    publishToastRequested({ message: successMessage, tone: 'success' });
     resetReminderEditor();
     await loadReminderPreview();
     publishAdminDataChanged({
@@ -1380,38 +1495,39 @@ export function AdminOperationsPanel({
       ? parseDateTimeLocalInput(reminderEndsAtValue)
       : undefined;
     if (reminderStartsAtValue.trim() && !startsAt) {
-      setReminderStatusText('首页强提醒开始时间格式无效。');
+      setReminderEditorError('首页强提醒开始时间格式无效。');
       return;
     }
     if (reminderEndsAtValue.trim() && !endsAt) {
-      setReminderStatusText('首页强提醒结束时间格式无效。');
+      setReminderEditorError('首页强提醒结束时间格式无效。');
       return;
     }
     if (startsAt && endsAt && startsAt >= endsAt) {
-      setReminderStatusText('首页强提醒结束时间必须晚于开始时间。');
+      setReminderEditorError('首页强提醒结束时间必须晚于开始时间。');
       return;
     }
 
     const sortOrder = parseBannerSortOrderInput(reminderSortOrderValue);
     if (reminderSortOrderValue.trim() && sortOrder === undefined) {
-      setReminderStatusText('首页强提醒排序必须是整数。');
+      setReminderEditorError('首页强提醒排序必须是整数。');
       return;
     }
 
     if (reminderSourceKind === 'manual' && !reminderTitle.trim()) {
-      setReminderStatusText('手动强提醒至少需要标题。');
+      setReminderEditorError('手动强提醒至少需要标题。');
       return;
     }
     if (reminderSourceKind === 'content' && !reminderContentId.trim()) {
-      setReminderStatusText('内容型强提醒需要关联一个内容。');
+      setReminderEditorError('内容型强提醒需要关联一个内容。');
       return;
     }
     if (reminderHref.trim() && !/^(?:https?:\/\/|\/)/i.test(reminderHref.trim())) {
-      setReminderStatusText('强提醒跳转链接必须是站内路径或 http(s) 链接。');
+      setReminderEditorError('强提醒跳转链接必须是站内路径或 http(s) 链接。');
       return;
     }
 
-    setIsBusy(true);
+    setReminderEditorError('');
+    setBusyAction('save-reminder');
     try {
       const nextRule: OperationsStrongReminderRule = {
         id: editingReminderId ?? '',
@@ -1435,25 +1551,29 @@ export function AdminOperationsPanel({
         nextRules,
         editingReminderId ? '首页强提醒规则已更新。' : '首页强提醒规则已创建。',
       );
+    } catch {
+      setReminderEditorError('保存首页强提醒规则失败，请稍后重试。');
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const deleteReminderRule = async (ruleId: string) => {
-    setIsBusy(true);
+    setBusyAction(`delete:${ruleId}`);
     try {
       await persistReminderRules(
         reminderRules.filter((rule) => rule.id !== ruleId),
         '首页强提醒规则已删除。',
       );
+    } catch {
+      publishToastRequested({ message: '删除首页强提醒规则失败。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const toggleReminderRuleEnabled = async (ruleId: string) => {
-    setIsBusy(true);
+    setBusyAction(`toggle:${ruleId}`);
     try {
       await persistReminderRules(
         reminderRules.map((rule) =>
@@ -1461,13 +1581,15 @@ export function AdminOperationsPanel({
         ),
         '首页强提醒启用状态已更新。',
       );
+    } catch {
+      publishToastRequested({ message: '更新首页强提醒启用状态失败。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const importLegacyAssets = async () => {
-    setIsBusy(true);
+    setBusyAction('import');
     try {
       const response = await fetch(appPath('/api/admin/operations/assets/import-legacy'), {
         method: 'POST',
@@ -1477,33 +1599,36 @@ export function AdminOperationsPanel({
         summary?: { total: number; created: number; refreshed: number; pendingReview: number };
       };
       if (!response.ok) {
-        setAssetStatusText(data.message ?? '导入旧素材失败');
+        publishToastRequested({ message: data.message ?? '导入旧素材失败', tone: 'error' });
         return;
       }
 
-      setAssetStatusText(
-        `旧素材已导入：新增 ${data.summary?.created ?? 0} 条，刷新 ${
+      publishToastRequested({
+        message: `旧素材已导入：新增 ${data.summary?.created ?? 0} 条，刷新 ${
           data.summary?.refreshed ?? 0
         } 条`,
-      );
+        tone: 'success',
+      });
       await loadContentAssets();
       publishAdminDataChanged({
         resource: 'operations',
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
+    } catch {
+      publishToastRequested({ message: '导入旧素材失败，请稍后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const uploadAsset = async () => {
     if (!selectedAssetFile) {
-      setAssetStatusText('请先选择素材文件');
+      publishToastRequested({ message: '请先选择素材文件', tone: 'warning' });
       return;
     }
 
-    setIsBusy(true);
+    setBusyAction('upload');
     try {
       const body = new FormData();
       body.set('asset', selectedAssetFile);
@@ -1517,7 +1642,7 @@ export function AdminOperationsPanel({
         reused?: boolean;
       };
       if (!response.ok || !data.record) {
-        setAssetStatusText(data.message ?? '上传素材失败');
+        publishToastRequested({ message: data.message ?? '上传素材失败', tone: 'error' });
         return;
       }
 
@@ -1527,48 +1652,20 @@ export function AdminOperationsPanel({
       if (assetFileInputRef.current) {
         assetFileInputRef.current.value = '';
       }
-      setAssetStatusText(data.reused ? '素材已存在，已复用记录' : '素材已上传，等待审核');
+      publishToastRequested({
+        message: data.reused ? '素材已存在，已复用记录' : '素材已上传，等待审核',
+        tone: 'success',
+      });
       await loadContentAssets();
       publishAdminDataChanged({
         resource: 'operations',
         reason: 'record_created',
         occurredAt: new Date().toISOString(),
       });
+    } catch {
+      publishToastRequested({ message: '上传素材失败，请稍后重试。', tone: 'error' });
     } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const reviewAsset = async (
-    assetId: string,
-    decision: 'approved' | 'rejected',
-    reason?: string,
-  ) => {
-    setIsBusy(true);
-    try {
-      const response = await fetch(
-        appPath(`/api/admin/operations/assets/${encodeURIComponent(assetId)}/review`),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ decision, reason }),
-        },
-      );
-      const data = (await response.json()) as { message?: string };
-      if (!response.ok) {
-        setAssetStatusText(data.message ?? '素材审核失败');
-        return;
-      }
-
-      setAssetStatusText('素材审核已更新');
-      await loadContentAssets();
-      publishAdminDataChanged({
-        resource: 'operations',
-        reason: 'status_changed',
-        occurredAt: new Date().toISOString(),
-      });
-    } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
@@ -1587,7 +1684,8 @@ export function AdminOperationsPanel({
     setAssetIdsText('');
     setRelatedPoiMarkerIds([]);
     setShowInBanner(false);
-    setStatusText('旧专题正文已载入编辑器');
+    setShowEarlyEntry(false);
+    setContentEditorHint('旧专题正文已载入编辑器。');
   };
 
   return (
@@ -1635,6 +1733,7 @@ export function AdminOperationsPanel({
           {editingContentId ? (
             <p className="muted">{`当前正在编辑 ${editingContentId.slice(-8).toUpperCase()} 内容`}</p>
           ) : null}
+          {contentEditorHint ? <p className="muted">{contentEditorHint}</p> : null}
           <label>
             <span>标题</span>
             <input value={title} onChange={(event) => setTitle(event.currentTarget.value)} />
@@ -1751,6 +1850,18 @@ export function AdminOperationsPanel({
             onChange={(event) => setShowInBanner(event.currentTarget.checked)}
             label="作为首页重点资讯候选"
           />
+          <CheckboxRow
+            checked={showEarlyEntry}
+            disabled={
+              currentEditingContentRecord?.revision.status === 'published' &&
+              !editingPublishedScheduledContent
+            }
+            onChange={(event) => setShowEarlyEntry(event.currentTarget.checked)}
+            label="提前显示入口"
+          />
+          <small className="muted">
+            仅对定时发布且尚未到发布时间的内容生效：首页只展示倒计时入口，不提前展示标题、摘要、封面、正文或分类；到点后自动刷新为正式内容。
+          </small>
           <label>
             <span>重点排序</span>
             <input
@@ -1799,10 +1910,16 @@ export function AdminOperationsPanel({
               label="作品主题围绕 AI（标签加 *）"
             />
           ) : null}
+          {contentEditorError ? (
+            <p className="muted admin-poi-dialog-error" role="alert">
+              {contentEditorError}
+            </p>
+          ) : null}
           <div className="admin-content-actions">
             <Button
               variant="primary"
               icon={editingContentId ? 'save' : 'add'}
+              loading={busyAction === 'save-content'}
               disabled={isBusy}
               onClick={saveDraft}
             >
@@ -1922,6 +2039,7 @@ export function AdminOperationsPanel({
                       <button
                         type="button"
                         disabled={isBusy}
+                        aria-busy={busyAction === `toggle:${rule.id}` || undefined}
                         onClick={() => void toggleReminderRuleEnabled(rule.id)}
                       >
                         {rule.enabled === false ? '启用' : '停用'}
@@ -1929,6 +2047,7 @@ export function AdminOperationsPanel({
                       <button
                         type="button"
                         disabled={isBusy}
+                        aria-busy={busyAction === `delete:${rule.id}` || undefined}
                         onClick={() => void deleteReminderRule(rule.id)}
                       >
                         删除
@@ -1980,6 +2099,7 @@ export function AdminOperationsPanel({
                   variant="secondary"
                   icon="sync"
                   disabled={isBusy}
+                  loading={busyAction === 'sync'}
                   onClick={() => void syncReminderSources(false)}
                 >
                   同步公告源
@@ -1988,6 +2108,7 @@ export function AdminOperationsPanel({
                   variant="secondary"
                   icon="published_with_changes"
                   disabled={isBusy}
+                  loading={busyAction === 'force-sync'}
                   onClick={() => void syncReminderSources(true)}
                 >
                   强制同步并重算
@@ -1996,7 +2117,8 @@ export function AdminOperationsPanel({
                   variant="secondary"
                   icon="refresh"
                   disabled={isBusy}
-                  onClick={() => void loadReminderPreview()}
+                  loading={busyAction === 'preview'}
+                  onClick={() => void loadReminderPreview(true)}
                 >
                   刷新预览
                 </Button>
@@ -2004,6 +2126,7 @@ export function AdminOperationsPanel({
                   variant="secondary"
                   icon="play_circle"
                   disabled={isBusy}
+                  loading={busyAction === 'tasks'}
                   onClick={runReminderTasks}
                 >
                   运行统一任务
@@ -2012,6 +2135,7 @@ export function AdminOperationsPanel({
                   variant="secondary"
                   icon="notifications_active"
                   disabled={isBusy}
+                  loading={busyAction === 'deliveries'}
                   onClick={refreshReminderDeliveries}
                 >
                   重算投递
@@ -2293,10 +2417,16 @@ export function AdminOperationsPanel({
               onChange={(event) => setReminderEndsAtValue(event.currentTarget.value)}
             />
           </label>
+          {reminderEditorError ? (
+            <p className="muted admin-poi-dialog-error" role="alert">
+              {reminderEditorError}
+            </p>
+          ) : null}
           <div className="admin-content-actions">
             <Button
               variant="primary"
               icon={editingReminderId ? 'save' : 'add_alert'}
+              loading={busyAction === 'save-reminder'}
               disabled={isBusy}
               onClick={saveReminderRule}
             >
@@ -2310,172 +2440,259 @@ export function AdminOperationsPanel({
       ) : null}
 
       {activeSection === 'assets' ? (
-        <>
-          <section className="admin-asset-report" aria-labelledby="admin-asset-report-title">
-            <div className="section-heading">
-              <h2 id="admin-asset-report-title">旧资源差异报告</h2>
-              <span className="muted">{legacyAssetStatusText}</span>
-            </div>
+        <SegmentedTabs
+          label="素材与迁移工作区"
+          className="admin-subsection-segmented-control"
+          options={[
+            { value: 'assets' as const, label: '素材列表' },
+            { value: 'legacy' as const, label: '旧资源差异报告' },
+          ]}
+          value={assetWorkspace}
+          onChange={setAssetWorkspace}
+        />
+      ) : null}
+      {activeSection === 'assets' && assetWorkspace === 'legacy' ? (
+        <section className="admin-asset-report" aria-labelledby="admin-asset-report-title">
+          <div className="section-heading">
+            <h2 id="admin-asset-report-title">旧资源差异报告</h2>
+            <span className="muted">{legacyAssetStatusText}</span>
+            <Button
+              variant="secondary"
+              icon="refresh"
+              disabled={isBusy}
+              loading={busyAction === 'legacy-report'}
+              onClick={reloadLegacyAssetWorkspace}
+            >
+              刷新报告
+            </Button>
+          </div>
 
-            {legacyAssetManifest ? (
-              <>
-                <div className="admin-report-summary" aria-label="旧资源摘要">
-                  <ReportMetric label="内容" value={legacyAssetManifest.summary.contentCount} />
-                  <ReportMetric
-                    label="唯一引用"
-                    value={legacyAssetManifest.summary.referenceCount}
-                  />
-                  <ReportMetric
-                    label="下载候选"
-                    value={legacyAssetManifest.summary.downloadableCount}
-                  />
-                  <ReportMetric label="外链" value={legacyAssetManifest.summary.externalCount} />
-                  <ReportMetric
-                    label="本地缺失"
-                    value={legacyAssetManifest.summary.missingLocalFileCount}
-                    tone={legacyAssetManifest.summary.missingLocalFileCount > 0 ? 'warning' : 'ok'}
-                  />
-                  <ReportMetric
-                    label="下载失败"
-                    value={legacyDownloadReport?.report?.summary.failed ?? 0}
-                    tone={
-                      (legacyDownloadReport?.report?.summary.failed ?? 0) > 0 ? 'warning' : 'ok'
-                    }
-                  />
-                  <ReportMetric
-                    label="素材记录"
-                    value={legacyContentAssets?.summary.assetCount ?? 0}
-                  />
-                  <ReportMetric
-                    label="待审核素材"
-                    value={legacyContentAssets?.summary.pendingReviewCount ?? 0}
-                    tone={
-                      (legacyContentAssets?.summary.pendingReviewCount ?? 0) > 0 ? 'warning' : 'ok'
-                    }
-                  />
-                </div>
-
-                <div className="admin-report-chips" aria-label="旧资源 issue 分类">
-                  {Object.entries(issueSummary).map(([kind, count]) => (
-                    <span
-                      key={kind}
-                    >{`${issueKindLabel(kind as LegacyAssetManifestIssueKind)} ${count}`}</span>
-                  ))}
-                  {legacyDownloadReport?.status === 'ready' ? (
-                    <span>{`下载报告 ${formatDate(legacyDownloadReport.report?.generatedAt)}`}</span>
-                  ) : (
-                    <span>{legacyDownloadReport?.message ?? '尚无下载报告'}</span>
-                  )}
-                </div>
-
-                <div className="admin-report-grid">
-                  <IssuePreview issues={legacyAssetManifest.issues} />
-                  <DuplicateResourcePreview duplicates={legacyAssetManifest.duplicateResources} />
-                  <ContentAssetPreview inventory={legacyContentAssets} />
-                  <LegacyHtmlPreviewCard
-                    preview={legacyHtmlPreview}
-                    statusText={legacyHtmlStatusText}
-                    onLoadItem={loadLegacyHtmlItemToEditor}
-                  />
-                  <FailedDownloadPreview
-                    failedDownloads={
-                      legacyDownloadReport?.report?.differenceReport?.failedDownloads ?? []
-                    }
-                  />
-                </div>
-              </>
-            ) : (
-              <p className="muted">旧资源清单不可用时不会展示迁移差异，需先确认旧站数据源配置。</p>
-            )}
-          </section>
-
-          <section className="admin-asset-workflow" aria-labelledby="admin-content-assets-title">
-            <div className="section-heading">
-              <h2 id="admin-content-assets-title">内容素材审核</h2>
-              <span className="muted">{assetStatusText}</span>
-            </div>
-
-            <div className="admin-report-summary" aria-label="内容素材摘要">
-              <ReportMetric label="素材" value={assetRecords.length} />
-              <ReportMetric
-                label="待审核"
-                value={pendingAssetCount}
-                tone={pendingAssetCount > 0 ? 'warning' : 'ok'}
-              />
-              <ReportMetric
-                label="已通过"
-                value={assetRecords.filter((record) => record.asset.status === 'approved').length}
-                tone="ok"
-              />
-              <Button
-                variant="secondary"
-                icon="inventory_2"
-                disabled={isBusy}
-                onClick={importLegacyAssets}
-              >
-                导入旧素材
-              </Button>
-            </div>
-
-            <div className="admin-asset-upload-row">
-              <label>
-                <span>上传素材</span>
-                <input
-                  ref={assetFileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,application/pdf,text/plain,text/markdown,.md"
-                  onChange={(event) => setSelectedAssetFile(event.currentTarget.files?.[0] ?? null)}
+          {legacyAssetManifest ? (
+            <>
+              <div className="admin-report-summary" aria-label="旧资源摘要">
+                <ReportMetric label="内容" value={legacyAssetManifest.summary.contentCount} />
+                <ReportMetric label="唯一引用" value={legacyAssetManifest.summary.referenceCount} />
+                <ReportMetric
+                  label="下载候选"
+                  value={legacyAssetManifest.summary.downloadableCount}
                 />
-              </label>
-              <Button
-                variant="secondary"
-                icon="upload"
-                disabled={isBusy || !selectedAssetFile}
-                onClick={uploadAsset}
-              >
-                上传
-              </Button>
-              {recentUploadedAsset ? (
-                <p className="muted">
-                  {recentUploadedAsset.asset.id} · {markdownImageSnippet(recentUploadedAsset.asset)}
-                </p>
-              ) : null}
-            </div>
+                <ReportMetric label="外链" value={legacyAssetManifest.summary.externalCount} />
+                <ReportMetric
+                  label="本地缺失"
+                  value={legacyAssetManifest.summary.missingLocalFileCount}
+                  tone={legacyAssetManifest.summary.missingLocalFileCount > 0 ? 'warning' : 'ok'}
+                />
+                <ReportMetric
+                  label="下载失败"
+                  value={legacyDownloadReport?.report?.summary.failed ?? 0}
+                  tone={(legacyDownloadReport?.report?.summary.failed ?? 0) > 0 ? 'warning' : 'ok'}
+                />
+                <ReportMetric
+                  label="素材记录"
+                  value={legacyContentAssets?.summary.assetCount ?? 0}
+                />
+                <ReportMetric
+                  label="待审核素材"
+                  value={legacyContentAssets?.summary.pendingReviewCount ?? 0}
+                  tone={
+                    (legacyContentAssets?.summary.pendingReviewCount ?? 0) > 0 ? 'warning' : 'ok'
+                  }
+                />
+              </div>
 
-            <div className="admin-content-list" aria-label="内容素材记录">
-              {sortedAssetRecords.slice(0, 12).map((record) => (
-                <article className="admin-content-item" key={record.asset.id}>
+              <div className="admin-report-chips" aria-label="旧资源 issue 分类">
+                {Object.entries(issueSummary).map(([kind, count]) => (
+                  <span
+                    key={kind}
+                  >{`${issueKindLabel(kind as LegacyAssetManifestIssueKind)} ${count}`}</span>
+                ))}
+                {legacyDownloadReport?.status === 'ready' ? (
+                  <span>{`下载报告 ${formatDate(legacyDownloadReport.report?.generatedAt)}`}</span>
+                ) : (
+                  <span>{legacyDownloadReport?.message ?? '尚无下载报告'}</span>
+                )}
+              </div>
+
+              <div className="admin-report-grid">
+                <IssuePreview issues={legacyAssetManifest.issues} />
+                <DuplicateResourcePreview duplicates={legacyAssetManifest.duplicateResources} />
+                <ContentAssetPreview inventory={legacyContentAssets} />
+                <LegacyHtmlPreviewCard
+                  preview={legacyHtmlPreview}
+                  statusText={legacyHtmlStatusText}
+                  onLoadItem={loadLegacyHtmlItemToEditor}
+                />
+                <FailedDownloadPreview
+                  failedDownloads={
+                    legacyDownloadReport?.report?.differenceReport?.failedDownloads ?? []
+                  }
+                />
+              </div>
+            </>
+          ) : (
+            <p className="muted">旧资源清单不可用时不会展示迁移差异，需先确认旧站数据源配置。</p>
+          )}
+        </section>
+      ) : null}
+      {activeSection === 'assets' && assetWorkspace === 'assets' ? (
+        <section className="admin-asset-workflow" aria-labelledby="admin-content-assets-title">
+          <div className="section-heading">
+            <h2 id="admin-content-assets-title">内容素材审核</h2>
+            <span className="muted">{assetStatusText}</span>
+          </div>
+
+          <div className="admin-report-summary" aria-label="内容素材摘要">
+            <ReportMetric label="素材" value={assetRecords.length} />
+            <ReportMetric
+              label="待审核"
+              value={pendingAssetCount}
+              tone={pendingAssetCount > 0 ? 'warning' : 'ok'}
+            />
+            <ReportMetric label="已通过" value={approvedAssetCount} tone="ok" />
+            <ReportMetric label="已驳回" value={rejectedAssetCount} />
+            <Button
+              variant="secondary"
+              icon="inventory_2"
+              disabled={isBusy}
+              loading={busyAction === 'import'}
+              onClick={importLegacyAssets}
+            >
+              导入旧素材
+            </Button>
+          </div>
+
+          <div className="admin-asset-upload-row">
+            <label>
+              <span>上传素材</span>
+              <input
+                ref={assetFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,application/pdf,text/plain,text/markdown,.md"
+                onChange={(event) => setSelectedAssetFile(event.currentTarget.files?.[0] ?? null)}
+              />
+            </label>
+            <Button
+              variant="secondary"
+              icon="upload"
+              disabled={isBusy || !selectedAssetFile}
+              loading={busyAction === 'upload'}
+              onClick={uploadAsset}
+            >
+              上传
+            </Button>
+            {recentUploadedAsset ? (
+              <p className="muted">
+                {recentUploadedAsset.asset.id} · {markdownImageSnippet(recentUploadedAsset.asset)}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="admin-toolbar admin-poi-toolbar" aria-label="素材筛选">
+            <label>
+              <span>状态</span>
+              <select
+                disabled={isBusy}
+                value={assetStatusFilter}
+                onChange={(event) =>
+                  setAssetStatusFilter(event.currentTarget.value as AdminAssetStatusFilter)
+                }
+              >
+                {assetStatusFilterOptions.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>来源</span>
+              <select
+                disabled={isBusy}
+                value={assetSourceFilter}
+                onChange={(event) =>
+                  setAssetSourceFilter(event.currentTarget.value as AdminAssetSourceFilter)
+                }
+              >
+                {assetSourceFilterOptions.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="admin-asset-search">
+              <span>关键词</span>
+              <input
+                type="search"
+                disabled={isBusy}
+                value={assetSearchText}
+                onChange={(event) => setAssetSearchText(event.currentTarget.value)}
+                placeholder="文件名、素材 ID、引用内容"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={isBusy || !hasActiveAssetFilters}
+              onClick={resetAssetFilters}
+            >
+              重置筛选
+            </button>
+          </div>
+          <AdminReviewList
+            resource="operations"
+            busy={isBusy}
+            setBusy={(busy) => setBusyAction(busy ? 'review' : '')}
+            reload={loadContentAssets}
+            empty={
+              hasActiveAssetFilters
+                ? '没有匹配的素材。'
+                : '尚未导入内容素材。旧素材导入后会先进入待审核状态。'
+            }
+            rows={visibleAssetRecords.map(({ asset, references, sha256 }) => ({
+              id: asset.id,
+              label: asset.fileName,
+              pending: asset.status === 'pending_review',
+              preview:
+                asset.kind === 'image' ? (trigger) => openAssetPreview(asset, trigger) : undefined,
+              content: (
+                <div className="admin-asset-entry">
+                  {asset.kind === 'image' ? (
+                    <AssetThumbnail
+                      asset={asset}
+                      onOpen={(trigger) => openAssetPreview(asset, trigger)}
+                    />
+                  ) : null}
                   <div>
-                    <strong>{record.asset.fileName}</strong>
+                    <strong>{asset.fileName}</strong>
                     <p className="muted">
-                      {statusLabelForAsset(record.asset.status)} · {record.references.length} 个引用
-                      {record.sha256 ? ` · SHA-256 ${record.sha256.slice(0, 12)}` : ''}
+                      {statusLabelForAsset(asset.status)} · {references.length} 个引用
+                      {sha256 ? ` · SHA-256 ${sha256.slice(0, 12)}` : ''}
                     </p>
+                    {asset.status === 'rejected' && asset.reviewReason ? (
+                      <p className="muted">驳回理由：{asset.reviewReason}</p>
+                    ) : null}
                   </div>
-                  <div className="admin-content-actions">
-                    <button
-                      type="button"
-                      disabled={isBusy || record.asset.status !== 'pending_review'}
-                      onClick={() => reviewAsset(record.asset.id, 'approved')}
-                    >
-                      通过
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy || record.asset.status !== 'pending_review'}
-                      onClick={() => reviewAsset(record.asset.id, 'rejected', '后台退回')}
-                    >
-                      驳回
-                    </button>
-                  </div>
-                </article>
-              ))}
-              {sortedAssetRecords.length === 0 ? (
-                <p className="muted">尚未导入内容素材。旧素材导入后会先进入待审核状态。</p>
-              ) : null}
-            </div>
-          </section>
-        </>
+                </div>
+              ),
+            }))}
+          />
+          {visibleAssetRecords.length < filteredAssetRecords.length ? (
+            <Button
+              variant="secondary"
+              disabled={isBusy}
+              onClick={() => setVisibleAssetCount((count) => count + 12)}
+            >
+              加载更多（已显示 {visibleAssetRecords.length} / {filteredAssetRecords.length}）
+            </Button>
+          ) : null}
+          {assetPreview ? (
+            <AssetImagePreview
+              asset={assetPreview}
+              onClose={closeAssetPreview}
+              returnFocusTo={assetPreviewTriggerRef.current}
+            />
+          ) : null}
+        </section>
       ) : null}
 
       {activeSection === 'contents' ? (
@@ -2516,6 +2733,7 @@ export function AdminOperationsPanel({
             <button
               type="button"
               disabled={isBusy || batchRestoreContentRecords.length === 0}
+              aria-busy={busyAction === 'batch:restore' || undefined}
               onClick={() => void runBatchContentAction(batchRestoreContentRecords, 'restore')}
             >
               批量恢复草稿
@@ -2523,6 +2741,7 @@ export function AdminOperationsPanel({
             <button
               type="button"
               disabled={isBusy || batchSubmitContentRecords.length === 0}
+              aria-busy={busyAction === 'batch:submit' || undefined}
               onClick={() => void runBatchContentAction(batchSubmitContentRecords, 'submit')}
             >
               批量提交审核
@@ -2595,7 +2814,7 @@ export function AdminOperationsPanel({
             {filteredContentRecords.map((record) => {
               const reviewPreview =
                 contentReviewPreviewById.get(record.contentId) ??
-                buildContentPublishPreview(record, assetRecordById, {
+                buildContentPublishPreview(record, assetIndex, {
                   includeStatusBlocker: false,
                 });
 
@@ -2636,6 +2855,10 @@ export function AdminOperationsPanel({
                               : ''
                           }`
                         : ''}
+                      {isScheduledPublishedContentRecord(record) &&
+                      record.metadata.showEarlyEntry === true
+                        ? ' · 提前入口'
+                        : ''}
                       {record.metadata.customTags?.length
                         ? ` · 标签 ${record.metadata.customTags.join(' / ')}`
                         : ''}
@@ -2656,6 +2879,7 @@ export function AdminOperationsPanel({
                     <button
                       type="button"
                       disabled={isBusy || record.revision.status !== 'archived'}
+                      aria-busy={busyAction === `restore:${record.contentId}` || undefined}
                       onClick={() => runAction(record.contentId, 'restore')}
                     >
                       恢复草稿
@@ -2667,6 +2891,7 @@ export function AdminOperationsPanel({
                         record.revision.status === 'archived' ||
                         editingContentId === record.contentId
                       }
+                      aria-busy={busyAction === `adopt:${record.contentId}` || undefined}
                       onClick={() => {
                         if (record.sourceKind === 'legacy_content_data') {
                           void adoptLegacyRecordToEditor(record);
@@ -2691,6 +2916,7 @@ export function AdminOperationsPanel({
                     <button
                       type="button"
                       disabled={isBusy || record.revision.status !== 'draft'}
+                      aria-busy={busyAction === `submit:${record.contentId}` || undefined}
                       onClick={() => runAction(record.contentId, 'submit')}
                     >
                       提交
@@ -2698,6 +2924,7 @@ export function AdminOperationsPanel({
                     <button
                       type="button"
                       disabled={isBusy || record.revision.status !== 'pending_review'}
+                      aria-busy={busyAction === `approve:${record.contentId}` || undefined}
                       onClick={() => runAction(record.contentId, 'approve')}
                     >
                       通过
@@ -2747,7 +2974,7 @@ export function AdminOperationsPanel({
       ) : null}
       {publishTarget ? (
         <ContentPublishDialog
-          assetRecordById={assetRecordById}
+          assetIndex={assetIndex}
           isBusy={isBusy}
           record={publishTarget}
           onClose={() => setPublishTarget(null)}
@@ -2809,6 +3036,99 @@ function ReportMetric({
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
+  );
+}
+
+function AssetThumbnail({
+  asset,
+  onOpen,
+}: {
+  asset: ContentAsset;
+  onOpen: (trigger: HTMLButtonElement) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <button
+      type="button"
+      className="admin-asset-thumb"
+      aria-label={`预览 ${asset.fileName}`}
+      onClick={(event) => onOpen(event.currentTarget)}
+    >
+      {failed || !asset.url ? (
+        <span className="material-symbols-outlined" aria-hidden="true">
+          broken_image
+        </span>
+      ) : (
+        <img
+          alt=""
+          src={appPath(asset.url)}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </button>
+  );
+}
+
+function AssetImagePreview({
+  asset,
+  onClose,
+  returnFocusTo,
+}: {
+  asset: ContentAsset;
+  onClose: () => void;
+  returnFocusTo: HTMLElement | null;
+}) {
+  const [failed, setFailed] = useState(!asset.url);
+  const [size, setSize] = useState('正在加载图片…');
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (returnFocusTo?.isConnected) returnFocusTo.focus();
+    };
+  }, [onClose, returnFocusTo]);
+  return (
+    <EditorDialogPortal>
+      <Modal
+        labelledBy="asset-preview-title"
+        className="admin-asset-preview"
+        onBackdropClick={onClose}
+      >
+        <div className="section-heading">
+          <h2 id="asset-preview-title">{asset.fileName}</h2>
+          <IconButton variant="icon" icon="close" label="关闭预览" autoFocus onClick={onClose} />
+        </div>
+        {failed ? (
+          <p role="alert">图片加载失败，请检查素材地址或文件是否存在。</p>
+        ) : (
+          <>
+            <img
+              src={appPath(asset.url)}
+              alt={asset.fileName}
+              referrerPolicy="no-referrer"
+              onError={() => setFailed(true)}
+              onLoad={({ currentTarget }) =>
+                setSize(`${currentTarget.naturalWidth} × ${currentTarget.naturalHeight} px`)
+              }
+            />
+            <span className="muted" role="status">
+              {size} · {statusLabelForAsset(asset.status)}
+            </span>
+          </>
+        )}
+      </Modal>
+    </EditorDialogPortal>
   );
 }
 
@@ -2914,7 +3234,12 @@ function ContentRejectDialog({
         <button type="button" disabled={isBusy} onClick={onClose}>
           取消
         </button>
-        <button type="button" disabled={isBusy} onClick={() => void submit()}>
+        <button
+          type="button"
+          disabled={isBusy}
+          aria-busy={isBusy || undefined}
+          onClick={() => void submit()}
+        >
           确认驳回
         </button>
       </div>
@@ -3004,7 +3329,12 @@ function ContentArchiveDialog({
         <button type="button" disabled={isBusy} onClick={onClose}>
           取消
         </button>
-        <button type="button" disabled={isBusy} onClick={() => void submit()}>
+        <button
+          type="button"
+          disabled={isBusy}
+          aria-busy={isBusy || undefined}
+          onClick={() => void submit()}
+        >
           确认归档
         </button>
       </div>
@@ -3093,7 +3423,12 @@ function ContentBulkArchiveDialog({
         <button type="button" disabled={isBusy} onClick={onClose}>
           取消
         </button>
-        <button type="button" disabled={isBusy} onClick={() => void submit()}>
+        <button
+          type="button"
+          disabled={isBusy}
+          aria-busy={isBusy || undefined}
+          onClick={() => void submit()}
+        >
           确认批量归档
         </button>
       </div>
@@ -3102,19 +3437,16 @@ function ContentBulkArchiveDialog({
 }
 
 interface ContentPublishPreview {
+  usedAssets: ContentAsset[];
   attentionItems: ContentAuditItem[];
   auditTags: ContentAuditTag[];
   approvedAssetCount: number;
   baselinePublishedAt?: string;
   editorialStats: ContentEditorialStats;
-  missingAssetIds: string[];
   blockers: string[];
   diffItems: string[];
   diffSummaryText: string;
-  reviewPendingAssetIds: string[];
-  rejectedAssetIds: string[];
   summaryText: string;
-  totalAssetCount: number;
   warnings: string[];
 }
 
@@ -3171,21 +3503,25 @@ function ContentReviewSnapshot({
 }
 
 function ContentPublishDialog({
-  assetRecordById,
+  assetIndex,
   isBusy,
   record,
   onClose,
   onSubmit,
 }: Readonly<{
-  assetRecordById: ReadonlyMap<string, AdminContentAssetRecord>;
+  assetIndex: ContentAssetIndex;
   isBusy: boolean;
   record: AdminContentRecord;
   onClose: () => void;
-  onSubmit: (input: { mode?: 'immediate' | 'scheduled'; scheduledAt?: string }) => Promise<void>;
+  onSubmit: (input: {
+    mode?: 'immediate' | 'scheduled';
+    scheduledAt?: string;
+    showEarlyEntry?: boolean;
+  }) => Promise<void>;
 }>) {
   const preview = useMemo(
-    () => buildContentPublishPreview(record, assetRecordById),
-    [assetRecordById, record],
+    () => buildContentPublishPreview(record, assetIndex),
+    [assetIndex, record],
   );
   const [mode, setMode] = useState<'immediate' | 'scheduled'>(
     record.revision.scheduledAt ? 'scheduled' : 'immediate',
@@ -3193,6 +3529,7 @@ function ContentPublishDialog({
   const [scheduledAtValue, setScheduledAtValue] = useState(() =>
     toDateTimeLocalInput(record.revision.scheduledAt),
   );
+  const [showEarlyEntry, setShowEarlyEntry] = useState(record.metadata.showEarlyEntry === true);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState('');
 
@@ -3214,11 +3551,15 @@ function ContentPublishDialog({
         return;
       }
 
-      await onSubmit({ mode, scheduledAt });
+      await onSubmit({
+        mode,
+        scheduledAt,
+        showEarlyEntry: showEarlyEntry,
+      });
       return;
     }
 
-    await onSubmit({ mode });
+    await onSubmit({ mode, showEarlyEntry: false });
   };
 
   return (
@@ -3249,17 +3590,30 @@ function ContentPublishDialog({
         }}
       />
       {mode === 'scheduled' ? (
-        <label>
-          <span>定时发布时间</span>
-          <input
-            type="datetime-local"
-            value={scheduledAtValue}
+        <>
+          <label>
+            <span>定时发布时间</span>
+            <input
+              type="datetime-local"
+              value={scheduledAtValue}
+              onChange={(event) => {
+                setScheduledAtValue(event.currentTarget.value);
+                setError('');
+              }}
+            />
+          </label>
+          <CheckboxRow
+            checked={showEarlyEntry}
             onChange={(event) => {
-              setScheduledAtValue(event.currentTarget.value);
+              setShowEarlyEntry(event.currentTarget.checked);
               setError('');
             }}
+            label="提前显示入口"
           />
-        </label>
+          <small className="muted">
+            开启后，到发布时间前只在首页展示倒计时入口，详情页也只显示倒计时；标题、摘要、封面、正文、分类和素材都不会提前公开。到点后页面会自动刷新为正式内容。
+          </small>
+        </>
       ) : null}
       <dl className="admin-content-publish-summary">
         <div>
@@ -3297,6 +3651,16 @@ function ContentPublishDialog({
           </dd>
         </div>
         <div>
+          <dt>提前显示入口</dt>
+          <dd>
+            {mode === 'scheduled'
+              ? showEarlyEntry
+                ? '开启 · 发布前仅显示倒计时'
+                : '关闭 · 发布前不提供入口'
+              : '不适用 · 立即发布'}
+          </dd>
+        </div>
+        <div>
           <dt>上次发布</dt>
           <dd>
             {preview.baselinePublishedAt
@@ -3328,18 +3692,13 @@ function ContentPublishDialog({
           ))}
         </div>
       ) : null}
-      {preview.totalAssetCount > 0 ? (
+      {preview.usedAssets.length > 0 ? (
         <div className="admin-content-publish-assets" aria-label="素材审核状态">
-          {record.revision.assetIds.map((assetId) => {
-            const assetRecord = assetRecordById.get(assetId);
-            return (
-              <StatusChip key={assetId}>
-                {assetRecord
-                  ? `${assetRecord.asset.fileName} · ${statusLabelForAsset(assetRecord.asset.status)}`
-                  : `${assetId} · 未找到`}
-              </StatusChip>
-            );
-          })}
+          {preview.usedAssets.map((asset) => (
+            <StatusChip key={asset.id}>
+              {`${asset.fileName} · ${statusLabelForAsset(asset.status)}`}
+            </StatusChip>
+          ))}
         </div>
       ) : null}
       <CheckboxRow
@@ -3356,7 +3715,12 @@ function ContentPublishDialog({
         <button type="button" onClick={onClose} disabled={isBusy}>
           取消
         </button>
-        <button type="button" onClick={() => void submit()} disabled={isBusy}>
+        <button
+          type="button"
+          onClick={() => void submit()}
+          disabled={isBusy}
+          aria-busy={isBusy || undefined}
+        >
           确认发布
         </button>
       </div>
@@ -3610,29 +3974,23 @@ function statusLabel(record: AdminContentRecord): string {
 
 function buildContentPublishPreview(
   record: AdminContentRecord,
-  assetRecordById: ReadonlyMap<string, AdminContentAssetRecord>,
+  assetIndex: ContentAssetIndex,
   options: {
     includeStatusBlocker?: boolean;
   } = {},
 ): ContentPublishPreview {
-  const assetRecords = record.revision.assetIds
-    .map((assetId) => assetRecordById.get(assetId))
-    .filter(Boolean) as AdminContentAssetRecord[];
+  const { assets, missingPaths, blockers } = resolveContentAssetUsage(
+    record.revision.markdown,
+    record.metadata.coverImageUrl,
+    assetIndex,
+  );
+  const totalAssetCount = assets.length + missingPaths.length;
   const editorialStats = inspectContentMarkdown(record.revision.markdown);
   const hasMeaningfulBody = record.revision.markdown.trim().length > 0;
-  const approvedAssetCount = assetRecords.filter(
-    (assetRecord) => assetRecord.asset.status === 'approved',
+  const approvedAssetCount = assets.filter((asset) => asset.status === 'approved').length;
+  const reviewPendingAssetCount = assets.filter(
+    (asset) => asset.status === 'pending_review',
   ).length;
-  const reviewPendingAssetIds = assetRecords
-    .filter((assetRecord) => assetRecord.asset.status === 'pending_review')
-    .map((assetRecord) => assetRecord.asset.fileName || assetRecord.asset.id);
-  const rejectedAssetIds = assetRecords
-    .filter((assetRecord) => assetRecord.asset.status === 'rejected')
-    .map((assetRecord) => assetRecord.asset.fileName || assetRecord.asset.id);
-  const missingAssetIds = record.revision.assetIds.filter(
-    (assetId) => !assetRecordById.has(assetId),
-  );
-  const blockers: string[] = [];
   const warnings: string[] = [];
 
   if ((options.includeStatusBlocker ?? true) && record.revision.status !== 'approved') {
@@ -3640,15 +3998,6 @@ function buildContentPublishPreview(
   }
   if (!hasMeaningfulBody) {
     blockers.push('正文为空白内容，请先补充可见正文。');
-  }
-  if (reviewPendingAssetIds.length > 0) {
-    blockers.push(`仍有 ${reviewPendingAssetIds.length} 个素材待审核。`);
-  }
-  if (rejectedAssetIds.length > 0) {
-    blockers.push(`仍有 ${rejectedAssetIds.length} 个素材已驳回。`);
-  }
-  if (missingAssetIds.length > 0) {
-    blockers.push(`引用了 ${missingAssetIds.length} 个不存在的素材记录。`);
   }
   if (record.metadata.expiresAt && new Date(record.metadata.expiresAt).getTime() <= Date.now()) {
     warnings.push('当前内容有效期已过，发布后首页可能立刻视为过期。');
@@ -3676,12 +4025,11 @@ function buildContentPublishPreview(
     ...warnings.map((message) => ({ message, tone: 'warning' as const })),
   ];
   const auditTags = buildContentAuditTags({
+    totalAssetCount,
     approvedAssetCount,
     editorialStats,
     record,
-    reviewPendingAssetCount: reviewPendingAssetIds.length,
-    rejectedAssetCount: rejectedAssetIds.length,
-    missingAssetCount: missingAssetIds.length,
+    reviewPendingAssetCount,
     warningCount: warnings.length,
     blockerCount: blockers.length,
   });
@@ -3695,27 +4043,23 @@ function buildContentPublishPreview(
     blockers,
     diffItems: diff.items,
     diffSummaryText: diff.summaryText,
-    missingAssetIds,
-    rejectedAssetIds,
-    reviewPendingAssetIds,
+    usedAssets: assets,
     summaryText:
-      record.revision.assetIds.length > 0
-        ? `${approvedAssetCount}/${record.revision.assetIds.length} 个素材已通过`
+      totalAssetCount > 0
+        ? `${approvedAssetCount}/${totalAssetCount} 个在用素材已通过`
         : editorialStats.imageCount > 0
           ? `正文含 ${editorialStats.imageCount} 张图片，尚未挂素材记录`
           : '正文未引用素材',
-    totalAssetCount: record.revision.assetIds.length,
     warnings,
   };
 }
 
 function buildContentAuditTags(input: {
+  totalAssetCount: number;
   record: AdminContentRecord;
   editorialStats: ContentEditorialStats;
   approvedAssetCount: number;
   reviewPendingAssetCount: number;
-  rejectedAssetCount: number;
-  missingAssetCount: number;
   warningCount: number;
   blockerCount: number;
 }): ContentAuditTag[] {
@@ -3748,11 +4092,11 @@ function buildContentAuditTags(input: {
     tags.push({ label: `正文图片 ${input.editorialStats.imageCount}` });
   }
 
-  if (input.record.revision.assetIds.length > 0) {
+  if (input.totalAssetCount > 0) {
     tags.push({
-      label: `素材 ${input.approvedAssetCount}/${input.record.revision.assetIds.length} 已通过`,
+      label: `在用素材 ${input.approvedAssetCount}/${input.totalAssetCount} 已通过`,
       tone:
-        input.rejectedAssetCount > 0 || input.missingAssetCount > 0
+        input.approvedAssetCount + input.reviewPendingAssetCount < input.totalAssetCount
           ? 'danger'
           : input.reviewPendingAssetCount > 0
             ? 'warning'
@@ -3864,6 +4208,13 @@ function buildContentMetadataDiffs(
   if (baseline.showInBanner !== current.showInBanner) {
     diffs.push(
       `首页重点位：${baseline.showInBanner ? '是' : '否'} -> ${current.showInBanner ? '是' : '否'}`,
+    );
+  }
+  if (Boolean(baseline.showEarlyEntry) !== Boolean(current.showEarlyEntry)) {
+    diffs.push(
+      `提前显示入口：${baseline.showEarlyEntry ? '开启' : '关闭'} -> ${
+        current.showEarlyEntry ? '开启' : '关闭'
+      }`,
     );
   }
   if ((baseline.bannerSortOrder ?? '') !== (current.bannerSortOrder ?? '')) {

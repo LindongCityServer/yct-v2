@@ -32,6 +32,12 @@ export async function PATCH(
   }
 
   const { markerId } = await params;
+  if (decodeSegment(markerId).startsWith('transit-station-')) {
+    return NextResponse.json(
+      { message: '自动生成的车站不可直接编辑，请先绑定实际 POI。' },
+      { status: 400 },
+    );
+  }
   const result = await updateLegacyMapMarkerByAdmin({
     markerId: decodeSegment(markerId),
     actorId: admin.ldpassUserId,

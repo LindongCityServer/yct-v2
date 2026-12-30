@@ -23,6 +23,7 @@ import {
 } from '../lib/administrative-area-form';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { getGeometryRepresentativeCoordinate } from '../lib/map-geometry-coordinate';
 import { selectMapTileTemplates } from '../lib/map-tile-templates';
 import {
@@ -239,7 +240,11 @@ export function AdminAdministrativeAreaWorkbench({ areaId }: Readonly<{ areaId?:
           );
         }
       }
-      setStatus(currentAreaId ? '行政区划已保存' : '行政区划已创建为草稿');
+      setStatus(`正在编辑 ${savedArea?.name ?? values.name.trim()}`);
+      publishToastRequested({
+        message: currentAreaId ? '行政区划已保存' : '行政区划已创建为草稿',
+        tone: 'success',
+      });
       setDirty(false);
       publishAdminDataChanged({
         resource: 'administrative-areas',

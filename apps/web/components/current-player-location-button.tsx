@@ -54,9 +54,18 @@ export function CurrentPlayerLocationButton({
 
   return (
     <>
-      <button type="button" disabled={busy} title={title} onClick={() => void useCurrentLocation()}>
-        <span className="material-symbols-outlined" aria-hidden="true">
-          my_location
+      <button
+        type="button"
+        disabled={busy}
+        aria-busy={busy || undefined}
+        title={title}
+        onClick={() => void useCurrentLocation()}
+      >
+        <span
+          className={`material-symbols-outlined${busy ? ' busy-state-indicator' : ''}`}
+          aria-hidden="true"
+        >
+          {busy ? 'progress_activity' : 'my_location'}
         </span>
       </button>
       {status ? (

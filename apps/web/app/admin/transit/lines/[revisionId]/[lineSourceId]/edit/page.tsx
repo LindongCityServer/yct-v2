@@ -12,5 +12,11 @@ export default async function AdminTransitLineMapEditorPage({
   params: Promise<{ lineSourceId: string; revisionId: string }>;
 }>) {
   const { lineSourceId, revisionId } = await params;
-  return <AdminTransitLineMapEditor lineSourceId={lineSourceId} revisionId={revisionId} />;
+  return (
+    <AdminTransitLineMapEditor
+      key={JSON.stringify([revisionId, lineSourceId])}
+      lineSourceId={lineSourceId}
+      revisionId={revisionId}
+    />
+  );
 }

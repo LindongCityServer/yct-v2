@@ -298,6 +298,7 @@ export function TransitMaterialFormWorkspace({
     label: badge ? `保存与下载 · ${badge.label}` : '保存与下载',
     active: Boolean(badge),
     disabled: saveBusy,
+    busy: saveBusy,
     onClick: () => setSaveDialogOpen(true),
   };
   if (historyItem) {

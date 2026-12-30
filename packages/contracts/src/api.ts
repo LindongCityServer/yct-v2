@@ -61,6 +61,20 @@ export interface OperationsContentDetail extends OperationsFeedItem {
   sourceKind: 'legacy_content_data' | 'local_content_store';
 }
 
+/**
+ * 已开启“提前显示入口”的定时内容在发布前暴露的安全入口。
+ * 只包含定位与发布时间，绝不能携带标题、摘要、封面、正文或分类等未公开内容。
+ */
+export interface OperationsEarlyEntry {
+  id: string;
+  publishAt: ISODateTimeString;
+}
+
+export interface OperationsFeedResponse extends ApiListResponse<OperationsFeedItem> {
+  /** 尚未到发布时间的提前入口；普通信息流 items 仍只包含当前已公开内容。 */
+  earlyEntries: OperationsEarlyEntry[];
+}
+
 export type LegacyWordPressContentResolutionStatus = 'published' | 'not_published' | 'unavailable';
 
 export interface LegacyWordPressContentResolutionResponse {

@@ -26,6 +26,8 @@ export function AdminMarkdownEditorPage({
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [status, setStatus] = useState('正在读取内容草稿');
   const [isBusy, setIsBusy] = useState(false);
+  const [assetDialog, setAssetDialog] = useState<{ reviewError?: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const saveInFlightRef = useRef(false);
   const editorSessionId = `markdown:${initialContentId ?? 'missing'}`;
@@ -103,7 +105,7 @@ export function AdminMarkdownEditorPage({
   };
 
   const save = async (): Promise<boolean> => {
-    if (!record || !draft || isBusy || saveInFlightRef.current) {
+    if (!record || !draft || isBusy || uploading || saveInFlightRef.current) {
       return false;
     }
     if (record.revision.status === 'archived') {
@@ -129,8 +131,15 @@ export function AdminMarkdownEditorPage({
           body: JSON.stringify(toContentDraftPayload(draft)),
         },
       );
-      const data = (await response.json()) as AdminContentRecord & { message?: string };
+      const data = (await response.json()) as AdminContentRecord & {
+        error?: string;
+        message?: string;
+      };
       if (!response.ok || !data.contentId) {
+        if (data.error === 'content_asset_review_required') {
+          setAssetDialog({ reviewError: data.message ?? '请核对正在使用的素材。' });
+          return false;
+        }
         publishToastRequested({
           message: data.message ?? '内容保存失败。',
           tone: 'error',
@@ -187,15 +196,15 @@ export function AdminMarkdownEditorPage({
           variant="primary"
           icon="save"
           loading={isBusy}
-          disabled={isBusy || archived}
+          disabled={isBusy || uploading || archived}
           onClick={() => void save()}
         >
-          {isBusy ? '保存中' : '保存'}
+          {isBusy ? '保存中' : uploading ? '上传中' : '保存'}
         </Button>
       }
       backHref={backHref}
       editorKind="markdown"
-      isBusy={isBusy}
+      isBusy={isBusy || uploading}
       isDirty={isDirty}
       onSave={() => save()}
       sessionId={editorSessionId}
@@ -203,7 +212,11 @@ export function AdminMarkdownEditorPage({
       workspace
     >
       <AdminMarkdownEditorWorkspace
-        disabled={isBusy || archived}
+        disabled={isBusy || uploading || archived}
+        assetDialog={assetDialog}
+        onAssetDialogChange={setAssetDialog}
+        uploading={uploading}
+        onUploadingChange={setUploading}
         draft={draft}
         record={record}
         onChange={updateDraft}

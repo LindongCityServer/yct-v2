@@ -64,10 +64,20 @@ export const contentReviewDecisionSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 
+export const contentAssetBatchReviewSchema = contentReviewDecisionSchema.extend({
+  assetIds: z
+    .array(idSchema)
+    .min(1)
+    .max(100)
+    .transform((ids) => [...new Set(ids)]),
+});
+
 export const contentPublishRequestSchema = z
   .object({
     mode: contentPublishModeSchema,
     scheduledAt: isoDateTimeSchema.optional(),
+    /** 定时发布时是否在发布前展示倒计时入口；立即发布时服务端会强制关闭。 */
+    showEarlyEntry: z.boolean().optional(),
   })
   .refine((value) => value.mode === 'immediate' || Boolean(value.scheduledAt), {
     message: '定时发布必须提供 scheduledAt',

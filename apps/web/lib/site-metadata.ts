@@ -275,6 +275,15 @@ export const pageMetadata = {
       'Read Yuchengtong transit updates, service announcements, and server news.',
     ),
   },
+  operationsEarlyEntry: {
+    title: localized('新内容即将发布', '新內容即將發布', 'Something new is coming'),
+    description: localized(
+      '内容将在倒计时结束后准时公开，请稍候。',
+      '內容將在倒數計時結束後準時公開，請稍候。',
+      'This update will be published when the countdown ends. Please check back soon.',
+    ),
+    noIndex: true,
+  },
   admin: {
     title: localized('管理后台', '管理後台', 'Admin'),
     description: localized(

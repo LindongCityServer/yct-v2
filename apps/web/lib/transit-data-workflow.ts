@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { UnminedCustomMarkerProvider } from '@yct/adapters';
-import type { TransitStationDetailUpdateInput } from '@yct/schemas';
+import type { TransitLineDraftInput, TransitStationDetailUpdateInput } from '@yct/schemas';
 import { optionalHttpUrlSchema, transitLineDraftSchema } from '@yct/schemas';
 import type {
   MapMarkerSnapshot,
@@ -20,6 +20,13 @@ import {
   transitionTransitDataRevisionStatus,
 } from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
+import { deferTransitPoiEvent, runTransitPoiTransaction } from './transit-poi-transaction';
+import {
+  checkLinePois,
+  createLinkedStationPoi,
+  moveLinkedDraft,
+  resolveStationBindings,
+} from './transit-linked-pois';
 import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import { readLegacyTransitSnapshot, type LegacyTransitSnapshot } from './legacy-transit';
 import {
@@ -537,7 +544,13 @@ export async function archiveTransitDataRevision(input: {
   return { ok: true, revision: updated };
 }
 
-export async function updateTransitStationCoordinate(input: {
+export function updateTransitStationCoordinate(
+  input: Parameters<typeof updateStationInTransaction>[0],
+) {
+  return runTransitPoiTransaction(() => updateStationInTransaction(input));
+}
+
+async function updateStationInTransaction(input: {
   revisionId: string;
   stationSourceId: string;
   actorId: string;
@@ -576,6 +589,8 @@ export async function updateTransitStationCoordinate(input: {
     input.boundPoiLabel,
   );
   const stationModes = getTransitStationServiceModes(revision, station.sourceId);
+  const bindingError = await resolveStationBindings(nextBoundPoiRefs, stationModes);
+  if (bindingError) return invalidTransition(bindingError);
   const incompatibleBoundPoi = nextBoundPoiRefs.find((ref) => {
     const marker = { categoryId: ref.categoryId };
     return (
@@ -625,6 +640,11 @@ export async function updateTransitStationCoordinate(input: {
         }
       : item,
   );
+  const movedStation = nextStations.find((item) => item.sourceId === station.sourceId);
+  if (movedStation && station.createdPoiId) {
+    const error = await moveLinkedDraft(station, movedStation, input.actorId);
+    if (error) return invalidTransition(error);
+  }
   const validation = validateTransitSnapshot({
     summary: revision.summary,
     lines: revision.lines,
@@ -825,11 +845,17 @@ function resolveTransitStationExitDefaultFloor(
   );
 }
 
-export async function saveTransitLine(input: {
+export function saveTransitLine(input: Parameters<typeof saveLineInTransaction>[0]) {
+  return runTransitPoiTransaction(() => saveLineInTransaction(input));
+}
+
+async function saveLineInTransaction(input: {
   revisionId: string;
   actorId: string;
   lineSourceId?: string;
   patch: {
+    clientMutationId?: string;
+    stationUpdates?: TransitLineDraftInput['stationUpdates'];
     mode: TransitDataRevision['lines'][number]['mode'];
     name: string;
     operationStatus: TransitDataRevision['lines'][number]['operationStatus'];
@@ -869,6 +895,7 @@ export async function saveTransitLine(input: {
     bookingUrl?: string;
     stationDrafts?: Array<{
       clientId: string;
+      createPoi?: boolean;
       name: string;
       x: number;
       z: number;
@@ -899,7 +926,7 @@ export async function saveTransitLine(input: {
       message: '方向标签：每个方向请填写不超过 40 个字符的文本，或留空。',
     };
   }
-  const revision = await findTransitDataRevision(input.revisionId);
+  let revision = await findTransitDataRevision(input.revisionId);
   if (!revision) {
     return notFound();
   }
@@ -908,10 +935,46 @@ export async function saveTransitLine(input: {
     return invalidTransition('当前交通数据版本状态不允许编辑线路。');
   }
 
+  const mutationId = input.patch.clientMutationId;
+  if (mutationId) {
+    const saved = revision.lines.find((item) => item.lastClientMutationId === mutationId);
+    if (saved) {
+      if (input.lineSourceId && saved.sourceId !== input.lineSourceId) {
+        return invalidTransition('保存请求与目标线路不匹配。');
+      }
+      return { ok: true, revision };
+    }
+  }
   const stationDrafts = input.patch.stationDrafts ?? [];
   const draftClientIds = stationDrafts.map((draft) => draft.clientId.trim());
   if (new Set(draftClientIds).size !== draftClientIds.length) {
     return invalidTransition('可视化编辑器提交了重复的站点草稿 ID。');
+  }
+  const stationRefs = new Set(input.patch.stationSourceIds.map((id) => id.trim()));
+  if (draftClientIds.some((id) => !stationRefs.has(`draft:${id}`))) {
+    return invalidTransition('线路包含未使用的站点草稿，请检查站序。');
+  }
+  // 地图拖动的既有站也一起提交；后续线路校验失败时，不能先写入共享坐标。
+  const edits = new Map<string, NonNullable<TransitLineDraftInput['stationUpdates']>[number]>();
+  for (const edit of input.patch.stationUpdates ?? []) {
+    const previous = edits.get(edit.stationSourceId);
+    if (previous && !isDeepStrictEqual(previous, edit))
+      return invalidTransition('同一车站的多次停靠修改不一致。');
+    edits.set(edit.stationSourceId, edit);
+  }
+  for (const [id, edit] of edits) {
+    const station = revision.stations.find((item) => item.sourceId === id);
+    if (!station || !stationRefs.has(id)) return invalidTransition('不能修改站序以外的车站。');
+    const result = await updateStationInTransaction({
+      revisionId: input.revisionId,
+      actorId: input.actorId,
+      ...edit,
+      y: station.y,
+      operationStatus: edit.operationStatus ?? station.operationStatus ?? 'operating',
+      boundPoiRefs: edit.boundPoiRefs ?? getTransitStationPoiRefs(station),
+    });
+    if (!result.ok || !result.revision) return result;
+    revision = result.revision;
   }
   const stationSourceIdByDraftRef = new Map<string, string>();
   const createdStations: TransitDataRevision['stations'] = stationDrafts.map((draft) => {
@@ -923,6 +986,13 @@ export async function saveTransitLine(input: {
       draft.boundPoiLabel?.trim() || undefined,
     );
     const primaryBoundPoiRef = boundPoiRefs[0];
+    if (
+      primaryBoundPoiRef &&
+      !primaryBoundPoiRef.categoryId &&
+      draft.boundPoiMarkerId === primaryBoundPoiRef.markerId
+    ) {
+      primaryBoundPoiRef.categoryId = draft.boundPoiCategoryId;
+    }
     return {
       sourceId,
       name: draft.name.trim(),
@@ -956,6 +1026,7 @@ export async function saveTransitLine(input: {
     })),
     stopLocationRefs: input.patch.stopLocationRefs?.map((item) => ({
       ...item,
+      refs: item.refs.map((ref) => ({ ...ref })),
       stationSourceId: resolveStationSourceId(item.stationSourceId),
     })),
     segmentPaths: input.patch.segmentPaths?.map((path) => ({
@@ -987,12 +1058,16 @@ export async function saveTransitLine(input: {
       `停靠位置引用了不在线路中的站点：${invalidStopLocationStationIds.slice(0, 6).join('、')}`,
     );
   }
-  const incompatibleStopLocation = (resolvedPatch.stopLocationRefs ?? [])
-    .flatMap((item) => item.refs)
-    .find((ref) => {
-      const markerModes = getTransitPoiMarkerModes({ categoryId: ref.categoryId });
-      return markerModes.length > 0 && !markerModes.includes(input.patch.mode);
-    });
+  const newBindings = [
+    ...createdStations.flatMap((station) => station.boundPoiRefs ?? []),
+    ...(resolvedPatch.stopLocationRefs ?? []).flatMap((item) => item.refs),
+  ];
+  const bindingError = await resolveStationBindings(newBindings, [input.patch.mode]);
+  if (bindingError) return invalidTransition(bindingError);
+  const incompatibleStopLocation = newBindings.find((ref) => {
+    const markerModes = getTransitPoiMarkerModes({ categoryId: ref.categoryId });
+    return markerModes.length > 0 && !markerModes.includes(input.patch.mode);
+  });
   if (incompatibleStopLocation) {
     return {
       ok: false,
@@ -1015,6 +1090,7 @@ export async function saveTransitLine(input: {
   }
 
   const nextLine = buildTransitLineSnapshot(line, resolvedPatch, nextStationSourceIds);
+  nextLine.lastClientMutationId = mutationId ?? line?.lastClientMutationId;
   const changedFields = line ? getChangedTransitLineFields(line, nextLine) : [];
   if (line && changedFields.length === 0) {
     return { ok: true, revision };
@@ -1030,6 +1106,24 @@ export async function saveTransitLine(input: {
   );
   if (publishedValidationError) {
     return invalidTransition(publishedValidationError);
+  }
+
+  const selectedStops = new Set(
+    resolvedPatch.stopLocationRefs
+      ?.filter((stop) => stop.refs.length)
+      .map((stop) => stop.stationSourceId),
+  );
+  for (const [index, station] of createdStations.entries()) {
+    const draft = stationDrafts[index]!;
+    if (station.boundPoiRefs?.length) {
+      station.boundPoiLabel = station.boundPoiRefs[0]!.label;
+      continue;
+    }
+    if (draft.boundPoiMarkerId)
+      return invalidTransition(`站点「${station.name}」的地点绑定不完整。`);
+    if (draft.createPoi === false || selectedStops.has(station.sourceId)) continue;
+    const error = await createLinkedStationPoi(station, nextLine, input.actorId);
+    if (error) return invalidTransition(error);
   }
 
   const updatedAt = new Date().toISOString();
@@ -1094,7 +1188,11 @@ export async function saveTransitLine(input: {
   return { ok: true, revision: updated };
 }
 
-export async function deleteTransitLine(input: {
+export function deleteTransitLine(input: Parameters<typeof deleteLineInTransaction>[0]) {
+  return runTransitPoiTransaction(() => deleteLineInTransaction(input));
+}
+
+async function deleteLineInTransaction(input: {
   revisionId: string;
   actorId: string;
   lineSourceId: string;
@@ -1151,13 +1249,23 @@ export async function deleteTransitLine(input: {
   return { ok: true, revision: updated };
 }
 
-export async function updateTransitLineApprovalStatus(input: {
+type LineApprovalInput = {
   revisionId: string;
   actorId: string;
   lineSourceId: string;
-  action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive';
   reason?: string;
-}): Promise<TransitDataActionResult> {
+} & (
+  | { action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive' }
+  | { action: 'approve_publish'; expectedPoiIds: string[] }
+);
+
+export function updateTransitLineApprovalStatus(input: LineApprovalInput) {
+  return runTransitPoiTransaction(() => approveLineInTransaction(input));
+}
+
+async function approveLineInTransaction(
+  input: LineApprovalInput,
+): Promise<TransitDataActionResult> {
   const revision = await findTransitDataRevision(input.revisionId);
   if (!revision) {
     return notFound();
@@ -1174,9 +1282,40 @@ export async function updateTransitLineApprovalStatus(input: {
   }
 
   const previousStatus = getTransitLineApprovalStatus(line, revision.status);
+  if (input.action === 'approve_publish') {
+    if (
+      previousStatus === 'archived' ||
+      previousStatus === 'rejected' ||
+      revision.status === 'archived' ||
+      revision.status === 'superseded'
+    ) {
+      return invalidTransition('请先修正已驳回的线路并重新提交，或切换到可用版本。');
+    }
+    const error = await checkLinePois(
+      revision,
+      line,
+      input.actorId,
+      input.action,
+      input.expectedPoiIds,
+    );
+    if (error) return invalidTransition(error);
+    // 逐步执行既有状态机，保留单独的审核人、审核时间和事件。重试时跳过已完成步骤。
+    const steps = ['submit', 'approve', 'publish'] as const;
+    const start = { imported: 0, pending_review: 1, approved: 2, published: 3 }[previousStatus];
+    let result: TransitDataActionResult = { ok: true, revision };
+    for (const action of steps.slice(start)) {
+      result = await approveLineInTransaction({ ...input, action });
+      if (!result.ok) break;
+    }
+    return result;
+  }
   const nextStatus = getNextTransitItemApprovalStatus(previousStatus, input.action);
   if (!nextStatus) {
     return invalidTransition('当前线路状态不允许执行该审批动作。');
+  }
+  if (input.action === 'submit' || input.action === 'publish') {
+    const error = await checkLinePois(revision, line, input.actorId, input.action);
+    if (error) return invalidTransition(error);
   }
 
   const changedAt = new Date().toISOString();
@@ -1210,7 +1349,13 @@ export async function updateTransitLineApprovalStatus(input: {
 /**
  * 批量审批线路：整批一次写入；任一条线路状态不允许该动作时整批拒绝，避免半成功。
  */
-export async function updateTransitLineApprovalStatuses(input: {
+export function updateTransitLineApprovalStatuses(
+  input: Parameters<typeof approveLinesInTransaction>[0],
+) {
+  return runTransitPoiTransaction(() => approveLinesInTransaction(input));
+}
+
+async function approveLinesInTransaction(input: {
   revisionId: string;
   actorId: string;
   lineSourceIds: string[];
@@ -1242,6 +1387,10 @@ export async function updateTransitLineApprovalStatuses(input: {
     }
     if (nextStatus && status !== nextStatus) {
       return invalidTransition('所选线路的审批结果不一致，请分批处理。');
+    }
+    if (input.action === 'submit' || input.action === 'publish') {
+      const error = await checkLinePois(revision, line, input.actorId, input.action);
+      if (error) return invalidTransition(error);
     }
     nextStatus = status;
     previousStatuses[lineSourceId] = previousStatus;
@@ -2386,14 +2535,16 @@ async function emitEvent<TType extends YctEventType>(
   actorId: string,
   payload: YctEventPayloadMap[TType],
 ): Promise<void> {
-  await publishDomainEvent({
-    eventId: `event_${randomUUID()}`,
-    type,
-    occurredAt: new Date().toISOString(),
-    actor: {
-      type: 'admin',
-      id: actorId,
-    },
-    payload,
-  });
+  await deferTransitPoiEvent(() =>
+    publishDomainEvent({
+      eventId: `event_${randomUUID()}`,
+      type,
+      occurredAt: new Date().toISOString(),
+      actor: {
+        type: 'admin',
+        id: actorId,
+      },
+      payload,
+    }),
+  );
 }

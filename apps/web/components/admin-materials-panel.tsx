@@ -1,14 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { AdminRefreshButton } from './admin-refresh-button';
+import { AdminReviewList } from './admin-review-list';
 import { SegmentedControl } from './segmented-control';
 import { Eyebrow } from './ui/status';
 import { CheckboxRow } from './ui/checkbox-row';
-import { IconButton } from './ui/button';
+import { Button, IconButton } from './ui/button';
+import { Modal } from './ui/modal';
+import { EditorDialogPortal } from './editor/editor-dialog-portal';
 import { METRO_WAYFINDING_TEMPLATE_ID, parseMetroWayfindingLayout } from '../lib/metro-wayfinding';
 import { MetroWayfindingExamplePreviewElement } from './metro-wayfinding-editor';
 
@@ -61,6 +65,11 @@ interface MaterialDraft {
   reviewedBy?: string;
   reviewedAt?: string;
   reviewReason?: string;
+}
+
+interface MaterialPreviewSize {
+  width: number;
+  height: number;
 }
 
 interface MaterialExportAudit {
@@ -201,6 +210,7 @@ export function AdminMaterialsPanel() {
   const [sharesPage, setSharesPage] = useState(1);
   const [sharesTotalPages, setSharesTotalPages] = useState(1);
   const [sharesLoading, setSharesLoading] = useState(false);
+  const [shareListAction, setShareListAction] = useState('');
   const [sharesError, setSharesError] = useState('');
   const [shareQueryInput, setShareQueryInput] = useState('');
   const [shareQuery, setShareQuery] = useState('');
@@ -215,19 +225,29 @@ export function AdminMaterialsPanel() {
     'all',
   );
   const [shareQr, setShareQr] = useState<ShareLinkQrState | null>(null);
-  const [shareBusyId, setShareBusyId] = useState('');
+  const [shareActions, setShareActions] = useState<Record<string, string>>({});
   const shareLinkRequestRef = useRef(0);
-  const [isBusy, setIsBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
+  const isBusy = Boolean(busyAction);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<TemplateRecord | null>(null);
   const [editor, setEditor] = useState<EditorState>(emptyEditor);
   const [editorError, setEditorError] = useState('');
+  /** 待审核物料图片预览：草稿快照 + 请求状态 + blob URL。 */
+  const [previewDraft, setPreviewDraft] = useState<MaterialDraft | null>(null);
+  const [previewStatus, setPreviewStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const [previewImageSize, setPreviewImageSize] = useState<MaterialPreviewSize | null>(null);
+  const previewRequestIdRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const previewBlobUrlRef = useRef<string | null>(null);
+  const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const pendingDrafts = useMemo(
     () => drafts.filter((draft) => draft.status === 'pending_review'),
     [drafts],
   );
-
   const loadState = async () => {
     try {
       const response = await fetch(appPath('/api/admin/materials'), { cache: 'no-store' });
@@ -240,15 +260,17 @@ export function AdminMaterialsPanel() {
       };
       if (!response.ok) {
         setStatusText(data.message ?? '物料后台暂不可用。');
-        return;
+        return false;
       }
       setTemplates(data.templates ?? []);
       setDrafts(data.drafts ?? []);
       setExports(data.exports ?? []);
       setActors(data.actors ?? []);
-      setStatusText('物料模板和审核队列已更新。');
+      setStatusText('');
+      return true;
     } catch {
       setStatusText('物料后台暂时无法连接。');
+      return false;
     }
   };
 
@@ -293,6 +315,7 @@ export function AdminMaterialsPanel() {
     } finally {
       if (requestId === shareLinkRequestRef.current) {
         setSharesLoading(false);
+        setShareListAction('');
       }
     }
   };
@@ -318,6 +341,11 @@ export function AdminMaterialsPanel() {
   }, [activeSection]);
 
   const submitShareSearch = () => {
+    setShareListAction('search');
+    if (shareQueryInput.trim() === shareQuery && sharesPage === 1) {
+      void loadShares();
+      return;
+    }
     setShareQuery(shareQueryInput.trim());
     setSharesPage(1);
   };
@@ -328,13 +356,24 @@ export function AdminMaterialsPanel() {
     return new URL(appPath(path), window.location.origin).toString();
   };
 
+  const clearShareAction = (id: string) => {
+    setShareActions((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
+
   const copyShareLink = async (item: AdminMaterialShareLinkItem) => {
     const url = resolveShareUrl(item);
+    setShareActions((current) => ({ ...current, [item.id]: 'copy' }));
     try {
       await navigator.clipboard.writeText(url);
-      setStatusText(`已复制分享链接：${url}`);
+      publishToastRequested({ message: '分享链接已复制。', tone: 'success' });
     } catch {
-      setStatusText(`复制失败，请手动复制：${url}`);
+      publishToastRequested({ message: `复制失败，请手动复制：${url}`, tone: 'error' });
+    } finally {
+      clearShareAction(item.id);
     }
   };
 
@@ -343,7 +382,7 @@ export function AdminMaterialsPanel() {
       setShareQr(null);
       return;
     }
-    setShareBusyId(item.id);
+    setShareActions((current) => ({ ...current, [item.id]: 'qr' }));
     try {
       const url = resolveShareUrl(item);
       const dataUrl = await QRCode.toDataURL(url, {
@@ -354,9 +393,9 @@ export function AdminMaterialsPanel() {
       });
       setShareQr({ shareId: item.id, dataUrl, url });
     } catch {
-      setStatusText('二维码生成失败，可以先复制分享链接。');
+      publishToastRequested({ message: '二维码生成失败，可以先复制分享链接。', tone: 'error' });
     } finally {
-      setShareBusyId('');
+      clearShareAction(item.id);
     }
   };
 
@@ -372,7 +411,7 @@ export function AdminMaterialsPanel() {
     ) {
       return;
     }
-    setShareBusyId(item.id);
+    setShareActions((current) => ({ ...current, [item.id]: action }));
     try {
       const response = await fetch(
         appPath(`/api/admin/materials/share-links/${encodeURIComponent(item.id)}/${action}`),
@@ -386,14 +425,17 @@ export function AdminMaterialsPanel() {
         .json()
         .catch(() => ({}))) as AdminMaterialShareLinkMutationResponse;
       if (!response.ok) {
-        setStatusText(
-          data.message || (action === 'revoke' ? '停用分享链接失败。' : '恢复分享链接失败。'),
-        );
+        publishToastRequested({
+          message:
+            data.message || (action === 'revoke' ? '停用分享链接失败。' : '恢复分享链接失败。'),
+          tone: 'error',
+        });
         return;
       }
-      setStatusText(
-        data.message || (action === 'revoke' ? '已停用分享链接。' : '已恢复分享链接。'),
-      );
+      publishToastRequested({
+        message: data.message || (action === 'revoke' ? '已停用分享链接。' : '已恢复分享链接。'),
+        tone: 'success',
+      });
       publishAdminDataChanged({
         resource: 'materials',
         reason: 'status_changed',
@@ -401,9 +443,9 @@ export function AdminMaterialsPanel() {
       });
       await loadShares();
     } catch {
-      setStatusText('操作分享链接时发生网络错误。');
+      publishToastRequested({ message: '操作分享链接时发生网络错误。', tone: 'error' });
     } finally {
-      setShareBusyId('');
+      clearShareAction(item.id);
     }
   };
 
@@ -463,7 +505,7 @@ export function AdminMaterialsPanel() {
       setEditorError(parsed.message);
       return;
     }
-    setIsBusy(true);
+    setBusyAction('save');
     try {
       const latest = editingRecord ? latestVersion(editingRecord) : undefined;
       const endpoint = editingRecord
@@ -484,7 +526,10 @@ export function AdminMaterialsPanel() {
         return;
       }
       closeEditor();
-      setStatusText(editingRecord ? '模板修订已创建。' : '模板草稿已创建。');
+      publishToastRequested({
+        message: editingRecord ? '模板修订已创建。' : '模板草稿已创建。',
+        tone: 'success',
+      });
       publishAdminDataChanged({
         resource: 'materials',
         reason: 'record_created',
@@ -494,12 +539,12 @@ export function AdminMaterialsPanel() {
     } catch {
       setEditorError('模板保存时发生网络错误。');
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
   const publishVersion = async (record: TemplateRecord, version: TemplateVersion) => {
-    setIsBusy(true);
+    setBusyAction(`publish:${record.id}`);
     try {
       const response = await fetch(
         appPath(
@@ -509,10 +554,10 @@ export function AdminMaterialsPanel() {
       );
       const data = (await response.json()) as { message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? '发布模板失败。');
+        publishToastRequested({ message: data.message ?? '发布模板失败。', tone: 'error' });
         return;
       }
-      setStatusText('模板版本已发布。');
+      publishToastRequested({ message: '模板版本已发布。', tone: 'success' });
       publishAdminDataChanged({
         resource: 'materials',
         reason: 'status_changed',
@@ -520,39 +565,143 @@ export function AdminMaterialsPanel() {
       });
       await loadState();
     } catch {
-      setStatusText('发布模板时发生网络错误。');
+      publishToastRequested({ message: '发布模板时发生网络错误。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setBusyAction('');
     }
   };
 
-  const reviewDraft = async (draft: MaterialDraft, decision: 'approved' | 'rejected') => {
-    setIsBusy(true);
+  const releasePreviewBlobUrl = useCallback(() => {
+    const objectUrl = previewBlobUrlRef.current;
+    if (!objectUrl) {
+      return;
+    }
+    previewBlobUrlRef.current = null;
+    URL.revokeObjectURL(objectUrl);
+  }, []);
+
+  const closePreview = useCallback(() => {
+    // 先让进行中的请求失效再 abort，避免它的 catch 分支覆盖已关闭的状态。
+    previewRequestIdRef.current += 1;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    releasePreviewBlobUrl();
+    setPreviewDraft(null);
+    setPreviewStatus('loading');
+    setPreviewUrl('');
+    setPreviewError('');
+    setPreviewImageSize(null);
+    const trigger = previewTriggerRef.current;
+    previewTriggerRef.current = null;
+    if (trigger?.isConnected) {
+      trigger.focus();
+    }
+  }, [releasePreviewBlobUrl]);
+
+  // 预览打开期间锁定背景滚动并支持 Esc 关闭；关闭或卸载时中止请求并释放 blob URL。
+  useEffect(() => {
+    if (!previewDraft) {
+      return;
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closePreview();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+      previewRequestIdRef.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+      releasePreviewBlobUrl();
+    };
+  }, [previewDraft, closePreview, releasePreviewBlobUrl]);
+
+  const openPreview = async (draft: MaterialDraft, trigger?: HTMLButtonElement | null) => {
+    const requestId = previewRequestIdRef.current + 1;
+    previewRequestIdRef.current = requestId;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    releasePreviewBlobUrl();
+    if (trigger !== undefined) {
+      previewTriggerRef.current = trigger;
+    }
+    setPreviewDraft(draft);
+    setPreviewStatus('loading');
+    setPreviewUrl('');
+    setPreviewError('');
+    setPreviewImageSize(null);
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     try {
       const response = await fetch(
-        appPath(`/api/admin/materials/drafts/${encodeURIComponent(draft.id)}/review`),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ decision }),
-        },
+        appPath(`/api/admin/materials/drafts/${encodeURIComponent(draft.id)}/preview`),
+        { cache: 'no-store', signal: controller.signal },
       );
-      const data = (await response.json()) as { message?: string };
-      if (!response.ok) {
-        setStatusText(data.message ?? '审核物料失败。');
+      if (requestId !== previewRequestIdRef.current) {
         return;
       }
-      setStatusText(decision === 'approved' ? '物料已审核通过。' : '物料已驳回。');
-      publishAdminDataChanged({
-        resource: 'materials',
-        reason: 'status_changed',
-        occurredAt: new Date().toISOString(),
-      });
-      await loadState();
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as {
+          error?: string;
+          message?: string;
+        } | null;
+        if (requestId !== previewRequestIdRef.current) {
+          return;
+        }
+        setPreviewStatus('error');
+        setPreviewError(resolvePreviewErrorMessage(data, response.status));
+        return;
+      }
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      // 成功应为 image/png；若上游仍以 200 + JSON 返回错误，同样把 message 展示出来。
+      if (contentType && !contentType.startsWith('image/')) {
+        const data = (await response.json().catch(() => null)) as {
+          error?: string;
+          message?: string;
+        } | null;
+        if (requestId !== previewRequestIdRef.current) {
+          return;
+        }
+        setPreviewStatus('error');
+        setPreviewError(resolvePreviewErrorMessage(data));
+        return;
+      }
+      // 预览响应带输出尺寸头时先显示官方尺寸；缺省时仍由图片 onLoad 的 naturalWidth 兜底。
+      const headerWidth = Number(response.headers.get('x-yct-material-preview-width'));
+      const headerHeight = Number(response.headers.get('x-yct-material-preview-height'));
+      if (
+        Number.isFinite(headerWidth) &&
+        headerWidth > 0 &&
+        Number.isFinite(headerHeight) &&
+        headerHeight > 0
+      ) {
+        setPreviewImageSize({ width: headerWidth, height: headerHeight });
+      }
+      const blob = await response.blob();
+      if (requestId !== previewRequestIdRef.current) {
+        return;
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      previewBlobUrlRef.current = objectUrl;
+      setPreviewUrl(objectUrl);
+      setPreviewStatus('ready');
     } catch {
-      setStatusText('审核物料时发生网络错误。');
+      // 主动关闭 / 卸载触发的 abort 已被 requestId 过滤，不覆盖新状态。
+      if (requestId !== previewRequestIdRef.current) {
+        return;
+      }
+      setPreviewStatus('error');
+      setPreviewError('预览加载失败，请检查网络后重试。');
     } finally {
-      setIsBusy(false);
+      if (requestId === previewRequestIdRef.current) {
+        previewAbortRef.current = null;
+      }
     }
   };
 
@@ -569,6 +718,10 @@ export function AdminMaterialsPanel() {
     () => new Map(actors.map((actor) => [actor.ldpassUserId, actor])),
     [actors],
   );
+  const previewTemplate = previewDraft
+    ? templateVersionByKey.get(`${previewDraft.templateId}:${previewDraft.templateVersion}`)
+    : undefined;
+  const previewTitle = previewTemplate?.title ?? previewDraft?.templateId ?? '';
   const filteredExports = useMemo(() => {
     const query = auditQuery.trim().toLocaleLowerCase('zh-CN');
     return [...exports]
@@ -626,7 +779,7 @@ export function AdminMaterialsPanel() {
           </button>
         </div>
       </div>
-      <p className="muted">{statusText}</p>
+      {statusText ? <p className="muted">{statusText}</p> : null}
 
       <div className="admin-materials-metrics" aria-label="物料统计">
         <span>
@@ -690,6 +843,7 @@ export function AdminMaterialsPanel() {
                         className="is-primary"
                         onClick={() => void publishVersion(record, version)}
                         disabled={isBusy}
+                        aria-busy={busyAction === `publish:${record.id}` || undefined}
                       >
                         发布
                       </button>
@@ -710,52 +864,43 @@ export function AdminMaterialsPanel() {
             <h2 id="material-review-heading">待审核物料</h2>
             <span>{pendingDrafts.length}</span>
           </div>
-          {pendingDrafts.length ? (
-            pendingDrafts.map((draft) => (
-              <article className="admin-material-draft" key={draft.id}>
-                <div>
-                  <strong>
-                    {templateVersionByKey.get(`${draft.templateId}:${draft.templateVersion}`)
-                      ?.title ?? draft.templateId}{' '}
-                    · v{draft.templateVersion} · {materialDraftStatusLabel(draft.status)}
-                  </strong>
-                  <div className="admin-material-draft-content">
-                    {formatMaterialDraftInput(
-                      draft,
-                      templateVersionByKey.get(`${draft.templateId}:${draft.templateVersion}`),
-                    )}
-                    <p>
-                      画布：{draft.canvas.widthM} × {draft.canvas.heightM} 米，输出基准{' '}
-                      {draft.canvas.tileSizePx} px
-                    </p>
-                  </div>
-                  <small>
-                    发起者：{formatActor(draft.createdBy, actorById)} · 提交于{' '}
-                    {formatTime(draft.submittedAt ?? draft.createdAt)} · 草稿 ID：{draft.id}
-                  </small>
-                </div>
-                <div className="admin-content-actions">
-                  <button
-                    type="button"
-                    onClick={() => void reviewDraft(draft, 'rejected')}
-                    disabled={isBusy}
-                  >
-                    驳回
-                  </button>
-                  <button
-                    type="button"
-                    className="is-primary"
-                    onClick={() => void reviewDraft(draft, 'approved')}
-                    disabled={isBusy}
-                  >
-                    通过
-                  </button>
-                </div>
-              </article>
-            ))
-          ) : (
-            <p className="admin-content-empty">当前没有待审核物料。</p>
-          )}
+          <AdminReviewList
+            resource="materials"
+            busy={isBusy}
+            setBusy={(busy) => setBusyAction(busy ? 'review' : '')}
+            reload={loadState}
+            empty="当前没有待审核物料。"
+            rows={pendingDrafts.map((draft) => {
+              const template = templateVersionByKey.get(
+                `${draft.templateId}:${draft.templateVersion}`,
+              );
+              const title = template?.title ?? draft.templateId;
+              return {
+                id: draft.id,
+                label: `${title} · ${draft.id}`,
+                pending: true,
+                preview: (trigger) => void openPreview(draft, trigger),
+                content: (
+                  <>
+                    <strong>
+                      {title} · v{draft.templateVersion} · {materialDraftStatusLabel(draft.status)}
+                    </strong>
+                    <div className="admin-material-draft-content">
+                      {formatMaterialDraftInput(draft, template)}
+                      <p>
+                        画布：{draft.canvas.widthM} × {draft.canvas.heightM} 米，输出基准{' '}
+                        {draft.canvas.tileSizePx} px
+                      </p>
+                    </div>
+                    <small className="muted">
+                      发起者：{formatActor(draft.createdBy, actorById)} · 提交于{' '}
+                      {formatTime(draft.submittedAt ?? draft.createdAt)} · 草稿 ID：{draft.id}
+                    </small>
+                  </>
+                ),
+              };
+            })}
+          />
         </section>
       ) : null}
 
@@ -944,10 +1089,22 @@ export function AdminMaterialsPanel() {
                 <option value="workbench">工作台</option>
               </select>
             </div>
-            <button type="submit" disabled={sharesLoading}>
+            <button
+              type="submit"
+              disabled={sharesLoading}
+              aria-busy={shareListAction === 'search' || undefined}
+            >
               搜索
             </button>
-            <button type="button" onClick={() => void loadShares()} disabled={sharesLoading}>
+            <button
+              type="button"
+              onClick={() => {
+                setShareListAction('refresh');
+                void loadShares();
+              }}
+              disabled={sharesLoading}
+              aria-busy={shareListAction === 'refresh' || undefined}
+            >
               刷新
             </button>
           </form>
@@ -1016,13 +1173,19 @@ export function AdminMaterialsPanel() {
                   ) : null}
                 </div>
                 <div className="admin-content-actions">
-                  <button type="button" onClick={() => void copyShareLink(item)}>
+                  <button
+                    type="button"
+                    onClick={() => void copyShareLink(item)}
+                    disabled={Boolean(shareActions[item.id])}
+                    aria-busy={shareActions[item.id] === 'copy' || undefined}
+                  >
                     复制链接
                   </button>
                   <button
                     type="button"
                     onClick={() => void toggleShareQr(item)}
-                    disabled={shareBusyId === item.id}
+                    disabled={Boolean(shareActions[item.id])}
+                    aria-busy={shareActions[item.id] === 'qr' || undefined}
                   >
                     {shareQr?.shareId === item.id ? '收起二维码' : '查看二维码'}
                   </button>
@@ -1039,7 +1202,8 @@ export function AdminMaterialsPanel() {
                       type="button"
                       className="is-primary"
                       onClick={() => void mutateShareLink(item, 'restore')}
-                      disabled={shareBusyId === item.id}
+                      disabled={Boolean(shareActions[item.id])}
+                      aria-busy={shareActions[item.id] === 'restore' || undefined}
                     >
                       恢复
                     </button>
@@ -1047,7 +1211,8 @@ export function AdminMaterialsPanel() {
                     <button
                       type="button"
                       onClick={() => void mutateShareLink(item, 'revoke')}
-                      disabled={shareBusyId === item.id}
+                      disabled={Boolean(shareActions[item.id])}
+                      aria-busy={shareActions[item.id] === 'revoke' || undefined}
                     >
                       停用
                     </button>
@@ -1067,7 +1232,11 @@ export function AdminMaterialsPanel() {
           <div className="admin-content-actions" style={{ marginTop: 'var(--yct-space-3)' }}>
             <button
               type="button"
-              onClick={() => setSharesPage((page) => Math.max(1, page - 1))}
+              onClick={() => {
+                setShareListAction('previous');
+                setSharesPage((page) => Math.max(1, page - 1));
+              }}
+              aria-busy={shareListAction === 'previous' || undefined}
               disabled={sharesLoading || sharesPage <= 1}
             >
               上一页
@@ -1077,7 +1246,11 @@ export function AdminMaterialsPanel() {
             </span>
             <button
               type="button"
-              onClick={() => setSharesPage((page) => Math.min(sharesTotalPages, page + 1))}
+              onClick={() => {
+                setShareListAction('next');
+                setSharesPage((page) => Math.min(sharesTotalPages, page + 1));
+              }}
+              aria-busy={shareListAction === 'next' || undefined}
               disabled={sharesLoading || sharesPage >= sharesTotalPages}
             >
               下一页
@@ -1219,12 +1392,121 @@ export function AdminMaterialsPanel() {
               <button type="button" onClick={closeEditor} disabled={isBusy}>
                 取消
               </button>
-              <button type="submit" className="is-primary" disabled={isBusy}>
+              <button
+                type="submit"
+                className="is-primary"
+                disabled={isBusy}
+                aria-busy={busyAction === 'save' || undefined}
+              >
                 保存草稿
               </button>
             </div>
           </form>
         </div>
+      ) : null}
+
+      {previewDraft ? (
+        <EditorDialogPortal>
+          <Modal
+            labelledBy="admin-material-preview-title"
+            className="admin-material-preview"
+            onBackdropClick={closePreview}
+          >
+            <div className="admin-material-preview-heading">
+              <div className="admin-material-preview-heading-text">
+                <h2 id="admin-material-preview-title">待审核物料预览</h2>
+                <p>
+                  {previewTitle} · v{previewDraft.templateVersion} ·{' '}
+                  {materialDraftStatusLabel(previewDraft.status)}
+                </p>
+              </div>
+              <IconButton
+                variant="icon"
+                icon="close"
+                label="关闭预览"
+                autoFocus
+                onClick={closePreview}
+              />
+            </div>
+            <div
+              className="admin-material-preview-stage"
+              aria-busy={previewStatus === 'loading' || undefined}
+            >
+              {previewStatus === 'loading' ? (
+                <div className="admin-material-preview-loading" role="status" aria-live="polite">
+                  <span className="admin-material-preview-spinner" aria-hidden="true" />
+                  <span>正在生成预览…</span>
+                </div>
+              ) : null}
+              {previewStatus === 'error' ? (
+                <div className="admin-material-preview-error" role="alert">
+                  <span className="material-symbols-outlined" aria-hidden="true">
+                    error
+                  </span>
+                  <strong>预览生成失败</strong>
+                  <p>{previewError || '预览生成失败，请稍后重试。'}</p>
+                  <Button
+                    variant="secondary"
+                    icon="refresh"
+                    onClick={() => {
+                      if (previewDraft) {
+                        void openPreview(previewDraft);
+                      }
+                    }}
+                  >
+                    重新加载
+                  </Button>
+                </div>
+              ) : null}
+              {previewStatus === 'ready' && previewUrl ? (
+                <img
+                  className="admin-material-preview-image"
+                  src={previewUrl}
+                  alt={`待审核物料预览：${previewTitle} v${previewDraft.templateVersion}`}
+                  onLoad={(event) => {
+                    const image = event.currentTarget;
+                    setPreviewImageSize({
+                      width: image.naturalWidth,
+                      height: image.naturalHeight,
+                    });
+                  }}
+                  onError={() => {
+                    releasePreviewBlobUrl();
+                    setPreviewUrl('');
+                    setPreviewStatus('error');
+                    setPreviewError('预览图片无法显示，请稍后重试。');
+                  }}
+                />
+              ) : null}
+            </div>
+            <dl className="admin-material-preview-meta">
+              <div>
+                <dt>模板</dt>
+                <dd>{previewTitle}</dd>
+              </div>
+              <div>
+                <dt>版本</dt>
+                <dd>v{previewDraft.templateVersion}</dd>
+              </div>
+              <div>
+                <dt>草稿 ID</dt>
+                <dd>
+                  <code>{previewDraft.id}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>输出尺寸</dt>
+                <dd>
+                  {previewImageSize
+                    ? `${previewImageSize.width} × ${previewImageSize.height} px`
+                    : previewStatus === 'loading'
+                      ? '读取中…'
+                      : '未知'}
+                </dd>
+              </div>
+            </dl>
+          </Modal>
+        </EditorDialogPortal>
       ) : null}
     </section>
   );
@@ -1408,4 +1690,21 @@ function formatTime(value: string): string {
     return '时间未知';
   }
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(date);
+}
+
+function resolvePreviewErrorMessage(
+  data: { error?: string; message?: string } | null,
+  status?: number,
+): string {
+  const message = typeof data?.message === 'string' ? data.message.trim() : '';
+  if (message) {
+    return message;
+  }
+  const errorCode = typeof data?.error === 'string' ? data.error.trim() : '';
+  if (errorCode) {
+    return `预览生成失败（${errorCode}）。`;
+  }
+  return typeof status === 'number' && status > 0
+    ? `预览生成失败（HTTP ${status}），请稍后重试。`
+    : '预览生成失败，请稍后重试。';
 }

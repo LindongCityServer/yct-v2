@@ -1943,6 +1943,100 @@
   background: var(--yct-color-surface-muted);
 }
 
+/* ── 运营消息「提前显示入口」 ─────────────────────────────────────────────
+ * 未发布入口与正式卡片共用 .operations-feed-item / .feed-item-* 的结构与样式，
+ * 仅用 .feed-item-unpublished 标注状态，不再有独立预告区块或列表倒计时。
+ * 详情页倒计时占位复用 .operation-detail / .operation-detail-header 排版，
+ * 下方只保留一行简洁倒计时；不使用渐变、图标徽章、方盒分格等装饰。
+ */
+.feed-item-unpublished {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--yct-space-2);
+  border-radius: var(--yct-radius-pill);
+  background: color-mix(in srgb, var(--yct-color-warning) 14%, var(--yct-color-surface-muted));
+  color: color-mix(in srgb, var(--yct-color-warning-strong) 58%, var(--yct-color-text));
+  font-size: var(--yct-font-size-12);
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+/* 详情页倒计时：一行紧凑文本（数字等宽、可换行），不做方盒/分格。 */
+.operations-release-countdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--yct-space-2);
+  min-width: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-15);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.operations-release-countdown-label {
+  white-space: nowrap;
+}
+
+.operations-release-countdown-time {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--yct-space-2);
+  min-width: 0;
+}
+
+.operations-release-countdown-unit {
+  white-space: nowrap;
+}
+
+.operations-release-countdown-value {
+  margin-right: 2px;
+  color: var(--yct-color-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 760;
+}
+
+.operations-release-countdown.is-refreshing {
+  align-items: center;
+  gap: var(--yct-space-1);
+  color: var(--yct-color-primary);
+}
+
+.operations-release-spinner {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: operations-release-spin var(--yct-motion-duration-spinner) linear infinite;
+}
+
+@keyframes operations-release-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 480px) {
+  .operations-release-countdown {
+    font-size: var(--yct-font-size-14);
+  }
+}
+
+/* 关闭动态效果（系统偏好或站内设置）时停止 spinner；文字仍完整表达刷新状态。 */
+:root[data-motion='reduced'] .operations-release-spinner {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .operations-release-spinner {
+    animation: none;
+  }
+}
+
 .search-results-panel {
   display: grid;
   gap: var(--yct-space-4);
@@ -2666,18 +2760,9 @@
   margin: 0;
 }
 
-.material-studio.is-busy,
-.material-studio.is-busy * {
-  cursor: progress !important;
-}
-
-/* 完全不可用的控件显示禁用指针；加载中导致的禁用改为「进行中」指针。 */
+/* 联动锁定的控件仍是禁用态；当前操作由通用 aria-busy 规则标识。 */
 .visual-editor-page :disabled {
   cursor: not-allowed;
-}
-
-.visual-editor-page[aria-busy='true'] :disabled {
-  cursor: progress;
 }
 
 .material-studio-layout {

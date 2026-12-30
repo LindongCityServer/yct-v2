@@ -19,6 +19,7 @@ export function WorldCoordinatePicker({
   disabled = false,
   emptyContent,
   freshTileTemplate,
+  hideY = false,
   markers = [],
   onChange,
   originalValue,
@@ -32,6 +33,7 @@ export function WorldCoordinatePicker({
   disabled?: boolean;
   emptyContent?: ReactNode;
   freshTileTemplate?: string | null;
+  hideY?: boolean;
   markers?: EmbeddedMapLocationMarker[];
   onChange: (value: WorldCoordinateDraft) => void;
   originalValue?: [number, number] | null;
@@ -49,7 +51,7 @@ export function WorldCoordinatePicker({
     <fieldset className="world-coordinate-picker" disabled={disabled}>
       <legend>{t('worldCoordinate.title')}</legend>
       <div className="world-coordinate-picker-fields">
-        {(['x', 'y', 'z'] as const).map((axis) => (
+        {(hideY ? (['x', 'z'] as const) : (['x', 'y', 'z'] as const)).map((axis) => (
           <label key={axis}>
             <span>{t('worldCoordinate.axis', { axis: axis.toUpperCase() })}</span>
             <input

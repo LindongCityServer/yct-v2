@@ -88,6 +88,7 @@ export function MaterialStudioTopbarActions({ studioId }: Readonly<{ studioId: s
                 aria-describedby={badge?.id}
                 title={item.label}
                 disabled={item.disabled}
+                aria-busy={item.busy || undefined}
                 onClick={item.onClick}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
@@ -108,6 +109,7 @@ export function MaterialStudioTopbarActions({ studioId }: Readonly<{ studioId: s
               aria-label={item.label}
               title={item.label}
               disabled={item.disabled}
+              aria-busy={item.busy || undefined}
               onClick={item.onClick}
             >
               <span className="material-symbols-outlined" aria-hidden="true">
@@ -129,6 +131,7 @@ export function MaterialStudioTopbarActions({ studioId }: Readonly<{ studioId: s
             aria-label={item.label}
             title={item.label}
             disabled={item.disabled}
+            aria-busy={item.busy || undefined}
             onClick={item.onClick}
           >
             <span className="material-symbols-outlined" aria-hidden="true">

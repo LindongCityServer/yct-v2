@@ -81,6 +81,7 @@ const transitLineRouteNodeSchema = z.discriminatedUnion('kind', [
 
 const transitVisualStationDraftSchema = z.object({
   clientId: z.string().trim().min(1).max(80),
+  createPoi: z.boolean().optional(),
   name: z.string().trim().min(1).max(120),
   x: z.number().finite(),
   z: z.number().finite(),
@@ -142,6 +143,14 @@ export const transitItemApprovalActionSchema = z.object({
   action: z.enum(['submit', 'approve', 'reject', 'publish', 'archive']),
   reason: z.string().trim().max(500).optional(),
 });
+
+export const transitLineApprovalActionSchema = z.union([
+  transitItemApprovalActionSchema,
+  z.object({
+    action: z.literal('approve_publish'),
+    expectedPoiIds: z.array(idSchema).max(256),
+  }),
+]);
 
 export const transitModeProfileSchema = z.object({
   mode: transitModeSchema,
@@ -209,6 +218,7 @@ export const transitLineDirectionLabelsSchema = z.object({
 });
 
 export const transitLineDraftSchema = z.object({
+  clientMutationId: z.string().trim().min(1).max(80).optional(),
   mode: transitModeSchema,
   name: z.string().trim().min(1).max(120),
   operationStatus: z.enum(['operating', 'planned', 'closed']).default('operating'),
@@ -309,6 +319,19 @@ export const transitLineDraftSchema = z.object({
   operatingDateRule: z.string().trim().max(240).optional(),
   bookingUrl: z.string().trim().max(500).optional(),
   stationDrafts: z.array(transitVisualStationDraftSchema).max(128).optional(),
+  stationUpdates: z
+    .array(
+      transitVisualStationDraftSchema
+        .pick({
+          x: true,
+          z: true,
+          operationStatus: true,
+          boundPoiRefs: true,
+        })
+        .extend({ stationSourceId: stationSourceIdSchema }),
+    )
+    .max(256)
+    .optional(),
 });
 
 const travelOperatingDateSchema = z

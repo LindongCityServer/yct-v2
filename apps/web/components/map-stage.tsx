@@ -155,6 +155,7 @@ import { createTripReminder } from '../lib/client-trip-reminders';
 import { requestConfirmation } from '../lib/client-dialog-events';
 import { resolveLegacySegmentMinutes } from '../lib/transit-segment-minutes';
 import { getDirectionalLineStops } from '../lib/map-route-plan/helpers';
+import { buildBusEntranceIndex } from '../lib/transit-bus-entrance';
 import {
   buildMapMarkerSearchText,
   filterMapMarkers,
@@ -188,6 +189,7 @@ import {
   buildRoutePlanOptions,
   buildTransitSegmentRoute,
   buildTransitStationMarkerIndex,
+  resolveTransitRouteStop,
   clampNumber,
   clockToServiceDayMinutes,
   dedupeConsecutiveCoordinates,
@@ -630,10 +632,11 @@ interface MapShareStep {
   role?: RoutePlanStep['role'];
 }
 
+type SecondaryPoiDisplayLink = { marker: CenterableMarker; childLabel: string };
 interface SecondaryPoiGroup {
   id: string;
   label: string;
-  items: SecondaryPoiLink[];
+  items: SecondaryPoiDisplayLink[];
 }
 
 interface NearbySearchCenter {
@@ -2583,10 +2586,33 @@ export function MapStage() {
     () => new Set(secondaryPoiIndex.keys()),
     [secondaryPoiIndex],
   );
-  const focusedSecondaryPois =
-    focusedMarker && isCenterableMarker(focusedMarker)
-      ? (secondaryPoiIndex.get(focusedMarker.id) ?? [])
-      : [];
+  const focusedChildPoints = useMemo(
+    () =>
+      focusedMarker && isCenterableMarker(focusedMarker)
+        ? (secondaryPoiIndex.get(focusedMarker.id) ?? [])
+        : [],
+    [focusedMarker, secondaryPoiIndex],
+  );
+  // 面状子地点只扩展详情卡，不把建筑物作为点图层或路由接入点。
+  const focusedSecondaryPois = useMemo<SecondaryPoiDisplayLink[]>(() => {
+    if (!focusedMarker) return [];
+    const links = new Map<string, SecondaryPoiDisplayLink>(
+      focusedChildPoints.map((link) => [link.marker.id, link]),
+    );
+    for (const marker of staticShapeMarkers) {
+      if (marker.id === focusedMarker.id || links.has(marker.id)) continue;
+      if (
+        marker.parentMarkerId === focusedMarker.id ||
+        marker.boundRegionMarkerIds?.includes(focusedMarker.id)
+      ) {
+        links.set(marker.id, {
+          marker,
+          childLabel: marker.secondaryLabel ?? formatMarkerDisplayName(marker.label),
+        });
+      }
+    }
+    return [...links.values()];
+  }, [focusedMarker, focusedChildPoints, staticShapeMarkers]);
   const focusedParentPoi = focusedPointMarker
     ? secondaryPoiParentIndex.get(focusedPointMarker.id)
     : undefined;
@@ -2660,11 +2686,11 @@ export function MapStage() {
     if (focusedPointMarker) {
       return dedupeMarkersById([
         focusedPointMarker,
-        ...focusedSecondaryPois.map((link) => link.marker),
+        ...focusedChildPoints.map((link) => link.marker),
       ]);
     }
-    if (focusedSecondaryPois.length > 0) {
-      return dedupeMarkersById(focusedSecondaryPois.map((link) => link.marker));
+    if (focusedChildPoints.length > 0) {
+      return dedupeMarkersById(focusedChildPoints.map((link) => link.marker));
     }
     return focusedTransitStationMarkers;
   }, [
@@ -2672,7 +2698,7 @@ export function MapStage() {
     filteredPointMarkers,
     focusedMarker,
     focusedPointMarker,
-    focusedSecondaryPois,
+    focusedChildPoints,
     focusedTransitStationMarkers,
     pointMarkers,
     routeEndpointQuery,
@@ -11558,6 +11584,10 @@ function buildDirectionalTransitLineRoute(
     pointMarkers.map((pointMarker) => [pointMarker.id, pointMarker]),
   );
   const stationMarkerIndex = buildTransitStationMarkerIndex(pointMarkers);
+  const entrances =
+    mode === 'bus' && line.routeMode !== 'straight'
+      ? buildBusEntranceIndex(pointMarkers)
+      : undefined;
   const stops = getDirectionalLineStops(line, direction)
     .map((stop): Omit<TransitRouteStop, 'index'> | undefined => {
       const stationMarker = mode
@@ -11566,8 +11596,7 @@ function buildDirectionalTransitLineRoute(
             const pointMarker = fallbackMarkerById.get(markerId);
             return pointMarker ? [pointMarker] : [];
           })[0];
-      const center = stationMarker ? getMarkerCenter(stationMarker) : undefined;
-      return stationMarker && center ? { center, marker: stationMarker, stop } : undefined;
+      return resolveTransitRouteStop(stop, direction, stationMarker, pointMarkers, entrances);
     })
     .filter((stop): stop is Omit<TransitRouteStop, 'index'> => Boolean(stop))
     .map((stop, index): TransitRouteStop => ({ ...stop, index }));
@@ -12636,7 +12665,7 @@ function formatStationFacilityOneWay(value: string, t: Translate): string {
 }
 
 function groupSecondaryPois(
-  links: SecondaryPoiLink[],
+  links: SecondaryPoiDisplayLink[],
   categoryById: ReadonlyMap<string, string>,
   t: Translate,
 ): SecondaryPoiGroup[] {

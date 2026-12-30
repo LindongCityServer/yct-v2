@@ -11,6 +11,7 @@ import type {
 } from '@yct/contracts';
 import { transitionPoiSubmissionStatus } from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
+import { deferTransitPoiEvent, runTransitPoiTransaction } from './transit-poi-transaction';
 import { ensureAdminActivityNotificationListenersRegistered } from './admin-activity-notification-listeners';
 import { ensureMaterialSymbolAssetListenersRegistered } from './material-symbol-asset-listeners';
 import {
@@ -61,7 +62,7 @@ export async function submitPublicPoi(input: {
   facilities?: PoiFacilitySnapshot[];
   actorId: string;
 }): Promise<PoiSubmissionActionResult> {
-  return createSubmittedPoi({ ...input, actorType: 'user' });
+  return runTransitPoiTransaction(() => createSubmittedPoi({ ...input, actorType: 'user' }));
 }
 
 export async function createPoiSubmissionByAdmin(input: {
@@ -84,7 +85,7 @@ export async function createPoiSubmissionByAdmin(input: {
   actorId: string;
   asDraft?: boolean;
 }): Promise<PoiSubmissionActionResult> {
-  return createSubmittedPoi({ ...input, actorType: 'admin' });
+  return runTransitPoiTransaction(() => createSubmittedPoi({ ...input, actorType: 'admin' }));
 }
 
 async function createSubmittedPoi(input: {
@@ -177,7 +178,11 @@ async function createSubmittedPoi(input: {
   return { ok: true, submission: submitted };
 }
 
-export async function reviewPoiSubmission(input: {
+export function reviewPoiSubmission(input: Parameters<typeof reviewInTransaction>[0]) {
+  return runTransitPoiTransaction(() => reviewInTransaction(input));
+}
+
+async function reviewInTransaction(input: {
   poiId: string;
   actorId: string;
   decision: 'approved' | 'rejected';
@@ -222,7 +227,11 @@ export async function reviewPoiSubmission(input: {
   return { ok: true, submission: updated };
 }
 
-export async function updatePoiSubmissionByAdmin(input: {
+export function updatePoiSubmissionByAdmin(input: Parameters<typeof editInTransaction>[0]) {
+  return runTransitPoiTransaction(() => editInTransaction(input));
+}
+
+async function editInTransaction(input: {
   poiId: string;
   actorId: string;
   title: string;
@@ -313,7 +322,11 @@ export async function updatePoiSubmissionByAdmin(input: {
   return { ok: true, submission: updated };
 }
 
-export async function submitPoiSubmissionByAdmin(input: {
+export function submitPoiSubmissionByAdmin(input: Parameters<typeof submitInTransaction>[0]) {
+  return runTransitPoiTransaction(() => submitInTransaction(input));
+}
+
+async function submitInTransaction(input: {
   poiId: string;
   actorId: string;
 }): Promise<PoiSubmissionActionResult> {
@@ -376,7 +389,11 @@ export async function submitPoiSubmissionByAdmin(input: {
   return { ok: true, submission: updated };
 }
 
-export async function archivePoiSubmissionByAdmin(input: {
+export function archivePoiSubmissionByAdmin(input: Parameters<typeof archiveInTransaction>[0]) {
+  return runTransitPoiTransaction(() => archiveInTransaction(input));
+}
+
+async function archiveInTransaction(input: {
   poiId: string;
   actorId: string;
 }): Promise<PoiSubmissionActionResult> {
@@ -426,7 +443,11 @@ export async function archivePoiSubmissionByAdmin(input: {
   return { ok: true, submission: updated };
 }
 
-export async function publishPoiSubmission(input: {
+export function publishPoiSubmission(input: Parameters<typeof publishInTransaction>[0]) {
+  return runTransitPoiTransaction(() => publishInTransaction(input));
+}
+
+async function publishInTransaction(input: {
   poiId: string;
   actorId: string;
 }): Promise<PoiSubmissionActionResult> {
@@ -642,11 +663,13 @@ async function emitEvent<TType extends YctEventType>(
   actor: YctEvent<TType>['actor'],
   payload: YctEventPayloadMap[TType],
 ): Promise<void> {
-  await publishDomainEvent({
-    eventId: `event_${randomUUID()}`,
-    type,
-    occurredAt: new Date().toISOString(),
-    actor,
-    payload,
-  });
+  await deferTransitPoiEvent(() =>
+    publishDomainEvent({
+      eventId: `event_${randomUUID()}`,
+      type,
+      occurredAt: new Date().toISOString(),
+      actor,
+      payload,
+    }),
+  );
 }

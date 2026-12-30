@@ -37,6 +37,11 @@ import {
 import { resolveLineMapTransfers } from './line-map-transfers';
 import { resolveMetroLineEnglishName } from './metro-wayfinding-import';
 import { buildVisualRoadGraph, resolveVisualRoute } from './transit-line-visual-routing';
+import {
+  buildBusEntranceIndex,
+  findBusEntrance,
+  getBusStopBindingIds,
+} from './transit-bus-entrance';
 import type { TransitLineStopSummary, TransitLineSummary, TransitOverview } from './legacy-transit';
 import { getTransitStopLocationMarkerIdsForDirection } from './transit-stop-location';
 import {
@@ -785,8 +790,12 @@ async function createTransitRouteMapData(input: {
     listMaterialMapMarkers(),
     readMapSpatialProfile(),
   ]);
+  // 物料选择器使用 poi:…，地图与公交绑定使用 poi-…；保留原选择器 ID。
+  const mapId = (id: string) => (id.startsWith('poi:') ? `poi-${id.slice(4)}` : getMarkerId(id));
   const locationByMarkerId = new Map(
-    locations.map((location) => [getMarkerId(location.id), location] as const),
+    locations.flatMap((location) =>
+      [getMarkerId(location.id), mapId(location.id)].map((id) => [id, location] as const),
+    ),
   );
   const locationByName = new Map(
     locations.map((location) => [normalizeStationName(location.label), location] as const),
@@ -795,22 +804,53 @@ async function createTransitRouteMapData(input: {
     input.travelDirection === 'forward'
       ? input.line.stationStops
       : [...input.line.stationStops].reverse();
-  const locatedStops = orderedStops.map((stop, index) => ({
-    coordinate: findBusStopLocation(stop, input.travelDirection, locationByMarkerId, locationByName)
-      ?.coordinate,
-    index,
-    stop,
-  }));
+  const entranceIndex =
+    input.line.mode === 'bus' && input.line.routeMode !== 'straight'
+      ? buildBusEntranceIndex(markers.map((marker) => ({ ...marker, id: mapId(marker.id) })))
+      : undefined;
+  const locatedStops = orderedStops.map((stop, index) => {
+    const location = findBusStopLocation(
+      stop,
+      input.travelDirection,
+      locationByMarkerId,
+      locationByName,
+    );
+    const ids = getBusStopBindingIds(stop, input.travelDirection).map(mapId);
+    if (!ids.length && location) ids.push(mapId(location.id));
+    const entrance =
+      entranceIndex &&
+      location?.coordinate &&
+      findBusEntrance(entranceIndex, ids, location.coordinate);
+    return { coordinate: location?.coordinate, entrance, index, stop };
+  });
   const graph = buildVisualRoadGraph(markers, mapSpatialProfile.roadTiming.junctionSnapTolerance, {
     defaultY: mapSpatialProfile.defaultY,
     verticalTolerance: mapSpatialProfile.verticalTolerance,
     worldId: mapSpatialProfile.worldId,
   });
   const route: Array<[number, number]> = [];
+  const controls: Array<[number, number]> = [];
+  const entrances = new Map<number, [number, number]>();
+  const flushRoad = () => {
+    if (!controls.length) return;
+    appendRouteCoordinates(
+      route,
+      resolveVisualRoute(
+        controls,
+        'road',
+        graph,
+        input.line?.mode === 'coach' ? 'coach' : 'bus',
+        entrances,
+      ).coordinates,
+    );
+    controls.length = 0;
+    entrances.clear();
+  };
   for (let index = 1; index < locatedStops.length; index += 1) {
     const previous = locatedStops[index - 1];
     const current = locatedStops[index];
     if (!previous?.coordinate || !current?.coordinate) {
+      flushRoad();
       continue;
     }
     const configuredSegment = getConfiguredTransitSegment(
@@ -819,30 +859,26 @@ async function createTransitRouteMapData(input: {
       current.stop,
       input.travelDirection,
     );
-    const controlCoordinates = [
-      previous.coordinate,
-      ...(configuredSegment?.waypoints ?? []),
-      current.coordinate,
-    ];
-    const followsRoad =
-      configuredSegment?.mode === 'road' ||
-      (!configuredSegment &&
-        (input.line.routeMode === 'road' ||
-          input.line.mode === 'bus' ||
-          input.line.mode === 'coach'));
-    appendRouteCoordinates(
-      route,
-      followsRoad
-        ? resolveVisualRoute(
-            controlCoordinates,
-            'road',
-            graph,
-            input.line.mode === 'coach' ? 'coach' : 'bus',
-          ).coordinates
-        : controlCoordinates,
-    );
+    const waypoints = configuredSegment?.waypoints ?? [];
+    const mode =
+      input.line.routeMode ??
+      configuredSegment?.mode ??
+      (input.line.mode === 'bus' || input.line.mode === 'coach' ? 'road' : 'straight');
+    if (mode === 'straight') {
+      flushRoad();
+      appendRouteCoordinates(route, [previous.coordinate, ...waypoints, current.coordinate]);
+      continue;
+    }
+    if (!controls.length) {
+      if (previous.entrance) entrances.set(0, previous.entrance);
+      controls.push(previous.coordinate);
+    }
+    controls.push(...waypoints);
+    if (current.entrance) entrances.set(controls.length, current.entrance);
+    controls.push(current.coordinate);
   }
-  if (route.length < 2) {
+  flushRoad();
+  if (!route.length) {
     appendRouteCoordinates(
       route,
       locatedStops.flatMap((stop) => (stop.coordinate ? [stop.coordinate] : [])),

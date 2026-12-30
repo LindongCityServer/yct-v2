@@ -1,6 +1,6 @@
 'use client';
 
-import type { IiiaRating } from '@yct/contracts';
+import { getIiiaLevel, type IiiaRating } from '@yct/contracts';
 import { useI18n } from '../lib/client-i18n';
 
 /** IIIA 规范说明页；标签按 IIIA 1.1 的文本形式「IIIA4」展示。 */
@@ -17,6 +17,7 @@ export function IiaRatingBadge({
   return (
     <a
       className={['iia-rating-badge', className].filter(Boolean).join(' ')}
+      data-iiia-level={getIiiaLevel(rating)}
       href={IIIA_STANDARD_URL}
       target="_blank"
       rel="noreferrer"
@@ -39,6 +40,7 @@ export function IiaRatingTag({
   return (
     <abbr
       className={['iia-rating-badge', className].filter(Boolean).join(' ')}
+      data-iiia-level={getIiiaLevel(rating)}
       title={accessibleLabel}
     >
       {rating}

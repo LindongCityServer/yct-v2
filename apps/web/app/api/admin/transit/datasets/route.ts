@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { transitDataImportSchema } from '@yct/schemas';
 import { requireYctAdmin } from '../../../../../lib/admin-auth';
+import { readLegacyTransitSnapshot } from '../../../../../lib/legacy-transit';
+import { findTransitDataRevision } from '../../../../../lib/transit-data-store';
 import {
   importLegacyTransitDataRevision,
   listAdminTransitDataRevisions,
@@ -11,6 +13,22 @@ export async function GET(request: NextRequest) {
   const admin = await requireYctAdmin(request);
   if (!admin.ok) {
     return admin.response;
+  }
+
+  // 几何工作台需要站点及同版本各线的共站信息，但不需要其余版本或旧站回源。
+  const revisionId = request.nextUrl.searchParams.get('editorRevisionId');
+  if (revisionId !== null) {
+    const revision = await findTransitDataRevision(revisionId);
+    return revision
+      ? NextResponse.json({ revision })
+      : NextResponse.json({ message: '找不到需要编辑的交通数据版本。' }, { status: 404 });
+  }
+  if (request.nextUrl.searchParams.get('editorLegacyDetails') === '1') {
+    const legacy = await readLegacyTransitSnapshot();
+    if (legacy.meta.sourceStatus === 'unavailable') {
+      return NextResponse.json({ message: '旧站设施暂不可用。' }, { status: 503 });
+    }
+    return NextResponse.json({ items: legacy.snapshot?.stationDetails ?? [] });
   }
 
   const revisions = await listAdminTransitDataRevisions();

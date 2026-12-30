@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { transitItemApprovalActionSchema, transitLineDraftSchema } from '@yct/schemas';
+import { transitLineApprovalActionSchema, transitLineDraftSchema } from '@yct/schemas';
 import { requireYctAdmin } from '../../../../../../../../lib/admin-auth';
 import {
   deleteTransitLine,
@@ -21,7 +21,7 @@ export async function POST(
   }
 
   const body = await request.json();
-  const parsed = transitItemApprovalActionSchema.safeParse(body);
+  const parsed = transitLineApprovalActionSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       {
@@ -38,8 +38,7 @@ export async function POST(
     revisionId: decodeSegment(revisionId),
     lineSourceId: decodeSegment(lineSourceId),
     actorId: admin.ldpassUserId,
-    action: parsed.data.action,
-    reason: parsed.data.reason,
+    ...parsed.data,
   });
   if (!result.ok) {
     return NextResponse.json(

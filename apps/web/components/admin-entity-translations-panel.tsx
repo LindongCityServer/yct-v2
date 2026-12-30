@@ -63,7 +63,7 @@ export function AdminEntityTranslationsPanel() {
   const [filter, setFilter] = useState<EntityKindFilter>('all');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('正在读取可翻译实体');
-  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [savingKeys, setSavingKeys] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [onlyMissing, setOnlyMissing] = useState(false);
@@ -180,8 +180,7 @@ export function AdminEntityTranslationsPanel() {
 
   const save = async (entity: TranslationEntity) => {
     const key = translationEntityKey(entity);
-    setSavingKey(key);
-    setStatus(`正在保存：${entity.sourceText}`);
+    setSavingKeys((current) => [...current, key]);
     try {
       const response = await fetch(appPath('/api/admin/entity-translations'), {
         method: 'POST',
@@ -207,9 +206,7 @@ export function AdminEntityTranslationsPanel() {
         message?: string;
       };
       if (!response.ok || !data.item) {
-        const message = data.message ?? '翻译保存失败';
-        setStatus(message);
-        publishToastRequested({ message, tone: 'error' });
+        publishToastRequested({ message: data.message ?? '翻译保存失败', tone: 'error' });
         return;
       }
       setRecords((current) => [
@@ -231,13 +228,11 @@ export function AdminEntityTranslationsPanel() {
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
-      setStatus(`已保存：${entity.sourceText}`);
       publishToastRequested({ message: `已保存：${entity.sourceText}`, tone: 'success' });
     } catch {
-      setStatus('翻译保存失败');
       publishToastRequested({ message: '翻译保存失败', tone: 'error' });
     } finally {
-      setSavingKey(null);
+      setSavingKeys((current) => current.filter((item) => item !== key));
     }
   };
 
@@ -290,11 +285,14 @@ export function AdminEntityTranslationsPanel() {
         </div>
       </div>
 
-      <StatusText role="status">{status}</StatusText>
+      <StatusText role="status">
+        {savingKeys.length ? `正在保存 ${savingKeys.length} 项翻译` : status}
+      </StatusText>
       <div className="admin-translation-list">
         {visibleEntities.map((entity) => {
           const key = translationEntityKey(entity);
           const draft = drafts[key] ?? {};
+          const saving = savingKeys.includes(key);
           return (
             <form
               className="admin-translation-row"
@@ -354,7 +352,7 @@ export function AdminEntityTranslationsPanel() {
               ) : (
                 <span className="admin-translation-pinyin-spacer" aria-hidden="true" />
               )}
-              <button type="submit" disabled={savingKey === key} title="保存翻译">
+              <button type="submit" disabled={saving} aria-busy={saving} title="保存翻译">
                 <span className="material-symbols-outlined" aria-hidden="true">
                   save
                 </span>

@@ -548,6 +548,8 @@ export interface TransitDepartureScheduleRule {
 
 export interface TransitLineSnapshot {
   sourceId: string;
+  /** 地图保存请求标识，用于响应丢失后重试，避免重复创建线路、站点和地点。 */
+  lastClientMutationId?: string;
   mode: Exclude<TransportMode, 'walk'>;
   name: string;
   /** 按原始站序运行时的环行方向；旧版公交约定顺时针为内环。 */
@@ -631,6 +633,9 @@ export interface TransitStationPoiBindingSnapshot {
 
 export interface TransitStationSnapshot {
   sourceId: string;
+  /** 仅记录随线创建的地点，手动选择的已有地点不参与联合审核。 */
+  createdPoiId?: string;
+  createdPoiLineSourceId?: string;
   name: string;
   aliases: string[];
   /** 未开通或关闭的站点可供物料使用，但不得进入公众路线规划。 */

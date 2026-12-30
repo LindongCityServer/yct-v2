@@ -31,6 +31,8 @@ export interface MaterialLocationOption {
 
 interface MaterialLocationEntry extends MaterialLocationOption {
   geometry: MapGeometry;
+  parentMarkerId?: string;
+  boundRegionMarkerIds?: string[];
   /** 保留标记的空间元数据（跨层 / 方向 / 通行方式），供走向图路网复用。 */
   spatial?: MapMarkerSpatialMetadata;
   addressRoadMarkerId?: string;
@@ -166,6 +168,8 @@ export async function listMaterialMapMarkers(): Promise<MapMarkerSnapshot['marke
     label: entry.label,
     categoryId: entry.categoryId,
     geometry: entry.geometry,
+    parentMarkerId: entry.parentMarkerId,
+    boundRegionMarkerIds: entry.boundRegionMarkerIds,
     ...(entry.spatial ? { spatial: entry.spatial } : {}),
     ...(entry.iconFileName ? { iconFileName: entry.iconFileName } : {}),
     ...(entry.description ? { description: entry.description } : {}),
@@ -290,6 +294,8 @@ async function loadMaterialLocations(
     address: marker.address,
     addressRoadMarkerId: marker.addressRoadMarkerId,
     geometry: marker.geometry,
+    parentMarkerId: marker.parentMarkerId,
+    boundRegionMarkerIds: marker.boundRegionMarkerIds,
     spatial: marker.spatial,
     iconFileName: marker.iconFileName,
     description: marker.description,
@@ -304,6 +310,8 @@ async function loadMaterialLocations(
       address: poi.address,
       addressRoadMarkerId: poi.addressRoadMarkerId,
       geometry: poi.geometry,
+      parentMarkerId: poi.parentMarkerId,
+      boundRegionMarkerIds: poi.boundRegionMarkerIds,
       spatial: poi.spatial,
       iconFileName: poi.iconFileName,
       description: poi.description,

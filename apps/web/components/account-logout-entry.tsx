@@ -46,7 +46,7 @@ export function AccountLogoutEntry({
     <Button
       variant={variant}
       icon="logout"
-      disabled={pending}
+      loading={pending}
       onClick={() => {
         setPending(true);
         void fetch(appPath('/api/auth/logout'), {

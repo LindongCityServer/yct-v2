@@ -417,6 +417,22 @@ export const materialReviewDecisionSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 
+/**
+ * 后台批量审核物料草稿。
+ *
+ * 单次最多 100 条；重复的 draftIds 在 schema 与 workflow 两层都会去重，
+ * 避免同一草稿在一次批量操作里被重复审核、重复写事件。
+ */
+export const materialBatchReviewSchema = z.object({
+  draftIds: z
+    .array(idSchema)
+    .min(1, '至少需要选择一条物料草稿。')
+    .max(100, '一次最多审核 100 条物料草稿。')
+    .transform((draftIds) => Array.from(new Set(draftIds))),
+  decision: z.enum(['approved', 'rejected']),
+  reason: z.string().trim().max(500, '审核原因不能超过 500 个字符。').optional(),
+});
+
 const materialTransitStationServerSourceSchema = z.object({
   kind: z.literal('transit_station'),
   stationMarkerId: idSchema,
@@ -962,6 +978,7 @@ export const materialShareLinkPublicResponseSchema = z.object({
 
 export type MaterialTemplateDraftInput = z.infer<typeof materialTemplateDraftSchema>;
 export type MaterialDraftInput = z.infer<typeof materialDraftInputSchema>;
+export type MaterialBatchReviewInput = z.infer<typeof materialBatchReviewSchema>;
 export type MaterialExportRequestInput = z.infer<typeof materialExportRequestSchema>;
 export type MaterialPreviewRequestInput = z.infer<typeof materialPreviewRequestSchema>;
 export type MaterialServerSourceInput = z.infer<typeof materialServerSourceSchema>;

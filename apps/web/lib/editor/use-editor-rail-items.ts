@@ -50,7 +50,7 @@ export function useEditorRailItems(input: UseEditorRailItemsInput): void {
     const items: MobileActionRailItem[] = [];
     [...latestRef.current.sections].reverse().forEach((section) => {
       section.items.forEach((item) => {
-        if (item.disabled) {
+        if (item.disabled && !item.busy) {
           return;
         }
         items.push({
@@ -61,6 +61,7 @@ export function useEditorRailItems(input: UseEditorRailItemsInput): void {
           section: section.id,
           priority: section.priority,
           active: item.active,
+          busy: item.busy,
           onClick: () => callSectionAction(latestRef.current, section.id, item.id),
         });
       });
@@ -128,7 +129,7 @@ function serializeEditorRail(input: UseEditorRailItemsInput): string {
 }
 
 function serializeAction(item: EditorToolbarOverflowItem): string {
-  return `${item.id}~${item.icon}~${item.label}~${item.active ? 1 : 0}~${item.disabled ? 1 : 0}`;
+  return `${item.id}~${item.icon}~${item.label}~${item.active ? 1 : 0}~${item.disabled ? 1 : 0}~${item.busy ? 1 : 0}`;
 }
 
 function serializeBottom(item: MobileActionRailItem): string {
@@ -140,6 +141,7 @@ function serializeBottom(item: MobileActionRailItem): string {
     item.section ?? '',
     item.active ? 1 : 0,
     item.busy ? 1 : 0,
+    item.disabled ? 1 : 0,
     item.readOnly ? 1 : 0,
     item.emphasis ? 1 : 0,
     item.href ?? '',

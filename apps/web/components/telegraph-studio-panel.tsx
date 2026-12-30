@@ -241,6 +241,7 @@ export function TelegraphStudioPanel() {
   const [paperSwitching, setPaperSwitching] = useState(false);
   const [envelopeFlipping, setEnvelopeFlipping] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [downloadingPaper, setDownloadingPaper] = useState<'send' | 'receive' | null>(null);
   const [showActions, setShowActions] = useState(false);
   const [historyEnvelopeTransition, setHistoryEnvelopeTransition] = useState<'out' | 'in' | null>(
     null,
@@ -902,6 +903,7 @@ export function TelegraphStudioPanel() {
 
   const downloadPaper = async (paper: 'send' | 'receive') => {
     if (!validateBeforePrint()) return;
+    setDownloadingPaper(paper);
     setBusy(true);
     try {
       const response = await fetch(appPath('/api/telegraph/render'), {
@@ -933,6 +935,7 @@ export function TelegraphStudioPanel() {
         tone: 'error',
       });
     } finally {
+      setDownloadingPaper(null);
       setBusy(false);
     }
   };
@@ -1521,6 +1524,7 @@ export function TelegraphStudioPanel() {
                   variant="secondary"
                   icon="outbox"
                   onClick={() => void downloadPaper('send')}
+                  loading={downloadingPaper === 'send'}
                   disabled={busy}
                 >
                   <span className="material-interaction-label">{t('telegraph.sendPaper')}</span>
@@ -1529,6 +1533,7 @@ export function TelegraphStudioPanel() {
                   variant="secondary"
                   icon="inbox"
                   onClick={() => void downloadPaper('receive')}
+                  loading={downloadingPaper === 'receive'}
                   disabled={busy}
                 >
                   <span className="material-interaction-label">{t('telegraph.receivePaper')}</span>

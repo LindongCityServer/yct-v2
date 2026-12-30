@@ -11,6 +11,8 @@ export interface MaterialStudioStateChangedPayload {
   transitNetworkSource: 'server' | 'rmp';
   hasPreview: boolean;
   isBusy: boolean;
+  busyAction?: 'submit' | 'download';
+  sharing?: boolean;
   canExportProject: boolean;
   /** 当前内容满足免审核条件，可直接下载无水印图片。 */
   canDownloadWatermarkFree: boolean;

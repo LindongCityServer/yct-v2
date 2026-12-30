@@ -7,10 +7,8 @@ import type {
 } from '@yct/contracts';
 import { canPublishContentRevision, transitionContentRevisionStatus } from '@yct/domain';
 import { publishDomainEvent } from './app-event-bus';
-import {
-  findContentAssetRecordsByIds,
-  findContentAssetRecordsByPublicPaths,
-} from './content-asset-store';
+import { listContentAssetRecords } from './content-asset-store';
+import { buildContentAssetIndex, resolveContentAssetUsage } from './content-asset-usage';
 import {
   createContentRecord,
   findContentRecord,
@@ -113,13 +111,7 @@ export async function createContentDraft(input: {
   metadata: StoredContentMetadata;
   actorId: string;
 }): Promise<ContentActionResult> {
-  const markdownAssetRecords = await findContentAssetRecordsByPublicPaths(
-    extractContentAssetPaths(input.markdown),
-  );
-  const assetIds = mergeAssetIds([
-    ...input.assetIds,
-    ...markdownAssetRecords.map((record) => record.asset.id),
-  ]);
+  const { assetIds } = await resolveDraftAssets(input);
   const record = await createContentRecord({
     ...input,
     assetIds,
@@ -167,17 +159,12 @@ export async function updateContentDraft(input: {
     return invalidTransition('已发布的定时内容必须保留定时发布时间。');
   }
 
-  const markdownAssetRecords = await findContentAssetRecordsByPublicPaths(
-    extractContentAssetPaths(input.markdown),
-  );
-  const assetIds = mergeAssetIds([
-    ...input.assetIds,
-    ...markdownAssetRecords.map((assetRecord) => assetRecord.asset.id),
-  ]);
+  const { assets, assetIds, blockers } = await resolveDraftAssets(input);
   const publishedContentChanged =
     record.revision.title !== input.title ||
     record.revision.categoryId !== input.categoryId ||
     record.revision.markdown !== input.markdown ||
+    record.metadata.coverImageUrl !== input.metadata.coverImageUrl ||
     JSON.stringify(record.revision.assetIds) !== JSON.stringify(assetIds);
   const previousPoiMarkerIds = record.metadata.relatedPoiMarkerIds ?? [];
   const nextPoiMarkerIds = input.metadata.relatedPoiMarkerIds ?? [];
@@ -185,16 +172,11 @@ export async function updateContentDraft(input: {
     JSON.stringify(previousPoiMarkerIds) !== JSON.stringify(nextPoiMarkerIds);
 
   if (record.revision.status === 'published' && publishedContentChanged) {
-    const assetRecords = await findContentAssetRecordsByIds(assetIds);
-    const foundAssetIds = new Set(assetRecords.map((assetRecord) => assetRecord.asset.id));
-    const missingAssetIds = assetIds.filter((assetId) => !foundAssetIds.has(assetId));
-    if (missingAssetIds.length > 0) {
-      return invalidTransition(`内容引用了不存在的素材：${missingAssetIds.join('、')}`);
-    }
+    if (blockers.length) return assetReviewRequired('当前已发布内容不能直接保存', blockers);
 
     const publishCheck = canPublishContentRevision({
       revisionStatus: 'approved',
-      assetStatuses: assetRecords.map((assetRecord) => assetRecord.asset.status),
+      assetStatuses: assets.map((asset) => asset.status),
       publishMode: record.revision.scheduledAt ? 'scheduled' : 'immediate',
       scheduledAt: record.revision.scheduledAt,
       hasMeaningfulMarkdown: hasMeaningfulContentBody(input.markdown),
@@ -351,25 +333,26 @@ export async function publishContentRevision(input: {
   actorId: string;
   mode: ContentPublishMode;
   scheduledAt?: string;
+  showEarlyEntry?: boolean;
 }): Promise<ContentActionResult> {
   const record = await findContentRecord(input.contentId);
   if (!record) {
     return notFound();
   }
 
-  const assetRecords = await findContentAssetRecordsByIds(record.revision.assetIds);
-  const foundAssetIds = new Set(assetRecords.map((assetRecord) => assetRecord.asset.id));
-  const missingAssetIds = record.revision.assetIds.filter((assetId) => !foundAssetIds.has(assetId));
-  if (missingAssetIds.length > 0) {
-    return invalidTransition(`内容引用了不存在的素材：${missingAssetIds.join('、')}`);
-  }
   if (!hasMeaningfulContentBody(record.revision.markdown)) {
     return invalidTransition('正文不能为空白内容，请先补充可见正文后再发布。');
   }
 
+  const { assets, assetIds, blockers } = await resolveDraftAssets({
+    ...record.revision,
+    metadata: record.metadata,
+  });
+  if (blockers.length) return assetReviewRequired('无法发布', blockers);
+
   const publishCheck = canPublishContentRevision({
     revisionStatus: record.revision.status,
-    assetStatuses: assetRecords.map((assetRecord) => assetRecord.asset.status),
+    assetStatuses: assets.map((asset) => asset.status),
     publishMode: input.mode,
     scheduledAt: input.scheduledAt,
     hasMeaningfulMarkdown: hasMeaningfulContentBody(record.revision.markdown),
@@ -382,13 +365,24 @@ export async function publishContentRevision(input: {
   const now = new Date().toISOString();
   const publishedAt = input.mode === 'scheduled' ? (input.scheduledAt ?? now) : now;
   const updated = await updateContentRecord(input.contentId, (current) => {
+    // 立即发布没有“发布前”阶段；旧客户端未传开关时，定时发布沿用草稿阶段的设置。
+    const showEarlyEntry =
+      input.mode === 'scheduled'
+        ? (input.showEarlyEntry ?? current.metadata.showEarlyEntry === true)
+        : false;
+    const nextMetadata: StoredContentMetadata = {
+      ...current.metadata,
+      showEarlyEntry,
+    };
     const nextRecord = withRevisionStatus(current, 'published', {
+      assetIds,
       scheduledAt: input.mode === 'scheduled' ? input.scheduledAt : undefined,
       publishedAt,
     });
 
     return {
       ...nextRecord,
+      metadata: nextMetadata,
       publishHistory: [
         ...(current.publishHistory ?? []),
         {
@@ -397,8 +391,8 @@ export async function publishContentRevision(input: {
           title: current.revision.title,
           categoryId: current.revision.categoryId,
           markdown: current.revision.markdown,
-          assetIds: current.revision.assetIds,
-          metadata: current.metadata,
+          assetIds,
+          metadata: nextMetadata,
           publishedAt,
           publishedBy: input.actorId,
         },
@@ -543,23 +537,36 @@ function invalidTransition(reason?: string): ContentActionResult {
   };
 }
 
-function extractContentAssetPaths(markdown: string): string[] {
-  const paths: string[] = [];
-  const imagePattern = /!\[[^\]]*]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-  let match: RegExpExecArray | null;
-
-  while ((match = imagePattern.exec(markdown)) !== null) {
-    const source = match[1]?.trim();
-    if (source) {
-      paths.push(source);
-    }
-  }
-
-  return paths;
+async function resolveDraftAssets(input: {
+  markdown: string;
+  assetIds: string[];
+  metadata: StoredContentMetadata;
+}) {
+  // 不包含图片、附件链接或旧站图片的纯文字消息无需读整个素材库。
+  const records =
+    input.metadata.coverImageUrl || /\]\(|原始图片：/.test(input.markdown)
+      ? await listContentAssetRecords()
+      : [];
+  const usage = resolveContentAssetUsage(
+    input.markdown,
+    input.metadata.coverImageUrl,
+    buildContentAssetIndex(records.map(({ asset }) => asset)),
+  );
+  // 文章保留备用关联。封面或源码里直接填入的素材地址也补齐关联，不要求先手工绑定。
+  const assetIds = [...input.assetIds, ...usage.assets.map((asset) => asset.id)];
+  return {
+    ...usage,
+    assetIds: Array.from(new Set(assetIds.map((id) => id.trim()).filter(Boolean))),
+  };
 }
 
-function mergeAssetIds(assetIds: string[]): string[] {
-  return Array.from(new Set(assetIds.map((assetId) => assetId.trim()).filter(Boolean)));
+function assetReviewRequired(action: string, blockers: string[]): ContentActionResult {
+  return {
+    ok: false,
+    status: 409,
+    error: 'content_asset_review_required',
+    message: `${action}：${blockers.join('；')}。`,
+  };
 }
 
 function hasMeaningfulContentBody(markdown: string): boolean {
@@ -575,6 +582,7 @@ function mergeContentMetadata(
     ...current,
     excerpt: patch.excerpt,
     showInBanner: patch.showInBanner,
+    showEarlyEntry: Boolean(patch.showEarlyEntry),
     bannerSortOrder: patch.bannerSortOrder,
     customTags: patch.customTags,
     iiiaRating: patch.iiiaRating,

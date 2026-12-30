@@ -104,7 +104,8 @@ export function useMaterialStudioToolbarItems(studioId: string): MaterialStudioT
         id: 'share',
         icon: 'share',
         label: t('materialStudio.share'),
-        disabled: studioState.isBusy,
+        busy: studioState.sharing,
+        disabled: studioState.isBusy || studioState.sharing,
         onClick: () => requestMaterialStudioAction({ studioId, action: 'share' }),
       },
       {
@@ -117,6 +118,7 @@ export function useMaterialStudioToolbarItems(studioId: string): MaterialStudioT
         id: 'submit',
         icon: 'publish',
         label: t('materialStudio.submitReview'),
+        busy: studioState.busyAction === 'submit',
         disabled: studioState.isBusy,
         onClick: () => requestMaterialStudioAction({ studioId, action: 'submit' }),
       },
@@ -134,6 +136,7 @@ export function useMaterialStudioToolbarItems(studioId: string): MaterialStudioT
       id: 'download',
       icon: 'download',
       label: downloadLabel,
+      busy: studioState.busyAction === 'download',
       disabled: studioState.isBusy,
       onClick: () => requestMaterialStudioAction({ studioId, action: 'download' }),
     });
@@ -170,10 +173,11 @@ export function useMaterialStudioToolbarItems(studioId: string): MaterialStudioT
         priority: 40 + index,
         label: item.label,
         icon: item.icon,
-        busy: studioState.isBusy,
+        busy: item.busy,
+        disabled: item.disabled,
         onClick: item.onClick,
       })),
-    [items, studioId, studioState.isBusy],
+    [items, studioId],
   );
 
   return {

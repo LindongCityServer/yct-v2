@@ -1,6 +1,5 @@
 'use client';
 
-import type { ContentAsset } from '@yct/contracts';
 import {
   IIIA_BASE_RATINGS,
   buildIiiaRating,
@@ -9,10 +8,8 @@ import {
   isIiiaAiTheme,
   type IiiaBaseRating,
 } from '@yct/contracts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { appPath } from '../lib/app-paths';
-import { uploadContentAsset } from '../lib/content-assets-client';
-import { publishToastRequested } from '../lib/client-toast-events';
 import type { AdminContentRecord } from '../lib/content-workflow';
 import type { ContentEditorDraft } from '../lib/content-editor-draft';
 import { CONTENT_CATEGORIES } from '../lib/content-categories';
@@ -29,7 +26,6 @@ import { ContentCoverColorPicker } from './content-cover-color-picker';
 import { ContentPoiBindingEditor } from './content-poi-binding-editor';
 import { EditorDialogPortal } from './editor/editor-dialog-portal';
 import { CheckboxRow } from './ui/checkbox-row';
-import { MarkdownAssetSection } from './markdown-asset-section';
 import { Modal } from './ui/modal';
 import { Field, Input, Select, Textarea } from './ui/field';
 import { Button, IconButton } from './ui/button';
@@ -39,13 +35,13 @@ export function MarkdownDocumentInspector({
   disabled,
   draft,
   onChange,
-  onInsertAsset,
+  onOpenAssets,
   record,
 }: Readonly<{
   disabled: boolean;
   draft: ContentEditorDraft;
   onChange: (patch: Partial<ContentEditorDraft>) => void;
-  onInsertAsset: (asset: ContentAsset) => void;
+  onOpenAssets: () => void;
   record: AdminContentRecord;
 }>) {
   const blocks = useMemo(() => parseMarkdownBlocks(draft.markdown), [draft.markdown]);
@@ -65,7 +61,7 @@ export function MarkdownDocumentInspector({
   const expiresValue = toDateTimeLocalInput(draft.metadata.expiresAt);
   const expiresField = useEditorFieldDraft(expiresValue);
   const [expiresError, setExpiresError] = useState(false);
-  const [activeDialog, setActiveDialog] = useState<'poi' | 'assets' | null>(null);
+  const [activeDialog, setActiveDialog] = useState<'poi' | null>(null);
 
   const updateMetadata = (patch: Partial<ContentEditorDraft['metadata']>) => {
     onChange({ metadata: { ...draft.metadata, ...patch } });
@@ -113,6 +109,12 @@ export function MarkdownDocumentInspector({
           <div>
             <dt>定时发布</dt>
             <dd>{formatContentDateTime(draft.scheduledAt)}</dd>
+          </div>
+        ) : null}
+        {draft.metadata.showEarlyEntry ? (
+          <div>
+            <dt>提前入口</dt>
+            <dd>已开启 · 到点前仅显示倒计时</dd>
           </div>
         ) : null}
         <div>
@@ -233,11 +235,7 @@ export function MarkdownDocumentInspector({
             chevron_right
           </span>
         </Button>
-        <Button
-          variant="secondary"
-          className="markdown-dialog-entry"
-          onClick={() => setActiveDialog('assets')}
-        >
+        <Button variant="secondary" className="markdown-dialog-entry" onClick={onOpenAssets}>
           <span className="material-symbols-outlined" aria-hidden="true">
             image
           </span>
@@ -273,31 +271,6 @@ export function MarkdownDocumentInspector({
             </div>
           </Modal>
         ) : null}
-
-        {activeDialog === 'assets' ? (
-          <Modal
-            labelledBy="markdown-asset-dialog-title"
-            backdropClassName="editor-dialog-backdrop"
-            className="markdown-editor-dialog"
-            onBackdropClick={() => setActiveDialog(null)}
-          >
-            <div className="section-heading">
-              <h2 id="markdown-asset-dialog-title">素材</h2>
-              <IconButton icon="close" label="关闭素材" onClick={() => setActiveDialog(null)} />
-            </div>
-            <MarkdownAssetSection
-              assetIds={draft.assetIds}
-              disabled={disabled}
-              onAssetIdsChange={(assetIds) => onChange({ assetIds })}
-              onInsert={onInsertAsset}
-            />
-            <div className="admin-content-actions">
-              <Button variant="primary" onClick={() => setActiveDialog(null)}>
-                完成
-              </Button>
-            </div>
-          </Modal>
-        ) : null}
       </EditorDialogPortal>
     </div>
   );
@@ -306,22 +279,22 @@ export function MarkdownDocumentInspector({
 /** 封面、分类、标题、摘要与首页重点设置：文档头块的右侧属性。 */
 export function MarkdownHeaderFields({
   disabled,
+  uploading,
   draft,
   onChange,
-  onAssetUploaded,
+  onUploadCover,
 }: Readonly<{
   disabled: boolean;
   draft: ContentEditorDraft;
   onChange: (patch: Partial<ContentEditorDraft>) => void;
-  onAssetUploaded: (asset: ContentAsset) => void;
+  onUploadCover: (file: File) => void;
+  uploading: boolean;
 }>) {
   const bannerSortValue =
     draft.metadata.bannerSortOrder === undefined ? '' : String(draft.metadata.bannerSortOrder);
   const bannerSortField = useEditorFieldDraft(bannerSortValue);
   const [bannerSortError, setBannerSortError] = useState(false);
-  const [coverUploading, setCoverUploading] = useState(false);
   const [coverBroken, setCoverBroken] = useState(false);
-  const coverFileRef = useRef<HTMLInputElement | null>(null);
   const coverImage = draft.metadata.coverImageUrl?.trim() ?? '';
 
   useEffect(() => {
@@ -355,28 +328,6 @@ export function MarkdownHeaderFields({
     !draft.metadata.coverImageUrl.trim().startsWith('/') &&
     !/^https?:\/\//i.test(draft.metadata.coverImageUrl.trim()),
   );
-
-  const replaceCover = async (file: File) => {
-    setCoverUploading(true);
-    try {
-      const result = await uploadContentAsset(file);
-      if (!result.ok || !result.record) {
-        publishToastRequested({
-          message: result.message ?? '上传封面图失败。',
-          tone: 'error',
-        });
-        return;
-      }
-      updateMetadata({ coverImageUrl: appPath(result.record.asset.url) });
-      onAssetUploaded(result.record.asset);
-      publishToastRequested({ message: '封面图已更新。', tone: 'success' });
-      if (coverFileRef.current) {
-        coverFileRef.current.value = '';
-      }
-    } finally {
-      setCoverUploading(false);
-    }
-  };
 
   return (
     <div className="markdown-header-fields">
@@ -447,20 +398,11 @@ export function MarkdownHeaderFields({
             )}
           </div>
           <div className="markdown-cover-picker-actions">
-            <Field label={<>选择封面图</>}>
-              <Input
-                ref={coverFileRef}
-                accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif"
-                disabled={disabled || coverUploading}
-                type="file"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  if (file) {
-                    void replaceCover(file);
-                  }
-                }}
-              />
-            </Field>
+            <MarkdownCoverUpload
+              disabled={disabled}
+              uploading={uploading}
+              onUpload={onUploadCover}
+            />
             {coverImage ? (
               <IconButton
                 icon="delete"
@@ -469,7 +411,6 @@ export function MarkdownHeaderFields({
                 onClick={() => updateMetadata({ coverImageUrl: undefined })}
               />
             ) : null}
-            {coverUploading ? <small className="muted">正在上传封面图…</small> : null}
           </div>
         </div>
         <Field
@@ -491,6 +432,15 @@ export function MarkdownHeaderFields({
           onChange={(event) => updateMetadata({ showInBanner: event.currentTarget.checked })}
           label="作为首页重点资讯候选"
         />
+        <CheckboxRow
+          checked={draft.metadata.showEarlyEntry ?? false}
+          disabled={disabled}
+          onChange={(event) => updateMetadata({ showEarlyEntry: event.currentTarget.checked })}
+          label="提前显示入口"
+        />
+        <small className="muted">
+          仅对定时发布且尚未到发布时间的内容生效；开启后到点前只展示倒计时，不提前公开标题、摘要、封面、正文或分类。
+        </small>
         <Field label="重点排序" hint={bannerSortError ? '请输入整数排序值。' : undefined}>
           <Input
             disabled={disabled}
@@ -511,6 +461,32 @@ export function MarkdownHeaderFields({
         </Field>
       </div>
     </div>
+  );
+}
+
+export function MarkdownCoverUpload({
+  disabled,
+  uploading,
+  onUpload,
+}: Readonly<{
+  disabled: boolean;
+  uploading: boolean;
+  onUpload: (file: File) => void;
+}>) {
+  return (
+    <Field label={uploading ? '封面上传中…' : '选择封面图'}>
+      <Input
+        aria-busy={uploading || undefined}
+        accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif"
+        disabled={disabled}
+        type="file"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) onUpload(file);
+        }}
+      />
+    </Field>
   );
 }
 

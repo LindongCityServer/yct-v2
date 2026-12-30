@@ -709,6 +709,213 @@
   padding: 0;
 }
 
+.admin-review-content,
+.admin-review-feedback {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-review-feedback {
+  display: grid;
+  gap: var(--yct-space-1);
+  padding: var(--yct-space-2) var(--yct-space-3);
+  border: 1px solid var(--yct-color-border);
+  border-left: 3px solid var(--yct-color-primary);
+  border-radius: var(--yct-radius-md);
+  background: var(--yct-color-surface);
+  font-size: var(--yct-font-size-13);
+}
+
+.admin-review-feedback.is-error {
+  border-left-color: var(--yct-color-danger);
+}
+
+.admin-review-feedback ul {
+  margin-block: var(--yct-space-1) 0;
+  padding-inline-start: var(--yct-space-5);
+  max-height: 12em;
+  overflow: auto;
+}
+
+/* ── 待审核物料：图片预览弹窗（Portal 到 body，不依赖面板祖先） ── */
+.modal-panel.admin-material-preview {
+  width: min(1120px, 100%);
+  max-height: calc(100dvh - 32px);
+  align-content: start;
+}
+
+.admin-material-preview-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--yct-space-3);
+  min-width: 0;
+}
+
+.admin-material-preview-heading-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-material-preview-heading h2 {
+  margin: 0;
+  font-size: var(--yct-font-size-18);
+  line-height: 1.3;
+}
+
+.admin-material-preview-heading-text p {
+  margin: 0;
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-12);
+  overflow-wrap: anywhere;
+}
+
+.admin-material-preview-heading .icon-button {
+  flex: 0 0 auto;
+}
+
+.admin-material-preview-stage {
+  --admin-material-preview-checker-bg: var(--yct-color-surface-muted);
+  --admin-material-preview-checker-cell: color-mix(in srgb, var(--yct-color-text) 7%, transparent);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  align-content: center;
+  gap: var(--yct-space-2);
+  min-width: 0;
+  min-height: min(320px, 46dvh);
+  padding: var(--yct-space-3);
+  overflow: hidden;
+  border: 1px solid var(--yct-color-border);
+  border-radius: var(--yct-radius-md);
+  background-color: var(--admin-material-preview-checker-bg);
+  background-image:
+    linear-gradient(45deg, var(--admin-material-preview-checker-cell) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--admin-material-preview-checker-cell) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--admin-material-preview-checker-cell) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--admin-material-preview-checker-cell) 75%);
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
+  background-size: 20px 20px;
+}
+
+/*
+ * 审核预览图：小尺寸草稿（如 1m 画布 @128px/m 的站牌只有 128×128）放大到可读尺寸，
+ * 大尺寸稿件则同样按展示区等比缩小；object-fit: contain 保证不拉伸变形。
+ * 输出尺寸仍以元信息里的实际像素为准。
+ */
+.admin-material-preview-image {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  height: clamp(200px, 60dvh, 640px);
+  object-fit: contain;
+  border-radius: var(--yct-radius-xs);
+  background: transparent;
+  filter: drop-shadow(0 6px 16px color-mix(in srgb, var(--yct-color-text) 18%, transparent));
+}
+
+.admin-material-preview-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--yct-space-2);
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-13);
+}
+
+.admin-material-preview-spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid color-mix(in srgb, var(--yct-color-text) 18%, transparent);
+  border-top-color: var(--yct-color-primary);
+  border-radius: 50%;
+  animation: admin-material-preview-spin 0.8s linear infinite;
+}
+
+@keyframes admin-material-preview-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.admin-material-preview-error {
+  --admin-material-inline-danger: color-mix(
+    in srgb,
+    var(--yct-color-danger) 58%,
+    var(--yct-color-text)
+  );
+  display: grid;
+  justify-items: center;
+  gap: var(--yct-space-2);
+  max-width: 48ch;
+  padding: var(--yct-space-4) var(--yct-space-2);
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-13);
+  text-align: center;
+}
+
+.admin-material-preview-error > .material-symbols-outlined {
+  color: var(--admin-material-inline-danger);
+  font-size: var(--yct-font-size-32);
+  line-height: 1;
+}
+
+.admin-material-preview-error strong {
+  color: var(--yct-color-text);
+  font-size: var(--yct-font-size-15);
+}
+
+.admin-material-preview-error p {
+  margin: 0;
+  color: var(--admin-material-inline-danger);
+  overflow-wrap: anywhere;
+}
+
+.admin-material-preview-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: var(--yct-space-2) var(--yct-space-4);
+  min-width: 0;
+  margin: 0;
+}
+
+.admin-material-preview-meta > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-material-preview-meta dt {
+  color: var(--yct-color-text-muted);
+  font-size: var(--yct-font-size-11);
+  font-weight: 600;
+}
+
+.admin-material-preview-meta dd {
+  margin: 0;
+  color: var(--yct-color-text-secondary);
+  font-size: var(--yct-font-size-13);
+  overflow-wrap: anywhere;
+}
+
+.admin-material-preview-meta code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--yct-font-size-12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-material-preview-spinner {
+    animation: none;
+  }
+}
+
 /*
   960–1080px 是编辑器列最窄的一档：960px 起预览列重新回到 `.material-studio-layout`
   的第三列（240–340px），编辑器列被两侧夹到约 448–568px；而 ≤959px 时预览退化成弹窗、
@@ -909,6 +1116,40 @@
 
   .admin-material-editor {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 物料后台四分区标签在窄屏按 2×2 换行，避免「待审核物料 / 下载预览记录」等长标签互相重叠。 */
+  .material-mode-switch.material-variant-switch.admin-materials-section-switch {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: var(--yct-radius-lg);
+  }
+
+  .admin-materials-section-switch button {
+    min-width: 0;
+    padding-inline: var(--yct-space-2);
+    font-size: var(--yct-font-size-12);
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  .modal-panel.admin-material-preview {
+    padding: var(--yct-space-3);
+    gap: var(--yct-space-3);
+  }
+
+  .admin-material-preview-stage {
+    min-height: 180px;
+    padding: var(--yct-space-2);
+  }
+
+  .admin-material-preview-image {
+    height: clamp(180px, 46dvh, 420px);
+  }
+
+  .admin-material-preview-heading .icon-button {
+    width: 44px;
+    height: 44px;
   }
 }
 

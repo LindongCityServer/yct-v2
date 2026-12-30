@@ -43,6 +43,7 @@ export interface MobileActionRailItem {
   onClick?: () => void;
   active?: boolean;
   busy?: boolean;
+  disabled?: boolean;
   badge?: string;
   /** 主操作强调色，例如工作台的下载按钮。 */
   emphasis?: boolean;
@@ -438,7 +439,7 @@ function RailAction({
     .join(' ');
 
   const handleClick = (event: ReactMouseEvent<HTMLAnchorElement | HTMLButtonElement>) => {
-    if (item.busy) {
+    if (item.busy || item.disabled) {
       event.preventDefault();
       return;
     }
@@ -492,9 +493,11 @@ function RailAction({
         role={menu ? 'menuitem' : undefined}
         aria-label={item.label}
         aria-current={item.active ? 'page' : undefined}
+        aria-busy={item.busy || undefined}
+        aria-disabled={item.disabled || item.busy || undefined}
         title={item.label}
         onClick={(event) => {
-          if (menu) {
+          if (menu || item.busy || item.disabled) {
             handleClick(event);
           }
         }}
@@ -512,7 +515,7 @@ function RailAction({
       aria-label={item.label}
       aria-pressed={menu ? undefined : item.active}
       aria-busy={item.busy || undefined}
-      disabled={item.busy}
+      disabled={item.busy || item.disabled}
       title={item.label}
       onClick={handleClick}
     >

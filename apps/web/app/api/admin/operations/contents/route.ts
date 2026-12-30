@@ -44,6 +44,7 @@ export async function POST(request: NextRequest) {
     metadata: {
       excerpt: parsed.data.excerpt,
       showInBanner: parsed.data.showInBanner,
+      showEarlyEntry: parsed.data.showEarlyEntry,
       bannerSortOrder: parsed.data.bannerSortOrder,
       customTags: parsed.data.customTags,
       iiiaRating: parsed.data.iiiaRating,

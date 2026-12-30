@@ -10,6 +10,7 @@ import type {
   MapGeometry,
   MapMarkerSnapshot,
   MapSpatialProfile,
+  PoiSubmissionStatus,
   TileProviderDescriptor,
   TransitDataRevision,
   TransitDataRevisionStatus,
@@ -28,13 +29,15 @@ import type {
   TravelTripInstance,
 } from '@yct/contracts';
 import type { CSSProperties, FormEvent } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import Link, { useLinkStatus } from 'next/link';
 import { useRouter } from 'next/navigation';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
 import { useI18n } from '../lib/client-i18n';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { selectMapTileTemplates } from '../lib/map-tile-templates';
+import { storeNewTransitLine } from '../lib/new-transit-line';
 import { formatTransitDepartureRulesForEditor } from '../lib/transit-departure-editor';
 import { getTransitLineDirectionLabel } from '../lib/transit-line-direction';
 import {
@@ -45,6 +48,7 @@ import { findTransitStationDetail } from '../lib/transit-station-detail-match';
 import { TRANSIT_STATION_FACILITY_OPTIONS as stationFacilityOptions } from '../lib/transit-station-facility-options';
 import { CurrentPlayerLocationButton } from './current-player-location-button';
 import { AdminRefreshButton } from './admin-refresh-button';
+import { useTransitStationPois } from './use-transit-station-pois';
 import { AdminTripOperatingCalendarEditor } from './admin-trip-operating-calendar-editor';
 import { getOperatingCalendarConflict } from '../lib/operating-calendar';
 import { LayeredMapTile } from './layered-map-tile';
@@ -84,6 +88,26 @@ type ScheduleStatusFilter = TransitItemApprovalStatus | 'all' | 'todo' | 'legacy
 type TransitModeFilter = TransitDataRevision['lines'][number]['mode'] | 'all';
 type ScheduleServiceFilter = TravelScheduleServiceProfile['kind'] | 'all';
 type TransitAdminSection = 'lines' | 'trips' | 'profiles' | 'pools';
+const approvalResults = {
+  submit: '已提交审核',
+  approve: '已通过审核',
+  reject: '已驳回',
+  publish: '已发布',
+  archive: '已归档',
+};
+type ApprovalAction = keyof typeof approvalResults;
+type BusyAction = {
+  action: ApprovalAction | 'approve_publish' | 'delete' | 'import' | 'save' | 'station' | 'timing';
+  key?: string;
+};
+
+function reportBatchResult(success: number, total: number, unit: string, error: string) {
+  publishToastRequested({
+    message: `已处理 ${success}/${total} ${unit}${error ? `：${error}` : ''}`,
+    tone: success === total ? 'success' : success ? 'warning' : 'error',
+  });
+}
+
 type ScheduleViewMode = 'diagram' | 'list';
 type TransitLineEditorTab = 'basic' | 'route' | 'schedule';
 type TransitRevisionStation = TransitDataRevision['stations'][number];
@@ -131,7 +155,6 @@ interface TransitLineEditorSubmitPayload {
 
 interface TransitLineEditorSubmitResult {
   error: string | null;
-  lineSourceId?: string;
 }
 
 interface TransitStationPoiBindingOption {
@@ -329,6 +352,11 @@ export function AdminTransitPanel({
   const [scheduleSummary, setScheduleSummary] = useState<TravelScheduleQueryResult | null>(null);
   const [scheduleRevisions, setScheduleRevisions] = useState<TravelScheduleRevision[]>([]);
   const [mapMarkers, setMapMarkers] = useState<MapMarker[]>([]);
+  const {
+    markers: stationMarkers,
+    refresh: refreshStationPois,
+    statusById: poiStatusById,
+  } = useTransitStationPois(mapMarkers);
   const [mapSpatialProfile, setMapSpatialProfile] = useState<MapSpatialProfile | null>(null);
   const [statusText, setStatusText] = useState('正在读取线路');
   const [profileStatusText, setProfileStatusText] = useState('正在读取交通方式配置');
@@ -338,10 +366,12 @@ export function AdminTransitPanel({
   const [scheduleRevisionStatusText, setScheduleRevisionStatusText] = useState('正在读取班次');
   const [tilePreviewFreshTemplate, setTilePreviewFreshTemplate] = useState<string | null>(null);
   const [tilePreviewTemplate, setTilePreviewTemplate] = useState<string | null>(null);
-  const [isBusy, setIsBusy] = useState(false);
+  const [lineBusy, setLineBusy] = useState<BusyAction | null>(null);
+  const isBusy = lineBusy !== null;
   const [profileBusy, setProfileBusy] = useState(false);
   const [serviceProfileBusy, setServiceProfileBusy] = useState(false);
-  const [scheduleRevisionBusy, setScheduleRevisionBusy] = useState(false);
+  const [tripBusy, setTripBusy] = useState<BusyAction | null>(null);
+  const scheduleRevisionBusy = tripBusy !== null;
   const [activeSection, setActiveSection] = useState<TransitAdminSection>(initialSection);
   const [statusFilter, setStatusFilter] = useState<TransitStatusFilter>('all');
   const [modeFilter, setModeFilter] = useState<TransitModeFilter>('all');
@@ -377,6 +407,18 @@ export function AdminTransitPanel({
   } | null>(null);
   const [scheduleTripCreateTarget, setScheduleTripCreateTarget] =
     useState<TravelScheduleRevision | null>(null);
+
+  useEffect(() => {
+    if (lineCreateTarget || lineEditTarget || stationEditTarget || stationDetailEditTarget) {
+      void refreshStationPois();
+    }
+  }, [
+    lineCreateTarget,
+    lineEditTarget,
+    stationEditTarget,
+    stationDetailEditTarget,
+    refreshStationPois,
+  ]);
 
   const sortedRevisions = useMemo(
     () => [...revisions].sort((left, right) => right.importedAt.localeCompare(left.importedAt)),
@@ -897,6 +939,7 @@ export function AdminTransitPanel({
   const reloadTransitData = () =>
     Promise.all([
       loadRevisions(),
+      refreshStationPois(),
       loadModeProfiles(),
       loadTripLabelPools(),
       loadServiceProfiles(),
@@ -918,7 +961,7 @@ export function AdminTransitPanel({
   };
 
   const importLatest = async () => {
-    setIsBusy(true);
+    setLineBusy({ action: 'import' });
     try {
       const response = await fetch(appPath('/api/admin/transit/datasets'), {
         method: 'POST',
@@ -929,20 +972,22 @@ export function AdminTransitPanel({
       });
       const data = (await response.json()) as { message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? '导入交通数据失败');
+        publishToastRequested({ message: data.message ?? '导入交通数据失败', tone: 'error' });
         return;
       }
 
-      setStatusText('已从旧站导入最新交通数据');
       notifyTransitDataChanged('record_created');
       await loadRevisions();
+      publishToastRequested({ message: '已从旧站导入最新交通数据', tone: 'success' });
+    } catch {
+      publishToastRequested({ message: '交通数据导入结果未能确认，请刷新后核对。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setLineBusy(null);
     }
   };
 
   const importCurrentScheduleRevision = async () => {
-    setScheduleRevisionBusy(true);
+    setTripBusy({ action: 'import' });
     try {
       const response = await fetch(appPath('/api/admin/travel/schedule-revisions'), {
         method: 'POST',
@@ -953,23 +998,23 @@ export function AdminTransitPanel({
       });
       const data = (await response.json()) as { message?: string };
       if (!response.ok) {
-        setScheduleRevisionStatusText(data.message ?? '导入班次快照失败');
+        publishToastRequested({ message: data.message ?? '导入班次快照失败', tone: 'error' });
         return;
       }
 
-      setScheduleRevisionStatusText('已导入当前统一班次快照');
       notifyTransitDataChanged('record_created');
       await Promise.all([loadScheduleRevisions(), loadScheduleSummary()]);
+      publishToastRequested({ message: '已导入当前统一班次快照', tone: 'success' });
+    } catch {
+      publishToastRequested({ message: '班次导入结果未能确认，请刷新后核对。', tone: 'error' });
     } finally {
-      setScheduleRevisionBusy(false);
+      setTripBusy(null);
     }
   };
 
-  const runSelectedTransitLineAction = async (
-    action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive',
-  ) => {
+  const runSelectedTransitLineAction = async (action: ApprovalAction) => {
     if (selectedTransitLineRows.length === 0) {
-      setStatusText('请先选择线路。');
+      publishToastRequested({ message: '请先选择线路。', tone: 'warning' });
       return;
     }
 
@@ -981,8 +1026,9 @@ export function AdminTransitPanel({
       lineIdsByRevision.set(revision.revisionId, ids);
     }
 
-    setIsBusy(true);
+    setLineBusy({ action });
     let successCount = 0;
+    let approvalError = '';
     try {
       for (const [revisionId, lineSourceIds] of lineIdsByRevision) {
         const response = await fetch(
@@ -999,7 +1045,7 @@ export function AdminTransitPanel({
         );
         const data = (await response.json()) as TransitDataRevision & { message?: string };
         if (!response.ok) {
-          setStatusText(`${data.message ?? '线路批量审批失败'}（已处理 ${successCount} 条）`);
+          approvalError ||= data.message ?? '线路批量审批失败';
           continue;
         }
         successCount += lineSourceIds.length;
@@ -1008,21 +1054,32 @@ export function AdminTransitPanel({
         );
       }
       notifyTransitDataChanged(action === 'archive' ? 'record_archived' : 'status_changed');
+    } catch {
+      approvalError = '部分审批结果未能确认，请刷新后核对。';
     } finally {
-      setIsBusy(false);
+      setLineBusy(null);
     }
 
     setSelectedTransitLineKeys(new Set());
-    setStatusText(`已处理 ${successCount}/${selectedTransitLineRows.length} 条线路`);
+    if (action === 'submit' && successCount) {
+      publishAdminDataChanged({
+        resource: 'poi',
+        reason: 'status_changed',
+        occurredAt: new Date().toISOString(),
+      });
+    }
+    reportBatchResult(successCount, selectedTransitLineRows.length, '条线路', approvalError);
   };
 
   const runTransitLineItemAction = async (
     revisionId: string,
     lineSourceId: string,
-    action: 'submit' | 'approve' | 'publish' | 'archive' | 'reject',
-    reason?: string,
+    action: ApprovalAction | 'approve_publish',
+    expectedPoiIds?: string[],
   ): Promise<boolean> => {
-    setIsBusy(true);
+    setLineBusy({ action, key: getTransitLineSelectionKey(revisionId, lineSourceId) });
+    // 候选刷新不阻塞操作；审批以服务端当次读取的状态为准。
+    void refreshStationPois();
     try {
       const response = await fetch(
         appPath(
@@ -1033,12 +1090,16 @@ export function AdminTransitPanel({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, reason }),
+          body: JSON.stringify({
+            action,
+            reason: action === 'reject' ? '后台退回' : undefined,
+            expectedPoiIds,
+          }),
         },
       );
       const data = (await response.json()) as TransitDataRevision & { message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? '线路审批操作失败');
+        publishToastRequested({ message: data.message ?? '线路审批操作失败', tone: 'error' });
         return false;
       }
 
@@ -1046,9 +1107,28 @@ export function AdminTransitPanel({
         current.map((revision) => (revision.revisionId === data.revisionId ? data : revision)),
       );
       notifyTransitDataChanged(action === 'archive' ? 'record_archived' : 'status_changed');
+      publishToastRequested({
+        message:
+          action === 'approve_publish'
+            ? expectedPoiIds?.length
+              ? '线路及随线新建的站点 POI 已发布。'
+              : '线路已发布。'
+            : `线路${approvalResults[action]}。`,
+        tone: 'success',
+      });
+      if (action === 'approve_publish' || action === 'submit') {
+        publishAdminDataChanged({
+          resource: 'poi',
+          reason: 'status_changed',
+          occurredAt: new Date().toISOString(),
+        });
+      }
       return true;
+    } catch {
+      publishToastRequested({ message: '线路审批结果未能确认，请刷新数据后重试。', tone: 'error' });
+      return false;
     } finally {
-      setIsBusy(false);
+      setLineBusy(null);
     }
   };
 
@@ -1065,7 +1145,8 @@ export function AdminTransitPanel({
       boundPoiMarkerId?: string;
     },
   ): Promise<string | null> => {
-    setIsBusy(true);
+    setLineBusy({ action: 'station' });
+    void refreshStationPois();
     try {
       const response = await fetch(
         appPath(
@@ -1091,11 +1172,11 @@ export function AdminTransitPanel({
         current?.revision.revisionId === data.revisionId ? { ...current, revision: data } : current,
       );
       setLineCreateTarget((current) => (current?.revisionId === data.revisionId ? data : current));
-      setStatusText(`已修正站点坐标：${stationSourceId}`);
+      publishToastRequested({ message: `已修正站点坐标：${stationSourceId}`, tone: 'success' });
       notifyTransitDataChanged('record_updated');
       return null;
     } finally {
-      setIsBusy(false);
+      setLineBusy(null);
     }
   };
 
@@ -1104,7 +1185,7 @@ export function AdminTransitPanel({
     detailSourceId: string,
     patch: TransitStationDetailUpdateInput,
   ): Promise<string | null> => {
-    setIsBusy(true);
+    setLineBusy({ action: 'station' });
     try {
       const response = await fetch(
         appPath(
@@ -1138,11 +1219,11 @@ export function AdminTransitPanel({
         );
         return detail && current ? { ...current, revision: data, detail } : null;
       });
-      setStatusText(`已更新站内设施信息：${detailSourceId}`);
+      publishToastRequested({ message: `已更新站内设施信息：${detailSourceId}`, tone: 'success' });
       notifyTransitDataChanged('record_updated');
       return null;
     } finally {
-      setIsBusy(false);
+      setLineBusy(null);
     }
   };
 
@@ -1151,13 +1232,9 @@ export function AdminTransitPanel({
     payload: TransitLineEditorSubmitPayload,
     lineSourceId?: string,
   ): Promise<TransitLineEditorSubmitResult> => {
-    setIsBusy(true);
+    setLineBusy({ action: 'save' });
+    void refreshStationPois();
     try {
-      const previousLineSourceIds = new Set(
-        revisions
-          .find((revision) => revision.revisionId === revisionId)
-          ?.lines.map((line) => line.sourceId) ?? [],
-      );
       const response = await fetch(
         lineSourceId
           ? appPath(
@@ -1182,14 +1259,14 @@ export function AdminTransitPanel({
       setRevisions((current) =>
         current.map((revision) => (revision.revisionId === data.revisionId ? data : revision)),
       );
-      setStatusText(lineSourceId ? `已更新线路：${payload.name}` : `已新增线路：${payload.name}`);
+      publishToastRequested({
+        message: lineSourceId ? `已更新线路：${payload.name}` : `已新增线路：${payload.name}`,
+        tone: 'success',
+      });
       notifyTransitDataChanged(lineSourceId ? 'record_updated' : 'record_created');
-      const savedLineSourceId =
-        lineSourceId ??
-        data.lines.find((candidate) => !previousLineSourceIds.has(candidate.sourceId))?.sourceId;
-      return { error: null, lineSourceId: savedLineSourceId };
+      return { error: null };
     } finally {
-      setIsBusy(false);
+      setLineBusy(null);
     }
   };
 
@@ -1197,7 +1274,7 @@ export function AdminTransitPanel({
     revisionId: string,
     line: TransitRevisionLine,
   ): Promise<void> => {
-    setIsBusy(true);
+    setLineBusy({ action: 'delete', key: getTransitLineSelectionKey(revisionId, line.sourceId) });
     try {
       const response = await fetch(
         appPath(
@@ -1211,25 +1288,25 @@ export function AdminTransitPanel({
       );
       const data = (await response.json()) as TransitDataRevision & { message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? '删除线路失败');
+        publishToastRequested({ message: data.message ?? '删除线路失败', tone: 'error' });
         return;
       }
 
       setRevisions((current) =>
         current.map((revision) => (revision.revisionId === data.revisionId ? data : revision)),
       );
-      setStatusText(`已删除线路：${line.name}`);
+      publishToastRequested({ message: `已删除线路：${line.name}`, tone: 'success' });
       notifyTransitDataChanged('record_archived');
+    } catch {
+      publishToastRequested({ message: '线路删除结果未能确认，请刷新后核对。', tone: 'error' });
     } finally {
-      setIsBusy(false);
+      setLineBusy(null);
     }
   };
 
-  const runSelectedScheduleTripAction = async (
-    action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive',
-  ) => {
+  const runSelectedScheduleTripAction = async (action: ApprovalAction) => {
     if (selectedScheduleTripRows.length === 0) {
-      setScheduleRevisionStatusText('请先选择班次。');
+      publishToastRequested({ message: '请先选择班次。', tone: 'warning' });
       return;
     }
 
@@ -1241,8 +1318,9 @@ export function AdminTransitPanel({
       tripIdsByRevision.set(revision.revisionId, ids);
     }
 
-    setScheduleRevisionBusy(true);
+    setTripBusy({ action });
     let successCount = 0;
+    let approvalError = '';
     try {
       for (const [revisionId, tripInstanceIds] of tripIdsByRevision) {
         const response = await fetch(
@@ -1261,9 +1339,7 @@ export function AdminTransitPanel({
         );
         const data = (await response.json()) as TravelScheduleRevision & { message?: string };
         if (!response.ok) {
-          setScheduleRevisionStatusText(
-            `${data.message ?? '班次批量审批失败'}（已处理 ${successCount} 个）`,
-          );
+          approvalError ||= data.message ?? '班次批量审批失败';
           continue;
         }
         successCount += tripInstanceIds.length;
@@ -1272,23 +1348,23 @@ export function AdminTransitPanel({
         );
       }
       notifyTransitDataChanged(action === 'archive' ? 'record_archived' : 'status_changed');
+    } catch {
+      approvalError = '部分审批结果未能确认，请刷新后核对。';
     } finally {
-      setScheduleRevisionBusy(false);
+      setTripBusy(null);
     }
 
     setSelectedScheduleTripKeys(new Set());
-    setScheduleRevisionStatusText(
-      `已处理 ${successCount}/${selectedScheduleTripRows.length} 个班次`,
-    );
+    reportBatchResult(successCount, selectedScheduleTripRows.length, '个班次', approvalError);
   };
 
   const runScheduleTripItemAction = async (
     revisionId: string,
     tripInstanceId: string,
-    action: 'submit' | 'approve' | 'publish' | 'archive' | 'reject',
+    action: ApprovalAction,
     reason?: string,
   ): Promise<boolean> => {
-    setScheduleRevisionBusy(true);
+    setTripBusy({ action, key: getScheduleTripSelectionKey(revisionId, tripInstanceId) });
     try {
       const response = await fetch(
         appPath(
@@ -1304,7 +1380,7 @@ export function AdminTransitPanel({
       );
       const data = (await response.json()) as TravelScheduleRevision & { message?: string };
       if (!response.ok) {
-        setScheduleRevisionStatusText(data.message ?? '班次审批操作失败');
+        publishToastRequested({ message: data.message ?? '班次审批操作失败', tone: 'error' });
         return false;
       }
 
@@ -1312,9 +1388,13 @@ export function AdminTransitPanel({
         current.map((revision) => (revision.revisionId === data.revisionId ? data : revision)),
       );
       notifyTransitDataChanged(action === 'archive' ? 'record_archived' : 'status_changed');
+      publishToastRequested({ message: `班次${approvalResults[action]}。`, tone: 'success' });
       return true;
+    } catch {
+      publishToastRequested({ message: '班次审批结果未能确认，请刷新后核对。', tone: 'error' });
+      return false;
     } finally {
-      setScheduleRevisionBusy(false);
+      setTripBusy(null);
     }
   };
 
@@ -1349,7 +1429,10 @@ export function AdminTransitPanel({
       >
     >,
   ): Promise<string | null> => {
-    setScheduleRevisionBusy(true);
+    setTripBusy({
+      action: scheduleTripEditTarget ? 'save' : 'timing',
+      key: getScheduleTripSelectionKey(revisionId, tripInstanceId),
+    });
     try {
       const response = await fetch(
         appPath(
@@ -1371,12 +1454,12 @@ export function AdminTransitPanel({
       setScheduleRevisions((current) =>
         current.map((revision) => (revision.revisionId === data.revisionId ? data : revision)),
       );
-      setScheduleRevisionStatusText(`已修正班次：${tripInstanceId}`);
+      publishToastRequested({ message: `已修正班次：${tripInstanceId}`, tone: 'success' });
       notifyTransitDataChanged('record_updated');
       await loadScheduleSummary();
       return null;
     } finally {
-      setScheduleRevisionBusy(false);
+      setTripBusy(null);
     }
   };
 
@@ -1411,7 +1494,7 @@ export function AdminTransitPanel({
       > &
       Pick<TravelTripInstance, 'availability'>,
   ): Promise<string | null> => {
-    setScheduleRevisionBusy(true);
+    setTripBusy({ action: 'save' });
     try {
       const response = await fetch(
         appPath(`/api/admin/travel/schedule-revisions/${encodeURIComponent(revisionId)}/trips`),
@@ -1429,12 +1512,12 @@ export function AdminTransitPanel({
       setScheduleRevisions((current) =>
         current.map((revision) => (revision.revisionId === data.revisionId ? data : revision)),
       );
-      setScheduleRevisionStatusText(`已新增班次：${payload.lineName}`);
+      publishToastRequested({ message: `已新增班次：${payload.lineName}`, tone: 'success' });
       notifyTransitDataChanged('record_created');
       await loadScheduleSummary();
       return null;
     } finally {
-      setScheduleRevisionBusy(false);
+      setTripBusy(null);
     }
   };
 
@@ -1442,7 +1525,10 @@ export function AdminTransitPanel({
     revisionId: string,
     trip: TravelTripInstance,
   ): Promise<void> => {
-    setScheduleRevisionBusy(true);
+    setTripBusy({
+      action: 'delete',
+      key: getScheduleTripSelectionKey(revisionId, trip.tripInstanceId),
+    });
     try {
       const response = await fetch(
         appPath(
@@ -1456,18 +1542,23 @@ export function AdminTransitPanel({
       );
       const data = (await response.json()) as TravelScheduleRevision & { message?: string };
       if (!response.ok) {
-        setScheduleRevisionStatusText(data.message ?? '删除班次失败');
+        publishToastRequested({ message: data.message ?? '删除班次失败', tone: 'error' });
         return;
       }
 
       setScheduleRevisions((current) =>
         current.map((revision) => (revision.revisionId === data.revisionId ? data : revision)),
       );
-      setScheduleRevisionStatusText(`已删除班次：${formatTripDiffLabel(trip)}`);
       notifyTransitDataChanged('record_archived');
       await loadScheduleSummary();
+      publishToastRequested({
+        message: `已删除班次：${formatTripDiffLabel(trip)}`,
+        tone: 'success',
+      });
+    } catch {
+      publishToastRequested({ message: '班次删除结果未能确认，请刷新后核对。', tone: 'error' });
     } finally {
-      setScheduleRevisionBusy(false);
+      setTripBusy(null);
     }
   };
 
@@ -1506,17 +1597,17 @@ export function AdminTransitPanel({
       (candidate) => !modeProfiles.some((profile) => profile.mode === candidate.mode),
     );
     if (!nextProfile) {
-      setProfileStatusText('所有受支持的交通方式都已添加。');
+      publishToastRequested({ message: '所有受支持的交通方式都已添加。', tone: 'info' });
       return;
     }
 
     setModeProfiles((current) => [...current, { ...nextProfile }]);
-    setProfileStatusText(`已添加 ${nextProfile.label}，保存后生效`);
+    publishToastRequested({ message: `已添加 ${nextProfile.label}，保存后生效`, tone: 'info' });
   };
 
   const removeModeProfileDraft = async (profile: TransitModeProfile) => {
     if (modeProfiles.length <= 1) {
-      setProfileStatusText('至少保留一个交通方式。');
+      publishToastRequested({ message: '至少保留一个交通方式。', tone: 'warning' });
       return;
     }
     if (!(await requestConfirmation(`确认删除交通方式“${profile.label}”？保存后生效。`))) {
@@ -1524,7 +1615,7 @@ export function AdminTransitPanel({
     }
 
     setModeProfiles((current) => current.filter((item) => item.mode !== profile.mode));
-    setProfileStatusText(`已移除 ${profile.label}，保存后生效`);
+    publishToastRequested({ message: `已移除 ${profile.label}，保存后生效`, tone: 'info' });
   };
 
   const addServiceProfileDraft = () => {
@@ -1532,17 +1623,17 @@ export function AdminTransitPanel({
       (candidate) => !serviceProfiles.some((profile) => profile.kind === candidate.kind),
     );
     if (!nextProfile) {
-      setServiceProfileStatusText('所有受支持的可排班服务都已添加。');
+      publishToastRequested({ message: '所有受支持的可排班服务都已添加。', tone: 'info' });
       return;
     }
 
     setServiceProfiles((current) => [...current, { ...nextProfile }]);
-    setServiceProfileStatusText(`已添加 ${nextProfile.label}，保存后生效`);
+    publishToastRequested({ message: `已添加 ${nextProfile.label}，保存后生效`, tone: 'info' });
   };
 
   const removeServiceProfileDraft = async (profile: TravelScheduleServiceProfile) => {
     if (serviceProfiles.length <= 1) {
-      setServiceProfileStatusText('至少保留一个可排班服务。');
+      publishToastRequested({ message: '至少保留一个可排班服务。', tone: 'warning' });
       return;
     }
     if (!(await requestConfirmation(`确认删除可排班服务“${profile.label}”？保存后生效。`))) {
@@ -1550,7 +1641,7 @@ export function AdminTransitPanel({
     }
 
     setServiceProfiles((current) => current.filter((item) => item.kind !== profile.kind));
-    setServiceProfileStatusText(`已移除 ${profile.label}，保存后生效`);
+    publishToastRequested({ message: `已移除 ${profile.label}，保存后生效`, tone: 'info' });
   };
 
   const saveModeProfiles = async () => {
@@ -1560,7 +1651,7 @@ export function AdminTransitPanel({
         modeProfiles.map((profile) => profile.icon),
       );
       if (assetError) {
-        setProfileStatusText(assetError);
+        publishToastRequested({ message: assetError, tone: 'error' });
         return;
       }
 
@@ -1583,13 +1674,18 @@ export function AdminTransitPanel({
       });
       const data = (await response.json()) as { items?: TransitModeProfile[]; message?: string };
       if (!response.ok) {
-        setProfileStatusText(data.message ?? '保存交通方式配置失败');
+        publishToastRequested({ message: data.message ?? '保存交通方式配置失败', tone: 'error' });
         return;
       }
 
       setModeProfiles(data.items ?? []);
-      setProfileStatusText('交通方式配置已保存');
+      publishToastRequested({ message: '交通方式配置已保存', tone: 'success' });
       notifyTransitDataChanged('record_updated');
+    } catch {
+      publishToastRequested({
+        message: '交通方式配置保存结果未能确认，请刷新后核对。',
+        tone: 'error',
+      });
     } finally {
       setProfileBusy(false);
     }
@@ -1602,7 +1698,7 @@ export function AdminTransitPanel({
         serviceProfiles.map((profile) => profile.icon),
       );
       if (assetError) {
-        setServiceProfileStatusText(assetError);
+        publishToastRequested({ message: assetError, tone: 'error' });
         return;
       }
 
@@ -1625,13 +1721,18 @@ export function AdminTransitPanel({
         message?: string;
       };
       if (!response.ok) {
-        setServiceProfileStatusText(data.message ?? '保存可排班服务配置失败');
+        publishToastRequested({ message: data.message ?? '保存可排班服务配置失败', tone: 'error' });
         return;
       }
 
       setServiceProfiles(data.items ?? []);
-      setServiceProfileStatusText('可排班服务配置已保存');
+      publishToastRequested({ message: '可排班服务配置已保存', tone: 'success' });
       notifyTransitDataChanged('record_updated');
+    } catch {
+      publishToastRequested({
+        message: '可排班服务配置保存结果未能确认，请刷新后核对。',
+        tone: 'error',
+      });
     } finally {
       setServiceProfileBusy(false);
     }
@@ -1688,7 +1789,12 @@ export function AdminTransitPanel({
           </div>
 
           <div className="admin-toolbar transit-admin-toolbar" aria-label="线路操作与筛选">
-            <Button icon="download" disabled={isBusy} onClick={importLatest}>
+            <Button
+              icon="download"
+              loading={lineBusy?.action === 'import'}
+              disabled={isBusy}
+              onClick={importLatest}
+            >
               从旧站导入最新线路
             </Button>
             <label>
@@ -1734,7 +1840,8 @@ export function AdminTransitPanel({
 
           <TransitLineEntityList
             highlightedKey={deepLinkedTransitLineKey}
-            isBusy={isBusy}
+            poiStatusById={poiStatusById}
+            busy={lineBusy}
             isAllVisibleSelected={isAllVisibleTransitLinesSelected}
             rows={transitLineRows}
             selectedCount={selectedTransitLineRows.length}
@@ -1744,7 +1851,10 @@ export function AdminTransitPanel({
               if (preferredTransitDraftRevision) {
                 setLineCreateTarget(preferredTransitDraftRevision);
               } else {
-                setStatusText('当前没有可写入的线路数据容器，请先导入一次线路或解除归档。');
+                publishToastRequested({
+                  message: '当前没有可写入的线路数据容器，请先导入一次线路或解除归档。',
+                  tone: 'warning',
+                });
               }
             }}
             onBatchAction={(action) => void runSelectedTransitLineAction(action)}
@@ -1755,12 +1865,12 @@ export function AdminTransitPanel({
               }
             }}
             onEditLine={(revision, line) => setLineEditTarget({ revision, line })}
-            onItemAction={(revision, line, action) =>
+            onItemAction={(revision, line, action, expectedPoiIds) =>
               void runTransitLineItemAction(
                 revision.revisionId,
                 line.sourceId,
                 action,
-                action === 'reject' ? '后台退回' : undefined,
+                expectedPoiIds,
               )
             }
             onToggleSelected={toggleTransitLineSelection}
@@ -1795,6 +1905,7 @@ export function AdminTransitPanel({
           <div className="admin-toolbar transit-admin-toolbar" aria-label="班次操作与筛选">
             <Button
               icon="inventory"
+              loading={tripBusy?.action === 'import'}
               disabled={scheduleRevisionBusy}
               onClick={importCurrentScheduleRevision}
             >
@@ -1862,6 +1973,7 @@ export function AdminTransitPanel({
             <ScheduleRunChart
               coachRoadTimingContext={coachRoadTimingContext}
               isBusy={scheduleRevisionBusy}
+              savingKey={tripBusy?.action === 'timing' ? tripBusy.key : undefined}
               rows={scheduleTripRows}
               transitRevisions={sortedRevisions}
               onSaveTiming={(revision, trip, stopTimes, timingSource) =>
@@ -1874,7 +1986,7 @@ export function AdminTransitPanel({
           ) : null}
           <ScheduleTripEntityList
             highlightedKey={deepLinkedScheduleTripKey}
-            isBusy={scheduleRevisionBusy}
+            busy={tripBusy}
             isAllVisibleSelected={isAllVisibleScheduleTripsSelected}
             rows={scheduleTripRows}
             selectedCount={selectedScheduleTripRows.length}
@@ -1884,9 +1996,10 @@ export function AdminTransitPanel({
               if (preferredScheduleDraftRevision) {
                 setScheduleTripCreateTarget(preferredScheduleDraftRevision);
               } else {
-                setScheduleRevisionStatusText(
-                  '当前没有可写入的班次数据容器，请先导入一次班次或解除归档。',
-                );
+                publishToastRequested({
+                  message: '当前没有可写入的班次数据容器，请先导入一次班次或解除归档。',
+                  tone: 'warning',
+                });
               }
             }}
             onBatchAction={(action) => void runSelectedScheduleTripAction(action)}
@@ -2033,6 +2146,7 @@ export function AdminTransitPanel({
             <Button
               variant="primary"
               disabled={profileBusy || modeProfiles.length === 0}
+              loading={profileBusy}
               onClick={saveModeProfiles}
             >
               保存交通方式配置
@@ -2161,6 +2275,7 @@ export function AdminTransitPanel({
             <Button
               variant="primary"
               disabled={serviceProfileBusy || serviceProfiles.length === 0}
+              loading={serviceProfileBusy}
               onClick={saveServiceProfiles}
             >
               保存可排班服务配置
@@ -2171,7 +2286,8 @@ export function AdminTransitPanel({
       {stationEditTarget ? (
         <TransitStationCoordinateDialog
           isBusy={isBusy}
-          mapMarkers={mapMarkers}
+          mapMarkers={stationMarkers}
+          poiStatusById={poiStatusById}
           revision={stationEditTarget.revision}
           station={stationEditTarget.station}
           tilePreviewFreshTemplate={tilePreviewFreshTemplate}
@@ -2193,7 +2309,7 @@ export function AdminTransitPanel({
       {stationDetailEditTarget ? (
         <TransitStationDetailDialog
           isBusy={isBusy}
-          mapMarkers={mapMarkers}
+          mapMarkers={stationMarkers}
           revision={stationDetailEditTarget.revision}
           detail={stationDetailEditTarget.detail}
           stationSourceId={stationDetailEditTarget.stationSourceId}
@@ -2217,8 +2333,9 @@ export function AdminTransitPanel({
       ) : null}
       {lineEditTarget ? (
         <TransitLineEditorDialog
-          isBusy={isBusy}
-          mapMarkers={mapMarkers}
+          isBusy={lineBusy?.action === 'save'}
+          mapMarkers={stationMarkers}
+          poiStatusById={poiStatusById}
           modeProfiles={modeProfiles}
           revision={lineEditTarget.revision}
           line={lineEditTarget.line}
@@ -2258,8 +2375,9 @@ export function AdminTransitPanel({
       ) : null}
       {lineCreateTarget ? (
         <TransitLineEditorDialog
-          isBusy={isBusy}
-          mapMarkers={mapMarkers}
+          isBusy={lineBusy?.action === 'save'}
+          mapMarkers={stationMarkers}
+          poiStatusById={poiStatusById}
           modeProfiles={modeProfiles}
           revision={lineCreateTarget}
           coachRoadTimingContext={coachRoadTimingContext}
@@ -2404,10 +2522,24 @@ function TravelScheduleAdminSummary({
   );
 }
 
+function poiStatusSuffix(status?: PoiSubmissionStatus) {
+  if (!status) return '';
+  return ` · ${status === 'draft' ? '草稿' : transitItemApprovalStatusLabel(status)}`;
+}
+
+function LineMapLinkLabel({ label }: Readonly<{ label: string }>) {
+  const { pending } = useLinkStatus();
+  return (
+    <span aria-live="polite" aria-busy={pending || undefined}>
+      {pending ? '正在打开…' : label}
+    </span>
+  );
+}
+
 function TransitLineEntityList({
   highlightedKey,
   isAllVisibleSelected,
-  isBusy,
+  busy,
   onBatchAction,
   onClearSelection,
   onCreateLine,
@@ -2416,6 +2548,7 @@ function TransitLineEntityList({
   onItemAction,
   onToggleSelected,
   onToggleVisibleSelected,
+  poiStatusById,
   rows,
   selectedCount,
   selectedKeys,
@@ -2423,8 +2556,8 @@ function TransitLineEntityList({
 }: Readonly<{
   highlightedKey?: string;
   isAllVisibleSelected: boolean;
-  isBusy: boolean;
-  onBatchAction: (action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive') => void;
+  busy: BusyAction | null;
+  onBatchAction: (action: ApprovalAction) => void;
   onClearSelection: () => void;
   onCreateLine: () => void;
   onDeleteLine: (revision: TransitDataRevision, line: TransitRevisionLine) => void;
@@ -2432,8 +2565,10 @@ function TransitLineEntityList({
   onItemAction: (
     revision: TransitDataRevision,
     line: TransitRevisionLine,
-    action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive',
+    action: ApprovalAction | 'approve_publish',
+    expectedPoiIds?: string[],
   ) => void;
+  poiStatusById: ReadonlyMap<string, PoiSubmissionStatus>;
   onToggleSelected: (revisionId: string, lineSourceId: string) => void;
   onToggleVisibleSelected: () => void;
   rows: Array<{ line: TransitRevisionLine; revision: TransitDataRevision }>;
@@ -2441,6 +2576,28 @@ function TransitLineEntityList({
   selectedKeys: Set<string>;
   selectedBatchCount: number;
 }>) {
+  const isBusy = busy !== null;
+  const batchAction = busy?.key === undefined ? busy?.action : undefined;
+  // 只列出本线路创建且仍绑定的地点，不能把共享站点的其他投稿带进审核。
+  const createdPoiByRevision = useMemo(() => {
+    const byRevision = new Map<TransitDataRevision, Map<string, TransitRevisionStation>>();
+    for (const { revision } of rows) {
+      if (byRevision.has(revision)) continue;
+      const byStation = new Map<string, TransitRevisionStation>();
+      for (const station of revision.stations) {
+        if (!station.createdPoiId || !station.createdPoiLineSourceId) continue;
+        const markerId = `poi-${station.createdPoiId}`;
+        if (
+          station.boundPoiMarkerId === markerId ||
+          station.boundPoiRefs?.some((ref) => ref.markerId === markerId)
+        ) {
+          byStation.set(station.sourceId, station);
+        }
+      }
+      byRevision.set(revision, byStation);
+    }
+    return byRevision;
+  }, [rows]);
   return (
     <section className="transit-entity-list" aria-label="线路完整列表">
       <div className="section-heading">
@@ -2469,6 +2626,7 @@ function TransitLineEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'submit' || undefined}
           onClick={() => onBatchAction('submit')}
         >
           提交所选线路
@@ -2476,6 +2634,7 @@ function TransitLineEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'approve' || undefined}
           onClick={() => onBatchAction('approve')}
         >
           通过所选线路
@@ -2483,6 +2642,7 @@ function TransitLineEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'reject' || undefined}
           onClick={() => onBatchAction('reject')}
         >
           驳回所选线路
@@ -2490,6 +2650,7 @@ function TransitLineEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'publish' || undefined}
           onClick={() => onBatchAction('publish')}
         >
           发布所选线路
@@ -2497,6 +2658,7 @@ function TransitLineEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'archive' || undefined}
           onClick={() => onBatchAction('archive')}
         >
           归档所选线路
@@ -2511,6 +2673,38 @@ function TransitLineEntityList({
           const isLegacy = isLegacyTransitRevision(revision);
           const itemStatus = getTransitLineItemApprovalStatus(line, revision);
           const selectionKey = getTransitLineSelectionKey(revision.revisionId, line.sourceId);
+          const rowAction = busy?.key === selectionKey ? busy.action : undefined;
+          const byStation = createdPoiByRevision.get(revision);
+          const createdPois = new Map<string, string>();
+          if (byStation?.size) {
+            for (const id of line.stationSourceIds) {
+              const station = byStation.get(id);
+              if (station?.createdPoiLineSourceId === line.sourceId && station.createdPoiId) {
+                createdPois.set(station.createdPoiId, station.name);
+              }
+            }
+          }
+          const unpublishedPoiCount = [...createdPois.keys()].filter(
+            (id) => poiStatusById.get(`poi-${id}`) !== 'published',
+          ).length;
+          const canApproveAndPublish =
+            canEdit &&
+            (itemStatus === 'imported' ||
+              itemStatus === 'pending_review' ||
+              itemStatus === 'approved' ||
+              (itemStatus === 'published' && unpublishedPoiCount > 0));
+          const approveAndPublish = async () => {
+            const names = Array.from(
+              createdPois,
+              ([id, name]) => `${name}${poiStatusSuffix(poiStatusById.get(`poi-${id}`))}`,
+            );
+            const detail = names.length
+              ? `随线新建的 ${names.length} 个站点 POI：${names.join('、')}。已发布地点会跳过，不会审核其他投稿。`
+              : '本次只发布线路，不会审核或发布独立的 POI 投稿。';
+            if (await requestConfirmation(`确认审核并发布「${line.name}」？\n${detail}`)) {
+              onItemAction(revision, line, 'approve_publish', [...createdPois.keys()]);
+            }
+          };
           return (
             <article
               className={
@@ -2547,12 +2741,28 @@ function TransitLineEntityList({
                     : '折线运行'}
                 </p>
                 <p className="muted">来源批次：{revision.revisionId}</p>
+                {createdPois.size > 0 ? (
+                  <p className="muted">
+                    随线新建 {createdPois.size} 个站点 POI · {unpublishedPoiCount} 个未发布
+                  </p>
+                ) : null}
               </div>
               <div className="admin-content-actions">
+                {canApproveAndPublish ? (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    aria-busy={rowAction === 'approve_publish' || undefined}
+                    onClick={approveAndPublish}
+                  >
+                    一键审核并发布
+                  </button>
+                ) : null}
                 {itemStatus === 'imported' || itemStatus === 'rejected' ? (
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-busy={rowAction === 'submit' || undefined}
                     onClick={() => onItemAction(revision, line, 'submit')}
                   >
                     提交
@@ -2563,6 +2773,7 @@ function TransitLineEntityList({
                     <button
                       type="button"
                       disabled={isBusy}
+                      aria-busy={rowAction === 'approve' || undefined}
                       onClick={() => onItemAction(revision, line, 'approve')}
                     >
                       通过
@@ -2570,6 +2781,7 @@ function TransitLineEntityList({
                     <button
                       type="button"
                       disabled={isBusy}
+                      aria-busy={rowAction === 'reject' || undefined}
                       onClick={() => onItemAction(revision, line, 'reject')}
                     >
                       驳回
@@ -2580,6 +2792,7 @@ function TransitLineEntityList({
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-busy={rowAction === 'publish' || undefined}
                     onClick={() => onItemAction(revision, line, 'publish')}
                   >
                     发布
@@ -2600,7 +2813,7 @@ function TransitLineEntityList({
                         `/admin/transit/lines/${encodeURIComponent(revision.revisionId)}/${encodeURIComponent(line.sourceId)}/edit`,
                       )}
                     >
-                      地图工作台
+                      <LineMapLinkLabel label="地图工作台" />
                     </Link>
                     <Link
                       className="admin-action-link"
@@ -2608,13 +2821,14 @@ function TransitLineEntityList({
                         `/admin/transit/lines/${encodeURIComponent(revision.revisionId)}/${encodeURIComponent(line.sourceId)}/schedule`,
                       )}
                     >
-                      班次工作台
+                      <LineMapLinkLabel label="班次工作台" />
                     </Link>
                   </>
                 ) : null}
                 <button
                   type="button"
                   disabled={isBusy || !canEdit}
+                  aria-busy={rowAction === 'delete' || undefined}
                   onClick={() => onDeleteLine(revision, line)}
                 >
                   删除线路
@@ -2633,6 +2847,7 @@ function ScheduleRunChart({
   coachRoadTimingContext,
   initialLineName,
   isBusy,
+  savingKey,
   lockedLineName,
   rows,
   titleId = 'schedule-run-chart-title',
@@ -2642,6 +2857,7 @@ function ScheduleRunChart({
   coachRoadTimingContext: CoachRoadTimingContext;
   initialLineName?: string;
   isBusy: boolean;
+  savingKey?: string;
   lockedLineName?: string;
   rows: ScheduleTripRow[];
   titleId?: string;
@@ -2985,6 +3201,7 @@ function ScheduleRunChart({
                 <button
                   type="button"
                   disabled={isBusy}
+                  aria-busy={savingKey === key || undefined}
                   onClick={() => void saveTiming(revision, trip, draft)}
                 >
                   保存该班次时刻
@@ -3004,7 +3221,7 @@ function ScheduleRunChart({
 function ScheduleTripEntityList({
   highlightedKey,
   isAllVisibleSelected,
-  isBusy,
+  busy,
   onBatchAction,
   onClearSelection,
   onCreateTrip,
@@ -3020,8 +3237,8 @@ function ScheduleTripEntityList({
 }: Readonly<{
   highlightedKey?: string;
   isAllVisibleSelected: boolean;
-  isBusy: boolean;
-  onBatchAction: (action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive') => void;
+  busy: BusyAction | null;
+  onBatchAction: (action: ApprovalAction) => void;
   onClearSelection: () => void;
   onCreateTrip: () => void;
   onDeleteTrip: (revision: TravelScheduleRevision, trip: TravelTripInstance) => void;
@@ -3029,7 +3246,7 @@ function ScheduleTripEntityList({
   onItemAction: (
     revision: TravelScheduleRevision,
     trip: TravelTripInstance,
-    action: 'submit' | 'approve' | 'reject' | 'publish' | 'archive',
+    action: ApprovalAction,
   ) => void;
   onToggleSelected: (revisionId: string, tripInstanceId: string) => void;
   onToggleVisibleSelected: () => void;
@@ -3038,6 +3255,8 @@ function ScheduleTripEntityList({
   selectedKeys: Set<string>;
   selectedBatchCount: number;
 }>) {
+  const isBusy = busy !== null;
+  const batchAction = busy?.key === undefined ? busy?.action : undefined;
   return (
     <section className="transit-entity-list" aria-label="班次完整列表">
       <div className="section-heading">
@@ -3066,6 +3285,7 @@ function ScheduleTripEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'submit' || undefined}
           onClick={() => onBatchAction('submit')}
         >
           提交所选班次
@@ -3073,6 +3293,7 @@ function ScheduleTripEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'approve' || undefined}
           onClick={() => onBatchAction('approve')}
         >
           通过所选班次
@@ -3080,6 +3301,7 @@ function ScheduleTripEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'reject' || undefined}
           onClick={() => onBatchAction('reject')}
         >
           驳回所选班次
@@ -3087,6 +3309,7 @@ function ScheduleTripEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'publish' || undefined}
           onClick={() => onBatchAction('publish')}
         >
           发布所选班次
@@ -3094,6 +3317,7 @@ function ScheduleTripEntityList({
         <button
           type="button"
           disabled={isBusy || selectedCount === 0}
+          aria-busy={batchAction === 'archive' || undefined}
           onClick={() => onBatchAction('archive')}
         >
           归档所选班次
@@ -3111,6 +3335,7 @@ function ScheduleTripEntityList({
             revision.revisionId,
             trip.tripInstanceId,
           );
+          const rowAction = busy?.key === selectionKey ? busy.action : undefined;
           return (
             <article
               className={
@@ -3152,6 +3377,7 @@ function ScheduleTripEntityList({
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-busy={rowAction === 'submit' || undefined}
                     onClick={() => onItemAction(revision, trip, 'submit')}
                   >
                     提交
@@ -3162,6 +3388,7 @@ function ScheduleTripEntityList({
                     <button
                       type="button"
                       disabled={isBusy}
+                      aria-busy={rowAction === 'approve' || undefined}
                       onClick={() => onItemAction(revision, trip, 'approve')}
                     >
                       通过
@@ -3169,6 +3396,7 @@ function ScheduleTripEntityList({
                     <button
                       type="button"
                       disabled={isBusy}
+                      aria-busy={rowAction === 'reject' || undefined}
                       onClick={() => onItemAction(revision, trip, 'reject')}
                     >
                       驳回
@@ -3179,6 +3407,7 @@ function ScheduleTripEntityList({
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-busy={rowAction === 'publish' || undefined}
                     onClick={() => onItemAction(revision, trip, 'publish')}
                   >
                     发布
@@ -3194,6 +3423,7 @@ function ScheduleTripEntityList({
                 <button
                   type="button"
                   disabled={isBusy || !canEdit}
+                  aria-busy={rowAction === 'delete' || undefined}
                   onClick={() => onDeleteTrip(revision, trip)}
                 >
                   删除班次
@@ -3696,7 +3926,7 @@ function ScheduleTripEditDialog({
         <button type="button" onClick={onClose} disabled={isBusy}>
           取消
         </button>
-        <button type="submit" disabled={isBusy}>
+        <button type="submit" disabled={isBusy} aria-busy={isBusy || undefined}>
           {trip ? '保存班次' : '创建班次'}
         </button>
       </div>
@@ -3705,8 +3935,10 @@ function ScheduleTripEditDialog({
 }
 
 export function TransitStationCoordinateDialog({
+  draftMode,
   isBusy,
   mapMarkers,
+  poiStatusById,
   onClose,
   onSubmit,
   revision,
@@ -3714,6 +3946,8 @@ export function TransitStationCoordinateDialog({
   tilePreviewFreshTemplate,
   tilePreviewTemplate,
 }: Readonly<{
+  draftMode?: TransitRevisionLine['mode'];
+  poiStatusById?: ReadonlyMap<string, PoiSubmissionStatus>;
   isBusy: boolean;
   onClose: () => void;
   onSubmit: (payload: {
@@ -3744,8 +3978,8 @@ export function TransitStationCoordinateDialog({
   const [boundPoiMarkerId, setBoundPoiMarkerId] = useState(initialBoundPoiRefs[0]?.markerId ?? '');
   const [error, setError] = useState('');
   const stationModes = useMemo(
-    () => getTransitStationServiceModes(revision, station.sourceId),
-    [revision, station.sourceId],
+    () => (draftMode ? [draftMode] : getTransitStationServiceModes(revision, station.sourceId)),
+    [draftMode, revision, station.sourceId],
   );
   const bindablePoiOptions = useMemo(
     () => buildTransitBindablePoiOptions(mapMarkers, stationModes),
@@ -3806,9 +4040,9 @@ export function TransitStationCoordinateDialog({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const x = Number(xValue);
-    const y = yValue.trim() ? Number(yValue) : undefined;
-    const z = Number(zValue);
+    const x = xValue.trim() ? Number(xValue) : NaN;
+    const y = !draftMode && yValue.trim() ? Number(yValue) : undefined;
+    const z = zValue.trim() ? Number(zValue) : NaN;
     if (!Number.isFinite(x) || !Number.isFinite(z) || (y !== undefined && !Number.isFinite(y))) {
       setError('请填写有效的 X/Y/Z 坐标。');
       return;
@@ -3887,7 +4121,9 @@ export function TransitStationCoordinateDialog({
         </span>
       </div>
       <p className="muted">
-        坐标使用 Minecraft 世界坐标 X/Z。保存后会重新校验相关线路，并记录事件审计。
+        {draftMode
+          ? '应用后只修改线路草稿。选择已有 POI 时不会再为此站创建地点。'
+          : '坐标使用 Minecraft 世界坐标 X/Z。保存后会重新校验相关线路，并记录事件审计。'}
       </p>
       <div className="transit-station-binding-card">
         <div className="section-heading">
@@ -3927,7 +4163,7 @@ export function TransitStationCoordinateDialog({
                 <option value={option.marker.id} key={option.marker.id}>
                   {`${option.marker.label} · ${option.marker.categoryId ?? '未分类'} · ${roundCoordinateValue(
                     option.coordinate[0],
-                  )}, ${roundCoordinateValue(option.coordinate[1])}`}
+                  )}, ${roundCoordinateValue(option.coordinate[1])}${poiStatusSuffix(poiStatusById?.get(option.marker.id))}`}
                 </option>
               ))}
             </select>
@@ -3957,11 +4193,12 @@ export function TransitStationCoordinateDialog({
               const option = boundPoiOptionsById.get(ref.markerId);
               return (
                 <span className="transit-station-bound-poi-chip" key={ref.markerId}>
-                  <strong>{ref.label}</strong>
+                  <strong>{option?.marker.label ?? ref.label}</strong>
                   <small>
                     {index === 0 ? '默认 POI · ' : ''}
-                    {ref.categoryId ?? option?.marker.categoryId ?? '未分类'}
+                    {option?.marker.categoryId ?? ref.categoryId ?? '未分类'}
                     {option ? ` · ${formatTransitCoordinatePair(option.coordinate)}` : ''}
+                    {poiStatusSuffix(poiStatusById?.get(ref.markerId))}
                   </small>
                   {index > 0 ? (
                     <button
@@ -4024,6 +4261,7 @@ export function TransitStationCoordinateDialog({
       </div>
       <WorldCoordinatePicker
         ariaLabel="在地图预览中点选站点坐标"
+        hideY={Boolean(draftMode)}
         emptyContent="当前没有可用于地图点选的基准坐标，请先绑定一个 POI 或手动输入坐标。"
         value={{ x: xValue, y: yValue, z: zValue }}
         onChange={(coordinate) => {
@@ -4067,8 +4305,8 @@ export function TransitStationCoordinateDialog({
         <button type="button" onClick={onClose} disabled={isBusy}>
           取消
         </button>
-        <button type="submit" disabled={isBusy}>
-          保存坐标
+        <button type="submit" disabled={isBusy} aria-busy={isBusy || undefined}>
+          {draftMode ? '应用' : '保存坐标'}
         </button>
       </div>
     </Modal>
@@ -5355,7 +5593,7 @@ export function TransitStationDetailDialog({
         <button type="button" onClick={onClose} disabled={isBusy}>
           取消
         </button>
-        <button type="submit" disabled={isBusy}>
+        <button type="submit" disabled={isBusy} aria-busy={isBusy || undefined}>
           保存站内信息
         </button>
       </div>
@@ -5414,6 +5652,7 @@ function TransitLineEditorDialog({
   onEditStationDetail,
   onSaveScheduleTiming,
   onSubmit,
+  poiStatusById,
   revision,
   scheduleIsBusy,
   scheduleRows,
@@ -5441,6 +5680,7 @@ function TransitLineEditorDialog({
     timingSource: TravelTripInstance['timingSource'],
   ) => Promise<string | null>;
   onSubmit: (payload: TransitLineEditorSubmitPayload) => Promise<TransitLineEditorSubmitResult>;
+  poiStatusById: ReadonlyMap<string, PoiSubmissionStatus>;
   revision: TransitDataRevision;
   scheduleIsBusy: boolean;
   scheduleRows: ScheduleTripRow[];
@@ -5450,6 +5690,7 @@ function TransitLineEditorDialog({
   tripLabelPools: TransitTripLabelPool[];
 }>) {
   const router = useRouter();
+  const [openingMap, startOpeningMap] = useTransition();
   const { t } = useI18n();
   const initialMode = line?.mode ?? modeProfiles.find((profile) => profile.enabled)?.mode ?? 'bus';
   const [mode, setMode] = useState<TransitRevisionLine['mode']>(initialMode);
@@ -5507,14 +5748,22 @@ function TransitLineEditorDialog({
     () => new Map(revision.stations.map((station) => [station.sourceId, station])),
     [revision.stations],
   );
+  // 新建表单默认带两个空站位。地图绘制只接收已选节点，空站位不是站点。
+  const enteredRouteNodes = useMemo(
+    () =>
+      line
+        ? routeNodeDrafts
+        : routeNodeDrafts.filter((node) => node.kind !== 'station' || node.stationSourceId.trim()),
+    [line, routeNodeDrafts],
+  );
   const parsedRoute = useMemo(() => {
     const route = preserveTransitSegmentOperationStatuses(
-      parseTransitLineRouteNodeDrafts(routeNodeDrafts, routeMode),
+      parseTransitLineRouteNodeDrafts(enteredRouteNodes, routeMode),
       line?.segmentPaths,
       routeMode,
     );
     return applyTransitSegmentTravelMinutes(route, segmentTravelMinutes, routeMode);
-  }, [line?.segmentPaths, routeMode, routeNodeDrafts, segmentTravelMinutes]);
+  }, [line?.segmentPaths, routeMode, enteredRouteNodes, segmentTravelMinutes]);
   const bindableStopLocationOptions = useMemo(
     () => buildTransitBindablePoiOptions(mapMarkers, [mode]),
     [mapMarkers, mode],
@@ -5545,7 +5794,7 @@ function TransitLineEditorDialog({
     return coordinatesByStationId;
   }, [mapMarkers, routeNodeDrafts, stationById]);
   const parsedStationSourceIds = parsedRoute.stationSourceIds;
-  const stationDrafts = routeNodeDrafts.filter((node) => node.kind === 'station');
+  const stationDrafts = enteredRouteNodes.filter((node) => node.kind === 'station');
   const automaticDirectionLine = {
     sourceId: line?.sourceId,
     mode,
@@ -5581,15 +5830,20 @@ function TransitLineEditorDialog({
       setError('线路名称不能为空。');
       return;
     }
-    if (parsedStationSourceIds.length < 2) {
+    const startOnMap = intent === 'map-editor' && !line;
+    if (!startOnMap && parsedStationSourceIds.length < 2) {
       setError('线路至少需要 2 个站点。');
+      return;
+    }
+    if (!startOnMap && enteredRouteNodes.length !== routeNodeDrafts.length) {
+      setError('请先选择或移除空白站点。');
       return;
     }
     if (missingStationSourceIds.length > 0) {
       setError(`存在未收录站点：${missingStationSourceIds.slice(0, 4).join('、')}`);
       return;
     }
-    if (parsedRoute.error) {
+    if (enteredRouteNodes.length && parsedRoute.error) {
       setError(parsedRoute.error);
       return;
     }
@@ -5615,7 +5869,7 @@ function TransitLineEditorDialog({
       routeMode === initial.routeMode &&
       (parsedStationSourceIds.length !== line.stationSourceIds.length ||
         parsedStationSourceIds.some((id, index) => id !== line.stationSourceIds[index]));
-    const result = await onSubmit({
+    const payload: TransitLineEditorSubmitPayload = {
       mode,
       name: name.trim(),
       operationStatus,
@@ -5668,21 +5922,23 @@ function TransitLineEditorDialog({
       },
       operatingDateRule: operatingDateRule.trim() || undefined,
       bookingUrl: bookingUrl.trim() || undefined,
-    });
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
-    if (intent === 'map-editor') {
-      if (!result.lineSourceId) {
-        setError('线路已保存，但无法确定新线路标识，请关闭窗口后从线路列表进入地图编辑。');
+    };
+    if (startOnMap) {
+      const draftError = storeNewTransitLine(revision.revisionId, payload);
+      if (draftError) {
+        setError(draftError);
         return;
       }
-      router.push(
-        appPath(
-          `/admin/transit/lines/${encodeURIComponent(revision.revisionId)}/${encodeURIComponent(result.lineSourceId)}/edit`,
-        ),
-      );
+      startOpeningMap(() => {
+        router.push(
+          appPath(`/admin/transit/lines/${encodeURIComponent(revision.revisionId)}/new/edit`),
+        );
+      });
+      return;
+    }
+    const result = await onSubmit(payload);
+    if (result.error) {
+      setError(result.error);
       return;
     }
     onClose();
@@ -5950,19 +6206,20 @@ function TransitLineEditorDialog({
                 <span className="material-symbols-outlined" aria-hidden="true">
                   map
                 </span>
-                <span>地图编辑</span>
+                <LineMapLinkLabel label="地图编辑" />
               </Link>
             ) : (
               <button
                 className="transit-line-visual-editor-link"
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || openingMap}
+                aria-busy={openingMap || undefined}
                 onClick={() => void saveLine('map-editor')}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   add_location_alt
                 </span>
-                <span>创建并地图编辑</span>
+                <span>{openingMap ? '正在打开…' : '在地图上创建线路'}</span>
               </button>
             )}
             <SegmentedTabs
@@ -6148,7 +6405,7 @@ function TransitLineEditorDialog({
                           </option>
                           {stopLocationOptions.map((option) => (
                             <option value={option.marker.id} key={option.marker.id}>
-                              {`${option.marker.label} · ${formatTransitCoordinatePair(option.coordinate)}`}
+                              {`${option.marker.label} · ${formatTransitCoordinatePair(option.coordinate)}${poiStatusSuffix(poiStatusById.get(option.marker.id))}`}
                             </option>
                           ))}
                         </select>
@@ -6191,7 +6448,7 @@ function TransitLineEditorDialog({
                                 <option value="">跟随本线路停靠 POI</option>
                                 {stopLocationOptions.map((option) => (
                                   <option value={option.marker.id} key={option.marker.id}>
-                                    {`${option.marker.label} · ${formatTransitCoordinatePair(option.coordinate)}`}
+                                    {`${option.marker.label} · ${formatTransitCoordinatePair(option.coordinate)}${poiStatusSuffix(poiStatusById.get(option.marker.id))}`}
                                   </option>
                                 ))}
                               </select>
@@ -6329,7 +6586,7 @@ function TransitLineEditorDialog({
                   <span className="material-symbols-outlined" aria-hidden="true">
                     timeline
                   </span>
-                  <span>打开班次工作台</span>
+                  <LineMapLinkLabel label="打开班次工作台" />
                 </Link>
               </div>
               <p className="muted">
@@ -6346,7 +6603,17 @@ function TransitLineEditorDialog({
         <button type="button" onClick={onClose} disabled={isBusy}>
           取消
         </button>
-        <button type="submit" disabled={isBusy}>
+        {!line && activeTab !== 'route' ? (
+          <button
+            type="button"
+            disabled={isBusy || openingMap}
+            aria-busy={openingMap || undefined}
+            onClick={() => void saveLine('map-editor')}
+          >
+            {openingMap ? '正在打开…' : '在地图上创建线路'}
+          </button>
+        ) : null}
+        <button type="submit" disabled={isBusy || openingMap} aria-busy={isBusy || undefined}>
           {line ? '保存线路' : '创建线路'}
         </button>
       </div>
@@ -7246,6 +7513,8 @@ function transitStationAuditRelationPriority(
 }
 
 function isBindableTransitPoiMarker(marker: MapMarker): boolean {
+  // 公开地图的临时站点不是可独立发布的地点，不能反过来作为站点绑定。
+  if (marker.id.startsWith('transit-station-')) return false;
   const coordinate = getTransitMarkerRepresentativeCoordinate(marker.geometry);
   if (!coordinate) {
     return false;
@@ -7444,7 +7713,8 @@ function buildTransitLineRouteNodeDrafts(
   if (line?.routeNodes?.length) {
     let stationIndex = 0;
     return line.routeNodes.map((node, index) => {
-      const stop = node.kind === 'station' ? stopAt(node.stationSourceId, stationIndex++) : undefined;
+      const stop =
+        node.kind === 'station' ? stopAt(node.stationSourceId, stationIndex++) : undefined;
       return {
         id: `route-node-${node.kind}-${index}`,
         kind: node.kind,

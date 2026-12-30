@@ -2428,6 +2428,7 @@ export function GlobalSearchPanel({
                       className="global-search-suggestions-refresh"
                       type="button"
                       disabled={aiSuggestionsStatus === 'loading'}
+                      aria-busy={aiSuggestionsStatus === 'loading' || undefined}
                       onClick={refreshSuggestions}
                     >
                       {t('globalSearch.suggestion.refresh')}
@@ -2681,6 +2682,7 @@ export function GlobalSearchPanel({
                               className="global-search-suggestions-refresh"
                               type="button"
                               disabled={followUpStatus === 'loading'}
+                              aria-busy={followUpStatus === 'loading' || undefined}
                               onClick={refreshFollowUps}
                             >
                               {t('globalSearch.suggestion.refresh')}

@@ -16,7 +16,20 @@ const transitModeByCategoryId: Partial<Record<string, TransitStationServiceMode>
   'metro-station': 'metro',
   'railway-station': 'railway',
   'tram-station': 'tram',
+  'map-marker': 'custom',
 };
+
+export function getStationPoiCategoryId(mode: TransitStationServiceMode): string {
+  return {
+    bus: 'bus-stop',
+    metro: 'metro-station',
+    tram: 'tram-station',
+    railway: 'railway-station',
+    coach: 'coach-station',
+    ferry: 'ferry-port',
+    custom: 'map-marker',
+  }[mode];
+}
 
 /** 站点服务方式由所属线路派生，避免在站点记录中重复维护可失真的 mode 字段。 */
 export function getTransitStationServiceModes(

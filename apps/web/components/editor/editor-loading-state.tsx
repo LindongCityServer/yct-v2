@@ -11,12 +11,14 @@ export function EditorLoadingState({
   backLabel,
   error,
   icon,
+  onRetry,
   status,
 }: Readonly<{
   backHref: string;
   backLabel: string;
   error?: string;
   icon: string;
+  onRetry?: () => void;
   status: string;
 }>) {
   return (
@@ -26,6 +28,11 @@ export function EditorLoadingState({
       </span>
       <p>{status}</p>
       {error ? <p className="muted admin-poi-dialog-error">{error}</p> : null}
+      {onRetry ? (
+        <button type="button" onClick={onRetry}>
+          重试
+        </button>
+      ) : null}
       <Link href={backHref}>{backLabel}</Link>
     </main>
   );

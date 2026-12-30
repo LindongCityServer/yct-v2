@@ -1,4 +1,4 @@
-const YCT_SW_VERSION = '2026-12-15-02';
+const YCT_SW_VERSION = '2026-12-30-02';
 const YCT_SHELL_CACHE = `yct-shell-${YCT_SW_VERSION}`;
 const YCT_RUNTIME_CACHE = `yct-runtime-${YCT_SW_VERSION}`;
 const YCT_DATA_CACHE = `yct-data-${YCT_SW_VERSION}`;
@@ -122,6 +122,31 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (request.mode === 'navigate') {
+    if (toAppPath(url) === '/') {
+      // 首屏和后续流式内容共用响应。缓存写入不能挡住第一段 HTML。
+      const navigation = fetch(request).then((response) => ({
+        response,
+        copy: response.ok ? response.clone() : null,
+      }));
+      event.waitUntil(
+        navigation
+          .then(async ({ copy }) => {
+            if (copy) await (await caches.open(YCT_SHELL_CACHE)).put(request, copy);
+          })
+          .catch(() => undefined),
+      );
+      event.respondWith(
+        navigation
+          .then(({ response }) => response)
+          .catch(
+            async () =>
+              (await caches.match(request)) ||
+              (await caches.match(fromAppPath('/offline'))) ||
+              Response.error(),
+          ),
+      );
+      return;
+    }
     event.respondWith(handleNavigation(request, url));
     return;
   }
@@ -132,6 +157,17 @@ self.addEventListener('fetch', (event) => {
   }
 
   const appPath = toAppPath(url);
+
+  if (appPath === '/api/map/markers' && url.searchParams.get('view') === 'editor') {
+    return;
+  }
+
+  // 运营信息包含到点解锁的定时内容，在线时必须优先拿到最新结果，
+  // 否则 stale-while-revalidate 会把旧入口或旧信息流推迟到下一次请求。
+  if (appPath === '/api/operations/feed') {
+    event.respondWith(networkFirst(request, YCT_DATA_CACHE));
+    return;
+  }
 
   if (YCT_DATA_PATHS.has(appPath)) {
     event.respondWith(staleWhileRevalidate(request, YCT_DATA_CACHE));

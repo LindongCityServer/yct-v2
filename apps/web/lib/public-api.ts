@@ -55,18 +55,22 @@ export function createPublicJsonResponse<T>(
   payload: T,
   options: {
     cacheSeconds?: number;
+    staleWhileRevalidateSeconds?: number;
     status?: number;
   } = {},
 ): NextResponse<T> {
   const response = NextResponse.json(payload, { status: options.status });
   const cacheSeconds = options.cacheSeconds ?? 30;
+  const staleWhileRevalidateSeconds = options.staleWhileRevalidateSeconds ?? 120;
   response.headers.set('Access-Control-Allow-Origin', '*');
   response.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
   response.headers.set('Access-Control-Allow-Headers', 'Accept, Content-Type');
   response.headers.set('X-Robots-Tag', 'noindex');
   response.headers.set(
     'Cache-Control',
-    `public, max-age=${cacheSeconds}, stale-while-revalidate=120`,
+    staleWhileRevalidateSeconds > 0
+      ? `public, max-age=${cacheSeconds}, stale-while-revalidate=${staleWhileRevalidateSeconds}`
+      : `public, max-age=${cacheSeconds}`,
   );
   response.headers.set('Vary', 'Accept, Accept-Language');
   return response;
@@ -78,6 +82,7 @@ export function createPublicErrorResponse(input: {
   meta: PublicApiMeta;
   status: number;
   cacheSeconds?: number;
+  staleWhileRevalidateSeconds?: number;
 }): NextResponse<PublicApiErrorResponse> {
   return createPublicJsonResponse<PublicApiErrorResponse>(
     {
@@ -90,6 +95,7 @@ export function createPublicErrorResponse(input: {
     {
       status: input.status,
       cacheSeconds: input.cacheSeconds,
+      staleWhileRevalidateSeconds: input.staleWhileRevalidateSeconds,
     },
   );
 }

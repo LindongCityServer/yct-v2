@@ -45,7 +45,7 @@ export function Button({
       type={type}
       className={classes}
       disabled={disabled || loading}
-      aria-busy={loading || undefined}
+      aria-busy={loading || rest['aria-busy']}
     >
       {loading || icon ? (
         <span
@@ -99,6 +99,8 @@ export function ButtonLink({
 }
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** 与文字按钮一致：仅当前操作加载时替换图标并防止重复点击。 */
+  loading?: boolean;
   /** Material Symbols 图标名；与 children 二选一（自定义图形用 children）。 */
   icon?: string;
   /** 必需的可访问名称，同时作为 title。 */
@@ -145,6 +147,8 @@ export function IconLink({
 export function IconButton({
   icon,
   label,
+  loading = false,
+  disabled,
   variant = 'action',
   className,
   type = 'button',
@@ -154,13 +158,27 @@ export function IconButton({
 }: IconButtonProps) {
   const classes = [ICON_VARIANT_CLASS[variant], className].filter(Boolean).join(' ');
   return (
-    <button {...rest} type={type} className={classes} aria-label={label} title={title ?? label}>
-      {children ??
+    <button
+      {...rest}
+      type={type}
+      className={classes}
+      aria-label={label}
+      title={title ?? label}
+      disabled={disabled || loading}
+      aria-busy={loading || rest['aria-busy']}
+    >
+      {loading ? (
+        <span className="material-symbols-outlined busy-state-indicator" aria-hidden="true">
+          progress_activity
+        </span>
+      ) : (
+        (children ??
         (icon ? (
           <span className="material-symbols-outlined" aria-hidden="true">
             {icon}
           </span>
-        ) : null)}
+        ) : null))
+      )}
     </button>
   );
 }

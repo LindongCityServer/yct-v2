@@ -3,7 +3,9 @@
 import type {
   ApiItemResponse,
   ApiListResponse,
+  OperationsEarlyEntry,
   OperationsFeedItem,
+  OperationsFeedResponse,
   OperationsServerStatus,
   OperationsStrongReminderItem,
 } from '@yct/contracts';
@@ -13,12 +15,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import {
   publishServerStatusPanelVisibility,
-  seedServerStatus,
   subscribeServerStatus,
   type ServerStatusDisplayState,
 } from '../lib/client-server-status';
 import { useI18n, type CommonMessageKey } from '../lib/client-i18n';
 import { IiaRatingTag } from './iia-rating-badge';
+import { OperationsEarlyEntryList } from './operations-release-countdown';
 import { ProgressiveImage } from './progressive-image';
 import { TitleWithBreaks } from './title-with-breaks';
 import { Chip } from './ui/chip';
@@ -71,26 +73,51 @@ const categoryLabelKeyById = new Map<string, CommonMessageKey>(
     .map((category) => [category.key, category.labelKey]),
 );
 
+/** 仅采纳当前导航的结果；补全数据时保留用户选择的分类、焦点及轮播状态。 */
+function useHomeSupplement<T>(initial: T, pending?: Promise<T>): T {
+  const [result, setResult] = useState<{ request: Promise<T>; value: T }>();
+  useEffect(() => {
+    if (!pending) return;
+    let active = true;
+    void pending.then(
+      (value) => {
+        if (active) setResult({ request: pending, value });
+      },
+      () => {
+        // 网络中断时仍使用首屏数据。
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [pending]);
+  return result && result.request === pending ? result.value : initial;
+}
+
 export function OperationsHome({
-  feed,
+  feed: initialFeed,
   reminders,
-  serverStatus,
+  pendingFeed,
+  pendingReminders,
 }: Readonly<{
-  feed: ApiListResponse<OperationsFeedItem>;
-  reminders: ApiListResponse<OperationsStrongReminderItem>;
-  serverStatus: ApiItemResponse<OperationsServerStatus>;
+  feed: OperationsFeedResponse;
+  reminders?: ApiListResponse<OperationsStrongReminderItem>;
+  pendingFeed?: Promise<OperationsFeedResponse>;
+  pendingReminders?: Promise<ApiListResponse<OperationsStrongReminderItem> | undefined>;
 }>) {
   const { t } = useI18n();
+  const feed = useHomeSupplement(initialFeed, pendingFeed);
+  const activeReminders = useHomeSupplement(reminders, pendingReminders)?.items ?? [];
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('all');
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
   const [motionReduced, setMotionReduced] = useState(false);
-  const [currentServerStatus, setCurrentServerStatus] = useState(serverStatus);
+  const [currentServerStatus, setCurrentServerStatus] =
+    useState<ApiItemResponse<OperationsServerStatus>>();
   const [serverStatusDisplayState, setServerStatusDisplayState] =
-    useState<ServerStatusDisplayState>(serverStatus.item?.availability ?? 'unknown');
+    useState<ServerStatusDisplayState>('loading');
   const serverStatusPanelRef = useRef<HTMLAnchorElement>(null);
-  const now = useMemo(() => Date.now(), []);
-  const activeReminders = reminders.items;
+  const now = useMemo(() => Date.now(), [feed]);
 
   const activeLabel = useMemo(
     () =>
@@ -109,6 +136,8 @@ export function OperationsHome({
   );
   const currentItems = filteredItems.filter((item) => !isExpiredItem(item, now));
   const expiredItems = filteredItems.filter((item) => isExpiredItem(item, now));
+  // 未发布入口没有公开分类，只在“全部”里与正式资讯并排展示，不参与分类筛选。
+  const visibleEarlyEntries = activeCategory === 'all' ? feed.earlyEntries : [];
   const bannerItems = useMemo(
     () => selectFeaturedOperationsItems(sortedItems, now),
     [now, sortedItems],
@@ -151,7 +180,6 @@ export function OperationsHome({
   }, []);
 
   useEffect(() => {
-    seedServerStatus(serverStatus);
     // 状态轮询由共享 store 统一负责，首页面板与顶栏胶囊共用同一次请求。
     return subscribeServerStatus((snapshot) => {
       if (snapshot.response) {
@@ -159,7 +187,7 @@ export function OperationsHome({
       }
       setServerStatusDisplayState(snapshot.displayState);
     });
-  }, [serverStatus]);
+  }, []);
 
   useEffect(() => {
     const element = serverStatusPanelRef.current;
@@ -349,9 +377,16 @@ export function OperationsHome({
             );
           })}
         </div>
-        {currentItems.length > 0 || expiredItems.length > 0 ? (
+        {currentItems.length > 0 || expiredItems.length > 0 || visibleEarlyEntries.length > 0 ? (
           <>
-            {currentItems.length > 0 ? <FeedList items={currentItems} t={t} /> : null}
+            {currentItems.length > 0 || visibleEarlyEntries.length > 0 ? (
+              <FeedList
+                items={currentItems}
+                earlyEntries={visibleEarlyEntries}
+                serverNow={feed.meta.generatedAt}
+                t={t}
+              />
+            ) : null}
             {expiredItems.length > 0 ? (
               <details className="expired-feed-group">
                 <summary>
@@ -507,18 +542,20 @@ function ServerStatusPanel({
   t,
 }: Readonly<{
   displayState: ServerStatusDisplayState;
-  response: ApiItemResponse<OperationsServerStatus>;
+  response?: ApiItemResponse<OperationsServerStatus>;
   panelRef: RefObject<HTMLAnchorElement | null>;
   t: Translate;
 }>) {
-  const status = response.item;
+  const status = response?.item;
   const availability = displayState;
   const statusLabel =
-    availability === 'online'
-      ? t('operations.serverStatus.online')
-      : availability === 'offline'
-        ? t('operations.serverStatus.offline')
-        : t('operations.serverStatus.unknown');
+    availability === 'loading'
+      ? t('serverStatus.pill.loading')
+      : availability === 'online'
+        ? t('operations.serverStatus.online')
+        : availability === 'offline'
+          ? t('operations.serverStatus.offline')
+          : t('operations.serverStatus.unknown');
   // 只在确实有玩家在线时展示人数，避免离线或空服时出现无意义的 0。
   const onlinePlayerCount =
     availability === 'online' && (status?.onlinePlayerCount ?? 0) > 0
@@ -580,9 +617,22 @@ function buildHeroFallbackStyle(item: OperationsFeedItem): CSSProperties | undef
   return undefined;
 }
 
-function FeedList({ items, t }: Readonly<{ items: OperationsFeedItem[]; t: Translate }>) {
+function FeedList({
+  items,
+  earlyEntries = [],
+  serverNow,
+  t,
+}: Readonly<{
+  items: OperationsFeedItem[];
+  earlyEntries?: OperationsEarlyEntry[];
+  serverNow?: string;
+  t: Translate;
+}>) {
   return (
     <div className="operations-feed-list">
+      {earlyEntries.length > 0 && serverNow ? (
+        <OperationsEarlyEntryList entries={earlyEntries} serverNow={serverNow} />
+      ) : null}
       {items.map((item) => (
         <Link
           className="operations-feed-item"

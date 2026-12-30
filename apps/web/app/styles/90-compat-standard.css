@@ -283,11 +283,30 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--yct-color-primary) 18%, transparent);
 }
 
-/* 3.6b 加载态：aria-busy 的按钮语义是「忙」而不是「禁用」。
- * 保留可点击禁用保护，但光标用 progress、整体保持不透明度，避免看起来像不可用。 */
-:is(.pill-button, .primary-action-button, .secondary-action-button)[aria-busy='true']:disabled {
-  cursor: progress;
-  opacity: 1;
+/* 操作正在执行时仍防止重复提交。只认控件自身的忙碌语义，不能从面板推断。
+ * 链接的 pending 状态由其内部的 Next LinkStatus 组件提供。覆盖各业务组件的 :disabled。 */
+:is(button, a, input, select, textarea, [role='button'])[aria-busy='true'],
+a:has(> [aria-busy='true']) {
+  cursor: progress !important;
+  opacity: 1 !important;
+}
+
+:is(button, a, [role='button'])[aria-busy='true'] *,
+a:has(> [aria-busy='true']) *,
+input[type='file'][aria-busy='true']::file-selector-button {
+  cursor: progress !important;
+}
+
+/* 非按钮原语的旧控件也要给触屏用户一个静态信号，且不改变尺寸。 */
+button[aria-busy='true']:disabled:not(:has(.busy-state-indicator)),
+a:has(> [aria-busy='true']) {
+  box-shadow: inset 0 -2px currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .busy-state-indicator {
+    animation: none;
+  }
 }
 
 /* 3.7 触控设备：把主要控件的点击区域抬到 44px（视觉尺寸只对图标按钮生效）。 */
@@ -541,7 +560,7 @@
 }
 
 .mobile-action-rail-button:disabled {
-  cursor: progress;
+  cursor: not-allowed;
   opacity: 0.7;
 }
 

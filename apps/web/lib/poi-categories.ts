@@ -85,6 +85,14 @@ function ensureRequiredMapCategories(categories: PoiCategory[]): PoiCategory[] {
 
   addCategory('pedestrian-path', '通道 / 步行路', ['way-in.png', 'road.png'], 15);
   addCategory('ordinary-entrance', '普通出入口', ['way-in.png', 'way-out.png'], 35);
+  // 即使当前底图尚无这一类站点，也要允许在新区创建并维护第一个站点。
+  addCategory('metro-station', '地铁站', ['lindong-metro.png'], 20);
+  addCategory('bus-stop', '公交站', ['bus-stop.png'], 40);
+  addCategory('tram-station', '有轨电车站', ['songshanhu-tram.png'], 50);
+  addCategory('railway-station', '铁路车站', ['railway-station.png'], 60);
+  addCategory('coach-station', '客运站', ['coach-station.png'], 70);
+  addCategory('ferry-port', '轮渡码头', ['ferry-port.png'], 80);
+  addCategory('map-marker', '普通标记', ['map-marker.png'], 990);
   return result;
 }
 

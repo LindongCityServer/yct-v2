@@ -17,6 +17,12 @@ import {
   type TransitLineTravelDirection,
 } from './transit-line-direction';
 import { getTransitStopLocationMarkerIdsForDirection } from './transit-stop-location';
+import {
+  buildBusEntranceIndex,
+  findBusEntrance,
+  getBusStopBindingIds,
+  type BusEntranceIndex,
+} from './transit-bus-entrance';
 import { getTransitStationNameMatchKeys } from './transit-station-detail-match';
 import {
   getTransitPoiMarkerModes,
@@ -47,10 +53,12 @@ function isStationLikeMarker(marker: TransitStationMarker): boolean {
 export interface TransitStationCoordinateIndex {
   byLabel: ReadonlyMap<string, TransitStationMarker[]>;
   byId: ReadonlyMap<string, TransitStationMarker>;
+  entrances: BusEntranceIndex;
 }
 
 export interface TransitLineControlCollection {
   coordinates: Array<[number, number]>;
+  entrances?: Map<number, [number, number]>;
   /** 站点坐标在坐标序列中的下标；相邻两站之间即为一个可投影的道路区段。 */
   stationPositions: Array<{ index: number; stop: TransitLineStopSummary }>;
 }
@@ -105,7 +113,7 @@ export function buildTransitStationCoordinateIndex(
     }
   }
 
-  return { byLabel, byId };
+  return { byLabel, byId, entrances: buildBusEntranceIndex(markers) };
 }
 
 /**
@@ -120,6 +128,16 @@ export function findTransitStationCoordinate(input: {
   direction: TransitLineTravelDirection;
   index: TransitStationCoordinateIndex;
 }): [number, number] | undefined {
+  const marker = findTransitStationCoordinateMarker(input);
+  return marker && getTransitStationMarkerCoordinate(marker);
+}
+
+function findTransitStationCoordinateMarker(input: {
+  stop: TransitLineStopSummary;
+  line: TransitLineSummary;
+  direction: TransitLineTravelDirection;
+  index: TransitStationCoordinateIndex;
+}): TransitStationMarker | undefined {
   const { stop, line, direction, index } = input;
   const hasCoordinate = (marker: TransitStationMarker): boolean =>
     getTransitStationMarkerCoordinate(marker) !== undefined;
@@ -145,7 +163,7 @@ export function findTransitStationCoordinate(input: {
   // 这种跨方式绑定不能压过同名且同方式的车站坐标。
   const compatibleBound = boundMarkers.find(isCompatibleStationMarker);
   if (compatibleBound) {
-    return getTransitStationMarkerCoordinate(compatibleBound);
+    return compatibleBound;
   }
 
   // 按站名兜底：用「去临东前缀 / 站后缀 / 客运站后缀 / 区县前缀」等键多路匹配。
@@ -158,13 +176,12 @@ export function findTransitStationCoordinate(input: {
     .filter(isCompatibleStationMarker)
     .sort(compareStationMarkerPreference)[0];
   if (compatibleName) {
-    return getTransitStationMarkerCoordinate(compatibleName);
+    return compatibleName;
   }
 
   // 同方式同名站不存在时，才回退到跨方式的显式绑定（如地方铁路借用公交站）；
   // 不做跨方式的「同名猜测」，避免把公交线连到旁边的地铁站/火车站。
-  const relaxedBound = boundMarkers.find((marker) => isStationLikeMarker(marker));
-  return relaxedBound ? getTransitStationMarkerCoordinate(relaxedBound) : undefined;
+  return boundMarkers.find(isStationLikeMarker);
 }
 
 /**
@@ -203,6 +220,7 @@ export function collectTransitLineControlCoordinates(
     ),
   );
   const stationPositions: TransitLineControlCollection['stationPositions'] = [];
+  const entrances = new Map<number, [number, number]>();
   const appendStopCoordinate = (
     coordinates: Array<[number, number]>,
     stop: TransitLineStopSummary | undefined,
@@ -210,7 +228,19 @@ export function collectTransitLineControlCoordinates(
     if (!stop) {
       return;
     }
-    const coordinate = findTransitStationCoordinate({ stop, line, direction, index });
+    const marker = findTransitStationCoordinateMarker({ stop, line, direction, index });
+    let coordinate = marker && getTransitStationMarkerCoordinate(marker);
+    if (line.mode === 'bus' && line.routeMode !== 'straight') {
+      const ids = getBusStopBindingIds(stop, direction);
+      if (!ids.length && marker) ids.push(marker.id);
+      // 直接绑定出入口时可能没有独立的公交站 POI。
+      const reference = coordinate ?? ids.flatMap((id) => index.entrances.get(id) ?? [])[0];
+      const entrance = reference && findBusEntrance(index.entrances, ids, reference);
+      if (entrance) {
+        entrances.set(coordinates.length, entrance);
+        coordinate ??= entrance;
+      }
+    }
     if (!coordinate) {
       return;
     }
@@ -243,9 +273,10 @@ export function collectTransitLineControlCoordinates(
       }
     }
     if (coordinates.length >= 2) {
-      return { coordinates, stationPositions };
+      return { coordinates, stationPositions, entrances };
     }
     stationPositions.length = 0;
+    entrances.clear();
   }
 
   const pathBySegment = new Map<
@@ -288,5 +319,5 @@ export function collectTransitLineControlCoordinates(
       coordinates.push([waypoint.x, waypoint.z]);
     }
   }
-  return { coordinates, stationPositions };
+  return { coordinates, stationPositions, entrances };
 }

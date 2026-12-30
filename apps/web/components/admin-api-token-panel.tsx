@@ -47,7 +47,8 @@ export function AdminApiTokenPanel() {
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [status, setStatus] = useState('正在读取接口 Token');
   const [busy, setBusy] = useState(false);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
+  const [revokingIds, setRevokingIds] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setStatus('正在读取接口 Token');
@@ -117,7 +118,6 @@ export function AdminApiTokenPanel() {
       return;
     }
     setBusy(true);
-    setStatus('正在生成 Token');
     try {
       const response = await fetch(appPath('/api/admin/api-tokens'), {
         method: 'POST',
@@ -130,7 +130,6 @@ export function AdminApiTokenPanel() {
       });
       const payload = (await response.json()) as AdminApiTokenCreateResponse & { message?: string };
       if (!response.ok || !payload.item || !payload.token) {
-        setStatus(payload.message ?? 'Token 生成失败');
         publishToastRequested({ message: payload.message ?? 'Token 生成失败', tone: 'error' });
         return;
       }
@@ -141,11 +140,9 @@ export function AdminApiTokenPanel() {
       });
       setName('');
       setOwnerId('self');
-      setStatus(`已生成 Token：${payload.item.name}`);
       publishToastRequested({ message: 'Token 已生成，请立即复制保存。', tone: 'success' });
       await load();
     } catch {
-      setStatus('Token 生成失败');
       publishToastRequested({ message: 'Token 生成失败', tone: 'error' });
     } finally {
       setBusy(false);
@@ -159,8 +156,7 @@ export function AdminApiTokenPanel() {
     if (!confirmed) {
       return;
     }
-    setRevokingId(item.id);
-    setStatus(`正在撤销：${item.name}`);
+    setRevokingIds((current) => [...current, item.id]);
     try {
       const response = await fetch(
         appPath(`/api/admin/api-tokens/${encodeURIComponent(item.id)}`),
@@ -171,18 +167,15 @@ export function AdminApiTokenPanel() {
         message?: string;
       };
       if (!response.ok) {
-        setStatus(payload.message ?? 'Token 撤销失败');
         publishToastRequested({ message: payload.message ?? 'Token 撤销失败', tone: 'error' });
         return;
       }
-      setStatus(`已撤销：${item.name}`);
       publishToastRequested({ message: `已撤销：${item.name}`, tone: 'success' });
       await load();
     } catch {
-      setStatus('Token 撤销失败');
       publishToastRequested({ message: 'Token 撤销失败', tone: 'error' });
     } finally {
-      setRevokingId(null);
+      setRevokingIds((current) => current.filter((id) => id !== item.id));
     }
   };
 
@@ -190,6 +183,7 @@ export function AdminApiTokenPanel() {
     if (!created) {
       return;
     }
+    setCopying(true);
     try {
       await navigator.clipboard.writeText(created.token);
       publishToastRequested({ message: 'Token 已复制到剪贴板。', tone: 'success' });
@@ -198,6 +192,8 @@ export function AdminApiTokenPanel() {
         message: '浏览器不允许自动复制，请手动选中 Token。',
         tone: 'warning',
       });
+    } finally {
+      setCopying(false);
     }
   };
 
@@ -213,7 +209,11 @@ export function AdminApiTokenPanel() {
         </div>
         <div className="admin-content-actions">
           <span className="muted" role="status">
-            {status}
+            {busy
+              ? '正在生成 Token'
+              : revokingIds.length
+                ? `正在撤销 ${revokingIds.length} 个 Token`
+                : status}
           </span>
           <AdminRefreshButton label="刷新 Token" onRefresh={load} resource="admin-api-tokens" />
         </div>
@@ -234,7 +234,12 @@ export function AdminApiTokenPanel() {
           </div>
           <code className="admin-api-token-secret">{created.token}</code>
           <div className="admin-api-token-created-actions">
-            <Button variant="primary" icon="content_copy" onClick={() => void copyCreatedToken()}>
+            <Button
+              variant="primary"
+              icon="content_copy"
+              loading={copying}
+              onClick={() => void copyCreatedToken()}
+            >
               复制 Token
             </Button>
             <Button variant="secondary" onClick={() => setCreated(null)}>
@@ -335,7 +340,7 @@ export function AdminApiTokenPanel() {
                   type="button"
                   variant="secondary"
                   icon="block"
-                  loading={revokingId === item.id}
+                  loading={revokingIds.includes(item.id)}
                   disabled={isRevoked || isExpired}
                   onClick={() => void revoke(item)}
                 >

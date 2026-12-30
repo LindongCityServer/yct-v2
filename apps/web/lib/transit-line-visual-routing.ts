@@ -18,6 +18,14 @@ export interface VisualRoadGraph {
 export interface VisualRouteResolution {
   coordinates: Array<[number, number]>;
   unresolvedSegmentCount: number;
+  /** 与输入相邻控制点一一对应，供站间分段和编辑器断路提示复用。 */
+  segments: VisualRouteSegment[];
+  missingAccessIndices: number[];
+}
+
+interface VisualRouteSegment {
+  coordinates: Array<[number, number]>;
+  resolved: boolean;
 }
 
 export interface VisualRoadNode {
@@ -75,14 +83,14 @@ interface VisualRoadAccessCandidate {
 const allMapTravelModes: readonly MapTravelMode[] = ['walk', 'taxi', 'bus', 'coach'];
 
 /**
- * 站点/途径点到路网的接入段是直线，距离越大越像“横穿街区”。
- * 因此只吸附吸附半径内的道路，并给接入距离加权，避免为了缩短路网里程而绕到远处的道路上。
+ * 站点/途径点的偏移只用于选路，不画入公交走向；显式出入口例外。
+ * 只考虑半径内的道路，并给接入距离加权，避免为了缩短路网里程而绕到远处的道路上。
  *
  * 超出半径时**不再退回全局最近道路**：未测绘道路的区域里，线路每个区间都会被拉到
  * 远处的同一个路口，横版线路详情的走向图会变成以该路口为中心的放射状。
  * 这种情况按直线段处理，并计入 `unresolvedSegmentCount`。
  */
-const maxRoadAccessDistance = 60;
+export const maxRoadAccessDistance = 60;
 const roadAccessDistanceWeight = 3;
 
 export function buildVisualRoadGraph(
@@ -357,105 +365,137 @@ export function resolveVisualRoute(
   mode: 'road' | 'straight',
   graph: VisualRoadGraph | undefined,
   travelMode?: MapTravelMode,
+  entrances?: ReadonlyMap<number, [number, number]>,
 ): VisualRouteResolution {
-  if (controlPoints.length < 2 || mode === 'straight') {
-    return { coordinates: dedupeConsecutive(controlPoints), unresolvedSegmentCount: 0 };
-  }
-  if (!graph) {
+  const effectiveTravelMode = travelMode ?? graph?.defaultTravelMode ?? 'bus';
+  const useEntrance = mode === 'road' && effectiveTravelMode === 'bus';
+  const points = controlPoints.map((point, i) => (useEntrance && entrances?.get(i)) || point);
+  if (points.length < 2 || mode === 'straight' || !graph) {
+    const resolved = points.length < 2 || mode === 'straight';
     return {
-      coordinates: dedupeConsecutive(controlPoints),
-      unresolvedSegmentCount: controlPoints.length - 1,
+      coordinates: dedupeConsecutive(points),
+      unresolvedSegmentCount: resolved ? 0 : points.length - 1,
+      segments: points.slice(1).map((end, i) => ({ coordinates: [points[i]!, end], resolved })),
+      missingAccessIndices: resolved ? [] : points.map((_, i) => i),
     };
   }
 
-  const effectiveTravelMode = travelMode ?? graph.defaultTravelMode;
-
-  const resolved: Array<[number, number]> = [];
+  const project = effectiveTravelMode === 'bus' || effectiveTravelMode === 'coach';
+  const keepPoint = (i: number) => !project || (useEntrance && entrances?.has(i));
   const pathCache = new Map<string, { distance: number; nodeIds: string[] } | undefined>();
-  let unresolvedSegmentCount = 0;
-  for (let index = 1; index < controlPoints.length; index += 1) {
-    const start = controlPoints[index - 1];
-    const end = controlPoints[index];
-    if (!start || !end) {
-      continue;
-    }
-    const segment = resolveRoadSegment(start, end, graph, effectiveTravelMode, pathCache);
-    if (!segment.resolved) {
-      unresolvedSegmentCount += 1;
-    }
-    appendCoordinates(resolved, segment.coordinates);
+  const missingAccessIndices: number[] = [];
+  // 相邻区间共享同一个投影。若逐段独立选路，站点前后可能分别落在两条平行路上，
+  // 拼接时就会凭空多出一条横穿街区的直线。每个候选只保留到达它的最佳前缀。
+  interface Prefix {
+    access?: VisualRoadAccessCandidate;
+    previous?: Prefix;
+    segment?: VisualRouteSegment;
+    unresolved: number;
+    cost: number;
   }
-  return { coordinates: dedupeConsecutive(resolved), unresolvedSegmentCount };
+  const better = (a: Prefix, b: Prefix) =>
+    a.unresolved !== b.unresolved ? a.unresolved < b.unresolved : a.cost < b.cost;
+  let prefixes: Prefix[] = [];
+  for (const [i, point] of points.entries()) {
+    const candidates: Array<VisualRoadAccessCandidate | undefined> = findRoadAccessCandidates(
+      point,
+      points[i + 1] ?? points[i - 1]!,
+      graph,
+      effectiveTravelMode,
+    );
+    if (!candidates.length) {
+      missingAccessIndices.push(i);
+      candidates.push(undefined);
+    }
+    prefixes = candidates.map((access): Prefix => {
+      if (!i) return { access, cost: 0, unresolved: 0 };
+      let best: Prefix | undefined;
+      for (const previous of prefixes) {
+        const start = points[i - 1]!;
+        const path =
+          previous.access &&
+          access &&
+          resolveRoadSegment(previous.access, access, graph, effectiveTravelMode, pathCache);
+        const from = keepPoint(i - 1) ? start : (previous.access?.coordinate ?? start);
+        const to = keepPoint(i) ? point : (access?.coordinate ?? point);
+        const candidate: Prefix = {
+          access,
+          previous,
+          unresolved: previous.unresolved + (path ? 0 : 1),
+          cost: previous.cost + (path?.distance ?? coordinateDistance(from, to)),
+        };
+        if (best && !better(candidate, best)) continue;
+        candidate.segment = {
+          resolved: Boolean(path),
+          coordinates: dedupeConsecutive([from, ...(path?.coordinates ?? []), to]),
+        };
+        best = candidate;
+      }
+      return best!;
+    });
+  }
+  const last = prefixes.reduce((best, item) => (better(item, best) ? item : best));
+  const segments: VisualRouteSegment[] = [];
+  for (let item: Prefix | undefined = last; item?.segment; item = item.previous) {
+    segments.push(item.segment);
+  }
+  segments.reverse();
+  const coordinates: Array<[number, number]> = [];
+  for (const segment of segments) appendCoordinates(coordinates, segment.coordinates);
+  return { coordinates, segments, unresolvedSegmentCount: last.unresolved, missingAccessIndices };
 }
 
 function resolveRoadSegment(
-  start: [number, number],
-  end: [number, number],
+  startAccess: VisualRoadAccessCandidate,
+  endAccess: VisualRoadAccessCandidate,
   graph: VisualRoadGraph,
   travelMode: MapTravelMode,
   pathCache: Map<string, { distance: number; nodeIds: string[] } | undefined>,
-): { coordinates: Array<[number, number]>; resolved: boolean } {
-  const startCandidates = findRoadAccessCandidates(start, end, graph, travelMode);
-  const endCandidates = findRoadAccessCandidates(end, start, graph, travelMode);
+): { coordinates: Array<[number, number]>; distance: number } | undefined {
+  const sameSegment = resolveSameRoadSegment(startAccess, endAccess);
+  if (sameSegment) return sameSegment;
   let bestCoordinates: Array<[number, number]> | undefined;
   let bestDistance = Number.POSITIVE_INFINITY;
 
-  for (const startAccess of startCandidates) {
-    for (const endAccess of endCandidates) {
-      const sameSegment = resolveSameRoadSegment(start, end, startAccess, endAccess);
-      if (sameSegment && sameSegment.distance < bestDistance) {
-        bestCoordinates = sameSegment.coordinates;
-        bestDistance = sameSegment.distance;
+  for (const startNodeId of getDepartureNodeIds(startAccess)) {
+    for (const endNodeId of getArrivalNodeIds(endAccess)) {
+      const pathKey = `${startNodeId}->${endNodeId}`;
+      if (!pathCache.has(pathKey)) {
+        pathCache.set(pathKey, findShortestNodePath(startNodeId, endNodeId, graph, travelMode));
       }
-
-      for (const startNodeId of getDepartureNodeIds(startAccess)) {
-        for (const endNodeId of getArrivalNodeIds(endAccess)) {
-          const pathKey = `${startNodeId}->${endNodeId}`;
-          if (!pathCache.has(pathKey)) {
-            pathCache.set(pathKey, findShortestNodePath(startNodeId, endNodeId, graph, travelMode));
-          }
-          const path = pathCache.get(pathKey);
-          if (!path) {
-            continue;
-          }
-          const startNode = graph.nodesById.get(startNodeId);
-          const endNode = graph.nodesById.get(endNodeId);
-          if (!startNode || !endNode) {
-            continue;
-          }
-          const distance =
-            getRoadAccessCost(startAccess.distanceToPoint) +
-            coordinateDistance(startAccess.coordinate, startNode.coordinate) +
-            path.distance +
-            coordinateDistance(endNode.coordinate, endAccess.coordinate) +
-            getRoadAccessCost(endAccess.distanceToPoint);
-          if (distance >= bestDistance) {
-            continue;
-          }
-          bestCoordinates = dedupeConsecutive([
-            start,
-            startAccess.coordinate,
-            ...path.nodeIds.flatMap((nodeId) => {
-              const node = graph.nodesById.get(nodeId);
-              return node ? [node.coordinate] : [];
-            }),
-            endAccess.coordinate,
-            end,
-          ]);
-          bestDistance = distance;
-        }
+      const path = pathCache.get(pathKey);
+      if (!path) {
+        continue;
       }
+      const startNode = graph.nodesById.get(startNodeId);
+      const endNode = graph.nodesById.get(endNodeId);
+      if (!startNode || !endNode) {
+        continue;
+      }
+      const distance =
+        getRoadAccessCost(startAccess.distanceToPoint) +
+        coordinateDistance(startAccess.coordinate, startNode.coordinate) +
+        path.distance +
+        coordinateDistance(endNode.coordinate, endAccess.coordinate) +
+        getRoadAccessCost(endAccess.distanceToPoint);
+      if (distance >= bestDistance) {
+        continue;
+      }
+      bestCoordinates = dedupeConsecutive([
+        startAccess.coordinate,
+        ...path.nodeIds.flatMap((nodeId) => {
+          const node = graph.nodesById.get(nodeId);
+          return node ? [node.coordinate] : [];
+        }),
+        endAccess.coordinate,
+      ]);
+      bestDistance = distance;
     }
   }
-
-  return bestCoordinates
-    ? { coordinates: bestCoordinates, resolved: true }
-    : { coordinates: [start, end], resolved: false };
+  return bestCoordinates ? { coordinates: bestCoordinates, distance: bestDistance } : undefined;
 }
 
 function resolveSameRoadSegment(
-  start: [number, number],
-  end: [number, number],
   startAccess: VisualRoadAccessCandidate,
   endAccess: VisualRoadAccessCandidate,
 ): { coordinates: Array<[number, number]>; distance: number } | undefined {
@@ -474,7 +514,7 @@ function resolveSameRoadSegment(
     return undefined;
   }
   return {
-    coordinates: dedupeConsecutive([start, startAccess.coordinate, endAccess.coordinate, end]),
+    coordinates: [startAccess.coordinate, endAccess.coordinate],
     distance:
       getRoadAccessCost(startAccess.distanceToPoint) +
       Math.abs(startAccess.startDistance - endAccess.startDistance) +
@@ -575,6 +615,9 @@ function projectPointToRoadSegment(
 }
 
 function getDepartureNodeIds(candidate: VisualRoadAccessCandidate): string[] {
+  // 投影恰在路口时，直接从该节点出发；不能强迫车辆先穿过候选单行段。
+  if (candidate.segmentRatio === 0) return [candidate.startNodeId];
+  if (candidate.segmentRatio === 1) return [candidate.endNodeId];
   if (candidate.direction === 'forward') {
     return [candidate.endNodeId];
   }
@@ -585,6 +628,8 @@ function getDepartureNodeIds(candidate: VisualRoadAccessCandidate): string[] {
 }
 
 function getArrivalNodeIds(candidate: VisualRoadAccessCandidate): string[] {
+  if (candidate.segmentRatio === 0) return [candidate.startNodeId];
+  if (candidate.segmentRatio === 1) return [candidate.endNodeId];
   if (candidate.direction === 'forward') {
     return [candidate.startNodeId];
   }

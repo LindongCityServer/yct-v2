@@ -182,6 +182,7 @@ curl.exe -I "https://yct.shangxiaoguan.top/api/auth/ldpass/start?check=$(Get-Dat
 11. 访问 `/admin/services`，创建一个服务入口草稿，提交审核，通过并发布，确认 `/services` 和 `/api/services/entries` 出现已发布入口。
 12. 访问 `/admin/transit`，导入旧站线路数据，查看校验摘要，提交审核，通过并发布，确认 `/api/transit/overview` 优先读取已发布版本。
 13. 使用普通登录用户提交 POI 后，再访问 `/admin/map-poi` 审核并发布，确认 `/api/map/markers` 合并已发布 POI。
+14. 提前显示入口验收：创建一条含可识别标题、摘要、封面、正文和分类的运营内容，审核通过后在发布弹窗选择未来时间并勾选“提前显示入口”。到点前访问首页与 `/api/operations/feed`，首页应在“最新资讯”中显示与正式卡片同款的未发布入口，仅带“未发布”标记和通用文案，不显示真实内容或倒计时；响应中只有 `earlyEntries` 的 `id` 与 `publishAt`，不得出现标题、摘要、封面、正文、分类或标签。直接访问 `/operations/:id` 与 `/api/v1/public/operations/:id`，前者只显示简化的通用倒计时界面且无 JSON-LD，后者返回 `404`。保持详情倒计时页打开到发布时刻，页面应自动刷新为正式内容，首页未发布入口也应自动变为正式卡片；未开启该选项的定时内容在到点前不得出现在首页或详情。已到点后首页信息流、搜索、强提醒、站点地图和公开 API 才应出现该内容。
 
 ## 6. 需要特别检查的安全边界
 

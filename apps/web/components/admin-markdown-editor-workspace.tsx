@@ -6,7 +6,13 @@ import { appPath } from '../lib/app-paths';
 import { MOBILE_NAV_MEDIA_QUERY } from '../lib/breakpoints';
 import type { AdminContentRecord } from '../lib/content-workflow';
 import type { ContentEditorDraft } from '../lib/content-editor-draft';
-import { markdownAssetInsertSnippet, mergeAssetIds } from '../lib/content-assets-client';
+import {
+  contentAssetStatusLabel,
+  markdownAssetInsertSnippet,
+  mergeAssetIds,
+  uploadContentAsset,
+} from '../lib/content-assets-client';
+import { publishAdminDataChanged } from '../lib/client-admin-data-events';
 import { CONTENT_CATEGORIES } from '../lib/content-categories';
 import { publishToastRequested } from '../lib/client-toast-events';
 import { defineShortcut } from '../lib/editor/shortcut-builders';
@@ -32,16 +38,24 @@ import { EditorLayerRowActions } from './editor/editor-layer-row-actions';
 import { EditorPanelHeading } from './editor/editor-panel-heading';
 import { EditorRailBridge } from './editor/editor-rail-bridge';
 import { EditorToolbar } from './editor/editor-toolbar';
-import { EditorToolbarActionButton } from './editor/editor-toolbar-actions';
-import type { EditorToolbarOverflowItem } from './editor/editor-toolbar-overflow';
+import {
+  EditorToolbarOverflowMenu,
+  type EditorToolbarOverflowItem,
+} from './editor/editor-toolbar-overflow';
+import { EditorDialogPortal } from './editor/editor-dialog-portal';
+import { MarkdownAssetSection } from './markdown-asset-section';
 import { MarkdownBlocks } from './markdown-blocks';
 import { MarkdownBlockInspector, MarkdownInlineBlockEditor } from './markdown-block-inspector';
-import { MarkdownDocumentInspector, MarkdownHeaderFields } from './markdown-document-inspector';
+import {
+  MarkdownCoverUpload,
+  MarkdownDocumentInspector,
+  MarkdownHeaderFields,
+} from './markdown-document-inspector';
 import { ContentCoverColorPicker } from './content-cover-color-picker';
-import { SegmentedControl } from './segmented-control';
 import { SmartQaGlyph } from './smart-qa-icon';
 import { Field, Input } from './ui/field';
-import { IconButton } from './ui/button';
+import { Button, IconButton } from './ui/button';
+import { Modal } from './ui/modal';
 
 type MarkdownViewMode = 'preview' | 'split' | 'source';
 type MarkdownSelection = { kind: 'header' } | { kind: 'block'; blockIndex: number };
@@ -62,11 +76,19 @@ type MarkdownHeaderField = 'title' | 'category' | 'excerpt' | 'cover';
 
 /** 运营消息工作台：左结构树 / 中预览与源码 / 右属性检查器。 */
 export function AdminMarkdownEditorWorkspace({
+  assetDialog,
+  onAssetDialogChange,
+  uploading,
+  onUploadingChange,
   disabled,
   draft,
   onChange,
   record,
 }: Readonly<{
+  assetDialog: { reviewError?: string } | null;
+  onAssetDialogChange: (dialog: { reviewError?: string } | null) => void;
+  uploading: boolean;
+  onUploadingChange: (uploading: boolean) => void;
   disabled: boolean;
   draft: ContentEditorDraft;
   onChange: (patch: Partial<ContentEditorDraft>) => void;
@@ -91,6 +113,15 @@ export function AdminMarkdownEditorWorkspace({
   const treeRef = useRef<HTMLDivElement | null>(null);
   const focusInspector = useEditorInspectorFocus(inspectorRef);
   const isCompactViewport = useIsCompactViewport();
+
+  useEffect(() => {
+    if (!assetDialog || uploading) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onAssetDialogChange(null);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [assetDialog, uploading, onAssetDialogChange]);
 
   const blocks = useMemo(() => parseMarkdownBlocks(draft.markdown), [draft.markdown]);
   const headings = useMemo(() => extractMarkdownHeadingsFromBlocks(blocks), [blocks]);
@@ -307,13 +338,13 @@ export function AdminMarkdownEditorWorkspace({
     notifyBlockChange(Math.min(index, blocks.length - 2));
   };
 
+  const insertAt =
+    selection?.kind === 'block'
+      ? selection.blockIndex + 1
+      : selection?.kind === 'header'
+        ? 0
+        : blocks.length;
   const handleAddBlock = (type: AddBlockType) => {
-    const insertAt =
-      selection?.kind === 'block'
-        ? selection.blockIndex + 1
-        : selection?.kind === 'header'
-          ? 0
-          : blocks.length;
     const next = insertMarkdownBlock(draft.markdown, insertAt, createBlockSource(type));
     onChange({ markdown: next });
     notifyBlockChange(insertAt);
@@ -324,7 +355,7 @@ export function AdminMarkdownEditorWorkspace({
     const textarea = sourceRef.current;
     let nextMarkdown: string;
 
-    if (textarea && viewMode !== 'preview') {
+    if (textarea && (viewMode === 'source' || (viewMode === 'split' && !selection))) {
       const start = textarea.selectionStart ?? draft.markdown.length;
       const end = textarea.selectionEnd ?? start;
       const before = draft.markdown.slice(0, start);
@@ -338,18 +369,60 @@ export function AdminMarkdownEditorWorkspace({
         textarea.setSelectionRange(position, position);
       });
     } else {
-      const trimmed = draft.markdown.replace(/\s+$/, '');
-      nextMarkdown = `${trimmed}${trimmed ? '\n\n' : ''}${snippet}\n`;
+      nextMarkdown = insertMarkdownBlock(draft.markdown, insertAt, [snippet]);
+      notifyBlockChange(insertAt);
     }
 
     onChange({
       markdown: nextMarkdown,
       assetIds: mergeAssetIds(draft.assetIds, [asset.id]),
     });
+    onAssetDialogChange(null);
     publishToastRequested({
       message: asset.kind === 'image' ? '图片已插入正文。' : '素材链接已插入正文。',
       tone: 'success',
     });
+  };
+
+  const openAssets = () => onAssetDialogChange({});
+  const closeAssets = () => {
+    if (!uploading) onAssetDialogChange(null);
+  };
+  const setCover = (asset: ContentAsset, reused = false) => {
+    onChange({
+      metadata: { ...draft.metadata, coverImageUrl: appPath(asset.url) },
+      assetIds: mergeAssetIds(draft.assetIds, [asset.id]),
+    });
+    onAssetDialogChange(null);
+    publishToastRequested({
+      message: `${reused ? '复用已有素材' : '已设置封面'}：${asset.fileName} · ${contentAssetStatusLabel(asset.status)}。${asset.status === 'approved' ? '请保存文章。' : '公开前需通过审核。'}`,
+      tone: asset.status === 'approved' ? 'success' : 'warning',
+    });
+  };
+  const uploadCover = async (file: File) => {
+    if (disabled) return;
+    onUploadingChange(true);
+    try {
+      const result = await uploadContentAsset(file);
+      if (!result.ok || !result.record || result.record.asset.kind !== 'image') {
+        publishToastRequested({
+          message: result.message ?? '请选择支持的封面图片。',
+          tone: 'error',
+        });
+        return;
+      }
+      setCover(result.record.asset, result.reused);
+      if (!result.reused)
+        publishAdminDataChanged({
+          resource: 'operations',
+          reason: 'record_created',
+          occurredAt: new Date().toISOString(),
+        });
+    } catch {
+      publishToastRequested({ message: '封面上传失败，请稍后重试。', tone: 'error' });
+    } finally {
+      onUploadingChange(false);
+    }
   };
 
   useEditorShortcuts(
@@ -375,7 +448,7 @@ export function AdminMarkdownEditorWorkspace({
         }
       }),
     ],
-    { enabled: !disabled },
+    { enabled: !disabled && !assetDialog },
   );
 
   const viewItems: EditorToolbarOverflowItem[] = [
@@ -427,10 +500,29 @@ export function AdminMarkdownEditorWorkspace({
     },
   ];
 
+  const assetItems: EditorToolbarOverflowItem[] = [
+    {
+      id: 'assets',
+      label: '素材',
+      icon: 'photo_library',
+      onClick: openAssets,
+      disabled: uploading,
+    },
+  ];
+  const insertItems = addBlockOptions.map((option) => ({
+    id: `insert-${option.value}`,
+    label: `添加${option.label}`,
+    icon: option.icon,
+    disabled,
+    onClick: () => handleAddBlock(option.value),
+  }));
+  const visibleViews = isCompactViewport
+    ? viewItems.filter((item) => item.id !== 'split')
+    : viewItems;
   const renderToolbar = (inHeader = false) => (
     <EditorToolbar
       activeToolId=""
-      ariaLabel="运营消息编辑视图"
+      ariaLabel="运营消息编辑工具"
       className={inHeader ? 'is-in-header' : undefined}
       panels={{
         visible: panelsVisible,
@@ -439,32 +531,22 @@ export function AdminMarkdownEditorWorkspace({
       }}
       onToolChange={() => undefined}
       sections={[
-        {
-          id: 'view',
-          ariaLabel: '画布视图',
-          actions: isCompactViewport ? (
-            <SegmentedControl
-              ariaLabel="画布视图"
-              className="transit-visual-segmented"
-              options={[
-                { value: 'preview', label: '预览' },
-                { value: 'source', label: '源码' },
-              ]}
-              value={viewMode === 'source' ? 'source' : 'preview'}
-              onChange={(value) => setViewMode(value)}
-              wrapperClassName="markdown-view-switch"
-            />
-          ) : (
-            viewItems.map((item) => <EditorToolbarActionButton item={item} key={item.id} />)
-          ),
-        },
-        {
-          id: 'previewWidth',
-          ariaLabel: '预览宽度',
-          actions: previewWidthItems.map((item) => (
-            <EditorToolbarActionButton item={item} key={item.id} />
-          )),
-        },
+        { id: 'view', ariaLabel: '画布视图', items: visibleViews },
+        { id: 'assets', ariaLabel: '文章素材', items: assetItems },
+        isCompactViewport
+          ? {
+              id: 'insert',
+              ariaLabel: '添加块',
+              actions: (
+                <EditorToolbarOverflowMenu
+                  items={insertItems}
+                  triggerIcon="add"
+                  triggerLabel="添加块"
+                />
+              ),
+            }
+          : { id: 'insert', ariaLabel: '添加块', items: insertItems },
+        { id: 'previewWidth', ariaLabel: '预览宽度', items: previewWidthItems },
       ]}
     />
   );
@@ -562,6 +644,16 @@ export function AdminMarkdownEditorWorkspace({
                     : { backgroundColor: draft.metadata.coverColor }
                 }
               />
+            ) : editingHeaderField !== 'cover' ? (
+              <Button
+                className="markdown-inline-header-control markdown-add-cover"
+                variant="secondary"
+                icon="add_photo_alternate"
+                disabled={disabled}
+                onClick={() => handleHeaderFieldDoubleClick('cover')}
+              >
+                添加封面
+              </Button>
             ) : null}
             {editingHeaderField === 'cover' ? (
               <div
@@ -582,7 +674,13 @@ export function AdminMarkdownEditorWorkspace({
                     onClick={() => setEditingHeaderField(null)}
                   />
                 </div>
+                <MarkdownCoverUpload
+                  disabled={disabled}
+                  uploading={uploading && !assetDialog}
+                  onUpload={uploadCover}
+                />
                 <ContentCoverColorPicker
+                  disabled={disabled}
                   value={draft.metadata.coverColor ?? ''}
                   onChange={(coverColor) =>
                     updateHeaderMetadata({ coverColor: coverColor || undefined })
@@ -591,6 +689,7 @@ export function AdminMarkdownEditorWorkspace({
                 <Field label={<>封面图链接</>}>
                   <Input
                     autoFocus
+                    disabled={disabled}
                     value={draft.metadata.coverImageUrl ?? ''}
                     onChange={(event) =>
                       updateHeaderMetadata({
@@ -605,6 +704,7 @@ export function AdminMarkdownEditorWorkspace({
               {editingHeaderField === 'category' ? (
                 <select
                   autoFocus
+                  disabled={disabled}
                   aria-label="分类"
                   className="markdown-inline-header-control markdown-inline-header-category"
                   value={draft.categoryId}
@@ -635,6 +735,7 @@ export function AdminMarkdownEditorWorkspace({
               {editingHeaderField === 'title' ? (
                 <input
                   autoFocus
+                  disabled={disabled}
                   aria-label="标题"
                   className="markdown-inline-header-control markdown-inline-header-title"
                   value={draft.title}
@@ -655,6 +756,7 @@ export function AdminMarkdownEditorWorkspace({
               {editingHeaderField === 'excerpt' ? (
                 <textarea
                   autoFocus
+                  disabled={disabled}
                   aria-label="摘要"
                   className="markdown-inline-header-control markdown-inline-header-excerpt"
                   value={draft.metadata.excerpt ?? ''}
@@ -710,8 +812,10 @@ export function AdminMarkdownEditorWorkspace({
           {
             id: 'view',
             priority: 60,
-            items: isCompactViewport ? viewItems.filter((item) => item.id !== 'split') : viewItems,
+            items: visibleViews,
           },
+          { id: 'assets', priority: 85, items: assetItems },
+          { id: 'insert', priority: 55, items: insertItems },
           { id: 'previewWidth', priority: 50, items: previewWidthItems },
         ]}
         tools={[]}
@@ -742,22 +846,10 @@ export function AdminMarkdownEditorWorkspace({
               selection={selection}
             />
             {blocks.length === 0 ? (
-              <p className="poi-visual-panel-empty">正文还是空的，使用底部的「添加块」开始编写。</p>
+              <p className="poi-visual-panel-empty">
+                正文还是空的，使用工具条添加标题、段落或素材。
+              </p>
             ) : null}
-          </div>
-          <div className="poi-visual-layer-footer">
-            <span className="markdown-add-block-label">添加块</span>
-            <div className="markdown-add-block-bar" role="group" aria-label="添加块">
-              {addBlockOptions.map((option) => (
-                <IconButton
-                  key={option.value}
-                  icon={option.icon}
-                  label={`添加${option.label}`}
-                  disabled={disabled}
-                  onClick={() => handleAddBlock(option.value)}
-                />
-              ))}
-            </div>
           </div>
         </aside>
       ) : null}
@@ -800,11 +892,10 @@ export function AdminMarkdownEditorWorkspace({
                 </p>
                 <MarkdownHeaderFields
                   disabled={disabled}
+                  uploading={uploading && !assetDialog}
                   draft={draft}
                   onChange={onChange}
-                  onAssetUploaded={(asset) =>
-                    onChange({ assetIds: mergeAssetIds(draft.assetIds, [asset.id]) })
-                  }
+                  onUploadCover={uploadCover}
                 />
               </div>
             ) : selectedBlock && selectedBlockIndex !== undefined ? (
@@ -828,12 +919,49 @@ export function AdminMarkdownEditorWorkspace({
                 disabled={disabled}
                 draft={draft}
                 onChange={onChange}
-                onInsertAsset={handleInsertAsset}
+                onOpenAssets={openAssets}
                 record={record}
               />
             )}
           </div>
         </aside>
+      ) : null}
+
+      {assetDialog ? (
+        <EditorDialogPortal>
+          <Modal
+            labelledBy="markdown-asset-dialog-title"
+            backdropClassName="editor-dialog-backdrop"
+            className="markdown-editor-dialog"
+            onBackdropClick={closeAssets}
+          >
+            <div className="section-heading">
+              <h2 id="markdown-asset-dialog-title">素材</h2>
+              <IconButton
+                icon="close"
+                label="关闭素材"
+                autoFocus
+                disabled={uploading}
+                onClick={closeAssets}
+              />
+            </div>
+            <MarkdownAssetSection
+              key={assetDialog.reviewError}
+              reviewError={assetDialog.reviewError}
+              draft={draft}
+              disabled={disabled}
+              onUploadingChange={onUploadingChange}
+              onAssetIdsChange={(assetIds) => onChange({ assetIds })}
+              onInsert={handleInsertAsset}
+              onSetCover={setCover}
+            />
+            <div className="admin-content-actions">
+              <Button disabled={uploading} onClick={closeAssets}>
+                完成
+              </Button>
+            </div>
+          </Modal>
+        </EditorDialogPortal>
       ) : null}
 
       <EditorHeaderToolsPortal>

@@ -8,18 +8,27 @@ import type {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   MapMarkerSnapshot,
-  MapSpatialProfile,
-  TileProviderDescriptor,
+  PoiSubmissionStatus,
   TransitDataRevision,
   TransitLineRouteNodeSnapshot,
   TransitLineSegmentPathSnapshot,
   TransitStationDetailSnapshot,
   TransitStationFacilitySnapshot,
 } from '@yct/contracts';
+import type { TransitLineDraftInput } from '@yct/schemas';
 import dynamic from 'next/dynamic';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
-import { selectMapTileTemplates } from '../lib/map-tile-templates';
+import { publishToastRequested } from '../lib/client-toast-events';
+import { getMarkerCategoryLabel } from '../lib/map-marker-categories';
+import {
+  loadLegacyStationDetails,
+  loadLineMarkers,
+  loadLineProfile,
+  loadLineRevision,
+  loadLineTiles,
+} from '../lib/line-editor-loader';
+import { clearNewTransitLine, readNewTransitLine } from '../lib/new-transit-line';
 import { defineShortcut } from '../lib/editor/shortcut-builders';
 import { EDITOR_SHORTCUT_CATALOG } from '../lib/editor/shortcuts';
 import { useEditorInspectorFocus } from '../lib/editor/use-editor-inspector-focus';
@@ -32,15 +41,24 @@ import {
   isTransitLineDirectionIncluded,
   type TransitLineTravelDirection,
 } from '../lib/transit-line-direction';
-import { isTransitPoiMarkerCompatibleWithStation } from '../lib/transit-station-mode';
+import {
+  getStationPoiCategoryId,
+  isTransitPoiMarkerCompatibleWithStation,
+} from '../lib/transit-station-mode';
+import {
+  buildBusEntranceIndex,
+  findBusEntrance,
+  getBusStopBindingIds,
+} from '../lib/transit-bus-entrance';
 import { findTransitStationDetail } from '../lib/transit-station-detail-match';
 import { TRANSIT_STATION_FACILITY_OPTIONS } from '../lib/transit-station-facility-options';
 import { SegmentedControl } from './segmented-control';
 import {
   buildVisualRoadGraph,
   isVisualRoadMarker,
+  maxRoadAccessDistance,
   resolveVisualRoute,
-  resolveVisualRouteCoordinates,
+  type VisualRouteResolution,
   type VisualRoadGraph,
 } from '../lib/transit-line-visual-routing';
 import { CurrentPlayerLocationButton } from './current-player-location-button';
@@ -56,7 +74,9 @@ import { buildEditorToolbarSections } from './editor/editor-toolbar-sections';
 import type { EditorToolbarOverflowItem } from './editor/editor-toolbar-overflow';
 import { EditorZoomControls } from './editor/editor-zoom-controls';
 import { VisualEditorShell } from './visual-editor-shell';
+import { CheckboxRow } from './ui/checkbox-row';
 import { Field, Input } from './ui/field';
+import { useTransitStationPois } from './use-transit-station-pois';
 
 // 站点弹窗体量较大且只在点开时使用，按需加载避免拖慢线路工作台首屏。
 const TransitStationCoordinateDialog = dynamic(
@@ -91,6 +111,8 @@ interface EditorStationNode {
   /** 站点可绑定多个 POI；第一个作为车站默认位置。 */
   boundPoiRefs?: NonNullable<TransitStation['boundPoiRefs']>;
   coordinate: [number, number] | null;
+  /** 只记录用户的偏好；选定已有 POI 后不再创建。 */
+  createPoi?: boolean;
   direction: Direction;
   draftClientId?: string;
   id: string;
@@ -147,8 +169,8 @@ interface PointerGesture {
   nodeId?: string;
   /** 拖动开始时该节点是否已绑定 POI，用于结束时区分「改绑」与「解绑」。 */
   hadPoiBinding?: boolean;
-  /** 拖动开始时绑定的主 POI；拖离 POI 时只移除该绑定，保留其他同站 POI。 */
-  startBoundPoiMarkerId?: string;
+  /** 拖动开始时保留的其他 POI；不能把拖动途中经过的候选写成车站绑定。 */
+  secondaryPoiRefs?: EditorStationNode['boundPoiRefs'];
   /** 拖动过程中最近吸附到的 POI 名称；null 表示当前没有吸附。 */
   snapMarkerLabel?: string | null;
   startClientX: number;
@@ -180,21 +202,107 @@ interface VisibleTile {
 }
 
 interface EditorData {
-  defaultY: number;
-  /** POI 原图标的基底地址，来自地图标记接口。 */
-  iconBaseUrl: string;
-  junctionSnapTolerance: number;
   line: TransitLine;
-  markers: MapMarkerSnapshot['markers'];
   revision: TransitDataRevision;
-  freshTileTemplate: string | null;
-  tileTemplate: string | null;
-  verticalTolerance: number;
-  worldId: string;
+}
+
+// 每层独立完成、独立重试；晚到的辅助数据不接触编辑中的线路、视口和撤销历史。
+function useLineLayer<T>(load: (signal: AbortSignal) => Promise<T>, enabled = true) {
+  const [value, setValue] = useState<T>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!enabled || value !== undefined) return;
+    const controller = new AbortController();
+    setFailed(false);
+    void load(controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted) setValue(result);
+      },
+      () => {
+        if (!controller.signal.aborted) setFailed(true);
+      },
+    );
+    return () => controller.abort();
+  }, [attempt, enabled, load, value]);
+  return { value, failed, retry: () => setAttempt((current) => current + 1) };
 }
 
 const defaultView: MapView = { centerX: 0, centerZ: 0, zoom: -1 };
 const longPressDurationMs = 560;
+const emptyMarkers: MapMarkerSnapshot['markers'] = [];
+const poiStatusLabels: Record<PoiSubmissionStatus, string> = {
+  draft: '草稿',
+  pending_review: '待审核',
+  approved: '待发布',
+  published: '已发布',
+  rejected: '已驳回',
+  archived: '已归档',
+};
+
+function shouldCreatePoi(node: EditorStationNode) {
+  return Boolean(
+    node.draftClientId &&
+    !node.boundPoiMarkerId &&
+    !node.boundPoiRefs?.length &&
+    node.createPoi !== false,
+  );
+}
+
+function collectStationUpdates(nodes: EditorStationNode[], stations: TransitStation[]) {
+  const originals = new Map(stations.map((station) => [station.sourceId, station]));
+  const updates = new Map<
+    string,
+    Required<NonNullable<TransitLineDraftInput['stationUpdates']>[number]>
+  >();
+  for (const node of nodes) {
+    if (node.draftClientId || !node.coordinate) continue;
+    const original = originals.get(node.stationSourceId);
+    if (!original) continue;
+    const [x, z] = node.coordinate;
+    const operationStatus = node.operationStatus ?? original.operationStatus ?? 'operating';
+    const boundPoiRefs = node.boundPoiRefs ?? [];
+    if (
+      original.x === x &&
+      original.z === z &&
+      (original.operationStatus ?? 'operating') === operationStatus &&
+      areStationPoiBindingsEqual(getStationBoundPoiRefs(original), boundPoiRefs)
+    )
+      continue;
+    const previous = updates.get(node.stationSourceId);
+    if (
+      previous &&
+      (previous.x !== x ||
+        previous.z !== z ||
+        previous.operationStatus !== operationStatus ||
+        !areStationPoiBindingsEqual(previous.boundPoiRefs, boundPoiRefs))
+    ) {
+      return { error: `多次停靠的“${node.name}”有不同的共享站点修改，请统一坐标、状态与绑定。` };
+    }
+    updates.set(node.stationSourceId, {
+      stationSourceId: node.stationSourceId,
+      x,
+      z,
+      operationStatus,
+      boundPoiRefs,
+    });
+  }
+  return { stationUpdates: [...updates.values()] };
+}
+
+function newLineSnapshot(draft: TransitLineDraftInput): TransitLine {
+  return {
+    ...draft,
+    sourceId: 'new',
+    firstLastBus: { first: draft.firstBus, last: draft.lastBus },
+    stops: draft.stationSourceIds.map((stationSourceId, index) => ({
+      stationSourceId,
+      sequence: index + 1,
+      stopDirections: draft.stopDirections?.[index],
+      stopLocationRefs: draft.stopLocationRefs?.[index]?.refs,
+    })),
+  };
+}
 
 export function AdminTransitLineMapEditor({
   lineSourceId,
@@ -202,16 +310,20 @@ export function AdminTransitLineMapEditor({
 }: Readonly<{ lineSourceId: string; revisionId: string }>) {
   const normalizedLineSourceId = decodeRouteIdentifier(lineSourceId);
   const normalizedRevisionId = decodeRouteIdentifier(revisionId);
+  const [data, setData] = useState<EditorData | null>(null);
+  const currentLineId = data?.line.sourceId ?? normalizedLineSourceId;
+  const creatingLine = currentLineId === 'new';
+  const saveRequest = useRef<{ signature: string; id: string } | null>(null);
+  const savingRef = useRef(false);
   // 关闭编辑器后回到后台，并自动重新打开该线路的编辑弹窗。
-  const backToAdminPath = `/admin/transit?section=lines&openLineId=${encodeURIComponent(
-    normalizedLineSourceId,
-  )}`;
+  const backToAdminPath = creatingLine
+    ? '/admin/transit?section=lines'
+    : `/admin/transit?section=lines&openLineId=${encodeURIComponent(currentLineId)}`;
   const backToAdminHref = appPath(backToAdminPath);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const gestureRef = useRef<PointerGesture | null>(null);
   const touchPointersRef = useRef<Map<number, EditorTouchPoint>>(new Map());
   const pinchGestureRef = useRef<EditorPinchGesture | null>(null);
-  const [data, setData] = useState<EditorData | null>(null);
   const [nodes, setNodes] = useState<EditorNode[]>([]);
   const [lineName, setLineName] = useState('');
   const [routeMode, setRouteMode] = useState<'road' | 'straight'>('straight');
@@ -222,7 +334,9 @@ export function AdminTransitLineMapEditor({
   const [shiftDown, setShiftDown] = useState(false);
   const [mapView, setMapView] = useState<MapView>(defaultView);
   const [viewportSize, setViewportSize] = useState<ViewportSize>({ height: 0, width: 0 });
-  const [status, setStatus] = useState('正在读取线路和地图数据');
+  const [status, setStatus] = useState('正在读取线路数据…');
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const {
     panelsVisible,
@@ -295,102 +409,74 @@ export function AdminTransitLineMapEditor({
     setNodes(next);
   };
 
-  // 快捷键统一走 useEditorShortcuts，具体注册放在所有操作函数定义之后。
+  // 新站落库后重建站点和区间引用，避免再次保存或撤销时重复提交 draft: ID。
+  const loadLineNodes = (line: TransitLine, revision: TransitDataRevision) => {
+    const initialNodes = buildInitialEditorNodes(line, revision.stations);
+    setNodes(initialNodes);
+    previousNodesRef.current = initialNodes;
+    snapshotHistory.reset();
+    setRouteMode(line.routeMode ?? defaultRouteMode(line));
+    setLineName(line.name);
+    setStationCoordinateTargetId(null);
+    setStationDetailTargetId(null);
+    const statuses: typeof segmentOperationStatusByKey = {};
+    const minutes: Record<string, string> = {};
+    for (const path of line.segmentPaths ?? []) {
+      const key = segmentOperationStatusKey(path.fromStationSourceId, path.toStationSourceId);
+      statuses[key] = path.operationStatus ?? 'operating';
+      if (path.travelMinutes !== undefined) minutes[key] = String(path.travelMinutes);
+    }
+    setSegmentOperationStatusByKey(statuses);
+    setSegmentTravelMinutesByKey(minutes);
+    return initialNodes;
+  };
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     async function load() {
       try {
-        const [revisionResponse, markerResponse, tileResponse, spatialProfileResponse] =
-          await Promise.all([
-            fetch(appPath('/api/admin/transit/datasets'), { cache: 'no-store' }),
-            fetch(appPath('/api/map/markers'), { cache: 'no-store' }),
-            fetch(appPath('/api/map/tile-providers'), { cache: 'no-store' }),
-            fetch(appPath('/api/map/spatial-profile'), { cache: 'no-store' }),
-          ]);
-        const revisionData = (await revisionResponse.json()) as {
-          items?: TransitDataRevision[];
-          message?: string;
-        };
-        const markerData = (await markerResponse.json()) as {
-          iconBaseUrl?: string;
-          snapshot?: MapMarkerSnapshot;
-          message?: string;
-        };
-        const tileData = (await tileResponse.json()) as { items?: TileProviderDescriptor[] };
-        const spatialProfileData = (await spatialProfileResponse.json().catch(() => ({}))) as {
-          profile?: MapSpatialProfile;
-        };
-        if (!revisionResponse.ok) {
-          throw new Error(revisionData.message ?? '交通数据版本读取失败。');
+        const revision = await loadLineRevision(normalizedRevisionId, signal);
+        if (signal.aborted) return;
+        const draft =
+          normalizedLineSourceId === 'new' ? readNewTransitLine(normalizedRevisionId) : undefined;
+        if (normalizedLineSourceId === 'new' && !draft) {
+          throw new Error('新线路信息已失效，请返回线路后台重新创建。');
         }
-        const revision = revisionData.items?.find(
-          (item) => item.revisionId === normalizedRevisionId,
-        );
-        const line = revision?.lines.find((item) => item.sourceId === normalizedLineSourceId);
-        if (!revision || !line) {
+        const line = draft
+          ? newLineSnapshot(draft)
+          : revision.lines.find((item) => item.sourceId === normalizedLineSourceId);
+        if (!line) {
           throw new Error('找不到需要编辑的线路或交通数据版本。');
         }
-        const markers = markerResponse.ok ? (markerData.snapshot?.markers ?? []) : [];
-        const tileTemplates = selectMapTileTemplates(tileData.items ?? []);
-        if (cancelled) {
-          return;
-        }
-        const initialNodes = buildInitialEditorNodes(line, revision.stations);
-        setData({
-          defaultY: spatialProfileData.profile?.defaultY ?? 64,
-          iconBaseUrl: markerData.iconBaseUrl ?? '',
-          junctionSnapTolerance: spatialProfileData.profile?.roadTiming.junctionSnapTolerance ?? 30,
-          line,
-          markers,
-          revision,
-          freshTileTemplate: tileTemplates.freshTileTemplate,
-          tileTemplate: tileTemplates.tileTemplate,
-          verticalTolerance: spatialProfileData.profile?.verticalTolerance ?? 0,
-          worldId: spatialProfileData.profile?.worldId ?? 'lindong-overworld',
-        });
-        setNodes(initialNodes);
-        previousNodesRef.current = initialNodes;
-        snapshotHistory.reset();
-        setRouteMode(line.routeMode ?? defaultRouteMode(line));
-        setLineName(line.name);
-        setStationCoordinateTargetId(null);
-        setStationDetailTargetId(null);
-        setSegmentOperationStatusByKey(
-          Object.fromEntries(
-            (line.segmentPaths ?? []).map((path) => [
-              segmentOperationStatusKey(path.fromStationSourceId, path.toStationSourceId),
-              path.operationStatus ?? 'operating',
-            ]),
-          ),
-        );
-        setSegmentTravelMinutesByKey(
-          Object.fromEntries(
-            (line.segmentPaths ?? []).flatMap((path) =>
-              path.travelMinutes === undefined
-                ? []
-                : [
-                    [
-                      segmentOperationStatusKey(path.fromStationSourceId, path.toStationSourceId),
-                      String(path.travelMinutes),
-                    ],
-                  ],
-            ),
-          ),
-        );
-        setMapView(fitEditorView(initialNodes, markers));
-        setStatus('');
+        const initialNodes = loadLineNodes(line, revision);
+        setData({ line, revision });
+        setMapView(fitEditorView(initialNodes, emptyMarkers));
+        if (draft) setActiveTool('station');
+        setStatus(draft ? '点击地图添加站点。未绑定已有 POI 的新站默认同步创建地点。' : '');
       } catch (error) {
-        if (!cancelled) {
+        if (!signal.aborted) {
+          setLoadFailed(true);
           setStatus(error instanceof Error ? error.message : '可视化线路编辑器读取失败。');
         }
       }
     }
     void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [normalizedLineSourceId, normalizedRevisionId]);
+    return () => controller.abort();
+  }, [normalizedLineSourceId, normalizedRevisionId, loadAttempt]);
+
+  const markerLayer = useLineLayer(loadLineMarkers);
+  const tileLayer = useLineLayer(loadLineTiles);
+  const profileLayer = useLineLayer(loadLineProfile, routeMode === 'road');
+  const baseMarkers = markerLayer.value?.markers ?? emptyMarkers;
+  const profile = profileLayer.value;
+  const tiles = tileLayer.value;
+  const roadPending = routeMode === 'road' && (!profile || !markerLayer.value);
+  useEffect(() => {
+    if (!data || !baseMarkers.length || nodes.some((node) => node.coordinate)) return;
+    // 空白新线只在视口从未移动时按地图范围适配一次。
+    setMapView((view) => (view === defaultView ? fitEditorView([], baseMarkers) : view));
+  }, [baseMarkers, data, nodes]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -435,20 +521,58 @@ export function AdminTransitLineMapEditor({
     };
   }, []);
 
-  const pointMarkers = useMemo(
-    () => data?.markers.filter(hasPointGeometry).slice(0, 800) ?? [],
-    [data],
+  // 后台候选与线路草稿独立刷新，不重载视口、节点或撤销历史。
+  const { markers, refresh: refreshPois, statusById } = useTransitStationPois(baseMarkers);
+  const pointMarkers = useMemo(() => markers.filter(hasPointGeometry), [markers]);
+  // 公开地图可能有未绑定站点的合成标记。它只能用来复用当前版本的站，不能写成正式 POI。
+  const stationBySyntheticId = useMemo(
+    () =>
+      new Map<string, TransitStation>(
+        data?.revision.stations.map((station) => {
+          const id = encodeURIComponent(station.sourceId.trim().toLowerCase())
+            .replace(/%/g, '-')
+            .slice(0, 120);
+          return [`transit-station-${id}`, station];
+        }),
+      ),
+    [data?.revision.stations],
   );
-  const modeMatchedMarkerIds = useMemo(() => {
-    if (!data) {
-      return new Set<string>();
+  const stationSnapCandidates = useMemo(
+    () =>
+      data
+        ? pointMarkers.filter(
+            (marker) =>
+              (!marker.id.startsWith('transit-station-') || stationBySyntheticId.has(marker.id)) &&
+              isTransitPoiMarkerCompatibleWithStation(marker, [data.line.mode]),
+          )
+        : [],
+    [data, pointMarkers, stationBySyntheticId],
+  );
+  const stationBindingCandidates = useMemo(
+    () => stationSnapCandidates.filter((marker) => !marker.id.startsWith('transit-station-')),
+    [stationSnapCandidates],
+  );
+  const modeMatchedMarkerIds = useMemo(
+    () => new Set(stationSnapCandidates.map((marker) => marker.id)),
+    [stationSnapCandidates],
+  );
+  // 只裁剪绘制集，吸附和搜索始终覆盖全部候选，包括最晚加入的本地 POI。
+  const visiblePointMarkers = useMemo(() => {
+    const result: typeof pointMarkers = [];
+    const occupied = new Set<string>();
+    for (const marker of pointMarkers) {
+      const point = projectWorldCoordinate(marker.geometry.coordinates, mapView, viewportSize);
+      if (!isPointVisible(point, viewportSize, 30)) continue;
+      // 全图缩放下压缩普通地点密度，始终绘制当前交通方式的站点。
+      if (!modeMatchedMarkerIds.has(marker.id)) {
+        const cell = `${Math.floor(point[0] / 32)}:${Math.floor(point[1] / 32)}`;
+        if (occupied.has(cell)) continue;
+        occupied.add(cell);
+      }
+      result.push(marker);
     }
-    return new Set(
-      pointMarkers
-        .filter((marker) => isTransitPoiMarkerCompatibleWithStation(marker, [data.line.mode]))
-        .map((marker) => marker.id),
-    );
-  }, [data, pointMarkers]);
+    return result;
+  }, [mapView, modeMatchedMarkerIds, pointMarkers, viewportSize]);
   const markerIconUrlById = useMemo(() => {
     const urls = new Map<string, string>();
     if (!data) {
@@ -456,68 +580,83 @@ export function AdminTransitLineMapEditor({
     }
     for (const marker of pointMarkers) {
       if (marker.iconFileName) {
-        urls.set(marker.id, toMarkerIconUrl(marker.iconFileName, data.iconBaseUrl));
+        urls.set(
+          marker.id,
+          toMarkerIconUrl(marker.iconFileName, markerLayer.value?.iconBaseUrl ?? ''),
+        );
       }
     }
     return urls;
-  }, [data, pointMarkers]);
-  const stationSnapCandidates = useMemo(
-    () =>
-      data
-        ? pointMarkers.filter((marker) =>
-            isTransitPoiMarkerCompatibleWithStation(marker, [data.line.mode]),
-          )
-        : [],
-    [data, pointMarkers],
-  );
+  }, [data, pointMarkers, markerLayer.value]);
   const roadGraph = useMemo(
     () =>
-      data
-        ? buildVisualRoadGraph(data.markers, data.junctionSnapTolerance, {
+      data && routeMode === 'road' && profile && baseMarkers.length
+        ? buildVisualRoadGraph(baseMarkers, profile.roadTiming.junctionSnapTolerance, {
             defaultTravelMode: data.line.mode === 'coach' ? 'coach' : 'bus',
-            defaultY: data.defaultY,
-            verticalTolerance: data.verticalTolerance,
-            worldId: data.worldId,
+            defaultY: profile.defaultY,
+            verticalTolerance: profile.verticalTolerance,
+            worldId: profile.worldId,
           })
         : undefined,
-    [data],
+    [baseMarkers, data?.line.mode, profile, routeMode],
   );
-  const controlCoordinates = useMemo(
-    () => nodes.flatMap((node) => (node.coordinate ? [node.coordinate] : [])),
-    [nodes],
-  );
-  const fullRouteResolution = useMemo(
-    () => resolveVisualRoute(controlCoordinates, routeMode, roadGraph),
-    [controlCoordinates, roadGraph, routeMode],
-  );
+  const resolveEditorRoute = useMemo(() => {
+    const entranceIndex =
+      data?.line.mode === 'bus' && routeMode === 'road'
+        ? buildBusEntranceIndex(baseMarkers)
+        : undefined;
+    const stopById = new Map(data?.line.stops.map((stop) => [stop.stationSourceId, stop]));
+    return (sequence: EditorNode[], direction?: TransitLineTravelDirection) => {
+      const coordinates: Array<[number, number]> = [];
+      const entrances = new Map<number, [number, number]>();
+      const controls: EditorNode[] = [];
+      for (const node of sequence) {
+        if (!node.coordinate) continue;
+        if (entranceIndex && node.kind === 'station') {
+          const ids = getBusStopBindingIds(
+            {
+              stopLocationRefs: stopById.get(node.stationSourceId)?.stopLocationRefs,
+              stationMarkerIds: [
+                node.boundPoiMarkerId ?? '',
+                ...(node.boundPoiRefs ?? []).map((ref) => ref.markerId),
+              ].filter(Boolean),
+            },
+            direction ?? (node.direction === 'up' ? 'reverse' : 'forward'),
+          );
+          const entrance = findBusEntrance(entranceIndex, ids, node.coordinate);
+          if (entrance) entrances.set(coordinates.length, entrance);
+        }
+        coordinates.push(node.coordinate);
+        controls.push(node);
+      }
+      const route = resolveVisualRoute(coordinates, routeMode, roadGraph, undefined, entrances);
+      return { ...route, warning: getEditorRouteWarning(route, controls, entrances, roadGraph) };
+    };
+  }, [baseMarkers, data, roadGraph, routeMode]);
+  const fullRouteResolution = useMemo(() => resolveEditorRoute(nodes), [nodes, resolveEditorRoute]);
   const previewNodes = useMemo(() => {
     const includedNodes = nodes.filter((node) =>
       isTransitLineDirectionIncluded(node.direction, previewDirection),
     );
     return previewDirection === 'forward' ? includedNodes : includedNodes.reverse();
   }, [nodes, previewDirection]);
-  const previewControlCoordinates = useMemo(
-    () => previewNodes.flatMap((node) => (node.coordinate ? [node.coordinate] : [])),
-    [previewNodes],
-  );
   const previewRouteResolution = useMemo(
-    () => resolveVisualRoute(previewControlCoordinates, routeMode, roadGraph),
-    [previewControlCoordinates, roadGraph, routeMode],
+    () =>
+      previewDirection === 'forward' && previewNodes.length === nodes.length
+        ? fullRouteResolution
+        : resolveEditorRoute(previewNodes, previewDirection),
+    [previewNodes, previewDirection, nodes.length, fullRouteResolution, resolveEditorRoute],
   );
-  const resolvedRouteCoordinates = previewRouteResolution.coordinates;
-  const routePreviewWarning =
-    routeMode === 'road' && previewRouteResolution.unresolvedSegmentCount > 0
-      ? `${previewRouteResolution.unresolvedSegmentCount} 个相邻节点暂时无法通过道路连通。`
-      : '';
+  const routePreviewWarning = roadPending ? '' : previewRouteResolution.warning;
   const visibleTiles = useMemo(
     () =>
       buildEditorTiles(
         mapView,
         viewportSize,
-        data?.tileTemplate ?? null,
-        data?.freshTileTemplate ?? null,
+        tiles?.tileTemplate ?? null,
+        tiles?.freshTileTemplate ?? null,
       ),
-    [data?.freshTileTemplate, data?.tileTemplate, mapView, viewportSize],
+    [tiles, mapView, viewportSize],
   );
   const effectiveTool: LineEditorTool =
     altDown && activeTool === 'station'
@@ -525,7 +664,8 @@ export function AdminTransitLineMapEditor({
       : altDown && activeTool === 'waypoint'
         ? 'station'
         : activeTool;
-  const effectiveSnapEnabled = shiftDown ? !snapEnabled : snapEnabled;
+  const effectiveSnapEnabled =
+    Boolean(markerLayer.value) && (shiftDown ? !snapEnabled : snapEnabled);
 
   const stationEntries = useMemo(
     () =>
@@ -577,6 +717,23 @@ export function AdminTransitLineMapEditor({
     () => nodes.find((node) => node.id === selectedNodeId) ?? null,
     [nodes, selectedNodeId],
   );
+  const selectedStationId = selectedNode?.kind === 'station' ? selectedNode.id : null;
+  useEffect(() => {
+    if (selectedStationId) void refreshPois();
+  }, [selectedStationId, refreshPois]);
+  const duplicatePoi = useMemo(() => {
+    if (selectedNode?.kind !== 'station' || !shouldCreatePoi(selectedNode)) return undefined;
+    const name = normalizeText(selectedNode.name);
+    const coordinate = selectedNode.coordinate;
+    if (!name || !coordinate) return undefined;
+    return stationSnapCandidates
+      .filter((marker) => normalizeText(marker.label) === name)
+      .map((marker) => ({
+        marker,
+        distance: coordinateDistance(marker.geometry.coordinates, coordinate),
+      }))
+      .sort((left, right) => left.distance - right.distance)[0];
+  }, [selectedNode, stationSnapCandidates]);
   const selectedSegment = useMemo(
     () => segmentEntries.find((entry) => entry.id === selectedSegmentId) ?? null,
     [segmentEntries, selectedSegmentId],
@@ -597,7 +754,7 @@ export function AdminTransitLineMapEditor({
     () => getCoordinateChainLength(fullRouteResolution.coordinates),
     [fullRouteResolution],
   );
-  const selectedStationDetail = useMemo(() => {
+  const storedStationDetail = useMemo(() => {
     if (!data || selectedNode?.kind !== 'station') {
       return undefined;
     }
@@ -607,18 +764,28 @@ export function AdminTransitLineMapEditor({
       selectedNode.name,
     );
   }, [data, selectedNode]);
+  // 本地无详情的站点才查旧站；不要在补齐前用空设施初始化编辑弹窗。
+  const needsLegacyDetail = Boolean(
+    selectedNode?.kind === 'station' &&
+    !selectedNode.draftClientId &&
+    !creatingLine &&
+    !storedStationDetail,
+  );
+  const legacyLayer = useLineLayer(loadLegacyStationDetails, needsLegacyDetail);
+  const selectedStationDetail =
+    storedStationDetail ??
+    (needsLegacyDetail && selectedNode?.kind === 'station'
+      ? findTransitStationDetail(legacyLayer.value, data?.line.name, selectedNode.name)
+      : undefined);
   const markerCoordinateById = useMemo(() => {
     const coordinates = new Map<string, string>();
-    if (!data) {
-      return coordinates;
-    }
-    for (const marker of data.markers) {
+    for (const marker of markers) {
       if (marker.geometry.type === 'Point') {
         coordinates.set(marker.id, formatCoordinate(marker.geometry.coordinates));
       }
     }
     return coordinates;
-  }, [data]);
+  }, [markers]);
   const selectedPlatformFacilities = useMemo(() => {
     if (!selectedStationDetail) {
       return [];
@@ -641,8 +808,22 @@ export function AdminTransitLineMapEditor({
     return node?.kind === 'station' ? node : null;
   }, [nodes, stationCoordinateTargetId]);
   const stationCoordinateTargetStation = useMemo(() => {
-    if (!data || !stationCoordinateTargetNode || stationCoordinateTargetNode.draftClientId) {
+    if (!data || !stationCoordinateTargetNode) {
       return undefined;
+    }
+    if (stationCoordinateTargetNode.draftClientId) {
+      const node = stationCoordinateTargetNode;
+      return {
+        sourceId: node.stationSourceId,
+        aliases: [],
+        name: node.name,
+        x: node.coordinate?.[0],
+        z: node.coordinate?.[1],
+        operationStatus: node.operationStatus,
+        boundPoiLabel: node.boundPoiLabel,
+        boundPoiMarkerId: node.boundPoiMarkerId,
+        boundPoiRefs: node.boundPoiRefs,
+      };
     }
     return data.revision.stations.find(
       (station) => station.sourceId === stationCoordinateTargetNode.stationSourceId,
@@ -664,7 +845,8 @@ export function AdminTransitLineMapEditor({
         data.revision.stationDetails,
         data.line.name,
         stationDetailTargetNode.name,
-      ) ?? {
+      ) ??
+      findTransitStationDetail(legacyLayer.value, data.line.name, stationDetailTargetNode.name) ?? {
         sourceId: stationDetailTargetNode.stationSourceId,
         lineName: data.line.name,
         stationName: stationDetailTargetNode.name,
@@ -675,7 +857,7 @@ export function AdminTransitLineMapEditor({
         surroundingStationNames: [],
       }
     );
-  }, [data, stationDetailTargetNode]);
+  }, [data, legacyLayer.value, stationDetailTargetNode]);
 
   // 删除节点后同步清理失效的选中项与弹窗目标。
   useEffect(() => {
@@ -755,11 +937,14 @@ export function AdminTransitLineMapEditor({
       };
     }
     const existingStation =
-      snapMarker && data ? findStationBoundToMarker(data.revision.stations, snapMarker) : undefined;
-    if (existingStation) {
-      return createExistingStationNode(existingStation, nodes.length);
-    }
+      snapMarker && data
+        ? (stationBySyntheticId.get(snapMarker.id) ??
+          findStationBoundToMarker(data.revision.stations, snapMarker))
+        : undefined;
     const clientId = createClientId('station');
+    if (existingStation) {
+      return { ...createExistingStationNode(existingStation, nodes.length), id: clientId };
+    }
     return {
       id: clientId,
       kind: 'station',
@@ -769,10 +954,11 @@ export function AdminTransitLineMapEditor({
       name: snapMarker?.label ?? '',
       coordinate: rounded,
       direction: 'both',
-      operationStatus: 'operating',
+      operationStatus: data?.line.operationStatus ?? 'operating',
       boundPoiMarkerId: snapMarker?.id,
       boundPoiLabel: snapMarker?.label,
       boundPoiCategoryId: snapMarker?.categoryId,
+      boundPoiRefs: snapMarker ? mergeStationBoundPoiRef([], snapMarker) : [],
     };
   };
 
@@ -785,16 +971,26 @@ export function AdminTransitLineMapEditor({
       setSelectedSegmentId(null);
       const rect = stage.getBoundingClientRect();
       const coordinate = unprojectClientPoint(clientX, clientY, rect, mapView);
-      const snapCandidates = effectiveTool === 'station' ? stationSnapCandidates : pointMarkers;
+      const selectedNode = selectedNodeId
+        ? nodes.find((node) => node.id === selectedNodeId)
+        : undefined;
+      const snapCandidates =
+        effectiveTool === 'waypoint'
+          ? pointMarkers
+          : selectedNode?.kind === 'station' && !selectedNode.coordinate
+            ? stationBindingCandidates
+            : stationSnapCandidates;
       const snapMarker = effectiveSnapEnabled
         ? findNearestSnapMarker(coordinate, snapCandidates, mapView.zoom, 48)
         : undefined;
       const resolvedCoordinate = snapMarker?.geometry.coordinates ?? coordinate;
 
-      const selectedNode = selectedNodeId
-        ? nodes.find((node) => node.id === selectedNodeId)
-        : undefined;
-      if (selectedNode && selectedNode.kind === effectiveTool) {
+      // 站点工具连续点选应连续加站，不要在选中后把下一次点击误作移动共享车站。
+      if (
+        selectedNode &&
+        selectedNode.kind === effectiveTool &&
+        (selectedNode.kind === 'waypoint' || !selectedNode.coordinate)
+      ) {
         setNodes((current) =>
           current.map((node) =>
             node.id === selectedNode.id
@@ -826,12 +1022,13 @@ export function AdminTransitLineMapEditor({
       }
 
       const node = buildNodeFromSnap(effectiveTool, resolvedCoordinate, snapMarker);
-      setNodes((current) => insertEditorNode(current, node, insertionMode, routeMode, roadGraph));
+      setNodes((current) => insertEditorNode(current, node, insertionMode, resolveEditorRoute));
       if (node.kind === 'station') {
+        setSelectedNodeId(node.id);
         setStatus(
           snapMarker
-            ? `已添加站点“${node.name || snapMarker.label}”（绑定该 POI），可在检查器改名。`
-            : '已添加新站点，请在检查器填写站名。',
+            ? `已添加站点“${node.name || snapMarker.label}”，复用已有地点。`
+            : '已添加新站点，请填写站名或绑定已有 POI。',
         );
       } else {
         setStatus(snapMarker ? `已添加吸附到“${snapMarker.label}”的途径点。` : '已添加途径点。');
@@ -845,9 +1042,10 @@ export function AdminTransitLineMapEditor({
       mapView,
       nodes,
       pointMarkers,
-      roadGraph,
-      routeMode,
+      resolveEditorRoute,
       selectedNodeId,
+      stationBindingCandidates,
+      stationBySyntheticId,
       stationSnapCandidates,
     ],
   );
@@ -874,7 +1072,7 @@ export function AdminTransitLineMapEditor({
       snapMarker?.geometry.coordinates ?? coordinate,
       snapMarker,
     );
-    setNodes((current) => insertEditorNode(current, node, insertionMode, routeMode, roadGraph));
+    setNodes((current) => insertEditorNode(current, node, insertionMode, resolveEditorRoute));
     setSelectedNodeId(node.id);
     setSelectedSegmentId(null);
     setStatus(kind === 'station' ? '已在画布中心添加站点。' : '已在画布中心添加途径点。');
@@ -888,7 +1086,7 @@ export function AdminTransitLineMapEditor({
       coordinate: roundCoordinate(coordinate),
       direction: 'both',
     };
-    setNodes((current) => insertEditorNode(current, waypoint, insertionMode, routeMode, roadGraph));
+    setNodes((current) => insertEditorNode(current, waypoint, insertionMode, resolveEditorRoute));
     setMapView((current) => ({
       ...current,
       centerX: coordinate[0],
@@ -967,8 +1165,10 @@ export function AdminTransitLineMapEditor({
       pointerType: event.pointerType,
       nodeId: canMoveNode ? hitNode?.id : undefined,
       hadPoiBinding: canMoveNode ? Boolean(hitNode?.boundPoiMarkerId) : undefined,
-      startBoundPoiMarkerId:
-        canMoveNode && hitNode?.kind === 'station' ? hitNode.boundPoiMarkerId : undefined,
+      secondaryPoiRefs:
+        canMoveNode && hitNode?.kind === 'station'
+          ? hitNode.boundPoiRefs?.filter((ref) => ref.markerId !== hitNode.boundPoiMarkerId)
+          : undefined,
       startClientX: event.clientX,
       startClientY: event.clientY,
       startX: event.clientX,
@@ -1050,7 +1250,7 @@ export function AdminTransitLineMapEditor({
         const snapMarker = effectiveSnapEnabled
           ? findNearestSnapMarker(
               coordinate,
-              movingNode.kind === 'station' ? stationSnapCandidates : pointMarkers,
+              movingNode.kind === 'station' ? stationBindingCandidates : pointMarkers,
               mapView.zoom,
               48,
             )
@@ -1071,7 +1271,7 @@ export function AdminTransitLineMapEditor({
                 ...(node.kind === 'station'
                   ? {
                       boundPoiCategoryId: snapMarker.categoryId,
-                      boundPoiRefs: mergeStationBoundPoiRef(node.boundPoiRefs, snapMarker),
+                      boundPoiRefs: mergeStationBoundPoiRef(gesture.secondaryPoiRefs, snapMarker),
                     }
                   : {}),
               };
@@ -1081,9 +1281,7 @@ export function AdminTransitLineMapEditor({
             }
             if (node.kind === 'station') {
               // 拖离 POI 时只解绑当前主 POI，站点绑定的其他 POI 继续保留。
-              const nextRefs = (node.boundPoiRefs ?? []).filter(
-                (ref) => ref.markerId !== gesture.startBoundPoiMarkerId,
-              );
+              const nextRefs = gesture.secondaryPoiRefs ?? [];
               const nextPrimaryRef = nextRefs[0];
               return {
                 ...node,
@@ -1183,7 +1381,7 @@ export function AdminTransitLineMapEditor({
     setMapView((current) => ({ ...current, zoom: clampZoom(current.zoom + delta) }));
   };
 
-  const fitView = () => setMapView(fitEditorView(nodes, data?.markers ?? []));
+  const fitView = () => setMapView(fitEditorView(nodes, baseMarkers));
 
   const updateNode = (id: string, updater: (node: EditorNode) => EditorNode) => {
     setNodes((current) => current.map((node) => (node.id === id ? updater(node) : node)));
@@ -1228,7 +1426,7 @@ export function AdminTransitLineMapEditor({
 
   const focusNode = (node: EditorNode) => {
     selectNode(node.id);
-    const boundMarker = data?.markers.find(
+    const boundMarker = markers.find(
       (marker) =>
         marker.geometry.type === 'Point' &&
         (marker.id === node.boundPoiMarkerId ||
@@ -1328,9 +1526,21 @@ export function AdminTransitLineMapEditor({
   };
 
   const save = async (): Promise<void | boolean> => {
-    if (!data) {
+    if (!data || savingRef.current || stationCoordinateTargetId || stationDetailTargetId) {
       return false;
     }
+    if (roadPending) {
+      setPanelsVisible(true);
+      publishToastRequested({
+        message:
+          markerLayer.failed || profileLayer.failed
+            ? '地图或空间配置加载失败，请在图层面板重试后再保存。'
+            : '正在加载路网，请稍后再保存。',
+        tone: 'warning',
+      });
+      return false;
+    }
+    void refreshPois();
     const stationNodes = nodes.filter((node): node is EditorStationNode => node.kind === 'station');
     if (nodes[0]?.kind !== 'station' || nodes.at(-1)?.kind !== 'station') {
       setStatus('线路必须以站点开始并以站点结束。');
@@ -1342,6 +1552,8 @@ export function AdminTransitLineMapEditor({
     }
     const unnamedDraft = stationNodes.find((node) => node.draftClientId && !node.name.trim());
     if (unnamedDraft) {
+      selectNode(unnamedDraft.id);
+      focusInspector();
       setStatus('请先填写所有新站点的站名。');
       return false;
     }
@@ -1349,15 +1561,36 @@ export function AdminTransitLineMapEditor({
       setStatus('线路中仍有站点缺少地图坐标。');
       return false;
     }
-    if (routeMode === 'road' && fullRouteResolution.unresolvedSegmentCount > 0) {
-      setStatus('沿路模式仍有节点无法通过道路连通，请补充途径点或切换为折线模式。');
+    if (fullRouteResolution.warning) {
+      setStatus(fullRouteResolution.warning);
       return false;
+    }
+    if (routeMode === 'road') {
+      for (const direction of ['forward', 'reverse'] as const) {
+        const sequence = nodes.filter((node) =>
+          isTransitLineDirectionIncluded(node.direction, direction),
+        );
+        if (direction === 'forward' && sequence.length === nodes.length) continue;
+        if (sequence.filter((node) => node.kind === 'station').length < 2) continue;
+        const result =
+          direction === previewDirection
+            ? previewRouteResolution
+            : resolveEditorRoute(
+                direction === 'reverse' ? sequence.reverse() : sequence,
+                direction,
+              );
+        if (result.warning) {
+          setPreviewDirection(direction);
+          setStatus(`${direction === 'forward' ? '正向' : '反向'}：${result.warning}`);
+          return false;
+        }
+      }
     }
 
     const segmentPaths = buildEditorSegmentPaths(
       nodes,
       routeMode,
-      roadGraph,
+      fullRouteResolution,
       segmentOperationStatusByKey,
       segmentTravelMinutesByKey,
     );
@@ -1377,9 +1610,18 @@ export function AdminTransitLineMapEditor({
             boundPoiLabel: node.boundPoiLabel,
           },
     );
+    const stops = data.line.stops.filter((stop) =>
+      stationNodes.some((node) => node.stationSourceId === stop.stationSourceId),
+    );
+    const updates = collectStationUpdates(stationNodes, data.revision.stations);
+    if (!updates.stationUpdates) {
+      setStatus(updates.error);
+      return false;
+    }
     const payload = {
       mode: data.line.mode,
       name: lineName.trim() || data.line.name,
+      operationStatus: data.line.operationStatus ?? 'operating',
       color: data.line.color,
       routeMode,
       routeNodes,
@@ -1391,6 +1633,32 @@ export function AdminTransitLineMapEditor({
           oneWay: node.direction as 'down' | 'up',
         })),
       segmentPaths,
+      ...(creatingLine
+        ? {
+            maxCarCount: data.line.maxCarCount,
+            operatorUrl: data.line.operatorUrl,
+            directionLabels: data.line.directionLabels,
+            departureTimesByDirection: data.line.departureTimesByDirection,
+            departureRulesByDirection: data.line.departureRulesByDirection,
+            tripLabelConfigByDirection: data.line.tripLabelConfigByDirection,
+            tripLabelsByDirection: data.line.tripLabelsByDirection,
+            specialTripsByDirection: data.line.specialTripsByDirection,
+            stopDirections: stops.flatMap((stop) =>
+              stop.stopDirections
+                ? [
+                    {
+                      stationSourceId: stop.stationSourceId,
+                      ...stop.stopDirections,
+                    },
+                  ]
+                : [],
+            ),
+            stopLocationRefs: stops.map((stop) => ({
+              stationSourceId: stop.stationSourceId,
+              refs: stop.stopLocationRefs ?? [],
+            })),
+          }
+        : {}),
       operator: data.line.operator,
       fare: data.line.fare,
       firstBus: data.line.firstLastBus?.first,
@@ -1399,11 +1667,13 @@ export function AdminTransitLineMapEditor({
       departureRules: data.line.departureRules,
       operatingDateRule: data.line.operatingDateRule,
       bookingUrl: data.line.bookingUrl,
+      stationUpdates: updates.stationUpdates,
       stationDrafts: stationNodes.flatMap((node) =>
         node.draftClientId && node.coordinate
           ? [
               {
                 clientId: node.draftClientId,
+                createPoi: shouldCreatePoi(node),
                 name: node.name.trim(),
                 x: node.coordinate[0],
                 z: node.coordinate[1],
@@ -1417,80 +1687,79 @@ export function AdminTransitLineMapEditor({
           : [],
       ),
     };
+    const signature = JSON.stringify([normalizedRevisionId, currentLineId, payload]);
+    if (saveRequest.current?.signature !== signature) {
+      saveRequest.current = { signature, id: createClientId('line') };
+    }
+    const clientMutationId = saveRequest.current.id;
+    savingRef.current = true;
     setIsSaving(true);
     setStatus('正在保存线路');
     try {
-      const originalStationById = new Map(
-        data.revision.stations.map((station) => [station.sourceId, station]),
-      );
-      const changedExistingStations = stationNodes.filter((node) => {
-        if (node.draftClientId || !node.coordinate) {
-          return false;
-        }
-        const original = originalStationById.get(node.stationSourceId);
-        const coordinateChanged =
-          original?.x !== node.coordinate[0] || original?.z !== node.coordinate[1];
-        const bindingChanged = !areStationPoiBindingsEqual(
-          getStationBoundPoiRefs(original),
-          node.boundPoiRefs ?? [],
-        );
-        const statusChanged =
-          (original?.operationStatus ?? 'operating') !== (node.operationStatus ?? 'operating');
-        return coordinateChanged || bindingChanged || statusChanged;
-      });
-      for (const node of changedExistingStations) {
-        const original = originalStationById.get(node.stationSourceId);
-        setStatus(`正在保存站点“${node.name}”的坐标、运营状态与绑定`);
-        const stationResponse = await fetch(
-          appPath(
-            `/api/admin/transit/datasets/${encodeURIComponent(normalizedRevisionId)}/stations/${encodeURIComponent(node.stationSourceId)}`,
-          ),
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              x: node.coordinate![0],
-              z: node.coordinate![1],
-              operationStatus: node.operationStatus ?? original?.operationStatus ?? 'operating',
-              boundPoiRefs: node.boundPoiRefs ?? [],
-              boundPoiMarkerId: node.boundPoiMarkerId ?? null,
-              boundPoiLabel: node.boundPoiLabel ?? null,
-            }),
-          },
-        );
-        if (!stationResponse.ok) {
-          const stationResult = (await stationResponse.json()) as { message?: string };
-          setStatus(stationResult.message ?? `站点“${node.name}”坐标保存失败。`);
-          return false;
-        }
-      }
-      setStatus('正在保存线路');
+      const linesPath = `/api/admin/transit/datasets/${encodeURIComponent(normalizedRevisionId)}/lines`;
       const response = await fetch(
-        appPath(
-          `/api/admin/transit/datasets/${encodeURIComponent(normalizedRevisionId)}/lines/${encodeURIComponent(normalizedLineSourceId)}`,
-        ),
+        appPath(creatingLine ? linesPath : `${linesPath}/${encodeURIComponent(currentLineId)}`),
         {
-          method: 'PATCH',
+          method: creatingLine ? 'POST' : 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ ...payload, clientMutationId }),
         },
       );
-      const result = (await response.json()) as { message?: string };
+      const result = (await response.json()) as TransitDataRevision & { message?: string };
       if (!response.ok) {
         setStatus(result.message ?? '线路保存失败。');
         return false;
       }
+      const savedLine = result.lines.find((line) =>
+        creatingLine
+          ? line.lastClientMutationId === clientMutationId
+          : line.sourceId === currentLineId,
+      );
+      if (!savedLine) {
+        setStatus('未找到保存后的线路，请返回线路后台核对。');
+        return false;
+      }
+      setData({ ...data, revision: result, line: savedLine });
+      if (creatingLine || payload.stationDrafts.length || payload.stationUpdates.length) {
+        loadLineNodes(savedLine, result);
+      }
+      if (creatingLine) {
+        clearNewTransitLine(normalizedRevisionId);
+        window.history.replaceState(
+          null,
+          '',
+          appPath(
+            `/admin/transit/lines/${encodeURIComponent(normalizedRevisionId)}/${encodeURIComponent(savedLine.sourceId)}/edit`,
+          ),
+        );
+      }
+      saveRequest.current = null;
       publishAdminDataChanged({
         resource: 'transit',
-        reason: 'record_updated',
+        reason: creatingLine ? 'record_created' : 'record_updated',
         occurredAt: new Date().toISOString(),
       });
-      setStatus('线路已保存。');
+      const createdPoiCount = payload.stationDrafts.filter((draft) => draft.createPoi).length;
+      if (createdPoiCount || payload.stationUpdates.length) {
+        publishAdminDataChanged({
+          resource: 'poi',
+          reason: createdPoiCount ? 'record_created' : 'record_updated',
+          occurredAt: new Date().toISOString(),
+        });
+      }
+      setStatus('');
+      publishToastRequested({
+        message: createdPoiCount
+          ? `线路已保存，同步创建了 ${createdPoiCount} 个站点 POI。`
+          : '线路已保存。',
+        tone: 'success',
+      });
       return true;
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '线路保存失败。');
       return false;
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -1544,27 +1813,30 @@ export function AdminTransitLineMapEditor({
   };
 
   // 业务操作随渲染刷新，注册表只负责键位分发；保存与保存并返回由外壳统一处理。
-  useEditorShortcuts([
-    defineShortcut('toolSelect', () => setActiveTool('select')),
-    defineShortcut('toolPan', () => setActiveTool('pan')),
-    defineShortcut('toolMove', () => setActiveTool('select')),
-    defineShortcut('toolStation', () => setActiveTool('station')),
-    defineShortcut('toolWaypoint', () => setActiveTool('waypoint')),
-    defineShortcut('insertPrepend', () => setInsertionMode('prepend')),
-    defineShortcut('insertAppend', () => setInsertionMode('append')),
-    defineShortcut('insertNearest', () => setInsertionMode('nearest')),
-    defineShortcut('undo', undoNodes),
-    defineShortcut('redo', redoNodes),
-    defineShortcut('redoY', redoNodes),
-    defineShortcut('duplicateSelection', duplicateSelectedNode),
-    defineShortcut('moveUp', () => moveSelectedNode(-1)),
-    defineShortcut('moveDown', () => moveSelectedNode(1)),
-    defineShortcut('deleteSelection', removeSelectedNode),
-    defineShortcut('deleteSelection', removeSelectedNode, {
-      id: `${EDITOR_SHORTCUT_CATALOG.deleteSelection.id}-backspace`,
-      keys: 'backspace',
-    }),
-  ]);
+  useEditorShortcuts(
+    [
+      defineShortcut('toolSelect', () => setActiveTool('select')),
+      defineShortcut('toolPan', () => setActiveTool('pan')),
+      defineShortcut('toolMove', () => setActiveTool('select')),
+      defineShortcut('toolStation', () => setActiveTool('station')),
+      defineShortcut('toolWaypoint', () => setActiveTool('waypoint')),
+      defineShortcut('insertPrepend', () => setInsertionMode('prepend')),
+      defineShortcut('insertAppend', () => setInsertionMode('append')),
+      defineShortcut('insertNearest', () => setInsertionMode('nearest')),
+      defineShortcut('undo', undoNodes),
+      defineShortcut('redo', redoNodes),
+      defineShortcut('redoY', redoNodes),
+      defineShortcut('duplicateSelection', duplicateSelectedNode),
+      defineShortcut('moveUp', () => moveSelectedNode(-1)),
+      defineShortcut('moveDown', () => moveSelectedNode(1)),
+      defineShortcut('deleteSelection', removeSelectedNode),
+      defineShortcut('deleteSelection', removeSelectedNode, {
+        id: `${EDITOR_SHORTCUT_CATALOG.deleteSelection.id}-backspace`,
+        keys: 'backspace',
+      }),
+    ],
+    { enabled: !isSaving && !stationCoordinateTargetId && !stationDetailTargetId },
+  );
 
   // 工具栏分组的单一来源：宽屏平铺到各自胶囊，窄屏收进各自的溢出菜单。
   const insertionActionItems: EditorToolbarOverflowItem[] = [
@@ -1614,6 +1886,12 @@ export function AdminTransitLineMapEditor({
       active: snapEnabled,
       onClick: () => setSnapEnabled((current) => !current),
     },
+    {
+      id: 'refresh-pois',
+      icon: 'refresh',
+      label: '刷新站点 POI',
+      onClick: () => void refreshPois(),
+    },
   ];
 
   const locationActionItems: EditorToolbarOverflowItem[] = [
@@ -1659,6 +1937,15 @@ export function AdminTransitLineMapEditor({
         backLabel="返回线路后台"
         icon="route"
         status={status}
+        onRetry={
+          loadFailed
+            ? () => {
+                setLoadFailed(false);
+                setStatus('正在读取线路数据…');
+                setLoadAttempt((attempt) => attempt + 1);
+              }
+            : undefined
+        }
       />
     );
   }
@@ -1675,11 +1962,12 @@ export function AdminTransitLineMapEditor({
       }
       isBusy={isSaving}
       onSave={() => save()}
-      sessionId={`transit-line:${normalizedRevisionId}:${normalizedLineSourceId}`}
-      title={`编辑${lineName || data.line.name}`}
+      sessionId={`transit-line:${normalizedRevisionId}:${currentLineId}`}
+      title={`${creatingLine ? '新建' : '编辑'}${lineName || data.line.name}`}
       workspace
     >
       <div
+        inert={isSaving}
         className={`transit-visual-workspace is-tool-${effectiveTool}${panelStateClass}${
           hasLayerSelection ? ' has-layer-selection' : ''
         }`}
@@ -1715,23 +2003,29 @@ export function AdminTransitLineMapEditor({
             ))}
           </div>
           <svg className="transit-visual-map-overlay" aria-label="线路地图预览">
-            {data.markers.filter(isRoadLinearMarker).map((marker) => {
+            {baseMarkers.filter(isRoadLinearMarker).map((marker) => {
               const coordinates = getLinearMarkerCoordinates(marker);
               const points = projectCoordinateChain(coordinates, mapView, viewportSize);
               return points ? (
                 <polyline className="transit-visual-road" points={points} key={marker.id} />
               ) : null;
             })}
-            {resolvedRouteCoordinates.length >= 2 ? (
+            {previewRouteResolution.segments.map((segment, index) => (
               <polyline
+                key={index}
                 className="transit-visual-route"
-                points={
-                  projectCoordinateChain(resolvedRouteCoordinates, mapView, viewportSize) ?? ''
+                points={projectCoordinateChain(segment.coordinates, mapView, viewportSize) ?? ''}
+                strokeDasharray={segment.resolved ? undefined : '7 9'}
+                style={
+                  {
+                    '--visual-line-color': segment.resolved
+                      ? (data.line.color ?? '#2f9e85')
+                      : '#c4352b',
+                  } as CSSProperties
                 }
-                style={{ '--visual-line-color': data.line.color ?? '#2f9e85' } as CSSProperties}
               />
-            ) : null}
-            {pointMarkers.map((marker) => {
+            ))}
+            {visiblePointMarkers.map((marker) => {
               const point = projectWorldCoordinate(
                 marker.geometry.coordinates,
                 mapView,
@@ -1740,7 +2034,7 @@ export function AdminTransitLineMapEditor({
               const modeMatched = modeMatchedMarkerIds.has(marker.id);
               const iconUrl = markerIconUrlById.get(marker.id) ?? '';
               const iconSize = modeMatched ? 20 : 12;
-              return isPointVisible(point, viewportSize, 30) ? (
+              return (
                 <g
                   className={`transit-visual-poi${modeMatched ? ' is-mode-match' : ''}`}
                   key={marker.id}
@@ -1770,7 +2064,7 @@ export function AdminTransitLineMapEditor({
                   ) : null}
                   <title>{marker.label}</title>
                 </g>
-              ) : null;
+              );
             })}
             {previewNodes.map((node, index) => {
               if (!node.coordinate) {
@@ -1828,9 +2122,56 @@ export function AdminTransitLineMapEditor({
                 站点、区间与途径点按里程顺序排列；拖动站点会修改车站共享坐标与默认
                 POI，属性检查器里可修改绑定 POI 与站内设施。
               </p>
-              {status || routePreviewWarning ? (
+              {!markerLayer.value ? (
                 <p className="transit-visual-panel-status" role="status">
-                  {status || routePreviewWarning}
+                  {markerLayer.failed ? (
+                    <>
+                      地图标记不完整，吸附和沿路保存暂不可用。
+                      <button type="button" onClick={markerLayer.retry}>
+                        重试地图标记
+                      </button>
+                    </>
+                  ) : (
+                    '正在加载地点和道路，吸附和沿路保存将在加载后可用。'
+                  )}
+                </p>
+              ) : null}
+              {routeMode === 'road' && !profile ? (
+                <p className="transit-visual-panel-status" role="status">
+                  {profileLayer.failed ? (
+                    <>
+                      空间配置不可用，暂不能保存沿路线路。
+                      <button type="button" onClick={profileLayer.retry}>
+                        重试空间配置
+                      </button>
+                    </>
+                  ) : (
+                    '正在加载空间配置，沿路预览和保存将在加载后可用。'
+                  )}
+                </p>
+              ) : null}
+              {!tiles ? (
+                <p className="transit-visual-panel-status" role="status">
+                  {tileLayer.failed ? (
+                    <>
+                      底图暂不可用。
+                      <button type="button" onClick={tileLayer.retry}>
+                        重试底图
+                      </button>
+                    </>
+                  ) : (
+                    '正在加载底图…'
+                  )}
+                </p>
+              ) : null}
+              {routePreviewWarning ? (
+                <p className="transit-visual-panel-status" role="alert">
+                  {routePreviewWarning}
+                </p>
+              ) : null}
+              {status && (!routePreviewWarning || !status.includes(routePreviewWarning)) ? (
+                <p className="transit-visual-panel-status" role="status">
+                  {status}
                 </p>
               ) : null}
               <ul className="poi-visual-layer-tree">
@@ -2047,13 +2388,12 @@ export function AdminTransitLineMapEditor({
                       <Input
                         placeholder="填写新站点名称"
                         value={selectedNode.name}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const name = event.currentTarget.value;
                           updateNode(selectedNode.id, (current) =>
-                            current.kind === 'station'
-                              ? { ...current, name: event.currentTarget.value }
-                              : current,
-                          )
-                        }
+                            current.kind === 'station' ? { ...current, name } : current,
+                          );
+                        }}
                       />
                     </Field>
                   ) : null}
@@ -2142,28 +2482,80 @@ export function AdminTransitLineMapEditor({
                           <button
                             className="transit-visual-inspector-edit"
                             type="button"
-                            disabled={Boolean(selectedNode.draftClientId)}
-                            onClick={() => setStationCoordinateTargetId(selectedNode.id)}
+                            disabled={!markerLayer.value}
+                            onClick={() => {
+                              void refreshPois();
+                              setStationCoordinateTargetId(selectedNode.id);
+                            }}
                           >
                             编辑坐标与 POI
                           </button>
                         </div>
-                        {(selectedNode.boundPoiRefs ?? []).length === 0 ? (
+                        {selectedNode.draftClientId &&
+                        !selectedNode.boundPoiMarkerId &&
+                        !selectedNode.boundPoiRefs?.length ? (
+                          <>
+                            <CheckboxRow
+                              label={`同步创建 POI（${getMarkerCategoryLabel(getStationPoiCategoryId(data.line.mode), undefined, 'zh-CN')}）`}
+                              checked={shouldCreatePoi(selectedNode)}
+                              onChange={(event) => {
+                                const createPoi = event.currentTarget.checked;
+                                updateNode(selectedNode.id, (node) =>
+                                  node.kind === 'station' ? { ...node, createPoi } : node,
+                                );
+                              }}
+                            />
+                            <p className="poi-visual-panel-empty">
+                              {shouldCreatePoi(selectedNode)
+                                ? '保存线路时使用站名和当前坐标创建地点草稿。选择已有 POI 后将直接复用。'
+                                : '仅创建交通站点，不另建地点。'}
+                            </p>
+                            {duplicatePoi ? (
+                              <p className="transit-visual-summary-text" role="status">
+                                已有同名 POI「{duplicatePoi.marker.label}」，相距{' '}
+                                {Math.round(duplicatePoi.distance)} 格。
+                                <button
+                                  className="transit-visual-inspector-edit"
+                                  type="button"
+                                  onClick={() => {
+                                    const { marker } = duplicatePoi;
+                                    const resolved = buildNodeFromSnap(
+                                      'station',
+                                      marker.geometry.coordinates,
+                                      marker,
+                                    );
+                                    updateNode(selectedNode.id, (node) => ({
+                                      ...resolved,
+                                      id: node.id,
+                                      direction: node.direction,
+                                    }));
+                                  }}
+                                >
+                                  复用该地点及坐标
+                                </button>
+                              </p>
+                            ) : null}
+                          </>
+                        ) : !selectedNode.boundPoiRefs?.length ? (
                           <p className="poi-visual-panel-empty">未绑定 POI。</p>
                         ) : (
                           <p className="transit-visual-summary-text">
                             {(selectedNode.boundPoiRefs ?? [])
                               .map((ref) => {
                                 const coordinate = markerCoordinateById.get(ref.markerId);
-                                return coordinate ? `${ref.label}（${coordinate}）` : ref.label;
+                                const poiStatus = statusById.get(ref.markerId);
+                                const label = coordinate
+                                  ? `${ref.label}（${coordinate}）`
+                                  : ref.label;
+                                return poiStatus
+                                  ? `${label} · ${poiStatusLabels[poiStatus]}`
+                                  : label;
                               })
                               .join('、')}
                           </p>
                         )}
-                        {selectedNode.draftClientId ? (
-                          <p className="poi-visual-panel-empty">
-                            保存站点后可在原弹窗中编辑坐标与 POI 绑定。
-                          </p>
+                        {selectedNode.draftClientId && selectedNode.boundPoiMarkerId ? (
+                          <p className="poi-visual-panel-empty">已复用所选 POI，不会重复创建。</p>
                         ) : null}
                       </div>
                       <div className="transit-visual-inspector-section">
@@ -2172,13 +2564,30 @@ export function AdminTransitLineMapEditor({
                           <button
                             className="transit-visual-inspector-edit"
                             type="button"
-                            disabled={Boolean(selectedNode.draftClientId)}
+                            disabled={
+                              creatingLine ||
+                              Boolean(selectedNode.draftClientId) ||
+                              (needsLegacyDetail && !legacyLayer.value)
+                            }
                             onClick={() => setStationDetailTargetId(selectedNode.id)}
                           >
                             编辑设施
                           </button>
                         </div>
-                        {selectedPlatformFacilities.length === 0 ? (
+                        {needsLegacyDetail && !legacyLayer.value ? (
+                          <p className="poi-visual-panel-empty" role="status">
+                            {legacyLayer.failed ? (
+                              <>
+                                站内设施暂不可用。
+                                <button type="button" onClick={legacyLayer.retry}>
+                                  重试设施
+                                </button>
+                              </>
+                            ) : (
+                              '正在读取站内设施…'
+                            )}
+                          </p>
+                        ) : selectedPlatformFacilities.length === 0 ? (
                           <p className="poi-visual-panel-empty">站台层暂无设施。</p>
                         ) : (
                           <div className="transit-visual-facility-track">
@@ -2218,11 +2627,13 @@ export function AdminTransitLineMapEditor({
                             })}
                           </div>
                         )}
-                        <p className="transit-visual-summary-text">
-                          {`${selectedStationDetail?.facilities.length ?? 0} 项设施 · ${
-                            selectedStationDetail?.layers.length ?? 0
-                          } 层 · ${selectedStationDetail?.exits.length ?? 0} 个出口`}
-                        </p>
+                        {(!needsLegacyDetail || legacyLayer.value) && (
+                          <p className="transit-visual-summary-text">
+                            {`${selectedStationDetail?.facilities.length ?? 0} 项设施 · ${
+                              selectedStationDetail?.layers.length ?? 0
+                            } 层 · ${selectedStationDetail?.exits.length ?? 0} 个出口`}
+                          </p>
+                        )}
                         {selectedNode.draftClientId ? (
                           <p className="poi-visual-panel-empty">
                             保存站点后可在原弹窗中设置站内设施。
@@ -2306,6 +2717,12 @@ export function AdminTransitLineMapEditor({
                       <dd>{`${stationEntries.length} 个`}</dd>
                     </div>
                     <div>
+                      <dt>同步新建 POI</dt>
+                      <dd>
+                        {stationEntries.filter(({ node }) => shouldCreatePoi(node)).length} 个
+                      </dd>
+                    </div>
+                    <div>
                       <dt>途径点</dt>
                       <dd>{`${waypointEntries.length} 个`}</dd>
                     </div>
@@ -2375,14 +2792,37 @@ export function AdminTransitLineMapEditor({
 
       {stationCoordinateTargetNode && stationCoordinateTargetStation ? (
         <TransitStationCoordinateDialog
+          draftMode={stationCoordinateTargetNode.draftClientId ? data.line.mode : undefined}
           isBusy={stationDialogBusy}
-          mapMarkers={data.markers}
+          mapMarkers={markers}
+          poiStatusById={statusById}
           revision={data.revision}
           station={stationCoordinateTargetStation}
-          tilePreviewFreshTemplate={data.freshTileTemplate}
-          tilePreviewTemplate={data.tileTemplate}
+          tilePreviewFreshTemplate={tiles?.freshTileTemplate ?? null}
+          tilePreviewTemplate={tiles?.tileTemplate ?? null}
           onClose={() => setStationCoordinateTargetId(null)}
           onSubmit={async (payload) => {
+            void refreshPois();
+            if (stationCoordinateTargetNode.draftClientId) {
+              updateNode(stationCoordinateTargetNode.id, (node) =>
+                node.kind === 'station'
+                  ? {
+                      ...node,
+                      name: node.name.trim() || payload.boundPoiLabel || '',
+                      coordinate: [payload.x, payload.z],
+                      operationStatus: payload.operationStatus,
+                      boundPoiRefs: payload.boundPoiRefs,
+                      boundPoiMarkerId: payload.boundPoiMarkerId,
+                      boundPoiLabel: payload.boundPoiLabel,
+                      boundPoiCategoryId: payload.boundPoiRefs?.[0]?.categoryId,
+                    }
+                  : node,
+              );
+              setStationCoordinateTargetId(null);
+              setStatus('');
+              publishToastRequested({ message: '已更新新站草稿，保存线路后生效。', tone: 'info' });
+              return null;
+            }
             setStationDialogBusy(true);
             try {
               const response = await fetch(
@@ -2402,11 +2842,13 @@ export function AdminTransitLineMapEditor({
                 return result.message ?? '站点坐标保存失败。';
               }
               applyRevision(result);
+              if (stationCoordinateTargetStation.createdPoiId) void refreshPois();
               updateNode(stationCoordinateTargetNode.id, (node) =>
                 node.kind === 'station'
                   ? {
                       ...node,
                       coordinate: [payload.x, payload.z],
+                      operationStatus: payload.operationStatus,
                       boundPoiRefs: payload.boundPoiRefs,
                       boundPoiMarkerId: payload.boundPoiMarkerId,
                       boundPoiLabel: payload.boundPoiLabel,
@@ -2415,7 +2857,8 @@ export function AdminTransitLineMapEditor({
                   : node,
               );
               setStationCoordinateTargetId(null);
-              setStatus('站点坐标与 POI 绑定已保存。');
+              setStatus('');
+              publishToastRequested({ message: '站点坐标与 POI 绑定已保存。', tone: 'success' });
               return null;
             } finally {
               setStationDialogBusy(false);
@@ -2428,7 +2871,7 @@ export function AdminTransitLineMapEditor({
         <TransitStationDetailDialog
           detail={stationDetailTarget}
           isBusy={stationDialogBusy}
-          mapMarkers={data.markers}
+          mapMarkers={markers}
           revision={data.revision}
           stationSourceId={stationDetailTargetNode.stationSourceId}
           onClose={() => setStationDetailTargetId(null)}
@@ -2446,7 +2889,7 @@ export function AdminTransitLineMapEditor({
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     ...patch,
-                    lineSourceId: normalizedLineSourceId,
+                    lineSourceId: currentLineId,
                     stationSourceId: stationDetailTargetNode.stationSourceId,
                   }),
                 },
@@ -2457,7 +2900,8 @@ export function AdminTransitLineMapEditor({
               }
               applyRevision(result);
               setStationDetailTargetId(null);
-              setStatus('站内设施已保存。');
+              setStatus('');
+              publishToastRequested({ message: '站内设施已保存。', tone: 'success' });
               return null;
             } finally {
               setStationDialogBusy(false);
@@ -2469,12 +2913,33 @@ export function AdminTransitLineMapEditor({
   );
 }
 
+function getEditorRouteWarning(
+  route: VisualRouteResolution,
+  nodes: EditorNode[],
+  entrances: ReadonlyMap<number, [number, number]>,
+  graph: VisualRoadGraph | undefined,
+): string {
+  if (!route.unresolvedSegmentCount) return '';
+  if (!graph) return '路网不可用，请检查道路数据或切换为折线。';
+  const label = (i: number) => {
+    const node = nodes[i];
+    const name =
+      node?.kind === 'station' ? node.name || `第 ${i + 1} 个节点` : `途径点（节点 ${i + 1}）`;
+    return entrances.has(i) ? `${name}的出入口` : name;
+  };
+  if (route.missingAccessIndices.length) {
+    const names = route.missingAccessIndices.slice(0, 3).map(label).join('、');
+    return `${names}${route.missingAccessIndices.length > 3 ? '等' : ''}在 ${maxRoadAccessDistance} 格内没有可通行的道路。请检查坐标、出入口绑定或补绘道路。红色虚线仅供定位，不能保存。`;
+  }
+  const i = route.segments.findIndex((part) => !part.resolved);
+  return `${label(i)} → ${label(i + 1)} 道路不连通，请检查单行方向、路口或调整途径点。红色虚线不能保存。`;
+}
+
 function insertEditorNode(
   nodes: EditorNode[],
   node: EditorNode,
   mode: InsertionMode,
-  routeMode: 'road' | 'straight',
-  roadGraph: VisualRoadGraph | undefined,
+  resolveRoute: (nodes: EditorNode[]) => VisualRouteResolution,
 ): EditorNode[] {
   if (mode === 'prepend') {
     return [node, ...nodes];
@@ -2487,26 +2952,13 @@ function insertEditorNode(
   let selectedLength = Number.POSITIVE_INFINITY;
   for (let index = 0; index <= nodes.length; index += 1) {
     const candidate = [...nodes.slice(0, index), node, ...nodes.slice(index)];
-    const length = getEditorNodeSequenceLength(candidate, routeMode, roadGraph);
+    const length = getCoordinateChainLength(resolveRoute(candidate).coordinates);
     if (length < selectedLength) {
       selectedIndex = index;
       selectedLength = length;
     }
   }
   return [...nodes.slice(0, selectedIndex), node, ...nodes.slice(selectedIndex)];
-}
-
-function getEditorNodeSequenceLength(
-  nodes: EditorNode[],
-  routeMode: 'road' | 'straight',
-  roadGraph: VisualRoadGraph | undefined,
-): number {
-  const coordinates = nodes.flatMap((node) => (node.coordinate ? [node.coordinate] : []));
-  const resolvedCoordinates = resolveVisualRouteCoordinates(coordinates, routeMode, roadGraph);
-  return resolvedCoordinates.slice(1).reduce((total, coordinate, index) => {
-    const previous = resolvedCoordinates[index];
-    return previous ? total + coordinateDistance(previous, coordinate) : total;
-  }, 0);
 }
 
 function findNearestEditorNodeScreenIndex(
@@ -2817,7 +3269,7 @@ function mergeStationBoundPoiRef(
 function buildEditorSegmentPaths(
   nodes: EditorNode[],
   routeMode: 'road' | 'straight',
-  graph: VisualRoadGraph | undefined,
+  route: VisualRouteResolution,
   operationStatusByKey: Record<
     string,
     NonNullable<TransitLineSegmentPathSnapshot['operationStatus']>
@@ -2835,14 +3287,16 @@ function buildEditorSegmentPaths(
     const segmentNodes = nodes.slice(startIndex, endIndex + 1);
     const from = segmentNodes[0];
     const to = segmentNodes.at(-1);
-    const coordinates = segmentNodes.flatMap((node) => (node.coordinate ? [node.coordinate] : []));
-    if (from?.kind !== 'station' || to?.kind !== 'station' || coordinates.length < 2) {
+    if (from?.kind !== 'station' || to?.kind !== 'station') {
       continue;
     }
-    const resolved = resolveVisualRouteCoordinates(coordinates, routeMode, graph);
+    const parts = route.segments.slice(startIndex, endIndex);
+    const resolved = parts.flatMap((part, i) => (i ? part.coordinates.slice(1) : part.coordinates));
     const authoredWaypointByCoordinate = new Map(
-      segmentNodes.flatMap((node) =>
-        node.kind === 'waypoint' ? [[coordinateKey(node.coordinate), node] as const] : [],
+      segmentNodes.flatMap((node, i) =>
+        node.kind === 'waypoint'
+          ? [[coordinateKey(parts[i]?.coordinates[0] ?? node.coordinate), node] as const]
+          : [],
       ),
     );
     const waypoints = limitPathCoordinates(resolved.slice(1, -1), 256).map(([x, z]) => {
@@ -3033,12 +3487,11 @@ function findStationBoundToMarker(
   stations: TransitStation[],
   marker: MapMarkerSnapshot['markers'][number],
 ): TransitStation | undefined {
-  const normalizedLabel = normalizeText(marker.label);
+  // 同名不代表同站，只有精确绑定时才自动复用。
   return stations.find(
     (station) =>
       station.boundPoiMarkerId === marker.id ||
-      station.boundPoiRefs?.some((ref) => ref.markerId === marker.id) ||
-      normalizeText(station.name) === normalizedLabel,
+      station.boundPoiRefs?.some((ref) => ref.markerId === marker.id),
   );
 }
 

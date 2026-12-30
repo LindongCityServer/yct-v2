@@ -34,6 +34,10 @@ export const IIIA_BASE_RATINGS = [
 export type IiiaBaseRating = (typeof IIIA_BASE_RATINGS)[number];
 export type IiiaRating = IiiaBaseRating | `${IiiaBaseRating}*`;
 
+/** IIIA 1.1 的六档配色级别（0–5），对应规范页的 c0–c5。 */
+export const IIIA_LEVELS = [0, 1, 2, 3, 4, 5] as const;
+export type IiiaLevel = (typeof IIIA_LEVELS)[number];
+
 export const IIIA_RATINGS: readonly IiiaRating[] = IIIA_BASE_RATINGS.flatMap((rating) => [
   rating,
   `${rating}*` as IiiaRating,
@@ -77,6 +81,17 @@ export function normalizeIiiaRating(value: unknown): IiiaRating | undefined {
 
 export function getIiiaBaseRating(rating: IiiaRating): IiiaBaseRating {
   return (rating.endsWith('*') ? rating.slice(0, -1) : rating) as IiiaBaseRating;
+}
+
+/**
+ * 标签的配色级别，与 IIIA 规范页一致：
+ * - 一位档直接取该数字；
+ * - 两位档取「主旨思路 / 实现过程」中较高的一维（max）；
+ * - 星号只表示 AI 主题，不影响级别。
+ */
+export function getIiiaLevel(rating: IiiaRating): IiiaLevel {
+  const digits = getIiiaBaseRating(rating).slice(4);
+  return Math.max(...Array.from(digits, (digit) => Number(digit))) as IiiaLevel;
 }
 
 export function isIiiaAiTheme(rating: IiiaRating | undefined): boolean {

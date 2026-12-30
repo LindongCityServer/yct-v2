@@ -10,6 +10,7 @@ import type {
 } from '@yct/contracts';
 import { useEffect, useMemo, useState } from 'react';
 import { appPath } from '../lib/app-paths';
+import { publishToastRequested } from '../lib/client-toast-events';
 import {
   addOperatingDays,
   buildOperatingDayPreview,
@@ -51,7 +52,6 @@ export function AdminTripOperatingCalendarEditor({
   const [snapshots, setSnapshots] = useState<HolidayCalendarYearSnapshot[]>([]);
   const [calendarStates, setCalendarStates] = useState<HolidayCalendarYearState[]>([]);
   const [refreshingYear, setRefreshingYear] = useState<number | null>(null);
-  const [calendarMessage, setCalendarMessage] = useState('');
   const [today] = useState(() => toShanghaiDateString());
 
   useEffect(() => {
@@ -104,7 +104,6 @@ export function AdminTripOperatingCalendarEditor({
 
   const refreshCalendar = async (year: number) => {
     setRefreshingYear(year);
-    setCalendarMessage('');
     try {
       const response = await fetch(appPath('/api/admin/travel/holiday-calendars'), {
         method: 'POST',
@@ -113,10 +112,13 @@ export function AdminTripOperatingCalendarEditor({
         body: JSON.stringify({ year }),
       });
       const payload = (await response.json()) as {
+        message?: string;
         result?: { message?: string };
         years?: HolidayCalendarYearState[];
       };
-      setCalendarMessage(payload.result?.message ?? '刷新完成。');
+      if (!response.ok) {
+        throw new Error(payload.result?.message ?? payload.message ?? `${year} 年日历刷新失败。`);
+      }
       if (payload.years) {
         setCalendarStates((current) =>
           current.map((state) => payload.years?.find((item) => item.year === state.year) ?? state),
@@ -131,8 +133,15 @@ export function AdminTripOperatingCalendarEditor({
         };
         setSnapshots(listPayload.snapshots ?? []);
       }
+      publishToastRequested({
+        message: payload.result?.message ?? `${year} 年日历刷新完成。`,
+        tone: 'success',
+      });
     } catch (error) {
-      setCalendarMessage(error instanceof Error ? error.message : '刷新失败。');
+      publishToastRequested({
+        message: error instanceof Error ? error.message : '刷新失败。',
+        tone: 'error',
+      });
     } finally {
       setRefreshingYear(null);
     }
@@ -438,7 +447,8 @@ export function AdminTripOperatingCalendarEditor({
                 : '未收录（相关日期判定为未知）'}
               <button
                 type="button"
-                disabled={refreshingYear === year}
+                disabled={refreshingYear !== null}
+                aria-busy={refreshingYear === year || undefined}
                 onClick={() => void refreshCalendar(year)}
               >
                 {refreshingYear === year ? '刷新中…' : '刷新'}
@@ -447,7 +457,6 @@ export function AdminTripOperatingCalendarEditor({
           );
         })}
       </div>
-      {calendarMessage ? <p className="muted">{calendarMessage}</p> : null}
     </fieldset>
   );
 }

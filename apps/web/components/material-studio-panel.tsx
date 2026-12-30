@@ -568,10 +568,13 @@ export function MaterialStudioPanel({
   } | null>(null);
   const [workspaceBlockMessage, setWorkspaceBlockMessage] = useState('');
   const [isResolvingSource, setIsResolvingSource] = useState(false);
-  const [isBusy, setIsBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'preview' | 'submit' | 'download' | null>(null);
+  const [exportingDraftId, setExportingDraftId] = useState<string | null>(null);
   /** 工作台初始数据（模板 / 车站 / 线路）加载中：此时控件不可用属于「加载中」而非「彻底不可用」。 */
   const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(true);
   const [isPreviewRendering, setIsPreviewRendering] = useState(false);
+  // 实时预览会在编辑过程中自动刷新，不应锁住正在输入的表单。
+  const isBusy = busyAction !== null;
   const [transitNetworkSource, setTransitNetworkSource] = useState<'server' | 'rmp'>('rmp');
   // RMP 项目来源：示例线网 vs 用户导入，线路选项按它区分。
   const [transitProjectOrigin, setTransitProjectOrigin] =
@@ -4371,7 +4374,7 @@ export function MaterialStudioPanel({
       // 窄屏 / 工作台没有常驻预览区：先打开弹窗承载加载动画，拿到结果后再替换为图片。
       setIsPreviewDialogOpen(true);
     }
-    setIsBusy(true);
+    setBusyAction('preview');
     setIsPreviewRendering(true);
     try {
       const response = await fetchWatermarkedPreview();
@@ -4388,7 +4391,7 @@ export function MaterialStudioPanel({
       if (remainingMs > 0) {
         await new Promise((resolve) => window.setTimeout(resolve, remainingMs));
       }
-      setIsBusy(false);
+      setBusyAction(null);
       setIsPreviewRendering(false);
       if (!succeeded) {
         setIsPreviewDialogOpen(false);
@@ -4404,7 +4407,7 @@ export function MaterialStudioPanel({
     if (!requireOnline()) {
       return;
     }
-    setIsBusy(true);
+    setBusyAction('submit');
     try {
       const localServerDraftId = localDraftRef.current?.serverDraftId;
       let created: MaterialDraft & { message?: string };
@@ -4468,15 +4471,16 @@ export function MaterialStudioPanel({
     } catch {
       blockAction(t('materialStudio.submitNetworkError'));
     } finally {
-      setIsBusy(false);
+      setBusyAction(null);
     }
   };
 
-  const exportDraft = async (draft: MaterialDraft) => {
+  const exportDraft = async (draft: MaterialDraft, fromHistory = false) => {
     if (!requireOnline()) {
       return;
     }
-    setIsBusy(true);
+    setBusyAction('download');
+    if (fromHistory) setExportingDraftId(draft.id);
     trackAnalyticsEvent('material.export.started', {
       template_id: draft.templateId,
       source_kind: 'draft',
@@ -4510,7 +4514,8 @@ export function MaterialStudioPanel({
       }
       blockAction(t('materialStudio.downloadNetworkError'));
     } finally {
-      setIsBusy(false);
+      setExportingDraftId(null);
+      setBusyAction(null);
     }
   };
 
@@ -4522,7 +4527,7 @@ export function MaterialStudioPanel({
       blockAction(t('materialStudio.downloadFailed'));
       return;
     }
-    setIsBusy(true);
+    setBusyAction('download');
     trackAnalyticsEvent('material.export.started', {
       template_id: selected.id,
       source_kind: 'manual',
@@ -4564,7 +4569,7 @@ export function MaterialStudioPanel({
       }
       blockAction(t('materialStudio.downloadNetworkError'));
     } finally {
-      setIsBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -4574,13 +4579,13 @@ export function MaterialStudioPanel({
       return;
     }
     if (!existingDraft) {
-      setIsBusy(true);
+      setBusyAction('download');
       try {
         await downloadWatermarkedPreview();
       } catch {
         blockAction(t('materialStudio.downloadPreviewNetworkError'));
       } finally {
-        setIsBusy(false);
+        setBusyAction(null);
       }
       return;
     }
@@ -4601,7 +4606,7 @@ export function MaterialStudioPanel({
       blockAction(t('materialStudio.selectTemplateAndMode', { mode: linkedDataModeLabel }));
       return;
     }
-    setIsBusy(true);
+    setBusyAction('download');
     try {
       const response = await fetch(appPath('/api/materials/exports'), {
         method: 'POST',
@@ -4638,7 +4643,7 @@ export function MaterialStudioPanel({
     } catch {
       blockAction(t('materialStudio.downloadNetworkError'));
     } finally {
-      setIsBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -4771,12 +4776,18 @@ export function MaterialStudioPanel({
       transitNetworkSource,
       hasPreview: workspace ? Boolean(localPreview.svg) : Boolean(previewUrl),
       isBusy,
+      busyAction:
+        busyAction === 'preview' || exportingDraftId ? undefined : (busyAction ?? undefined),
+      sharing: isSharing,
       canExportProject: isMetroWayfinding && mode === 'manual',
       canDownloadWatermarkFree,
     });
   }, [
     canDownloadWatermarkFree,
     isBusy,
+    busyAction,
+    exportingDraftId,
+    isSharing,
     isMetroWayfinding,
     localPreview.svg,
     mode,
@@ -4954,8 +4965,9 @@ export function MaterialStudioPanel({
                         <button
                           type="button"
                           className="is-primary"
-                          onClick={() => void exportDraft(draft)}
+                          onClick={() => void exportDraft(draft, true)}
                           disabled={isBusy}
+                          aria-busy={exportingDraftId === draft.id || undefined}
                           title={t('materialStudio.download')}
                         >
                           <span className="material-symbols-outlined" aria-hidden="true">
@@ -5507,6 +5519,7 @@ export function MaterialStudioPanel({
             label={t('materialStudio.syncLocalDraft')}
             title={t('materialStudio.syncLocalDraft')}
             onClick={() => void syncLocalDraft()}
+            loading={isSyncingLocalDraft}
             disabled={
               !localDraft || !isOnline || isBusy || isSyncingLocalDraft || mode !== 'manual'
             }
@@ -5896,7 +5909,8 @@ export function MaterialStudioPanel({
             variant="secondary"
             icon="download_done"
             className="material-source-apply"
-            disabled={isBusy || isResolvingSource || !selected}
+            loading={isResolvingSource}
+            disabled={isBusy || !selected}
             onClick={() => void applyResolvedSourceValues()}
           >
             {isResolvingSource ? '正在套用…' : '套用位置信息'}

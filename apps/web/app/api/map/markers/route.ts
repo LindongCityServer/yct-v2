@@ -45,9 +45,12 @@ import type {
 
 const providerMarkerSnapshotCache = createTimedCache<MapMarkerSnapshot>(60 * 1000);
 
-export async function GET() {
+export async function GET(request?: Request) {
+  // 编辑器只用地点、车站和道路；不能让精简响应覆盖对外发布的完整快照。
+  const editorView = !!request && new URL(request.url).searchParams.get('view') === 'editor';
   const config = readRuntimeConfig();
   const iconBaseUrl = config.unminedMapBaseUrl;
+  const staticMarkers = readStaticMarkerSnapshot(config).catch(() => null);
   const [
     categories,
     publishedPoiSubmissions,
@@ -59,15 +62,16 @@ export async function GET() {
   ] = await Promise.all([
     readPoiCategories().catch(() => []),
     listPublishedPublicPoiSubmissions(),
-    readTransitLinePoiMarkers().catch(() => []),
-    readTransitOverview().catch(() => null),
+    editorView ? [] : readTransitLinePoiMarkers().catch(() => []),
+    editorView ? null : readTransitOverview().catch(() => null),
     listEntityTranslations(),
-    readMapSpatialProfile(),
+    editorView ? null : readMapSpatialProfile(),
     readPublishedTransitEntitySnapshot(),
   ]);
 
   try {
-    const staticSnapshot = await readStaticMarkerSnapshot(config);
+    const staticSnapshot = await staticMarkers;
+    if (!staticSnapshot) throw new Error('静态地图标记暂不可用。');
     // 先应用单点覆盖，再按覆盖后的名称重建道路点组；最后再应用点组覆盖。
     // 这样旧点被改名后仍能进入原点组，不会重新以独立 POI 出现。
     const staticSnapshotWithPointOverrides = await applyLegacyMapMarkerOverrides(staticSnapshot, {
@@ -81,6 +85,16 @@ export async function GET() {
       mergeLocalMapMarkers(staticSnapshotWithOverrides, publishedPoiSubmissions, categories, []),
       publishedTransitSnapshot,
     );
+    if (editorView || !mapSpatialProfile) {
+      return NextResponse.json({
+        meta: createApiMeta('ready', '编辑器地点与道路数据。'),
+        snapshot: applyMapMarkerTranslations(
+          enrichMapMarkerPlaceRelations(normalizeMarkerSnapshotText(routingMarkerSnapshot)),
+          entityTranslations,
+        ),
+        iconBaseUrl,
+      });
+    }
     const resolvedTransitLineMarkers = resolveTransitLineMarkerCoordinates(
       transitLinePoiMarkers,
       transitOverview,
@@ -150,8 +164,8 @@ export async function GET() {
         snapshot: localSnapshot,
         iconBaseUrl,
       };
-      await writePublicMapMarkerSnapshot(response).catch(() => undefined);
-      return NextResponse.json(response);
+      if (!editorView) await writePublicMapMarkerSnapshot(response).catch(() => undefined);
+      return NextResponse.json({ ...response, partial: true });
     }
 
     return NextResponse.json(
@@ -429,26 +443,28 @@ function resolveTransitLineMarkerSegments(
   travelMode: 'bus' | 'coach',
 ): ResolvedTransitLineSegment[] {
   const segments: ResolvedTransitLineSegment[] = [];
+  const resolution = resolveVisualRoute(
+    collected.coordinates,
+    routeMode,
+    roadGraph,
+    travelMode,
+    collected.entrances,
+  );
   for (let index = 1; index < collected.stationPositions.length; index += 1) {
     const from = collected.stationPositions[index - 1];
     const to = collected.stationPositions[index];
     if (!from || !to) {
       continue;
     }
-    const controlCoordinates = dedupeConsecutiveCoordinates(
-      collected.coordinates.slice(from.index, to.index + 1),
-    );
-    if (controlCoordinates.length < 2) {
-      continue;
-    }
-    const resolution = resolveVisualRoute(controlCoordinates, routeMode, roadGraph, travelMode);
-    if (resolution.coordinates.length < 2) {
+    const parts = resolution.segments.slice(from.index, to.index);
+    const coordinates = dedupeConsecutiveCoordinates(parts.flatMap((part) => part.coordinates));
+    if (coordinates.length < 2) {
       continue;
     }
     segments.push({
-      coordinates: resolution.coordinates,
+      coordinates,
       operationStatus: getTransitSegmentOperationStatus(line, from.stop, to.stop),
-      unresolvedSegmentCount: resolution.unresolvedSegmentCount,
+      unresolvedSegmentCount: parts.filter((part) => !part.resolved).length,
     });
   }
   if (segments.length > 0) {
@@ -456,12 +472,6 @@ function resolveTransitLineMarkerSegments(
   }
 
   // 站点坐标缺失时退化为整条线路一次性投影，至少保证线路连续可见。
-  const resolution = resolveVisualRoute(
-    dedupeConsecutiveCoordinates(collected.coordinates),
-    routeMode,
-    roadGraph,
-    travelMode,
-  );
   return resolution.coordinates.length < 2
     ? []
     : [

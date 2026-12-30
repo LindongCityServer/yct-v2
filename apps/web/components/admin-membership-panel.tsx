@@ -4,6 +4,7 @@ import type { YctAdminMembership, YctAdminRole, YctUserLink } from '@yct/contrac
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { appPath } from '../lib/app-paths';
 import { publishAdminDataChanged } from '../lib/client-admin-data-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 import { AdminRefreshButton } from './admin-refresh-button';
 
 interface AdminMembershipDirectory {
@@ -16,7 +17,7 @@ export function AdminMembershipPanel() {
   const [directory, setDirectory] = useState<AdminMembershipDirectory | null>(null);
   const [query, setQuery] = useState('');
   const [statusText, setStatusText] = useState('正在读取管理员成员');
-  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [updates, setUpdates] = useState<{ userId: string; action: 'role' | 'status' }[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -60,9 +61,9 @@ export function AdminMembershipPanel() {
     user: YctUserLink,
     role: YctAdminRole,
     status: YctAdminMembership['status'],
+    action: 'role' | 'status',
   ) => {
-    setBusyUserId(user.ldpassUserId);
-    setStatusText(`正在更新 ${user.usernameSnapshot} 的权限`);
+    setUpdates((current) => [...current, { userId: user.ldpassUserId, action }]);
     try {
       const response = await fetch(appPath('/api/admin/memberships'), {
         method: 'PATCH',
@@ -71,7 +72,7 @@ export function AdminMembershipPanel() {
       });
       const data = (await response.json()) as YctAdminMembership & { message?: string };
       if (!response.ok) {
-        setStatusText(data.message ?? '管理员权限更新失败');
+        publishToastRequested({ message: data.message ?? '管理员权限更新失败', tone: 'error' });
         return;
       }
       setDirectory((current) =>
@@ -84,20 +85,22 @@ export function AdminMembershipPanel() {
             }
           : current,
       );
-      setStatusText(
-        data.status === 'active'
-          ? `已授予 ${user.usernameSnapshot} ${formatRole(data.role)}权限`
-          : `已停用 ${user.usernameSnapshot} 的本地管理员权限`,
-      );
+      publishToastRequested({
+        message:
+          data.status === 'active'
+            ? `已授予 ${user.usernameSnapshot} ${formatRole(data.role)}权限`
+            : `已停用 ${user.usernameSnapshot} 的本地管理员权限`,
+        tone: 'success',
+      });
       publishAdminDataChanged({
         resource: 'membership',
         reason: 'record_updated',
         occurredAt: new Date().toISOString(),
       });
     } catch {
-      setStatusText('管理员权限更新失败');
+      publishToastRequested({ message: '管理员权限更新失败', tone: 'error' });
     } finally {
-      setBusyUserId(null);
+      setUpdates((current) => current.filter((item) => item.userId !== user.ldpassUserId));
     }
   };
 
@@ -113,10 +116,10 @@ export function AdminMembershipPanel() {
         </div>
         <div className="admin-content-actions">
           <span className="muted" role="status">
-            {statusText}
+            {updates.length ? `正在更新 ${updates.length} 位用户的权限` : statusText}
           </span>
           <AdminRefreshButton
-            disabled={busyUserId !== null}
+            disabled={updates.length > 0}
             label="刷新成员"
             onRefresh={load}
             resource="membership"
@@ -140,7 +143,9 @@ export function AdminMembershipPanel() {
             {filteredUsers.map((user) => {
               const membership = membershipByUserId.get(user.ldpassUserId);
               const role = membership?.role ?? 'admin';
-              const isBusy = busyUserId === user.ldpassUserId;
+              const activeAction = updates.find(
+                (item) => item.userId === user.ldpassUserId,
+              )?.action;
               return (
                 <div className="admin-membership-row" key={user.id}>
                   <div className="admin-membership-identity">
@@ -152,13 +157,15 @@ export function AdminMembershipPanel() {
                   </div>
                   <select
                     aria-label={`${user.usernameSnapshot} 的管理员角色`}
-                    disabled={isBusy}
+                    disabled={!!activeAction}
+                    aria-busy={activeAction === 'role'}
                     value={role}
                     onChange={(event) =>
                       void updateMembership(
                         user,
                         event.currentTarget.value as YctAdminRole,
                         membership?.status ?? 'active',
+                        'role',
                       )
                     }
                   >
@@ -168,12 +175,14 @@ export function AdminMembershipPanel() {
                   <button
                     className={membership?.status === 'active' ? 'is-danger' : 'is-primary'}
                     type="button"
-                    disabled={isBusy}
+                    disabled={!!activeAction}
+                    aria-busy={activeAction === 'status'}
                     onClick={() =>
                       void updateMembership(
                         user,
                         role,
                         membership?.status === 'active' ? 'suspended' : 'active',
+                        'status',
                       )
                     }
                   >

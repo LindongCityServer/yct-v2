@@ -32,6 +32,7 @@ export async function POST(
     actorId: admin.ldpassUserId,
     mode: parsed.data.mode,
     scheduledAt: parsed.data.scheduledAt,
+    showEarlyEntry: parsed.data.showEarlyEntry,
   });
 
   if (!result.ok) {

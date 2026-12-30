@@ -12,13 +12,17 @@ export function EditorToolbarActionButton({ item }: Readonly<{ item: EditorToolb
       aria-label={item.label}
       aria-pressed={item.active}
       className={item.active ? 'is-active' : ''}
-      disabled={item.disabled}
+      disabled={item.disabled || item.busy}
+      aria-busy={item.busy || undefined}
       title={item.label}
       type="button"
       onClick={item.onClick}
     >
-      <span className="material-symbols-outlined" aria-hidden="true">
-        {item.icon}
+      <span
+        className={`material-symbols-outlined${item.busy ? ' busy-state-indicator' : ''}`}
+        aria-hidden="true"
+      >
+        {item.busy ? 'progress_activity' : item.icon}
       </span>
       {item.badgeIcon ? (
         <span className="editor-toolbar-action-badge material-symbols-outlined" aria-hidden="true">

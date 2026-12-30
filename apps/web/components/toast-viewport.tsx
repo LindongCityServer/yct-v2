@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   subscribeToastRequested,
   type ClientToastRequestedPayload,
@@ -52,20 +52,24 @@ export function ToastViewport() {
     [],
   );
 
-  const dismiss = (id: string) => {
+  // 后续操作追加提示时，不重置已有提示的消失计时。
+  const dismiss = useCallback((id: string) => {
     setItems((current) => current.filter((item) => item.id !== id));
-  };
+  }, []);
 
   return (
     <div className="app-toast-viewport">
       {items.map((item) => (
-        <ToastItem item={item} key={item.id} onDismiss={() => dismiss(item.id)} />
+        <ToastItem item={item} key={item.id} onDismiss={dismiss} />
       ))}
     </div>
   );
 }
 
-function ToastItem({ item, onDismiss }: Readonly<{ item: ToastItemState; onDismiss: () => void }>) {
+function ToastItem({
+  item,
+  onDismiss,
+}: Readonly<{ item: ToastItemState; onDismiss: (id: string) => void }>) {
   const { t } = useI18n();
   const [paused, setPaused] = useState(false);
 
@@ -73,9 +77,9 @@ function ToastItem({ item, onDismiss }: Readonly<{ item: ToastItemState; onDismi
     if (paused || item.durationMs === 0) {
       return;
     }
-    const timer = window.setTimeout(onDismiss, item.durationMs);
+    const timer = window.setTimeout(() => onDismiss(item.id), item.durationMs);
     return () => window.clearTimeout(timer);
-  }, [item.durationMs, onDismiss, paused]);
+  }, [item.id, item.durationMs, onDismiss, paused]);
 
   const isAssertive = item.tone === 'error';
   return (
@@ -97,7 +101,7 @@ function ToastItem({ item, onDismiss }: Readonly<{ item: ToastItemState; onDismi
         type="button"
         aria-label={t('toast.close')}
         title={t('toast.close')}
-        onClick={onDismiss}
+        onClick={() => onDismiss(item.id)}
       >
         <span className="material-symbols-outlined" aria-hidden="true">
           close

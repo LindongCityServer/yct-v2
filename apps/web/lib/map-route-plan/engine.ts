@@ -12,6 +12,13 @@ import { quoteTaxiFare, quoteTransitRouteFare } from '@yct/domain';
 import { collectMapRoadConnectionProjections } from '../map-road-geometry';
 import { getCoordinateChainDistance, getCoordinateDistance, squaredDistance } from '../map-spatial';
 import {
+  buildBusEntranceIndex,
+  findBusEntrance,
+  getBusStopBindingIds,
+  type BusEntranceIndex,
+} from '../transit-bus-entrance';
+import { maxRoadAccessDistance } from '../transit-line-visual-routing';
+import {
   getAvailableTransitLineDirections,
   getTransitLineDirectionOverride,
   isTransitLineDirectionIncluded,
@@ -4201,11 +4208,36 @@ export function dedupeConsecutiveCoordinates(
 
 export interface TransitRouteStop {
   center: [number, number];
+  /** 仅用于沿路公交的车行轨迹；站点展示和步行接驳仍使用 center。 */
+  busEntrance?: [number, number];
   index: number;
   /** 原始方向站序（含未解析出 marker 的站），用于正确计算站数与区间状态。 */
   sourceIndex?: number;
   marker: PointMarker;
   stop: TransitLineStopForMap;
+}
+
+/** 线路详情和路线规划共用同一方向的站点及出入口绑定。 */
+export function resolveTransitRouteStop(
+  stop: TransitLineStopForMap,
+  direction: TransitLineTravelDirection,
+  marker: PointMarker | undefined,
+  pointMarkers: PointMarker[],
+  entrances?: BusEntranceIndex,
+): Omit<TransitRouteStop, 'index'> | undefined {
+  const ids = entrances ? getBusStopBindingIds(stop, direction) : [];
+  // 仅显式绑定出入口、没有单独公交站 POI 时，也不能跳过该站。
+  const station =
+    marker ??
+    (entrances && ids.length > 0
+      ? pointMarkers.find((point) => ids.includes(point.id) && entrances.has(point.id))
+      : undefined);
+  if (!station) return undefined;
+  const center = station.geometry.coordinates;
+  const busEntrance = entrances
+    ? findBusEntrance(entrances, ids.length ? ids : [station.id], center)
+    : undefined;
+  return { center, marker: station, stop, busEntrance };
 }
 
 export interface TransitSegmentRouteMeasurement {
@@ -4257,6 +4289,7 @@ function buildTransitRoutePlanOptions(input: {
 }): RoutePlanOption[] {
   const profileByMode = new Map(input.modeProfiles.map((profile) => [profile.mode, profile]));
   const stationMarkerIndex = buildTransitStationMarkerIndex(input.pointMarkers);
+  const entrances = input.enabledModes.bus ? buildBusEntranceIndex(input.pointMarkers) : undefined;
   const lineCandidates: TransitLineDirectionCandidate[] = [];
   const railFareDistanceGraph = buildRailFareDistanceGraph(
     input.transitLines,
@@ -4286,8 +4319,14 @@ function buildTransitRoutePlanOptions(input: {
               input.pointMarkers,
               mode.mode,
             );
-            const center = marker ? getMarkerCenter(marker) : undefined;
-            return marker && center ? { center, marker, sourceIndex, stop } : undefined;
+            const resolved = resolveTransitRouteStop(
+              stop,
+              direction,
+              marker,
+              input.pointMarkers,
+              line.mode === 'bus' && line.routeMode !== 'straight' ? entrances : undefined,
+            );
+            return resolved ? { ...resolved, sourceIndex } : undefined;
           })
           .filter((stop): stop is Omit<TransitRouteStop, 'index'> => Boolean(stop))
           .map((stop, index): TransitRouteStop => ({ ...stop, index }));
@@ -5884,10 +5923,13 @@ export function buildTransitSegmentRoute(
     }
 
     const configuredSegment = getConfiguredTransitSegment(line, previous, current, direction);
+    const useEntrances = mode === 'bus' && line.routeMode !== 'straight';
+    const startEntrance = useEntrances ? previous.busEntrance : undefined;
+    const endEntrance = useEntrances ? current.busEntrance : undefined;
     const controlCoordinates = [
-      previous.center,
+      startEntrance ?? previous.center,
       ...(configuredSegment?.waypoints ?? []),
-      current.center,
+      endEntrance ?? current.center,
     ];
     const shouldFollowRoad =
       shouldUseRoadGraphForTransitMode(mode) ||
@@ -5928,10 +5970,19 @@ export function buildTransitSegmentRoute(
       continue;
     }
     const segmentCoordinates = roadResolution?.coordinates ?? controlCoordinates;
+    // 保留出入口原点并计入里程；下一段的来车方向仍只从道路本身推导。
+    const entranceDistance =
+      (startEntrance ? getCoordinateDistance(startEntrance, segmentCoordinates[0]!) : 0) +
+      (endEntrance ? getCoordinateDistance(endEntrance, segmentCoordinates.at(-1)!) : 0);
+    if (startEntrance) appendRouteSegmentCoordinates(coordinates, [startEntrance]);
     appendRouteSegmentCoordinates(coordinates, segmentCoordinates);
-    distance += roadResolution?.distance ?? getCoordinateChainDistance(segmentCoordinates);
+    if (endEntrance) appendRouteSegmentCoordinates(coordinates, [endEntrance]);
+    const segmentDistance =
+      (roadResolution?.distance ?? getCoordinateChainDistance(segmentCoordinates)) +
+      entranceDistance;
+    distance += segmentDistance;
     measurements.push({
-      distance: roadResolution?.distance ?? getCoordinateChainDistance(segmentCoordinates),
+      distance: segmentDistance,
       junctionCount: roadResolution?.junctionCount ?? 0,
       travelMinutes: configuredSegment?.travelMinutes,
     });
@@ -5983,13 +6034,18 @@ function resolveTransitRoadControlPoints(input: {
       continue;
     }
     const accessOptions: RoadRouteAccessOptions = {};
-    if (index === 1 && input.markerRoadAccessIndex) {
+    // 站中心的缓存投影不适用于出入口，改用出入口坐标寻路。
+    if (index === 1 && input.markerRoadAccessIndex && !input.previous.busEntrance) {
       accessOptions.originAccessCandidates = getIndexedMarkerRoadAccessCandidates(
         input.markerRoadAccessIndex,
         input.previous.marker.id,
       );
     }
-    if (index === input.controlCoordinates.length - 1 && input.markerRoadAccessIndex) {
+    if (
+      index === input.controlCoordinates.length - 1 &&
+      input.markerRoadAccessIndex &&
+      !input.current.busEntrance
+    ) {
       accessOptions.destinationAccessCandidates = getIndexedMarkerRoadAccessCandidates(
         input.markerRoadAccessIndex,
         input.current.marker.id,
@@ -6358,14 +6414,21 @@ export function findRoadRouteBetweenCoordinates(
     return cachedRoute ?? undefined;
   }
 
-  const originAccessCandidates =
+  let originAccessCandidates =
     accessOptions?.originAccessCandidates !== undefined
       ? accessOptions.originAccessCandidates
       : findRoadAccessCandidates(origin, destination, graph, routeCache, 12, travelMode);
-  const destinationAccessCandidates =
+  let destinationAccessCandidates =
     accessOptions?.destinationAccessCandidates !== undefined
       ? accessOptions.destinationAccessCandidates
       : findRoadAccessCandidates(destination, origin, graph, routeCache, 12, travelMode);
+  // 通用 POI 索引会保留全局最近路供步行等接驳；公交与客运只接受沿路半径内的投影。
+  if (travelMode === 'bus' || travelMode === 'coach') {
+    const nearby = (candidate: RoadAccessCandidate) =>
+      candidate.distanceToPoint <= maxRoadAccessDistance;
+    originAccessCandidates = originAccessCandidates.filter(nearby);
+    destinationAccessCandidates = destinationAccessCandidates.filter(nearby);
+  }
   if (originAccessCandidates.length === 0 || destinationAccessCandidates.length === 0) {
     routeCache?.roadRouteByPair.set(routeCacheKey, null);
     return undefined;

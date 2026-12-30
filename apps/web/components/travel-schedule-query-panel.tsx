@@ -2,6 +2,7 @@
 
 import { trackAnalyticsEvent } from '../lib/analytics/client';
 import { requestConfirmation } from '../lib/client-dialog-events';
+import { publishToastRequested } from '../lib/client-toast-events';
 
 import type {
   ApiListResponse,
@@ -119,7 +120,7 @@ export function TravelScheduleQueryPanel({
   const [journeyPlan, setJourneyPlan] = useState<TravelJourneyPlanResult | null>(null);
   const [journeyStatusText, setJourneyStatusText] = useState('');
   const [journeyBusy, setJourneyBusy] = useState(false);
-  const [journeyOrderBusy, setJourneyOrderBusy] = useState(false);
+  const [orderingJourneyId, setOrderingJourneyId] = useState<string | null>(null);
   const requestedHolidayYears = useRef(new Set<number>());
 
   // 用户切到服务端未预载的年份时，只请求本站接口；第三方节假日源仍由服务端访问。
@@ -405,8 +406,7 @@ export function TravelScheduleQueryPanel({
       setJourneyStatusText(t('travelSchedule.journey.segmentUnavailable'));
       return;
     }
-    setJourneyOrderBusy(true);
-    setJourneyStatusText(t('travelSchedule.journey.holding'));
+    setOrderingJourneyId(journey.journeyId);
     trackAnalyticsEvent('ticket.order.started', {
       leg_count: journey.legs.length,
       passenger_count: 1,
@@ -444,20 +444,22 @@ export function TravelScheduleQueryPanel({
       }
       reported = true;
       trackAnalyticsEvent('ticket.order.succeeded', { order_count: data.item.orders.length });
-      setJourneyStatusText(
-        t('travelSchedule.journey.orderCreated', { count: data.item.orders.length }),
-      );
+      publishToastRequested({
+        tone: 'success',
+        message: t('travelSchedule.journey.orderCreated', { count: data.item.orders.length }),
+      });
       await refreshTicketOrders();
       notifyTicketOrderStateChanged();
     } catch (error) {
       if (!reported) {
         trackAnalyticsEvent('ticket.order.failed', { reason: 'exception' });
       }
-      setJourneyStatusText(
-        error instanceof Error ? error.message : t('travelSchedule.journey.orderFailed'),
-      );
+      publishToastRequested({
+        tone: 'error',
+        message: error instanceof Error ? error.message : t('travelSchedule.journey.orderFailed'),
+      });
     } finally {
-      setJourneyOrderBusy(false);
+      setOrderingJourneyId(null);
     }
   };
 
@@ -601,7 +603,7 @@ export function TravelScheduleQueryPanel({
             <Button
               variant="primary"
               icon="route"
-              disabled={journeyBusy}
+              loading={journeyBusy}
               onClick={() => void planJourneys()}
             >
               <span>
@@ -617,7 +619,7 @@ export function TravelScheduleQueryPanel({
 
       {journeyPlan ? (
         <ScheduleJourneyPlanPanel
-          busy={journeyOrderBusy}
+          orderingJourneyId={orderingJourneyId}
           plan={journeyPlan}
           onCreateOrder={(journey) => void createJourneyOrder(journey)}
         />
@@ -774,11 +776,11 @@ function normalizeScheduleGroupValue(value: string): string {
 }
 
 function ScheduleJourneyPlanPanel({
-  busy,
+  orderingJourneyId,
   plan,
   onCreateOrder,
 }: Readonly<{
-  busy: boolean;
+  orderingJourneyId: string | null;
   plan: TravelJourneyPlanResult;
   onCreateOrder: (journey: TravelJourneyOption) => void;
 }>) {
@@ -859,11 +861,14 @@ function ScheduleJourneyPlanPanel({
                 <Button
                   variant="primary"
                   icon="confirmation_number"
-                  disabled={busy || journey.ticketingStatus !== 'order_available'}
+                  loading={orderingJourneyId === journey.journeyId}
+                  disabled={
+                    orderingJourneyId !== null || journey.ticketingStatus !== 'order_available'
+                  }
                   onClick={() => onCreateOrder(journey)}
                 >
                   <span>
-                    {busy
+                    {orderingJourneyId === journey.journeyId
                       ? t('travelSchedule.journey.locking')
                       : t('travelSchedule.journey.bookJoint', { count: journey.legs.length })}
                   </span>

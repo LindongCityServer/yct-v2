@@ -19,6 +19,8 @@ export interface StoredContentMetadata {
   coverImageUrl?: string;
   expiresAt?: ISODateTimeString;
   relatedPoiMarkerIds?: string[];
+  /** 定时发布时，在到达发布时间前公开一个只含倒计时的安全入口。 */
+  showEarlyEntry?: boolean;
 }
 
 export interface StoredContentPublishSnapshot {
@@ -74,15 +76,40 @@ export async function listContentRecords(): Promise<StoredContentRecord[]> {
 export async function listPublishedContentRecords(): Promise<StoredContentRecord[]> {
   const records = await listContentRecords();
   const now = Date.now();
-  return records.filter((record) => {
-    if (record.revision.status !== 'published') {
-      return false;
-    }
+  return records.filter((record) => isPublicPublishedContentRecord(record, now));
+}
 
-    const publishedAt = record.revision.publishedAt ?? record.updatedAt;
-    const publishedTime = new Date(publishedAt).getTime();
-    return Number.isNaN(publishedTime) || publishedTime <= now;
-  });
+/** 当前已到发布时间、可以公开展示的本地内容。 */
+export function isPublicPublishedContentRecord(
+  record: StoredContentRecord,
+  now = Date.now(),
+): boolean {
+  if (record.revision.status !== 'published') {
+    return false;
+  }
+
+  const publishedTime = resolvePublishedContentTime(record);
+  // 历史数据可能没有合法发布时间；沿用原有行为，仅隐藏可判定的未来内容。
+  return publishedTime === undefined || publishedTime <= now;
+}
+
+/** 尚未到发布时间，但已开启“提前显示入口”的定时内容。 */
+export function isEarlyEntryPublishedContentRecord(
+  record: StoredContentRecord,
+  now = Date.now(),
+): boolean {
+  if (record.revision.status !== 'published' || record.metadata.showEarlyEntry !== true) {
+    return false;
+  }
+
+  const publishedTime = resolvePublishedContentTime(record);
+  return publishedTime !== undefined && publishedTime > now;
+}
+
+function resolvePublishedContentTime(record: StoredContentRecord): number | undefined {
+  const publishedAt = record.revision.publishedAt ?? record.updatedAt;
+  const publishedTime = new Date(publishedAt).getTime();
+  return Number.isNaN(publishedTime) ? undefined : publishedTime;
 }
 
 export async function findContentRecord(
