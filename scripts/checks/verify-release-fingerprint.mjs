@@ -48,21 +48,34 @@ export function decideFingerprintGate({ stored, actual, releaseNotesChanged, for
   return { status: 'ok', detail: '源码指纹与当前工作区一致。' };
 }
 
+const PULL_REQUEST_EVENTS = new Set(['pull_request', 'pull_request_target']);
+
 /**
- * 决定比对基线。push 到 main 时 GITHUB_BASE_REF 为空，必须用 `github.event.before`
- * （本次推送前的提交）作为基线；全零 before 表示新分支，按强制校验处理。
+ * 决定比对基线。
+ *
+ * push 到 main 时 GITHUB_BASE_REF 为空，必须用 `github.event.before`（本次推送前的提交）
+ * 作为基线；全零 before 表示新分支，按强制校验处理。
+ *
+ * pull_request 绝不能沿用 `github.event.before`：#169 里它是该 PR 上一次推送的 head，
+ * rebase / force-push 之后与新 head 的 merge-base 会退回到旧 main，三点 diff 于是把
+ * main 上别人的 release-notes.json 改动（#171）也算成「本 PR 改了发布清单」，接着拿
+ * 已发布版本的指纹去校验，必然误报。PR 一律以 base 分支的 origin 引用为基线，三点 diff
+ * 只保留本 PR 相对 merge-base 引入的改动（PR 落后于 main 时同样成立）。
+ *
  * 纯函数，便于单测。
  */
-export function pickBaseRef({ explicit, pushBefore, pullBase }) {
+export function pickBaseRef({ explicit, eventName = '', pushBefore, pullBase }) {
   if (explicit) {
     return { base: explicit, forced: false };
   }
-  const before = String(pushBefore ?? '').trim();
-  if (before && !/^0+$/u.test(before)) {
-    return { base: before, forced: false };
-  }
-  if (before) {
-    return { base: null, forced: true };
+  if (!PULL_REQUEST_EVENTS.has(eventName)) {
+    const before = String(pushBefore ?? '').trim();
+    if (before && !/^0+$/u.test(before)) {
+      return { base: before, forced: false };
+    }
+    if (before) {
+      return { base: null, forced: true };
+    }
   }
   if (pullBase) {
     return { base: `origin/${pullBase}`, forced: false };
@@ -70,12 +83,22 @@ export function pickBaseRef({ explicit, pushBefore, pullBase }) {
   return { base: 'origin/main', forced: false };
 }
 
-function runGit(args) {
+function runGit(args, cwd = REPO_ROOT) {
   return execFileSync('git', args, {
-    cwd: REPO_ROOT,
+    cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
+}
+
+/**
+ * 判断 `base...HEAD` 区间是否触及发布清单。三点 diff 的对比端是 merge-base，
+ * 因此基线必须是「目标分支的引用」而不是 PR 上一次的 head，否则会把目标分支
+ * 自己的发布清单改动算进来（见 pickBaseRef 注释）。cwd 便于单测用临时仓库验证。
+ */
+export function hasReleaseNotesChanges({ base, cwd = REPO_ROOT, head = 'HEAD' }) {
+  return runGit(['diff', '--name-only', `${base}...${head}`, '--', RELEASE_NOTES_REPO_PATH], cwd)
+    .length > 0;
 }
 
 function main(argv) {
@@ -122,6 +145,7 @@ function main(argv) {
   if (!force) {
     const picked = pickBaseRef({
       explicit: base,
+      eventName: process.env.GITHUB_EVENT_NAME,
       pushBefore: process.env.RELEASE_GATE_BASE,
       pullBase: process.env.GITHUB_BASE_REF,
     });
@@ -130,9 +154,7 @@ function main(argv) {
     } else {
       const candidate = picked.base;
       try {
-        releaseNotesChanged =
-          runGit(['diff', '--name-only', `${candidate}...HEAD`, '--', RELEASE_NOTES_REPO_PATH])
-            .length > 0;
+        releaseNotesChanged = hasReleaseNotesChanges({ base: candidate });
         baseLabel = candidate;
       } catch {
         console.error(`✖ 无法与基线 ${candidate} 比较：本地没有该引用。`);
