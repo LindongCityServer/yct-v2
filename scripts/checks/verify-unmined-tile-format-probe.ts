@@ -204,6 +204,23 @@ test('较新瓦片代理跟随 fresh origin properties imageFormat，不使用�
   }
 });
 
+test('缺图时渐变图层收到错误，原有代理调用方仍收到透明占位图', async () => {
+  scenario('empty-tile', 'png', []);
+  process.env.YCT_TILE_FRESH_HTTP_TEMPLATE = `${baseUrlOf('empty-tile')}/tiles/zoom.{z}/{xd}/{yd}/tile.{x}.{y}.png`;
+  try {
+    const url = 'http://127.0.0.1/api/map/tile-proxy?source=fresh-http&z=0&x=0&y=0';
+    const response = await tileProxyGet(new NextRequest(`${url}&empty=error`));
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('x-yct-tile-empty'), 'not-found');
+    assert.equal(await response.text(), '');
+    const legacy = await tileProxyGet(new NextRequest(url));
+    assert.equal(legacy.status, 200);
+    assert.match(legacy.headers.get('content-type') ?? '', /image\/svg/);
+  } finally {
+    delete process.env.YCT_TILE_FRESH_HTTP_TEMPLATE;
+  }
+});
+
 test('properties 5xx + webp 瓦片存在：仍探测为 webp，tile-proxy 不请求 jpeg', async () => {
   scenario('probe-properties-500', null, ['webp'], { propertiesStatus: 500 });
 

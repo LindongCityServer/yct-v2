@@ -6,6 +6,17 @@ import * as THREE from 'three';
 import { useI18n } from '../lib/client-i18n';
 import { isLdBuildBot } from '../lib/player-identity';
 import { createMapPlayerDirectionLayer } from '../lib/map-player-direction-layer';
+import {
+  buildTransitionTileUrl,
+  prefersReducedTileMotion,
+  removeLeavingTile,
+  setTilePhase,
+  tileFadeMs,
+  tileReadyPhase,
+  updateTileStack,
+  type MapTile,
+  type TileStack,
+} from '../lib/map-tile-transition';
 import { smartQaFilledPaths } from '../lib/smart-qa-paths';
 import {
   buildMap3DShapes,
@@ -839,15 +850,6 @@ function isDarkTheme(): boolean {
     (root.dataset.colorScheme !== 'light' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches)
   );
-}
-
-function buildTileUrl(template: string, zoom: number, tileX: number, tileZ: number): string {
-  return template
-    .replaceAll('{z}', String(zoom))
-    .replaceAll('{xd}', String(Math.floor(tileX / 10)))
-    .replaceAll('{yd}', String(Math.floor(tileZ / 10)))
-    .replaceAll('{x}', String(tileX))
-    .replaceAll('{y}', String(tileZ));
 }
 
 /** 兼容旧数据：道路既可能是 LineString，也可能是散点 MultiPoint（需按最近邻排序）。 */
@@ -1805,11 +1807,12 @@ export function Map3DView({
     );
     basePlane.rotation.x = -Math.PI / 2;
     basePlane.position.y = -0.4;
+    basePlane.renderOrder = -500;
     scene.add(basePlane);
 
     const textureLoader = new THREE.TextureLoader();
     textureLoader.setCrossOrigin('anonymous');
-    const tileTextureCache = new Map<string, THREE.Texture | null>();
+    const tileTextureCache = new Map<string, THREE.Texture>();
 
     /**
      * 瓦片贴图烘焙：部分瓦片源（如「较新瓦片」）是带透明通道的图，2D 地图里透明区域会露出
@@ -2133,6 +2136,156 @@ export function Map3DView({
 
     let lastTileKey = '';
     let lastTileRefresh = 0;
+    let groundTemplate = '';
+    let tileStack: TileStack = { current: [], backdrop: [], departing: [] };
+    const tileMeshes = new Map<MapTile, THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>>();
+    const fadingTiles = new Map<MapTile, { from: number; to: number; startedAt: number }>();
+    const loadingTiles = new Set<string>();
+    let tilesDisposed = false;
+
+    const resetGround = () => {
+      disposeGroup(groundGroup);
+      groundTemplate = '';
+      lastTileKey = '';
+      tileStack = { current: [], backdrop: [], departing: [] };
+      tileMeshes.clear();
+      fadingTiles.clear();
+    };
+
+    const syncTileMeshes = () => {
+      const retained = new Set<MapTile>();
+      // 淡出层、旧图层、当前层依次垫高；仍走不透明物体队列，避免盖住半透明楼体。
+      let order = -1;
+      let zoom: number | undefined;
+      let layerIndex: number | undefined;
+      const layers = [tileStack.departing, tileStack.backdrop, tileStack.current];
+      for (let index = layers.length - 1; index >= 0; index -= 1) {
+        for (const { tile } of [...layers[index]].reverse()) {
+          if (tile.zoom !== zoom || layerIndex !== index) {
+            order -= 1;
+            zoom = tile.zoom;
+            layerIndex = index;
+          }
+          retained.add(tile);
+          const mesh = tileMeshes.get(tile);
+          if (mesh) {
+            mesh.renderOrder = order;
+            // 同一平面的不同三角剖分会产生深度误差，只有最前面的当前层写深度。
+            mesh.material.depthWrite = index === layers.length - 1;
+          }
+        }
+      }
+      for (const [tile, mesh] of tileMeshes) {
+        if (retained.has(tile)) continue;
+        groundGroup.remove(mesh);
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+        tileMeshes.delete(tile);
+        fadingTiles.delete(tile);
+      }
+    };
+
+    const startTileFade = (
+      tile: MapTile,
+      material: THREE.MeshBasicMaterial,
+      from: number,
+      to: number,
+    ) => {
+      // 贴图已预先合成地面底色；只对整张图做 Normal 混合，旧图权重自然反向变化。
+      const needsProgram = material.blending !== THREE.CustomBlending;
+      material.blending = THREE.CustomBlending;
+      material.blendSrc = THREE.SrcAlphaFactor;
+      material.blendDst = THREE.OneMinusSrcAlphaFactor;
+      material.blendSrcAlpha = THREE.OneFactor;
+      material.opacity = from;
+      if (needsProgram) material.needsUpdate = true;
+      fadingTiles.set(tile, { from, to, startedAt: performance.now() });
+    };
+
+    const showTile = (tile: MapTile, texture: THREE.Texture) => {
+      const phase = tileReadyPhase(prefersReducedTileMotion());
+      tileStack = setTilePhase(tileStack, tile, phase);
+      const size = tileSize / 2 ** tile.zoom;
+      const material = new THREE.MeshBasicMaterial({ map: texture });
+      if (phase === 'fading') {
+        startTileFade(tile, material, 0, 1);
+      }
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set((tile.x + 0.5) * size, 0, (tile.z + 0.5) * size);
+      tileMeshes.set(tile, mesh);
+      groundGroup.add(mesh);
+    };
+
+    const advanceTileFades = (now: number) => {
+      let completed = false;
+      for (const [tile, fade] of fadingTiles) {
+        const mesh = tileMeshes.get(tile);
+        if (!mesh) {
+          fadingTiles.delete(tile);
+          continue;
+        }
+        const material = mesh.material;
+        const t = Math.max(0, Math.min(1, (now - fade.startedAt) / tileFadeMs));
+        const eased = t * t * (3 - 2 * t);
+        material.opacity = fade.from + (fade.to - fade.from) * eased;
+        if (t < 1) continue;
+        fadingTiles.delete(tile);
+        if (fade.to === 0) {
+          material.opacity = 0;
+          tileStack = removeLeavingTile(tileStack, tile);
+        } else {
+          material.opacity = 1;
+          material.blending = THREE.NormalBlending;
+          material.needsUpdate = true;
+          tileStack = setTilePhase(tileStack, tile, 'visible');
+        }
+        completed = true;
+      }
+      if (completed) syncTileMeshes();
+    };
+
+    const loadTile = (tile: MapTile) => {
+      const { url } = tile;
+      const cached = tileTextureCache.get(url);
+      if (cached) {
+        showTile(tile, cached);
+        return;
+      }
+      if (loadingTiles.has(url)) return;
+      loadingTiles.add(url);
+      textureLoader.load(
+        url,
+        (texture) => {
+          loadingTiles.delete(url);
+          if (tilesDisposed) {
+            texture.dispose();
+            return;
+          }
+          const baked = bakeTileTexture(texture.image as CanvasImageSource);
+          const tileTexture = baked ?? texture;
+          if (baked) texture.dispose();
+          tileTexture.colorSpace = THREE.SRGBColorSpace;
+          tileTexture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+          tileTextureCache.set(url, tileTexture);
+          for (const target of tileStack.current) {
+            if (target.phase !== 'pending' || target.tile.url !== url) continue;
+            showTile(target.tile, tileTexture);
+          }
+          syncTileMeshes();
+        },
+        undefined,
+        () => {
+          loadingTiles.delete(url);
+          // 不把临时错误永久写入纹理缓存；离开并再次进入该区域时可重试。
+          for (const target of tileStack.current) {
+            if (target.tile.url === url)
+              tileStack = setTilePhase(tileStack, target.tile, 'missing');
+          }
+        },
+      );
+    };
+
     /** 俯仰角越小，视线越贴地，需要向地平线方向多铺几圈瓦片。 */
     const getHorizonFactor = (): number => {
       const pitchRadians = (pitchRef.current * Math.PI) / 180;
@@ -2140,6 +2293,10 @@ export function Map3DView({
     };
     const refreshTiles = (force = false) => {
       const template = tileTemplateRef.current;
+      if (template !== groundTemplate || (force && !template)) {
+        resetGround();
+        groundTemplate = template;
+      }
       if (!template) return;
       const now = performance.now();
       if (!force && now - lastTileRefresh < 220) return;
@@ -2175,63 +2332,53 @@ export function Map3DView({
       lastTileKey = key;
       lastTileRefresh = now;
 
-      disposeGroup(groundGroup);
-
+      const tiles: MapTile[] = [];
       for (let tileX = startX; tileX < startX + countX; tileX += 1) {
         for (let tileZ = startZ; tileZ < startZ + countZ; tileZ += 1) {
-          const url = buildTileUrl(template, tileZoom, tileX, tileZ);
-          const geometry = new THREE.PlaneGeometry(worldTileSize, worldTileSize);
-          // 地面必须走不透明通道：透明瓦片会和半透明楼体抢排序，导致楼体被盖住。
-          const material = new THREE.MeshBasicMaterial({ depthWrite: true });
-          const mesh = new THREE.Mesh(geometry, material);
-          mesh.rotation.x = -Math.PI / 2;
-          mesh.position.set(
-            tileX * worldTileSize + worldTileSize / 2,
-            0,
-            tileZ * worldTileSize + worldTileSize / 2,
-          );
-          mesh.renderOrder = 0;
-          mesh.visible = false;
-          groundGroup.add(mesh);
-
-          const cached = tileTextureCache.get(url);
-          if (cached !== undefined) {
-            if (cached) {
-              material.map = cached;
-              material.needsUpdate = true;
-              mesh.visible = true;
-            }
-            continue;
-          }
-          textureLoader.load(
+          const url = buildTransitionTileUrl(template, tileZoom, tileX, tileZ);
+          tiles.push({
+            id: `${tileZoom}:${tileX}:${tileZ}`,
             url,
-            (texture) => {
-              // 先把可能带透明通道的瓦片合成到地面底色上，再上传（见 bakeTileTexture），
-              // 避免透明像素在 3D 地图里被当成黑色不透明像素、或半透明边缘发黑。
-              const baked = bakeTileTexture(texture.image as CanvasImageSource);
-              const tileTexture = baked ?? texture;
-              if (baked) texture.dispose();
-              tileTexture.colorSpace = THREE.SRGBColorSpace;
-              tileTexture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-              tileTextureCache.set(url, tileTexture);
-              if (mesh.parent) {
-                material.map = tileTexture;
-                material.needsUpdate = true;
-                mesh.visible = true;
-              }
-            },
-            undefined,
-            () => {
-              tileTextureCache.set(url, null);
-            },
-          );
+            zoom: tileZoom,
+            x: tileX,
+            z: tileZ,
+          });
         }
       }
+      const reducedMotion = prefersReducedTileMotion();
+      tileStack = updateTileStack(tileStack, tiles, reducedMotion);
+      for (const { tile, phase } of tileStack.current) {
+        if (phase === 'pending') {
+          loadTile(tile);
+        } else if (phase === 'fading') {
+          const fade = fadingTiles.get(tile);
+          if (fade?.to === 1) continue;
+          const mesh = tileMeshes.get(tile);
+          if (mesh) {
+            // 淡出途中重新进入：从当前不透明度接着淡入；已显示的反向缓存从透明开始。
+            startTileFade(tile, mesh.material, fade ? mesh.material.opacity : 0, 1);
+          } else {
+            // 正常反向缩放会保留旧网格；若网格已释放则重新走纹理缓存创建，禁止直接硬切。
+            tileStack = setTilePhase(tileStack, tile, 'pending');
+            loadTile(tile);
+          }
+        }
+      }
+      for (const { tile, phase } of tileStack.departing) {
+        if (phase !== 'leaving') continue;
+        const mesh = tileMeshes.get(tile);
+        if (!mesh) continue;
+        const fade = fadingTiles.get(tile);
+        if (fade?.to === 0) continue;
+        // 可见瓦片移出视野时从完全不透明淡出；正在淡入的瓦片则从当前不透明度接管。
+        startTileFade(tile, mesh.material, mesh.material.opacity, 0);
+      }
+      syncTileMeshes();
     };
 
     // 路网/交通模式：纯色底 + 区域染色，与 2D 地图的道路模式观感对齐。
     const buildRoadGround = () => {
-      disposeGroup(groundGroup);
+      resetGround();
       // 2D 平视模式：建筑体块拍平后也要画出轮廓色块（3D 模式下由体块负责）。
       const includeBuildings = flatMode;
       const buildingColor = new THREE.Color(isDarkTheme() ? '#394447' : '#cdd6d9');
@@ -6852,6 +6999,21 @@ export function Map3DView({
           volumes: volumeGroup.children.length,
           labels: labelGroup.children.length,
         }),
+        getTileTransitionDebug: () => ({
+          current: tileStack.current.map(({ tile, phase }) => ({ id: tile.id, phase })),
+          backdrop: tileStack.backdrop.map(({ tile, phase }) => ({ id: tile.id, phase })),
+          departing: tileStack.departing.map(({ tile, phase }) => ({ id: tile.id, phase })),
+          fading: [...fadingTiles].map(([tile, fade]) => {
+            const material = tileMeshes.get(tile)?.material;
+            return {
+              id: tile.id,
+              direction: fade.to === 0 ? 'out' : 'in',
+              opacity: material?.opacity ?? null,
+              blending: material?.blending ?? null,
+              depthWrite: material?.depthWrite ?? null,
+            };
+          }),
+        }),
         /** 开发调试：页面侧悬停是否传到 3D 场景（prop ref / 场景内部 hover 状态）。 */
         getHoverDebug: () => ({
           fromPage: hoveredMarkerIdRef.current,
@@ -7036,7 +7198,10 @@ export function Map3DView({
         const signature = `${resolveThemedSkyPhase(resolveSkyPhase(), isDarkTheme())}|${isDarkTheme()}`;
         if (signature !== lastSkySignature) applySky();
       }
-      if (browseModeRef.current === 'satellite') refreshTiles();
+      if (browseModeRef.current === 'satellite') {
+        refreshTiles();
+        advanceTileFades(now);
+      }
       refreshLabels();
       updateLabels(dt);
       renderer.render(scene, camera);
@@ -7061,9 +7226,10 @@ export function Map3DView({
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('auxclick', onAuxClick);
       canvas.removeEventListener('contextmenu', onContextMenu);
-      for (const texture of tileTextureCache.values()) texture?.dispose();
+      tilesDisposed = true;
+      for (const texture of tileTextureCache.values()) texture.dispose();
       tileTextureCache.clear();
-      disposeGroup(groundGroup);
+      resetGround();
       disposeGroup(lineGroup);
       disposeGroup(routeGroup);
       disposeGroup(routeTurnGroup);

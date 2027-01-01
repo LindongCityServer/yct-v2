@@ -47,6 +47,17 @@ import { SmartQaGlyph } from './smart-qa-icon';
 import { MOBILE_NAV_MEDIA_QUERY, SINGLE_COLUMN_MEDIA_QUERY } from '../lib/breakpoints';
 import { buildMapShareDescription, buildShareImagePreviewSrc } from '../lib/map-share-card';
 import {
+  buildTransitionTileUrl,
+  prefersReducedTileMotion,
+  removeLeavingTile,
+  setTilePhase,
+  tileFadeMs,
+  tileReadyPhase,
+  updateTileStack,
+  type MapTile,
+  type TileStack,
+} from '../lib/map-tile-transition';
+import {
   buildMapHistoryShareUrl,
   buildMapHistoryTileCacheKey,
   buildMapHistoryTileProxyTemplate,
@@ -328,17 +339,10 @@ interface TapState {
   markerId?: string;
 }
 
-interface VisibleTile {
-  id: string;
-  url: string;
-  left: number;
-  top: number;
-  displaySize: number;
-}
-
 interface TileLayer {
-  zoom: number;
-  tiles: VisibleTile[];
+  tiles: MapTile[];
+  view: MapView;
+  size: ViewportSize;
 }
 
 interface UnminedMapPropertiesSnapshot {
@@ -994,9 +998,7 @@ export function MapStage() {
   const [historyVersionId, setHistoryVersionId] = useState<string | null>(null);
   const [historyNotice, setHistoryNotice] = useState<MapHistoryNotice | null>(null);
   const [historyShareStatus, setHistoryShareStatus] = useState('');
-  const [historyTileStatuses, setHistoryTileStatuses] = useState<
-    Record<string, 'loaded' | 'missing'>
-  >({});
+  const [historyTileSummary, setHistoryTileSummary] = useState({ pending: 0, missing: 0 });
   const historyMissingToastKeyRef = useRef('');
   const [historyOverlaysFromCurrentData, setHistoryOverlaysFromCurrentData] = useState(false);
   const historyInitializedRef = useRef(false);
@@ -1950,7 +1952,7 @@ export function MapStage() {
     setHistoryNotice(null);
     setHistoryShareStatus('');
     setHistoryOverlaysFromCurrentData(false);
-    setHistoryTileStatuses({});
+    setHistoryTileSummary({ pending: 0, missing: 0 });
     const preferences = historyLayerPreferenceRef.current;
     if (preferences) {
       setBrowseMode(preferences.browseMode);
@@ -1961,12 +1963,6 @@ export function MapStage() {
     }
     applyMapHistoryUrl(null, mapViewRef.current);
   }, [applyMapHistoryUrl]);
-
-  const handleHistoryTileStatus = useCallback((tileId: string, status: 'loaded' | 'missing') => {
-    setHistoryTileStatuses((current) =>
-      current[tileId] === status ? current : { ...current, [tileId]: status },
-    );
-  }, []);
 
   const selectHistoryVersion = useCallback(
     (versionId: string | null) => {
@@ -2004,7 +2000,7 @@ export function MapStage() {
       setPlayersVisible(false);
       setLinearFeaturesVisible(false);
       setMapView(clamped.view);
-      setHistoryTileStatuses({});
+      setHistoryTileSummary({ pending: 0, missing: 0 });
       applyMapHistoryUrl(version.id, clamped.view);
     },
     [
@@ -2025,7 +2021,7 @@ export function MapStage() {
       setHistoryNotice(null);
       setHistoryShareStatus('');
       setHistoryOverlaysFromCurrentData(false);
-      setHistoryTileStatuses({});
+      setHistoryTileSummary({ pending: 0, missing: 0 });
       const preferences = historyLayerPreferenceRef.current;
       if (preferences) {
         setMarkersVisible(preferences.markersVisible);
@@ -2185,9 +2181,6 @@ export function MapStage() {
     return () => window.removeEventListener('keydown', handleHistoryKeyDown, true);
   }, [activeHistoryVersion, historyVersions, selectHistoryVersion]);
 
-  useEffect(() => {
-    setHistoryTileStatuses({});
-  }, [activeHistoryVersion?.id, activeTileZoom]);
   const localizedStaticRoutingMarkerSnapshot = useMemo(
     () =>
       (markerResponse?.snapshot.markers ?? [])
@@ -4123,7 +4116,8 @@ export function MapStage() {
     () =>
       tilesVisible && tileTemplate
         ? {
-            zoom: activeTileZoom,
+            view: mapView,
+            size: viewportSize,
             tiles: buildVisibleTiles(
               mapView,
               viewportSize,
@@ -4147,29 +4141,8 @@ export function MapStage() {
       viewportSize,
     ],
   );
-  const historyTileSummary = useMemo(() => {
-    if (!activeHistoryVersion || !visibleTiles) {
-      return null;
-    }
-    let loaded = 0;
-    let missing = 0;
-    for (const tile of visibleTiles.tiles) {
-      const status = historyTileStatuses[tile.id];
-      if (status === 'loaded') {
-        loaded += 1;
-      } else if (status === 'missing') {
-        missing += 1;
-      }
-    }
-    return {
-      total: visibleTiles.tiles.length,
-      loaded,
-      missing,
-      pending: visibleTiles.tiles.length - loaded - missing,
-    };
-  }, [activeHistoryVersion, historyTileStatuses, visibleTiles]);
   useEffect(() => {
-    if (!activeHistoryVersion || !historyTileSummary || historyTileSummary.missing <= 0) {
+    if (!activeHistoryVersion || historyTileSummary.missing <= 0) {
       historyMissingToastKeyRef.current = '';
       return undefined;
     }
@@ -6882,9 +6855,9 @@ export function MapStage() {
             <TileLayerView
               layer={visibleTiles}
               className="unmined-tile-layer"
-              key={`tile-${visibleTiles.zoom}-${activeHistoryVersion?.id ?? 'current'}`}
+              key={tileTemplate}
               historyVersionId={activeHistoryVersion?.id}
-              onTileStatus={handleHistoryTileStatus}
+              onHistorySummary={setHistoryTileSummary}
             />
           </div>
         ) : null}
@@ -6942,7 +6915,7 @@ export function MapStage() {
                     })
                   : t('map.source.unavailable')}
             </MapHudChip>
-            {activeHistoryVersion && historyTileSummary && historyTileSummary.pending > 0 ? (
+            {activeHistoryVersion && historyTileSummary.pending > 0 ? (
               <MapHudChip
                 variant="source"
                 role="status"
@@ -8920,99 +8893,118 @@ function getMapHistoryNoticeText(
   });
 }
 
+function useReducedTileMotion(): boolean {
+  const [reducedMotion, setReducedMotion] = useState(false);
+  useEffect(() => {
+    const update = () => setReducedMotion(prefersReducedTileMotion());
+    update();
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const observer = new MutationObserver(update);
+    media.addEventListener('change', update);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-motion'],
+    });
+    return () => {
+      media.removeEventListener('change', update);
+      observer.disconnect();
+    };
+  }, []);
+  return reducedMotion;
+}
+
 function TileLayerView({
   layer,
   className,
   historyVersionId,
-  onTileStatus,
+  onHistorySummary,
 }: Readonly<{
   layer: TileLayer;
   className: string;
   historyVersionId?: string | null;
-  onTileStatus?: (tileId: string, status: 'loaded' | 'missing') => void;
+  onHistorySummary: (summary: { pending: number; missing: number }) => void;
 }>) {
+  const { tiles, view, size } = layer;
+  const reducedMotion = useReducedTileMotion();
+  const [stack, setStack] = useState<TileStack>(() =>
+    updateTileStack({ current: [], backdrop: [], departing: [] }, tiles),
+  );
+  // 只在网格变化时更新栈；平移与连续缩放时，所有层都按本帧视角投影。
+  if (
+    tiles.length !== stack.current.length ||
+    tiles.some((tile, i) => tile.id !== stack.current[i].tile.id)
+  ) {
+    setStack(updateTileStack(stack, tiles, reducedMotion));
+  }
+  // 只统计目标层，反向缩放时复用中的图片不会再次触发 load。
+  useEffect(() => {
+    if (!historyVersionId) return;
+    onHistorySummary({
+      pending: stack.current.filter(({ phase }) => phase === 'pending').length,
+      missing: stack.current.filter(({ phase }) => phase === 'missing').length,
+    });
+  }, [historyVersionId, onHistorySummary, stack.current]);
+  const viewScale = getScale(view.zoom);
   return (
     <div className={className}>
-      {layer.tiles.map((tile) => {
+      {[...stack.departing, ...stack.backdrop, ...stack.current].map(({ tile, phase }) => {
+        const displaySize = (tileSize * viewScale) / getScale(tile.zoom);
+        const animated = phase === 'fading' || phase === 'leaving';
         const style = {
-          '--tile-left': `${tile.left}px`,
-          '--tile-top': `${tile.top}px`,
-          '--tile-display-size': `${tile.displaySize}px`,
+          '--tile-left': `${size.width / 2 + tile.x * displaySize - view.centerX * viewScale}px`,
+          '--tile-top': `${size.height / 2 + tile.z * displaySize - view.centerZ * viewScale}px`,
+          '--tile-display-size': `${displaySize}px`,
+          visibility: phase === 'pending' ? 'hidden' : undefined,
+          animationDuration: animated ? `${tileFadeMs}ms` : undefined,
         } as CSSProperties;
 
-        if (historyVersionId) {
-          return (
-            <HistoryTileView
+        if (phase === 'missing') {
+          return historyVersionId ? (
+            <span
+              className="unmined-tile is-history-missing"
               key={tile.id}
-              tile={tile}
               style={style}
-              versionId={historyVersionId}
-              onStatus={onTileStatus}
+              data-history-version={historyVersionId}
+              data-history-tile-state="missing"
+              aria-hidden="true"
             />
-          );
+          ) : null;
         }
 
         return (
           <img
-            className="unmined-tile"
+            className={
+              phase === 'fading'
+                ? 'unmined-tile is-fading'
+                : phase === 'leaving'
+                  ? 'unmined-tile is-leaving'
+                  : 'unmined-tile'
+            }
             src={tile.url}
             alt=""
             draggable={false}
             key={tile.id}
             style={style}
+            data-history-version={historyVersionId}
+            data-history-tile-state={
+              historyVersionId ? (phase === 'pending' ? 'pending' : 'loaded') : undefined
+            }
+            onLoad={() => {
+              const motionReduced = prefersReducedTileMotion();
+              setStack((prev) => setTilePhase(prev, tile, tileReadyPhase(motionReduced)));
+            }}
+            onError={() => setStack((prev) => setTilePhase(prev, tile, 'missing'))}
+            onAnimationEnd={(event) => {
+              if (event.animationName === 'map-tile-fade-out') {
+                setStack((prev) => removeLeavingTile(prev, tile));
+              } else if (event.animationName === 'map-tile-fade-in') {
+                setStack((prev) => setTilePhase(prev, tile, 'visible'));
+              }
+            }}
           />
         );
       })}
     </div>
-  );
-}
-
-/**
- * 历史瓦片单独渲染：请求失败时显示缺图占位并上报，绝不换用当前瓦片。
- */
-function HistoryTileView({
-  tile,
-  style,
-  versionId,
-  onStatus,
-}: Readonly<{
-  tile: VisibleTile;
-  style: CSSProperties;
-  versionId: string;
-  onStatus?: (tileId: string, status: 'loaded' | 'missing') => void;
-}>) {
-  const [status, setStatus] = useState<'pending' | 'loaded' | 'missing'>('pending');
-
-  if (status === 'missing') {
-    return (
-      <span
-        className="unmined-tile is-history-missing"
-        style={style}
-        data-history-version={versionId}
-        data-history-tile-state="missing"
-        aria-hidden="true"
-      />
-    );
-  }
-
-  return (
-    <img
-      className="unmined-tile"
-      src={tile.url}
-      alt=""
-      draggable={false}
-      style={style}
-      data-history-version={versionId}
-      data-history-tile-state={status}
-      onLoad={() => {
-        setStatus('loaded');
-        onStatus?.(tile.id, 'loaded');
-      }}
-      onError={() => {
-        setStatus('missing');
-        onStatus?.(tile.id, 'missing');
-      }}
-    />
   );
 }
 
@@ -13251,7 +13243,7 @@ function buildVisibleTiles(
   tileTemplate: string,
   regionIndex: UnminedRegionIndex | undefined,
   options?: { tileZoom?: number; versionId?: string; coverage?: MapTileCoverage },
-): VisibleTile[] {
+): MapTile[] {
   if (size.width <= 0 || size.height <= 0) {
     return [];
   }
@@ -13259,7 +13251,6 @@ function buildVisibleTiles(
   const viewScale = getScale(view.zoom);
   const tileZoom = options?.tileZoom ?? getTileZoom(view.zoom);
   const tileScale = getScale(tileZoom);
-  const tileDisplaySize = tileSize * (viewScale / tileScale);
   const worldMinX = view.centerX - size.width / (2 * viewScale);
   const worldMaxX = view.centerX + size.width / (2 * viewScale);
   const worldMinZ = view.centerZ - size.height / (2 * viewScale);
@@ -13268,7 +13259,7 @@ function buildVisibleTiles(
   const maxTileX = Math.floor((worldMaxX * tileScale) / tileSize) + 1;
   const minTileZ = Math.floor((worldMinZ * tileScale) / tileSize) - 1;
   const maxTileZ = Math.floor((worldMaxZ * tileScale) / tileSize) + 1;
-  const tiles: VisibleTile[] = [];
+  const tiles: MapTile[] = [];
 
   for (let tileX = minTileX; tileX <= maxTileX; tileX += 1) {
     for (let tileZ = minTileZ; tileZ <= maxTileZ; tileZ += 1) {
@@ -13283,12 +13274,10 @@ function buildVisibleTiles(
         id: options?.versionId
           ? buildMapHistoryTileCacheKey(options.versionId, tileZoom, tileX, tileZ)
           : `${tileZoom}:${tileX}:${tileZ}`,
-        url: buildTileUrl(tileTemplate, tileZoom, tileX, tileZ),
-        left:
-          size.width / 2 + (tileX * tileSize * viewScale) / tileScale - view.centerX * viewScale,
-        top:
-          size.height / 2 + (tileZ * tileSize * viewScale) / tileScale - view.centerZ * viewScale,
-        displaySize: tileDisplaySize,
+        url: buildTransitionTileUrl(tileTemplate, tileZoom, tileX, tileZ),
+        zoom: tileZoom,
+        x: tileX,
+        z: tileZ,
       });
     }
   }
@@ -13372,15 +13361,6 @@ function hasRegion(regionIndex: UnminedRegionIndex, x: number, z: number): boole
 
 function getRegionKey(x: number, z: number): string {
   return `${x}:${z}`;
-}
-
-function buildTileUrl(template: string, zoom: number, tileX: number, tileZ: number): string {
-  return template
-    .replaceAll('{z}', String(zoom))
-    .replaceAll('{xd}', String(Math.floor(tileX / 10)))
-    .replaceAll('{yd}', String(Math.floor(tileZ / 10)))
-    .replaceAll('{x}', String(tileX))
-    .replaceAll('{y}', String(tileZ));
 }
 
 function projectPointMarkers(
