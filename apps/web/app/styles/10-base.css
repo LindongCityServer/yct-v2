@@ -2493,6 +2493,39 @@ body .material-symbols-outlined {
   user-select: none;
 }
 
+/* 旧图保持不透明，新图按覆盖率混合，避免交叉淡化中途透出底色。 */
+.unmined-tile.is-fading,
+.unmined-tile.is-leaving {
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: both;
+}
+
+.unmined-tile.is-fading {
+  animation-name: map-tile-fade-in;
+}
+
+.unmined-tile.is-leaving {
+  animation-name: map-tile-fade-out;
+}
+
+@keyframes map-tile-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes map-tile-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 .map-marker-layer {
   position: absolute;
   inset: 0;

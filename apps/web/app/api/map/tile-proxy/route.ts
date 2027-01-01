@@ -66,6 +66,14 @@ export async function GET(request: NextRequest) {
 
   const resolvedTemplate = await resolveTemplateImageFormat(template, source);
   const upstreamUrl = fillMapTileTemplate(resolvedTemplate, { z, x, y, xd, yd });
+  // 渐变图层需要可识别的加载失败信号；其他调用方继续使用透明占位图。
+  const emptyTile = (reason: string) =>
+    searchParams.get('empty') === 'error'
+      ? new Response(null, {
+          status: 404,
+          headers: { 'X-YCT-Tile-Empty': reason, 'Cache-Control': 'no-store' },
+        })
+      : createTransparentTileResponse(reason);
 
   try {
     const upstreamResponse = await fetch(upstreamUrl, {
@@ -73,16 +81,16 @@ export async function GET(request: NextRequest) {
       signal: AbortSignal.timeout(upstreamTileTimeoutMs),
     });
     if (upstreamResponse.status === 404 || upstreamResponse.status === 204) {
-      return createTransparentTileResponse('not-found');
+      return emptyTile('not-found');
     }
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
-      return createTransparentTileResponse(`upstream-${upstreamResponse.status}`);
+      return emptyTile(`upstream-${upstreamResponse.status}`);
     }
 
     const image = await resolveTileImageResponse(upstreamResponse);
     if (!image) {
-      return createTransparentTileResponse('invalid-content-type');
+      return emptyTile('invalid-content-type');
     }
 
     return new Response(image.body, {
@@ -90,7 +98,7 @@ export async function GET(request: NextRequest) {
       headers: createTileResponseHeaders(image.contentType, upstreamResponse.headers),
     });
   } catch {
-    return createTransparentTileResponse('upstream-unavailable');
+    return emptyTile('upstream-unavailable');
   }
 }
 

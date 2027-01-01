@@ -1666,7 +1666,7 @@
       color-mix(in srgb, var(--yct-color-danger) 12%, transparent) 0 6px,
       transparent 6px 12px
     ),
-    color-mix(in srgb, var(--yct-color-surface-muted) 70%, transparent);
+    var(--yct-color-surface-muted);
   outline: 1px dashed color-mix(in srgb, var(--yct-color-danger) 40%, transparent);
   outline-offset: -1px;
   filter: none;

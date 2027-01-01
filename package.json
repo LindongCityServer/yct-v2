@@ -36,7 +36,7 @@
     "map:route-plan:check": "tsx --test scripts/checks/verify-map-route-plan-scoring.ts",
     "map:route-geometry:check": "tsx --test scripts/checks/verify-map-route-geometry.ts",
     "map:history:check": "tsx --test scripts/checks/verify-map-history.ts",
-    "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts scripts/checks/verify-unmined-tile-format-probe.ts",
+    "map:tiles:check": "tsx --test scripts/checks/verify-map-tile-formats.ts scripts/checks/verify-unmined-tile-format-probe.ts scripts/checks/verify-map-tile-transition.ts",
     "server:status:check": "tsx --test scripts/checks/verify-server-status.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
     "release:freeze-history": "node scripts/freeze-release-history.mjs",
